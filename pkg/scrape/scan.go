@@ -54,6 +54,9 @@ func Scan(root string) (*ScanResult, error) {
 		}
 
 		p := ParseName(path)
+		if !p.HasEpisode {
+			p = episodeFromFolder(path, p)
+		}
 		if p.HasEpisode {
 			addEpisode(episodes, series, path, p)
 			return nil
@@ -111,26 +114,56 @@ func addMovie(movies map[string]*Item, path string, p Parsed) {
 	}
 }
 
+// episodeFromFolder recovers the episode number when the file name itself has
+// none: either the folder is an episode folder ("Show.S01E02.../x.mkv") or a
+// season folder with bare numbers ("Season 1/03.mkv").
+func episodeFromFolder(path string, p Parsed) Parsed {
+	parent := filepath.Base(filepath.Dir(path))
+	if pp := ParseName(parent); pp.HasEpisode {
+		p.HasEpisode, p.Season, p.Episode = true, pp.Season, pp.Episode
+		if p.Title == "" {
+			p.Title = pp.Title
+		}
+		return p
+	}
+	if season, ok := SeasonOfDir(parent); ok {
+		if n, ok := NumberOnlyFile(filepath.Base(path)); ok {
+			p.HasEpisode, p.Season, p.Episode = true, season, n
+		}
+	}
+	return p
+}
+
 func addEpisode(episodes, series map[string]*Item, path string, p Parsed) {
 	seriesDir := filepath.Dir(path)
 	if _, ok := SeasonOfDir(filepath.Base(seriesDir)); ok {
 		seriesDir = filepath.Dir(seriesDir)
 	}
-	sp := ParseName(filepath.Base(seriesDir))
+	dirName := filepath.Base(seriesDir)
+	sp := ParseName(dirName)
 	title := sp.Title
+	if sp.HasEpisode || HasSeasonMarker(dirName) {
+		if prefix := TitlePrefix(dirName); prefix != "" {
+			title = prefix
+		}
+	}
 	if title == "" || genericName(title) {
-		title = filepath.Base(seriesDir)
+		title = dirName
 	}
 	year := sp.Year
 	if year == 0 {
 		year = p.Year
 	}
-	seriesKey := "s:" + NormKey(title) + ":" + itoa(year)
-	if _, ok := series[seriesKey]; !ok {
+	// Key without the year: season packs of one show often differ only by a
+	// year in the folder name (S01 without, S02 with 2024).
+	seriesKey := "s:" + NormKey(title)
+	if s, ok := series[seriesKey]; !ok {
 		series[seriesKey] = &Item{
 			Key: seriesKey, Kind: KindSeries, Title: title, Year: year,
 			SeriesKey: seriesKey, Paths: []string{seriesDir}, State: MatchUnmatched,
 		}
+	} else if s.Year == 0 && year > 0 {
+		s.Year = year
 	}
 	key := "e:" + seriesKey + ":" + itoa(p.Season) + ":" + itoa(p.Episode)
 	if _, ok := episodes[key]; ok {

@@ -33,6 +33,7 @@ func runScrape(args []string) {
 	kind := fs.String("kind", "auto", "auto | movies | tv (applies to -root)")
 	noMatch := fs.Bool("no-match", false, "scan only; do not call TMDB")
 	jsonOut := fs.Bool("json", false, "print a JSON summary")
+	listN := fs.Int("list", 0, "after the scan, print up to N indexed items per library")
 	var roots multiFlag
 	fs.Var(&roots, "root", "media folder to index (repeatable)")
 	_ = fs.Parse(args)
@@ -150,8 +151,45 @@ func runScrape(args []string) {
 		}
 		fmt.Printf("index: %s\n", db)
 	}
+	if *listN > 0 && !*jsonOut {
+		printIndex(store, *listN)
+	}
 	if firstErr != nil {
 		os.Exit(1)
+	}
+}
+
+// printIndex shows what the library now contains, so a scan can be checked
+// from the command line before the UI exists.
+func printIndex(st *scrape.Store, n int) {
+	libs, err := st.Libraries()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "list:", err)
+		return
+	}
+	for _, lib := range libs {
+		counts, _ := st.Counts(lib.ID)
+		fmt.Printf("\n%s  (movies=%d series=%d episodes=%d)\n", lib.Root, counts[scrape.KindMovie], counts[scrape.KindSeries], counts[scrape.KindEpisode])
+		for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries} {
+			items, total, err := st.ListItems(scrape.Query{LibraryID: lib.ID, Kind: kind, Limit: n})
+			if err != nil || len(items) == 0 {
+				continue
+			}
+			for _, it := range items {
+				line := fmt.Sprintf("  %-7s %s", kind, it.Title)
+				if it.Year > 0 {
+					line += fmt.Sprintf(" (%d)", it.Year)
+				}
+				line += fmt.Sprintf("  [%s %.2f]", it.State, it.Score)
+				if it.TMDBID > 0 {
+					line += fmt.Sprintf(" tmdb=%d", it.TMDBID)
+				}
+				fmt.Println(line)
+			}
+			if total > len(items) {
+				fmt.Printf("  … %d more %s\n", total-len(items), kind)
+			}
+		}
 	}
 }
 

@@ -59,3 +59,46 @@ func TestScanGroupsMoviesSeriesEpisodes(t *testing.T) {
 		}
 	}
 }
+
+func TestScanEpisodeFoldersAndBareNumbers(t *testing.T) {
+	root := t.TempDir()
+	touch(t, filepath.Join(root, "The.Planets.2019", "[行星.第一季.01].The.Planets.S1E01.mkv"))
+	touch(t, filepath.Join(root, "Friends", "Friends.S09E23E24.mkv"))
+	touch(t, filepath.Join(root, "全職高手", "S01", "E05.mkv"))
+
+	res, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Movies) != 0 {
+		t.Fatalf("episodes were classified as movies: %+v", res.Movies)
+	}
+	if len(res.Series) != 3 || len(res.Episodes) != 3 {
+		t.Fatalf("series=%d episodes=%d (%+v)", len(res.Series), len(res.Episodes), res.Series)
+	}
+	titles := map[string]bool{}
+	for _, s := range res.Series {
+		titles[s.Title] = true
+	}
+	for _, want := range []string{"The Planets", "Friends", "全職高手"} {
+		if !titles[want] {
+			t.Errorf("series titles %v missing %q", titles, want)
+		}
+	}
+	for _, ep := range res.Episodes {
+		switch filepath.Base(ep.Paths[0]) {
+		case "[行星.第一季.01].The.Planets.S1E01.mkv":
+			if ep.Season != 1 || ep.Episode != 1 {
+				t.Errorf("planets episode = %+v", ep)
+			}
+		case "Friends.S09E23E24.mkv":
+			if ep.Season != 9 || ep.Episode != 23 {
+				t.Errorf("friends episode = %+v", ep)
+			}
+		case "E05.mkv":
+			if ep.Season != 1 || ep.Episode != 5 {
+				t.Errorf("bare-number episode = %+v", ep)
+			}
+		}
+	}
+}

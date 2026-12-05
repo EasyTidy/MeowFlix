@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Parsed is what a file or folder name tells us.
@@ -18,18 +19,21 @@ type Parsed struct {
 }
 
 var (
-	reSxxEyy    = regexp.MustCompile(`(?i)\bS(\d{1,2})[\s._-]*E(\d{1,4})\b`)
-	reNxM       = regexp.MustCompile(`(?i)\b(\d{1,2})x(\d{1,4})\b`)
-	reCJKEp     = regexp.MustCompile(`第\s*([0-9]{1,4}|[零一二两三四五六七八九十百]{1,4})\s*[集话話]`)
-	reEP        = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(?:EP?|Episode)[\s._-]?(\d{1,4})(?:[\s._\-\])]|$)`)
-	reCJKSeason = regexp.MustCompile(`第\s*([0-9]{1,2}|[零一二两三四五六七八九十]{1,3})\s*季`)
-	reSeasonDir = regexp.MustCompile(`(?i)^(?:season|s)[\s._-]*(\d{1,2})$`)
-	reSeasonIn  = regexp.MustCompile(`(?i)(?:^|[\s._\-])(?:season|s)[\s._-]*(\d{1,2})(?:[\s._\-]|$)`)
-	reYear      = regexp.MustCompile(`(?:^|[^\d])((?:19|20)\d{2})(?:[^\d]|$)`)
-	reBrackets  = regexp.MustCompile(`[\[\(【（][^\]\)】）]*[\]\)】）]`)
-	reSep       = regexp.MustCompile(`[._]+`)
-	reSpaces    = regexp.MustCompile(`\s+`)
-	reTail      = regexp.MustCompile(`(?i)[\s\-]+(?:x264|x265|h264|h265|hevc|avc|aac|ac3|eac3|ddp?|dts|flac|10bit|8bit)$`)
+	reSxxEyy      = regexp.MustCompile(`(?i)(?:^|[^0-9a-z])S(\d{1,2})[\s._-]*E(?:P)?(\d{1,4})(?:[\s._-]*E(?:P)?\d{1,4})*`)
+	reNxM         = regexp.MustCompile(`(?i)\b(\d{1,2})x(\d{1,4})\b`)
+	reCJKEp       = regexp.MustCompile(`第\s*([0-9]{1,4}|[零一二两三四五六七八九十百]{1,4})\s*[集话話]`)
+	reEP          = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(?:EP?|Episode)[\s._-]?(\d{1,4})(?:[\s._\-\])]|$)`)
+	reCJKSeason   = regexp.MustCompile(`第\s*([0-9]{1,2}|[零一二两三四五六七八九十]{1,3})\s*季`)
+	reSeasonDir   = regexp.MustCompile(`(?i)^(?:season|s)[\s._-]*(\d{1,2})$`)
+	reSeasonIn    = regexp.MustCompile(`(?i)(?:^|[\s._\-])(?:season|s)[\s._-]*(\d{1,2})(?:[\s._\-]*(?:-|~|–|to)[\s._\-]*(?:s|season)?[\s._-]*\d{1,2})?(?:[\s._\-]|$)`)
+	reSeasonGlued = regexp.MustCompile(`(?i)(\p{Han})(?:S|Season)[\s._-]*(\d{1,2})`)
+	reNumberFile  = regexp.MustCompile(`(?i)^(?:e|ep)?[\s._-]*(\d{1,4})(?:v\d)?$`)
+	reNumberTok   = regexp.MustCompile(`^\d{1,3}(?:\.\d{1,2})?$`)
+	reYear        = regexp.MustCompile(`(?:^|[^\d])((?:19|20)\d{2})(?:[^\d]|$)`)
+	reBrackets    = regexp.MustCompile(`[\[\(【（][^\]\)】）]*[\]\)】）]`)
+	reSep         = regexp.MustCompile(`[._]+`)
+	reSpaces      = regexp.MustCompile(`\s+`)
+	reTail        = regexp.MustCompile(`(?i)[\s\-]+(?:x264|x265|h264|h265|hevc|avc|aac|ac3|eac3|ddp?|dts|flac|10bit|8bit)$`)
 )
 
 // releaseTags are removed from titles after the structural parts are taken out.
@@ -42,6 +46,9 @@ var releaseTags = map[string]bool{
 	"10bit": true, "8bit": true, "hdr": true, "hdr10": true, "dv": true, "sdr": true,
 	"proper": true, "repack": true, "extended": true, "uncut": true, "limited": true, "internal": true,
 	"multi": true, "chs": true, "cht": true, "chinese": true, "eng": true, "sub": true, "subs": true,
+	"atvp": true, "atv": true, "nf": true, "amzn": true, "dsnp": true, "hmax": true, "hulu": true,
+	"apple": true, "netflix": true, "hdr10+": true, "ddp5": true, "ddp2": true,
+	"dd5": true, "dd2": true, "h": true, "265": true, "264": true,
 	"中字": true, "字幕": true, "国语": true, "粤语": true, "双语": true, "中英": true, "内封": true,
 }
 
@@ -96,11 +103,25 @@ func ParseName(name string) Parsed {
 		p.Season = cnNumber(m[1])
 		s = strings.Replace(s, m[0], " ", 1)
 	}
-	if p.Season == 0 && p.HasEpisode {
-		if m := reSeasonIn.FindStringSubmatchIndex(s); m != nil {
-			p.Season, _ = strconv.Atoi(s[m[2]:m[3]])
-			s = s[:m[0]] + " " + s[m[1]:]
+	for {
+		m := reSeasonIn.FindStringSubmatchIndex(s)
+		if m == nil {
+			break
 		}
+		if p.Season == 0 {
+			p.Season, _ = strconv.Atoi(s[m[2]:m[3]])
+		}
+		s = s[:m[0]] + " " + s[m[1]:]
+	}
+	for {
+		m := reSeasonGlued.FindStringSubmatchIndex(s)
+		if m == nil {
+			break
+		}
+		if p.Season == 0 {
+			p.Season, _ = strconv.Atoi(s[m[4]:m[5]])
+		}
+		s = s[:m[2]] + s[m[1]:] // keep the Chinese character before Sxx
 	}
 	if p.Season == 0 && p.HasEpisode {
 		if season, ok := SeasonOfDir(filepath.Base(filepath.Dir(name))); ok && season > 0 {
@@ -120,6 +141,64 @@ func ParseName(name string) Parsed {
 	return p
 }
 
+// TitlePrefix returns the part of a name before its first episode/season
+// marker, e.g. "Slow.Horses.S03E01.Strange.Games..." -> "Slow Horses".
+func TitlePrefix(name string) string {
+	s := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+	// Bracketed parts that only carry a season/episode marker ("[行星.第一季.01]")
+	// are tags, not the show name.
+	s = reBrackets.ReplaceAllStringFunc(s, func(m string) string {
+		if HasSeasonMarker(m) {
+			return " "
+		}
+		return m
+	})
+	cut := -1
+	for _, re := range []*regexp.Regexp{reSxxEyy, reNxM, reCJKEp, reEP, reSeasonIn, reSeasonGlued, reCJKSeason} {
+		loc := re.FindStringIndex(s)
+		if loc == nil || loc[0] == 0 {
+			continue
+		}
+		start := loc[0]
+		if re == reSeasonGlued {
+			// The marker is glued to a Chinese character ("之徒S01"): keep it.
+			_, size := utf8.DecodeRuneInString(s[start:])
+			start += size
+		}
+		if cut < 0 || start < cut {
+			cut = start
+		}
+	}
+	if cut > 0 {
+		s = s[:cut]
+	}
+	s = reBrackets.ReplaceAllString(s, " ")
+	s = reYear.ReplaceAllString(s, " ")
+	return cleanTitle(s)
+}
+
+// HasSeasonMarker reports whether name carries a season/episode marker.
+func HasSeasonMarker(name string) bool {
+	for _, re := range []*regexp.Regexp{reSxxEyy, reNxM, reCJKEp, reSeasonIn, reSeasonGlued, reCJKSeason} {
+		if re.MatchString(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// NumberOnlyFile returns the episode number of a bare file name such as
+// "01.mkv" or "E03.mkv" inside a season folder.
+func NumberOnlyFile(name string) (int, bool) {
+	base := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+	m := reNumberFile.FindStringSubmatch(strings.TrimSpace(base))
+	if m == nil {
+		return 0, false
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n, n > 0
+}
+
 // SeasonOfDir returns the season number for a "Season 01"/"S01"/"第1季" folder.
 func SeasonOfDir(name string) (int, bool) {
 	name = strings.TrimSpace(name)
@@ -131,7 +210,8 @@ func SeasonOfDir(name string) (int, bool) {
 		n, _ := strconv.Atoi(m[1])
 		return n, true
 	}
-	if m := reCJKSeason.FindStringSubmatch(name); m != nil {
+	if m := reCJKSeason.FindStringSubmatch(strings.Trim(name, "[]()【】（） ")); m != nil &&
+		reCJKSeason.FindString(strings.Trim(name, "[]()【】（） ")) == strings.Trim(name, "[]()【】（） ") {
 		return cnNumber(m[1]), true
 	}
 	return 0, false
@@ -147,11 +227,18 @@ func cleanTitle(s string) string {
 	}
 	fields := strings.Fields(s)
 	kept := fields[:0]
+	prevTag := false
 	for _, f := range fields {
 		key := strings.ToLower(strings.Trim(f, " -_[](){}"))
 		if key == "" || releaseTags[key] {
+			prevTag = true
 			continue
 		}
+		if prevTag && reNumberTok.MatchString(f) {
+			prevTag = true
+			continue
+		}
+		prevTag = false
 		// "x264-GROUP": drop a release group glued to a known tag.
 		if i := strings.IndexByte(key, '-'); i > 0 && releaseTags[key[:i]] {
 			continue
@@ -160,7 +247,7 @@ func cleanTitle(s string) string {
 	}
 	s = strings.Join(kept, " ")
 	s = reTail.ReplaceAllString(s, "")
-	s = strings.Trim(s, " -_.·")
+	s = strings.Trim(s, " -_.·[](){}【】（）")
 	return reSpaces.ReplaceAllString(s, " ")
 }
 

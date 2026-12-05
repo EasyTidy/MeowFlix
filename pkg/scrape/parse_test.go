@@ -16,6 +16,8 @@ func TestParseName(t *testing.T) {
 		{"Show.Season.2.EP03.720p.mkv", "Show", 0, 2, 3, true},
 		{"The.Bear.1x04.1080p.mkv", "The Bear", 0, 1, 4, true},
 		{"第二十一集.mkv", "", 0, 0, 21, true},
+		{"Friends.S09E23E24.2002.1080p-BLAH.mkv", "Friends", 2002, 9, 23, true},
+		{"全職高手_S01E01.mkv", "全職高手", 0, 1, 1, true},
 	}
 	for _, c := range cases {
 		p := ParseName(c.name)
@@ -36,6 +38,24 @@ func TestSeasonOfDir(t *testing.T) {
 	}
 	if _, ok := SeasonOfDir("电影"); ok {
 		t.Error("a plain folder must not be a season")
+	}
+	if _, ok := SeasonOfDir("[行星.第一季.五集全].The.Planets"); ok {
+		t.Error("a show folder containing 第一季 must not be a season folder")
+	}
+	if got := TitlePrefix("Slow.Horses.S03E01.Strange.Games.2160p.ATVP"); got != "Slow Horses" {
+		t.Errorf("TitlePrefix(Slow Horses) = %q", got)
+	}
+	if got := TitlePrefix("无耻之徒S01 Shameless US"); got != "无耻之徒" {
+		t.Errorf("TitlePrefix(glued season) = %q", got)
+	}
+	if got := TitlePrefix("[行星.第一季.五集全].The.Planets.2019.1080p"); got != "The Planets" {
+		t.Errorf("TitlePrefix(bracketed) = %q", got)
+	}
+	if n, ok := NumberOnlyFile("03.mkv"); !ok || n != 3 {
+		t.Errorf("NumberOnlyFile(03.mkv) = %d,%v", n, ok)
+	}
+	if _, ok := NumberOnlyFile("movie.mkv"); ok {
+		t.Error("a named file is not a bare episode number")
 	}
 }
 
