@@ -598,6 +598,10 @@ async function route() {
   document.querySelectorAll(".mainnav a").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
   setTitle({ home: t("主页"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
   const settings = name === "settings";
+  const homeOverlay = source === "local" && name === "home";
+  document.body.classList.toggle("local-home", homeOverlay);
+  const topBar = document.querySelector(".top");
+  if (topBar) topBar.classList.toggle("scrolled", homeOverlay && window.scrollY > 40);
   $("#view-settings").hidden = !settings;
   lib.hidden = settings;
   if (settings) return;
@@ -639,6 +643,10 @@ $("#search-form").addEventListener("submit", (ev) => {
 });
 
 window.addEventListener("hashchange", route);
+window.addEventListener("scroll", () => {
+  const bar = document.querySelector(".top");
+  if (bar) bar.classList.toggle("scrolled", document.body.classList.contains("local-home") && window.scrollY > 40);
+}, { passive: true });
 // If the first status request fails, still show something.
 setTimeout(() => { if (firstRoute) { firstRoute = false; route(); } }, 4000);
 // Poll faster while something plays so the progress bar moves.

@@ -102,6 +102,28 @@
 
 /* Rows */
 .row { margin: 26px 0 0; }
+/* Homepage header overlays the hero like the design, then becomes solid
+   once the page is scrolled. */
+body.local-home .top {
+  position: fixed; left: 0; right: 0;
+  background: linear-gradient(180deg, rgba(10,10,13,.85) 0%, rgba(10,10,13,.35) 70%, rgba(10,10,13,0) 100%);
+  border-bottom: 0; box-shadow: none; backdrop-filter: none;
+}
+body.local-home .top:not(.scrolled) .mainnav a { color: rgba(255,255,255,.78); }
+body.local-home .top:not(.scrolled) .mainnav a:hover { color: #fff; background: rgba(255,255,255,.1); }
+body.local-home .top:not(.scrolled) .source { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.18); }
+body.local-home .top:not(.scrolled) .source button { color: rgba(255,255,255,.82); }
+body.local-home .top:not(.scrolled) .search input {
+  background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.18); color: #fff;
+}
+body.local-home .top:not(.scrolled) .search input::placeholder { color: rgba(255,255,255,.55); }
+body.local-home .top:not(.scrolled) .theme-toggle {
+  background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.18); color: #fff;
+}
+body.local-home .top.scrolled {
+  background: var(--header-bg); box-shadow: 0 1px 0 var(--border), 0 6px 18px var(--shadow);
+}
+
 /* Local-library homepage (Infuse-like design). */
 .hero-slide { position: relative; }
 .hero.local-hero { min-height: 520px; height: min(62vh, 620px); }
