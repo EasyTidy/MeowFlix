@@ -224,6 +224,18 @@ available so you can fix it.
 The page listens on loopback only and rejects requests from other sites (Host and
 Origin checks), so other devices on the LAN cannot reach it.
 
+### `library` — Local Library Home Layout
+
+```yaml
+library:
+  genre_shelves: true      # show genre chips and shelves
+  genre_rows: []           # explicit genres; empty picks the most common ones, e.g. [Action, Drama]
+```
+
+Genres come from TMDB and are stored in SQLite during scraping; turning the shelves off
+keeps the data, so switching back on does not need a rescan. The "资源库" section on the
+settings page toggles it and takes effect immediately.
+
 ### `tray` — System Tray Icon
 
 ```yaml

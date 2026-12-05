@@ -83,6 +83,62 @@
         (el && el.tagName === "TEXTAREA")) showScrollbars();
   }, { capture: true, passive: true });
 
+  // Floating page scroll indicator: the native scrollbar is hidden so the
+  // page fills the window edge to edge; this bar appears while scrolling and
+  // can be dragged.
+  function setupScrollIndicator() {
+    const wrap = document.createElement("div");
+    wrap.className = "scroll-indicator";
+    const bar = document.createElement("i");
+    wrap.append(bar);
+    document.body.append(wrap);
+
+    let hideTimer, dragging = false;
+    const update = () => {
+      const doc = document.documentElement;
+      const max = doc.scrollHeight - window.innerHeight;
+      if (max <= 1) { wrap.classList.remove("show"); return; }
+      const h = Math.max(48, (window.innerHeight * window.innerHeight) / doc.scrollHeight);
+      const top = (window.scrollY / max) * (window.innerHeight - h);
+      bar.style.height = h + "px";
+      bar.style.transform = `translateY(${top}px)`;
+    };
+    const show = () => {
+      update();
+      wrap.classList.add("show");
+      if (!dragging) {
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => wrap.classList.remove("show"), 900);
+      }
+    };
+    window.addEventListener("scroll", show, { passive: true });
+    window.addEventListener("resize", show, { passive: true });
+
+    wrap.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      wrap.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const startScroll = window.scrollY, startY = e.clientY;
+      const h = bar.offsetHeight;
+      const move = (ev) => {
+        if (!dragging || max <= 0 || h <= 0) return;
+        window.scrollTo(0, startScroll + ((ev.clientY - startY) / (window.innerHeight - h)) * max);
+      };
+      const up = () => {
+        dragging = false;
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        show();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+    update();
+  }
+  if (document.body) setupScrollIndicator();
+  else document.addEventListener("DOMContentLoaded", setupScrollIndicator);
+
   media.addEventListener("change", apply);
   apply();
   document.addEventListener("DOMContentLoaded", () => {

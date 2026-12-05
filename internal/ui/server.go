@@ -85,6 +85,11 @@ type Backend interface {
 	LocalLibrary() LocalLibrary
 	// LocalImageBase is the TMDB image base used by the image proxy.
 	LocalImageBase() string
+	// LocalSettings controls the local library homepage layout.
+	LocalSettings() config.LibraryConfig
+	// LocalPlay plays a local-library item; LocalStop stops it.
+	LocalPlay(itemID int64) error
+	LocalStop() error
 }
 
 // Server is a running settings page.

@@ -82,15 +82,16 @@
 .hero-bg { position: absolute; inset: 0; background-size: cover; background-position: center 20%; }
 .hero::after {
   content: ""; position: absolute; inset: 0;
-  background: linear-gradient(90deg, rgba(var(--hero-rgb),.95) 0%, rgba(var(--hero-rgb),.62) 45%, rgba(var(--hero-rgb),.08) 100%),
-              linear-gradient(0deg, rgb(var(--hero-rgb)) 0%, rgba(var(--hero-rgb),0) 40%);
+  /* Always a dark cinematic scrim, also in the light theme. */
+  background: linear-gradient(90deg, rgba(10,10,13,.92) 0%, rgba(10,10,13,.55) 45%, rgba(10,10,13,.08) 100%),
+              linear-gradient(0deg, rgba(10,10,13,.9) 0%, rgba(10,10,13,0) 45%);
 }
 .hero-body { position: relative; z-index: 1; padding: 40px 28px 34px; max-width: 760px; }
 .hero-logo { max-height: 110px; max-width: 420px; display: block; margin-bottom: 14px; }
-.hero h1 { font-size: 34px; margin: 0 0 10px; line-height: 1.2; }
-.hero .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--lib-muted); font-size: 13px; margin-bottom: 12px; }
+.hero h1 { font-size: 34px; margin: 0 0 10px; line-height: 1.2; color: #fff; }
+.hero .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: #cfcac4; font-size: 13px; margin-bottom: 12px; }
 .hero .meta .star { color: var(--star); }
-.hero p.overview { color: var(--overview); line-height: 1.7; margin: 0 0 18px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.hero p.overview { color: #e2ded9; line-height: 1.7; margin: 0 0 18px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .hero .actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .btn-play {
   padding: 9px 22px; border-radius: 99px; border: 0; font-weight: 600; font-size: 15px; cursor: pointer;
@@ -100,10 +101,31 @@
   padding: 9px 20px; border-radius: 99px; font-size: 15px; cursor: pointer;
   border: 1px solid var(--border); background: var(--chip); color: var(--text); text-decoration: none;
 }
+.hero .btn-ghost { color: #fff; border-color: rgba(255,255,255,.28); background: rgba(255,255,255,.08); }
 .btn-play:hover, .btn-ghost:hover { filter: brightness(1.1); }
 
 /* Rows */
 .row { margin: 26px 0 0; }
+/* Local-library homepage (Infuse-like design). */
+.hero-slide { position: relative; }
+.hero.local-hero { min-height: 520px; height: min(62vh, 620px); }
+.hero-slide .dots {
+  position: absolute; right: 44px; bottom: 34px; z-index: 3; display: flex; gap: 8px;
+}
+.hero-slide .dots i {
+  width: 8px; height: 8px; border-radius: 99px; background: rgba(255,255,255,.35); cursor: pointer;
+  transition: width .25s;
+}
+.hero-slide .dots i.on { width: 26px; background: #fff; }
+.genres-bar { display: flex; gap: 8px; padding: 22px 28px 0; flex-wrap: wrap; }
+.genres-bar button {
+  border: 1px solid var(--border); background: var(--chip); color: var(--text);
+  padding: 6px 16px; border-radius: 99px; font-size: 13px; cursor: pointer;
+}
+.genres-bar button.on {
+  background: linear-gradient(90deg, var(--accent2), var(--accent)); border-color: transparent; color: #fff;
+}
+.genres-bar button:hover { border-color: var(--accent2); }
 .row h2 { font-size: 18px; margin: 0 0 12px; padding: 0 28px; display: flex; align-items: baseline; gap: 12px; }
 .row h2 a { font-size: 13px; font-weight: 400; color: var(--lib-muted); text-decoration: none; }
 .row h2 a:hover { color: var(--text); }

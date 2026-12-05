@@ -5,10 +5,12 @@ package ui
 // server. Images are proxied through the configured TMDB image base.
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,30 +25,40 @@ type LocalLibrary interface {
 	ListItems(scrape.Query) ([]scrape.Item, int, error)
 	GetItem(int64) (*scrape.Item, error)
 	Counts(int64) (map[scrape.Kind]int, error)
+	Genres(libraryID int64) ([]string, error)
+	Continue(libraryID int64, limit int) ([]scrape.ContinueItem, error)
 }
 
 // localItem is the JSON shape the library page already understands, with
 // ready-made image URLs so the front end does not need to know the source.
 type localItem struct {
-	ID           int64   `json:"id"`
-	Type         string  `json:"type"` // Movie | Series | Episode
-	Name         string  `json:"name"`
-	Overview     string  `json:"overview,omitempty"`
-	Year         int     `json:"year,omitempty"`
-	Rating       float64 `json:"rating,omitempty"`
-	Season       int     `json:"season,omitempty"`
-	Episode      int     `json:"episode,omitempty"`
-	SeriesKey    string  `json:"series_key,omitempty"`
-	TMDBID       int64   `json:"tmdb_id,omitempty"`
-	RuntimeTicks int64   `json:"runtime_ticks,omitempty"`
-	MatchState   string  `json:"match_state,omitempty"`
-	PrimaryURL   string  `json:"primary_url,omitempty"`
-	BackdropURL  string  `json:"backdrop_url,omitempty"`
-	ThumbURL     string  `json:"thumb_url,omitempty"`
+	ID           int64    `json:"id"`
+	Type         string   `json:"type"` // Movie | Series | Episode
+	Name         string   `json:"name"`
+	Overview     string   `json:"overview,omitempty"`
+	Year         int      `json:"year,omitempty"`
+	Rating       float64  `json:"rating,omitempty"`
+	Season       int      `json:"season,omitempty"`
+	Episode      int      `json:"episode,omitempty"`
+	SeriesKey    string   `json:"series_key,omitempty"`
+	TMDBID       int64    `json:"tmdb_id,omitempty"`
+	RuntimeTicks int64    `json:"runtime_ticks,omitempty"`
+	MatchState   string   `json:"match_state,omitempty"`
+	Genres       []string `json:"genres,omitempty"`
+	SeriesID     int64    `json:"series_id,omitempty"`
+	SeriesName   string   `json:"series_name,omitempty"`
+	Position     float64  `json:"position,omitempty"`
+	Duration     float64  `json:"duration,omitempty"`
+	Progress     float64  `json:"played_percentage,omitempty"`
+	PrimaryURL   string   `json:"primary_url,omitempty"`
+	BackdropURL  string   `json:"backdrop_url,omitempty"`
+	ThumbURL     string   `json:"thumb_url,omitempty"`
 }
 
 type localRow struct {
+	Kind  string      `json:"kind"` // continue | genre | recent | top
 	Title string      `json:"title"`
+	Genre string      `json:"genre,omitempty"`
 	Items []localItem `json:"items"`
 }
 
@@ -56,6 +68,8 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/item/{id}", h.localItemByID)
 	mux.HandleFunc("GET /api/local/search", h.localSearch)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
+	mux.HandleFunc("POST /api/local/play", h.localPlay)
+	mux.HandleFunc("POST /api/local/stop", h.localStop)
 }
 
 var errLocalDisabled = i18n.Errorf("本地刮削库未启用或不可用")
@@ -66,6 +80,7 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		ID: it.ID, Name: it.Title, Overview: it.Overview, Year: it.Year,
 		Rating: it.Rating, Season: it.Season, Episode: it.Episode,
 		SeriesKey: it.SeriesKey, TMDBID: it.TMDBID, MatchState: string(it.State),
+		Genres:       it.Genres,
 		RuntimeTicks: int64(it.Runtime) * 60 * 10_000_000,
 	}
 	switch it.Kind {
@@ -100,29 +115,110 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lang := reqLang(r)
-	var rows []localRow
-	for _, spec := range []struct {
-		kind  scrape.Kind
-		title string
-	}{
-		{scrape.KindMovie, i18n.T(lang, "电影")},
-		{scrape.KindSeries, i18n.T(lang, "剧集")},
-	} {
-		items, total, err := st.ListItems(scrape.Query{Kind: spec.kind, Sort: scrape.SortUpdated, Limit: 20})
-		if err != nil {
-			writeErr(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		if total == 0 {
-			continue
-		}
-		row := localRow{Title: spec.title}
+	settings := h.b.LocalSettings()
+
+	// Featured billboard: well-rated items that have a backdrop.
+	var featured []localItem
+	if items, _, err := st.ListItems(scrape.Query{Kind: scrape.KindSeries, Sort: scrape.SortRating, Limit: 12}); err == nil {
 		for _, it := range items {
-			row.Items = append(row.Items, h.toLocalItem(it))
+			if it.Backdrop != "" && it.Overview != "" && len(featured) < 3 {
+				featured = append(featured, h.toLocalItem(it))
+			}
+		}
+	}
+
+	var rows []localRow
+
+	// Continue watching (local playback progress).
+	if cont, err := st.Continue(0, 12); err == nil && len(cont) > 0 {
+		row := localRow{Kind: "continue", Title: i18n.T(lang, "继续观看")}
+		for _, c := range cont {
+			d := h.toLocalItem(c.Item)
+			d.SeriesID = c.SeriesID
+			d.SeriesName = c.SeriesTitle
+			d.Position, d.Duration = c.Position, c.Duration
+			if c.Duration > 0 {
+				d.Progress = c.Position / c.Duration * 100
+			}
+			row.Items = append(row.Items, d)
 		}
 		rows = append(rows, row)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"rows": rows})
+
+	// Optional genre shelves.
+	genres, _ := st.Genres(0)
+	if settings.GenreShelves {
+		chosen := settings.GenreRows
+		if len(chosen) == 0 {
+			if len(genres) > 2 {
+				chosen = genres[:2]
+			} else {
+				chosen = genres
+			}
+		}
+		for _, g := range chosen {
+			var items []localItem
+			for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries} {
+				list, _, err := st.ListItems(scrape.Query{Kind: kind, Genre: g, Sort: scrape.SortRating, Limit: 8})
+				if err != nil {
+					continue
+				}
+				for _, it := range list {
+					items = append(items, h.toLocalItem(it))
+				}
+			}
+			if len(items) > 0 {
+				rows = append(rows, localRow{Kind: "genre", Title: g, Genre: g, Items: items})
+			}
+		}
+	}
+
+	// Recently added and top rated, movies and series mixed.
+	combined := func(query scrape.Query) []localItem {
+		var out []localItem
+		for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries} {
+			q := query
+			q.Kind = kind
+			q.Limit = 12
+			list, _, err := st.ListItems(q)
+			if err != nil {
+				continue
+			}
+			for _, it := range list {
+				out = append(out, h.toLocalItem(it))
+			}
+		}
+		sortLocalItems(out, query.Sort)
+		return out
+	}
+	if items := combined(scrape.Query{Sort: scrape.SortUpdated}); len(items) > 0 {
+		rows = append(rows, localRow{Kind: "recent", Title: i18n.T(lang, "最近添加"), Items: items[:min(18, len(items))]})
+	}
+	if items := combined(scrape.Query{Sort: scrape.SortRating}); len(items) > 0 {
+		rows = append(rows, localRow{Kind: "top", Title: i18n.T(lang, "高分推荐"), Items: items[:min(18, len(items))]})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"featured": featured, "genres": genres, "rows": rows,
+	})
+}
+
+// sortLocalItems orders a merged movie+series list for the home rows.
+func sortLocalItems(items []localItem, by scrape.Sort) {
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		switch by {
+		case scrape.SortRating:
+			if a.Rating != b.Rating {
+				return a.Rating > b.Rating
+			}
+		case scrape.SortYear:
+			if a.Year != b.Year {
+				return a.Year > b.Year
+			}
+		}
+		return a.Name < b.Name
+	})
 }
 
 func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +245,7 @@ func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	libID, _ := strconv.ParseInt(q.Get("library"), 10, 64)
 	items, total, err := st.ListItems(scrape.Query{
-		Kind: kind, Search: strings.TrimSpace(q.Get("search")), Sort: sortBy,
+		Kind: kind, Search: strings.TrimSpace(q.Get("search")), Genre: q.Get("genre"), Sort: sortBy,
 		Start: start, Limit: limit, LibraryID: libID,
 	})
 	if err != nil {
@@ -218,6 +314,26 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": len(out)})
+}
+
+func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		return
+	}
+	if err := h.b.LocalPlay(req.ID); err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "playing"})
+}
+
+func (h *handler) localStop(w http.ResponseWriter, r *http.Request) {
+	_ = h.b.LocalStop()
+	writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
 }
 
 var (

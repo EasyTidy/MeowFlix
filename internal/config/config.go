@@ -37,6 +37,23 @@ type Config struct {
 	Tray     TrayConfig     `yaml:"tray" json:"tray"`
 	Update   UpdateConfig   `yaml:"update" json:"update"`
 	Scrape   ScrapeConfig   `yaml:"scrape" json:"scrape"`
+	Library  LibraryConfig  `yaml:"library" json:"library"`
+}
+
+// LibraryConfig controls how the local library homepage is laid out.
+type LibraryConfig struct {
+	GenreShelves bool     `yaml:"genre_shelves" json:"genre_shelves"`
+	GenreRows    []string `yaml:"genre_rows" json:"genre_rows"` // empty = pick the most common genres
+}
+
+// Validate checks the library section on its own.
+func (l LibraryConfig) Validate() error {
+	for i, g := range l.GenreRows {
+		if strings.TrimSpace(g) == "" {
+			return fmt.Errorf("library.genre_rows[%d] is empty", i)
+		}
+	}
+	return nil
 }
 
 // ScrapeConfig configures the local media index (SQLite) and TMDB matching.
@@ -295,6 +312,7 @@ func Default() *Config {
 		Log:      LogConfig{Level: "info", MaskSensitive: true},
 		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto"},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
+		Library:  LibraryConfig{GenreShelves: true},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, TMDB: TMDBConfig{
 			APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
 		}},
@@ -387,6 +405,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Scrape.Validate(); err != nil {
+		return err
+	}
+	if err := c.Library.Validate(); err != nil {
 		return err
 	}
 	return c.Update.Validate()

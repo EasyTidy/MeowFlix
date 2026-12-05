@@ -19,10 +19,10 @@ func (f *fakeMatcher) SearchTV(context.Context, string, int) ([]SearchResult, er
 	return f.tvHits, nil
 }
 func (f *fakeMatcher) Movie(_ context.Context, id int64) (*MovieDetail, error) {
-	return &MovieDetail{ID: id, Title: "Inception", Overview: "A dream heist.", PosterPath: "/inc.jpg", Backdrop: "/inc-b.jpg", Runtime: 148, Rating: 8.4}, nil
+	return &MovieDetail{ID: id, Title: "Inception", Overview: "A dream heist.", PosterPath: "/inc.jpg", Backdrop: "/inc-b.jpg", Runtime: 148, Rating: 8.4, Genres: []Genre{{Name: "科幻"}, {Name: "动作"}}}, nil
 }
 func (f *fakeMatcher) TV(_ context.Context, id int64) (*TVDetail, error) {
-	return &TVDetail{ID: id, Name: "九门", Overview: "九门故事", PosterPath: "/jm.jpg", Backdrop: "/jm-b.jpg", Rating: 9}, nil
+	return &TVDetail{ID: id, Name: "九门", Overview: "九门故事", PosterPath: "/jm.jpg", Backdrop: "/jm-b.jpg", Rating: 9, Genres: []Genre{{Name: "剧情"}}}, nil
 }
 func (f *fakeMatcher) Season(_ context.Context, _ int64, season int) ([]EpisodeInfo, error) {
 	return f.episodes[season], nil
@@ -64,8 +64,8 @@ func TestEngineScanMatchStore(t *testing.T) {
 	if len(episodes) != 2 {
 		t.Fatalf("episodes = %+v", episodes)
 	}
-	if episodes[0].Title != "第一集" || episodes[0].Poster != "/e1.jpg" || episodes[0].State != MatchAuto {
-		t.Fatalf("episode 1 = %+v", episodes[0])
+	if len(movies[0].Genres) != 2 || episodes[0].Title != "第一集" || episodes[0].Poster != "/e1.jpg" || episodes[0].State != MatchAuto {
+		t.Fatalf("episode 1 = %+v (movie genres %v)", episodes[0], movies[0].Genres)
 	}
 }
 

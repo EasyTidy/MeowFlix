@@ -81,9 +81,18 @@
 Object.assign(window.meowLang.EN, {
   // ---- header, navigation, static markup ----
   "向左翻页": "Scroll left", "向右翻页": "Scroll right",
-  "资源库": "Library", "媒体来源": "Media source",
+  "资源库": "Library", "媒体来源": "Media source", "按类型": "Genres",
+  "按类型货架": "Genre shelves",
+  "首页显示「按类型」胶囊和类型货架；关闭后只保留继续观看、最近添加、高分推荐":
+    "Show genre chips and shelves on the home page; when off, keep continue watching, recently added and top rated",
+  "指定类型": "Genres to show",
+  "每行一个类型，如：动作、剧情；留空则自动选择最常见的类型":
+    "One genre per line, e.g. Action, Drama; leave empty to pick the most common ones",
+  "类型：{0}": "Genre: {0}", "全部": "All",
+  "继续观看": "Continue watching", "最近添加": "Recently added", "高分推荐": "Top rated",
   "本地刮削库为空，请先在命令行运行 meowflix scrape。": "The local library is empty. Run meowflix scrape first.",
   "本地库播放将在下一步开放": "Playing from the local library comes in the next step",
+  "该条目没有可用文件": "This item has no playable file",
   "本地刮削库未启用或不可用": "The local library is disabled or unavailable",
   "无效的图片参数": "Invalid image parameters", "图片获取失败": "Image fetch failed",
   "无效的条目 ID": "Invalid item id", "第 {0} 季": "Season {0}",

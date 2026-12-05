@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
@@ -38,6 +39,11 @@ func (f *fakeBackend) InstallAction(context.Context, string, string) (string, er
 }
 func (f *fakeBackend) LocalLibrary() LocalLibrary { return nil }
 func (f *fakeBackend) LocalImageBase() string     { return "http://127.0.0.1:1" }
+func (f *fakeBackend) LocalSettings() config.LibraryConfig {
+	return config.LibraryConfig{GenreShelves: true}
+}
+func (f *fakeBackend) LocalPlay(int64) error { return nil }
+func (f *fakeBackend) LocalStop() error      { return nil }
 
 var client *http.Client
 

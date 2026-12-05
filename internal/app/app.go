@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
@@ -31,6 +33,101 @@ type App struct {
 	stateDir string
 	ctrl     atomic.Pointer[playback.Controller]
 	client   atomic.Pointer[emby.Client]
+	players  atomic.Pointer[player.MapRegistry]
+
+	localMu   sync.Mutex
+	localSess *localSession
+}
+
+// localSession is one local-library playback (no Emby reporting).
+type localSession struct {
+	cancel context.CancelFunc
+	handle player.Handle
+}
+
+// PlayLocal plays a file from the local scraped library on this machine's
+// player. It reports progress to onProgress (every few seconds and once at
+// the end); the caller stores it.
+func (a *App) PlayLocal(paths []string, title string, startSec float64, onProgress func(pos, dur float64)) error {
+	if len(paths) == 0 {
+		return errors.New("no file to play")
+	}
+	reg := a.players.Load()
+	if reg == nil {
+		return ErrNotConnected
+	}
+	pl, ok := reg.Select(paths[0])
+	if !ok {
+		return fmt.Errorf("no player configured for %s", paths[0])
+	}
+	a.StopLocal()
+	ctx, cancel := context.WithCancel(context.Background())
+	h, err := pl.Start(ctx, player.PlayRequest{
+		MediaPath: paths[0], StartSec: startSec, Title: title,
+	})
+	if err != nil {
+		cancel()
+		return err
+	}
+	sess := &localSession{cancel: cancel, handle: h}
+	a.localMu.Lock()
+	a.localSess = sess
+	a.localMu.Unlock()
+
+	exited := make(chan struct{})
+	go func() {
+		_, _ = h.Wait()
+		close(exited)
+	}()
+	go func() {
+		report := func() {
+			if onProgress == nil {
+				return
+			}
+			if pos, dur, ok := h.Progress(); ok {
+				onProgress(pos, dur)
+			}
+		}
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				report()
+				a.clearLocal(sess)
+				return
+			case <-exited:
+				report()
+				a.clearLocal(sess)
+				return
+			case <-ticker.C:
+				report()
+			}
+		}
+	}()
+	return nil
+}
+
+// StopLocal stops local-library playback, if any.
+func (a *App) StopLocal() {
+	a.localMu.Lock()
+	sess := a.localSess
+	a.localSess = nil
+	a.localMu.Unlock()
+	if sess != nil {
+		sess.cancel()
+		if sess.handle != nil {
+			_ = sess.handle.Control(player.Control{Cmd: player.CtrlStop})
+		}
+	}
+}
+
+func (a *App) clearLocal(sess *localSession) {
+	a.localMu.Lock()
+	if a.localSess == sess {
+		a.localSess = nil
+	}
+	a.localMu.Unlock()
 }
 
 // ErrNotConnected means the app has not (yet) authenticated with the server.
@@ -152,10 +249,14 @@ func (a *App) Run(ctx context.Context) error {
 	defer a.client.Store(nil)
 
 	// Assemble the playback controller (resolver + player registry + reporter).
+	players := a.buildPlayers()
+	a.players.Store(players)
+	defer a.players.Store(nil)
+	defer a.StopLocal()
 	controller := playback.New(playback.Options{
 		Server:      client,
 		Resolver:    resolver.New(),
-		Players:     a.buildPlayers(),
+		Players:     players,
 		Openlist:    a.buildOpenlist(),
 		ResolverCfg: a.resolverConfig(),
 		DeviceID:    deviceID,

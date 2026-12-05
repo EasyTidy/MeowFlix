@@ -54,6 +54,7 @@ type Item struct {
 	Backdrop  string     `json:"backdrop,omitempty"` // TMDB path
 	Rating    float64    `json:"rating,omitempty"`
 	Runtime   int        `json:"runtime,omitempty"` // minutes
+	Genres    []string   `json:"genres,omitempty"`
 	State     MatchState `json:"match_state"`
 	Score     float64    `json:"match_score,omitempty"`
 	UpdatedAt time.Time  `json:"updated_at,omitempty"`
@@ -65,6 +66,7 @@ type Query struct {
 	Kind      Kind
 	SeriesKey string
 	Search    string
+	Genre     string
 	Sort      Sort
 	Start     int
 	Limit     int
@@ -82,6 +84,17 @@ const (
 )
 
 // Run is one scan/match pass.
+// ContinueItem is an episode with saved playback progress, plus its series.
+type ContinueItem struct {
+	Item
+	SeriesID       int64   `json:"series_id"`
+	SeriesTitle    string  `json:"series_title"`
+	SeriesPoster   string  `json:"series_poster"`
+	SeriesBackdrop string  `json:"series_backdrop"`
+	Position       float64 `json:"position"` // seconds
+	Duration       float64 `json:"duration"` // seconds
+}
+
 type Run struct {
 	ID         int64     `json:"id"`
 	LibraryID  int64     `json:"library_id"`

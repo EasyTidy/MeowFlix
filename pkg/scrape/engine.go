@@ -111,6 +111,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			}
 			ep.State = s.State
 			ep.Score = s.Score
+			ep.Genres = s.Genres
 		}
 		enrichEpisodes(ctx, opts.Matcher, scanRes)
 		all = scanRes.All()
@@ -181,6 +182,7 @@ func matchSeries(ctx context.Context, m Matcher, it *Item) error {
 		it.Overview = d.Overview
 		it.Poster, it.Backdrop = d.PosterPath, d.Backdrop
 		it.Rating = d.Rating
+		it.Genres = genreNames(d.Genres)
 	} else {
 		applySearchHit(it, *best)
 	}
@@ -243,6 +245,7 @@ func applyMovieDetail(it *Item, d *MovieDetail) {
 	it.Poster, it.Backdrop = d.PosterPath, d.Backdrop
 	it.Rating = d.Rating
 	it.Runtime = d.Runtime
+	it.Genres = genreNames(d.Genres)
 }
 
 func applySearchHit(it *Item, r SearchResult) {
