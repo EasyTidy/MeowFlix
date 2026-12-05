@@ -81,6 +81,12 @@
 Object.assign(window.meowLang.EN, {
   // ---- header, navigation, static markup ----
   "向左翻页": "Scroll left", "向右翻页": "Scroll right",
+  "资源库": "Library", "媒体来源": "Media source",
+  "本地刮削库为空，请先在命令行运行 meowflix scrape。": "The local library is empty. Run meowflix scrape first.",
+  "本地库播放将在下一步开放": "Playing from the local library comes in the next step",
+  "本地刮削库未启用或不可用": "The local library is disabled or unavailable",
+  "无效的图片参数": "Invalid image parameters", "图片获取失败": "Image fetch failed",
+  "无效的条目 ID": "Invalid item id", "第 {0} 季": "Season {0}",
   "主页": "Home", "电影": "Movies", "剧集": "TV Shows", "设置": "Settings", "搜索": "Search",
   "搜索电影、剧集…": "Search movies, shows…",
   "切换明亮 / 暗色": "Switch light / dark", "切换语言": "Switch language",

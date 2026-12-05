@@ -6,6 +6,27 @@ const lib = $("#view-library");
 let lastStatus = null;
 let playLock = false;
 
+// Media source: "local" reads the scraped SQLite library, "emby" the server.
+let source = localStorage.getItem("meowflix-source") || "";
+let sourceChosen = !!source;
+
+function renderSourceButtons() {
+  document.querySelectorAll(".source-switch button").forEach((b) => {
+    const on = b.dataset.source === source;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+}
+
+function setSource(next) {
+  if (next === source) return;
+  source = next;
+  sourceChosen = true;
+  localStorage.setItem("meowflix-source", next);
+  renderSourceButtons();
+  route();
+}
+
 // ---- helpers ----------------------------------------------------------------
 
 function img(ref, w, h) {
@@ -62,6 +83,10 @@ function notConnected(err) {
 }
 
 async function play(itemId, fromStart) {
+  if (source === "local") {
+    toast(t("本地库播放将在下一步开放"));
+    return;
+  }
   if (playLock) return;
   playLock = true;
   try {
@@ -82,9 +107,10 @@ function card(it, wide) {
   const art = el("div", { class: "art" });
   let url;
   if (wide) {
-    url = img(it.type === "Episode" ? it.primary : (it.thumb || it.backdrop || it.primary), 560);
+    url = it.thumb_url || it.backdrop_url ||
+      img(it.type === "Episode" ? it.primary : (it.thumb || it.backdrop || it.primary), 560);
   } else {
-    url = img(it.primary, 300);
+    url = it.primary_url || img(it.primary, 300);
   }
   if (url) bg(art, url);
   else art.append(el("div", { class: "fallback" }, it.name));
@@ -153,7 +179,7 @@ function row(title, items, wide, moreHref) {
 
 function hero(it, { detail = false } = {}) {
   const bgNode = el("div", { class: "hero-bg" });
-  bg(bgNode, img(it.backdrop || it.thumb, 1920));
+  bg(bgNode, it.backdrop_url || img(it.backdrop || it.thumb, 1920));
   const body = el("div");
   if (it.logo) body.append(el("img", { class: "hero-logo", src: img(it.logo, 800), alt: it.name }));
   else body.append(el("h1", {}, it.type === "Episode" ? (it.series_name || it.name) : it.name));
@@ -180,9 +206,9 @@ function hero(it, { detail = false } = {}) {
   }
   body.append(actions);
   let content = el("div", { class: "hero-body" }, body);
-  if (detail && it.primary && it.type !== "Episode") {
+  if (detail && (it.primary_url || it.primary) && it.type !== "Episode") {
     content = el("div", { class: "hero-body detail-top" },
-      el("img", { class: "detail-poster", src: img(it.primary, 400), alt: "" }), body);
+      el("img", { class: "detail-poster", src: it.primary_url || img(it.primary, 400), alt: "" }), body);
   }
   return el("section", { class: "hero" }, bgNode, content);
 }
@@ -192,6 +218,7 @@ function hero(it, { detail = false } = {}) {
 let homeCache = null;
 
 async function viewHome() {
+  if (source === "local") return viewLocalHome();
   message([el("p", {}, t("正在加载媒体库…"))]);
   let doc;
   try { doc = await api("GET", "api/library/home"); } catch (e) { return notConnected(e); }
@@ -219,7 +246,73 @@ const SORTS = [
   ["ProductionYear:Descending", t("年份")],
 ];
 
+const LOCAL_SORTS = [
+  ["updated", t("最新添加")],
+  ["title", t("名称")],
+  ["year", t("年份")],
+  ["rating", t("评分最高")],
+];
+
+function localError(e) {
+  message([el("p", {}, e.message || t("无法读取媒体库。")),
+    el("p", {}, el("a", { href: "#/settings" }, t("前往设置检查服务器连接")))]);
+}
+
+async function viewLocalHome() {
+  message([el("p", {}, t("正在加载媒体库…"))]);
+  let doc;
+  try { doc = await api("GET", "api/local/home"); } catch (e) { return localError(e); }
+  const rows = doc.rows || [];
+  if (!rows.length) {
+    return message([el("p", {}, t("本地刮削库为空，请先在命令行运行 meowflix scrape。")),
+      el("p", {}, el("a", { href: "#/settings" }, t("前往设置检查服务器连接")))]);
+  }
+  lib.replaceChildren(...rows.map((r, i) => row(r.title, r.items, false, i === 0 ? "#/movies" : "#/tv")));
+}
+
+async function viewLocalGrid(kind, params) {
+  const isTV = kind === "tv";
+  const state = {
+    sort: params.get("sort") || "updated",
+    start: 0,
+    total: 0,
+  };
+  message([el("p", {}, t("正在加载…"))]);
+  const sortSel = el("select", { "aria-label": t("排序") },
+    ...LOCAL_SORTS.map(([v, label]) => el("option", { value: v, selected: v === state.sort }, label)));
+  const count = el("span", { class: "muted small" });
+  const grid = el("div", { class: "grid" });
+  const more = el("button", { type: "button", class: "btn-ghost more", hidden: true }, t("加载更多"));
+  sortSel.onchange = () => {
+    const q = new URLSearchParams();
+    if (sortSel.value !== "updated") q.set("sort", sortSel.value);
+    location.hash = `#/${kind}` + (q.toString() ? "?" + q : "");
+  };
+  const load = async () => {
+    more.disabled = true;
+    try {
+      const q = new URLSearchParams({ kind: isTV ? "series" : "movie", sort: state.sort, start: state.start, limit: 60 });
+      const page = await api("GET", "api/local/items?" + q);
+      state.total = page.total;
+      state.start += page.items.length;
+      grid.append(...page.items.map((it) => card(it, false)));
+      count.textContent = t("共 {0} 部", page.total);
+      more.hidden = state.start >= state.total;
+    } catch (e) {
+      toast(t("加载失败：") + e.message, true);
+    } finally {
+      more.disabled = false;
+    }
+  };
+  more.onclick = load;
+  lib.replaceChildren(
+    el("div", { class: "grid-head" }, el("h1", {}, isTV ? t("剧集") : t("电影")), sortSel, count),
+    grid, more);
+  await load();
+}
+
 async function viewGrid(kind, params) {
+  if (source === "local") return viewLocalGrid(kind, params);
   const isTV = kind === "tv";
   const type = isTV ? "Series" : "Movie";
   const collection = isTV ? "tvshows" : "movies";
@@ -280,7 +373,23 @@ async function viewGrid(kind, params) {
   await load();
 }
 
+async function viewLocalSearch(params) {
+  const term = (params.get("q") || "").trim();
+  $("#search-input").value = term;
+  if (!term) return message([el("p", {}, t("输入关键字搜索电影和剧集。"))]);
+  message([el("p", {}, t("搜索中…"))]);
+  let page;
+  try {
+    page = await api("GET", "api/local/search?" + new URLSearchParams({ q: term }));
+  } catch (e) { return localError(e); }
+  if (!page.items.length) return message([el("p", {}, t("没有找到「{0}」相关的内容。", term))]);
+  lib.replaceChildren(
+    el("div", { class: "grid-head" }, el("h1", {}, t("搜索：{0}", term)), el("span", { class: "muted small" }, t("共 {0} 项", page.total))),
+    el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))));
+}
+
 async function viewSearch(params) {
+  if (source === "local") return viewLocalSearch(params);
   const term = (params.get("q") || "").trim();
   $("#search-input").value = term;
   if (!term) return message([el("p", {}, t("输入关键字搜索电影和剧集。"))]);
@@ -295,7 +404,40 @@ async function viewSearch(params) {
     el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))));
 }
 
+async function viewLocalItem(id) {
+  message([el("p", {}, t("正在加载…"))]);
+  let doc;
+  try { doc = await api("GET", "api/local/item/" + encodeURIComponent(id)); } catch (e) { return localError(e); }
+  const it = doc.item;
+  setTitle(it.name);
+  const nodes = [hero(it, { detail: true })];
+  const episodes = (doc.episodes || []).map((e) => ({
+    ...e,
+    season_number: e.season,
+    episode_number: e.episode,
+  }));
+  if (episodes.length) {
+    const seasons = [...new Set(episodes.map((e) => e.season))].sort((a, b) => a - b);
+    const bar = el("div", { class: "seasons" });
+    const list = el("div", { class: "episodes" });
+    const show = (s) => list.replaceChildren(...episodes.filter((e) => e.season === s).map(episodeRow));
+    seasons.forEach((s, i) => {
+      const b = el("button", { type: "button", class: i === 0 ? "active" : "" }, t("第 {0} 季", s));
+      b.onclick = () => {
+        bar.querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
+        show(s);
+      };
+      bar.append(b);
+    });
+    show(seasons[0]);
+    nodes.push(el("section", { class: "row" }, el("h2", {}, t("剧集")), bar, list));
+  }
+  lib.replaceChildren(...nodes);
+  window.scrollTo(0, 0);
+}
+
 async function viewItem(id) {
+  if (source === "local") return viewLocalItem(id);
   message([el("p", {}, t("正在加载…"))]);
   let doc;
   try { doc = await api("GET", "api/library/item/" + encodeURIComponent(id)); } catch (e) { return notConnected(e); }
@@ -340,7 +482,7 @@ async function viewItem(id) {
 
 function episodeRow(ep) {
   const art = el("div", { class: "art" });
-  bg(art, img(ep.primary, 440));
+  bg(art, ep.primary_url || img(ep.primary, 440));
   if (ep.played_percentage > 0 && !ep.played) art.append(progressBar(ep.played_percentage));
   art.append(el("div", { class: "play-overlay" }, "▶"));
   const side = el("div", { class: "side" });
@@ -409,6 +551,11 @@ async function route() {
 window.onStatus = (s) => {
   lastStatus = s;
   renderNow(s.now_playing);
+  if (!sourceChosen) {
+    source = s.local && s.local_items > 0 ? "local" : "emby";
+    sourceChosen = true;
+    renderSourceButtons();
+  }
   // Land on the settings page when there is nothing to browse yet.
   if (firstRoute) {
     firstRoute = false;
@@ -416,6 +563,11 @@ window.onStatus = (s) => {
     else route();
   }
 };
+
+document.querySelectorAll(".source-switch button").forEach((b) => {
+  b.addEventListener("click", () => setSource(b.dataset.source));
+});
+renderSourceButtons();
 
 $("#search-form").addEventListener("submit", (ev) => {
   ev.preventDefault();

@@ -23,8 +23,8 @@ type fakeBackend struct {
 }
 
 func (f *fakeBackend) Status(string) Status { return Status{State: "running"} }
-func (f *fakeBackend) ConfigPath() string { return f.path }
-func (f *fakeBackend) Reload()            { f.reloads.Add(1) }
+func (f *fakeBackend) ConfigPath() string   { return f.path }
+func (f *fakeBackend) Reload()              { f.reloads.Add(1) }
 func (f *fakeBackend) CheckUpdate(context.Context) (*update.Result, error) {
 	return &update.Result{}, nil
 }
@@ -36,6 +36,8 @@ func (f *fakeBackend) IsService() bool                     { return false }
 func (f *fakeBackend) InstallAction(context.Context, string, string) (string, error) {
 	return "", nil
 }
+func (f *fakeBackend) LocalLibrary() LocalLibrary { return nil }
+func (f *fakeBackend) LocalImageBase() string     { return "http://127.0.0.1:1" }
 
 var client *http.Client
 
