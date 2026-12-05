@@ -40,6 +40,12 @@ var (
 )
 
 func main() {
+	// `meowflix scrape ...` indexes media folders without starting the daemon.
+	if len(os.Args) > 1 && os.Args[1] == "scrape" {
+		runScrape(os.Args[2:])
+		return
+	}
+
 	cfgPath := flag.String("config", "meowflix.yaml", "path to config file")
 	svcAction := flag.String("service", "", "Windows service control: install|uninstall|start|stop|status|run (comma-separated runs several)")
 	showVersion := flag.Bool("version", false, "print version and exit")

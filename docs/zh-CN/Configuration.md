@@ -258,6 +258,36 @@ update:
 开发版（`dev` 或 `git describe` 生成的版本号）只提示新版本，不会自动安装。
 以 Windows 服务运行时，更新后进程退出，由服务的失败重启策略拉起新版本。
 
+### `scrape` — 本地媒体库刮削（第一阶段）
+
+```yaml
+scrape:
+  enabled: true
+  db: ./meowflix.db          # 相对配置文件所在目录
+  tmdb:
+    api_key: ""              # v3 key 或 v4 token（eyJ 开头）
+    api_base: https://api.themoviedb.org/3
+    image_base: https://image.tmdb.org/t/p
+    language: zh-CN
+  roots:
+    - path: Z:\电影         # 本地磁盘或已挂载的网盘路径
+      kind: auto             # auto | movies | tv
+```
+
+- 扫描会递归识别电影、剧集目录/季目录和单集文件，解析中文片名、年份、`S01E02`、
+  `第01集`、`1x02`，多版本（2160p/1080p）合并为同一部，跳过 sample/花絮/回收站。
+- 匹配用 TMDB：片名相似度 + 年份打分，低于阈值标记为 `failed`，不会写入错误信息。
+- 结果写入 SQLite（`libraries`、`items`、`scrape_runs` 三张表），可重复扫描（整库替换）。
+- 命令行先行（设置页入口和共享 DLL 随后提供）：
+
+```bash
+meowflix scrape -config meowflix.yaml            # 扫描配置里的 roots
+meowflix scrape -root "Z:\电影" -json            # 指定目录，输出 JSON
+meowflix scrape -root "Z:\电影" -no-match        # 只建索引，不访问 TMDB
+```
+
+国内访问 TMDB 不稳定时，把 `tmdb.api_base` / `image_base` 换成可用的镜像。
+
 ### 配置热加载
 
 程序每秒检查一次配置文件，文件保存后约 2 秒内自动生效：

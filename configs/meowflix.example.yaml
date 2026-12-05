@@ -81,6 +81,24 @@ ui:
   theme: auto                             # 界面风格：auto 跟随系统 | light 明亮 | dark 暗色
   language: auto                          # 界面语言（设置页 + 托盘菜单）：auto 跟随系统 | zh 中文 | en English
 
+# 本地媒体库刮削：扫描媒体目录，解析片名/季集，按 TMDB 匹配后写入 SQLite。
+# 目录既可以是本地磁盘，也可以是已挂载的网盘路径。
+# 手动运行：meowflix scrape -config meowflix.yaml
+scrape:
+  enabled: true
+  db: ./meowflix.db                       # 索引数据库（相对配置文件所在目录）
+  tmdb:
+    api_key: ""                           # TMDB v3 key 或 v4 token（eyJ 开头）
+    api_base: https://api.themoviedb.org/3
+    image_base: https://image.tmdb.org/t/p
+    language: zh-CN
+  roots: []                               # 例：
+  # roots:
+  #   - path: Z:\电影
+  #     kind: auto                          # auto | movies | tv
+  #   - path: Z:\剧集
+  #     kind: tv
+
 # 系统托盘图标（仅 Windows；以服务方式运行时不显示）。
 # 菜单：打开设置 / 检查更新 / 重新加载配置 / 打开日志 / 退出。
 tray:

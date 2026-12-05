@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 刮削（第一阶段：索引与 TMDB 匹配）
+
+#### Added
+- `pkg/scrape`：目录扫描与命名解析（中文片名、年份、`S01E02`、`第01集`、`1x02`、
+  多版本合并、跳过 sample/花絮/回收站）；TMDB 客户端（v3 key / v4 token、镜像地址、
+  语言、限速重试）；匹配打分（片名相似度 + 年份，阈值拦截低置信度）。
+- SQLite 索引（纯 Go 驱动，CGO-free）：`libraries` / `items` / `scrape_runs`，
+  重复扫描整库替换；包不依赖 `internal/`，可直接用于后续 C 共享库导出。
+- 命令行：`meowflix scrape -config ... [-root ...] [-no-match] [-json]`。
+- 配置项 `scrape`（数据库路径、TMDB、媒体目录）。
+
 ### 品牌更名
 
 #### Changed

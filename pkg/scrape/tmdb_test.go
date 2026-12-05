@@ -1,0 +1,68 @@
+package scrape
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestTMDBClientV3(t *testing.T) {
+	var gotPath, gotQuery, gotKey, gotLang string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		q := r.URL.Query()
+		gotKey, gotLang = q.Get("api_key"), q.Get("language")
+		switch r.URL.Path {
+		case "/search/movie":
+			w.Write([]byte(`{"results":[{"id":27205,"title":"Inception","release_date":"2010-07-15","poster_path":"/p.jpg","vote_average":8.4}]}`))
+		case "/movie/27205":
+			w.Write([]byte(`{"id":27205,"title":"Inception","overview":"Heist","runtime":148}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := NewTMDB(TMDBOptions{APIKey: "k3", APIBase: srv.URL, Language: "zh-CN", Delay: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, err := c.SearchMovie(context.Background(), "Inception", 2010)
+	if err != nil || len(hits) != 1 || hits[0].ID != 27205 {
+		t.Fatalf("search: %+v %v", hits, err)
+	}
+	if gotPath != "/search/movie" || gotKey != "k3" || gotLang != "zh-CN" {
+		t.Fatalf("request: path=%s key=%s lang=%s (%s)", gotPath, gotKey, gotLang, gotQuery)
+	}
+	d, err := c.Movie(context.Background(), 27205)
+	if err != nil || d.Runtime != 148 {
+		t.Fatalf("movie: %+v %v", d, err)
+	}
+	if got := c.ImageURL("/p.jpg", "w342"); got != DefaultTMDBImages+"/w342/p.jpg" {
+		t.Fatalf("image url = %s", got)
+	}
+}
+
+func TestTMDBClientV4Token(t *testing.T) {
+	var auth, key string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth, key = r.Header.Get("Authorization"), r.URL.Query().Get("api_key")
+		w.Write([]byte(`{"results":[]}`))
+	}))
+	defer srv.Close()
+	c, _ := NewTMDB(TMDBOptions{APIKey: "eyJhbGciOiJIUzI1NiJ9.x.y", APIBase: srv.URL, Delay: time.Millisecond})
+	if _, err := c.SearchTV(context.Background(), "x", 0); err != nil {
+		t.Fatal(err)
+	}
+	if auth != "Bearer eyJhbGciOiJIUzI1NiJ9.x.y" || key != "" {
+		t.Fatalf("v4 auth=%q api_key=%q", auth, key)
+	}
+}
+
+func TestTMDBNeedsKey(t *testing.T) {
+	if _, err := NewTMDB(TMDBOptions{}); err == nil {
+		t.Fatal("missing key must be an error")
+	}
+}

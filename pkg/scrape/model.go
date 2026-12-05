@@ -1,0 +1,106 @@
+// Package scrape builds a local media index: it walks media folders, parses
+// movie/series names, matches them against TMDB and stores the result in
+// SQLite so the library UI (and, later, a shared DLL) can read it.
+//
+// The package is deliberately self-contained (no internal/ imports) so it can
+// be compiled into the C-shared API and embedded in other hosts.
+package scrape
+
+import "time"
+
+// Kind is what an item is.
+type Kind string
+
+const (
+	KindMovie   Kind = "movie"
+	KindSeries  Kind = "series"
+	KindEpisode Kind = "episode"
+)
+
+// MatchState records how an item was matched against TMDB.
+type MatchState string
+
+const (
+	MatchUnmatched MatchState = "unmatched" // never tried
+	MatchAuto      MatchState = "auto"      // matched automatically
+	MatchManual    MatchState = "manual"    // matched by hand
+	MatchFailed    MatchState = "failed"    // no confident match
+)
+
+// Library is one configured scan root.
+type Library struct {
+	ID        int64     `json:"id"`
+	Root      string    `json:"root"`
+	Kind      string    `json:"kind"` // auto | movies | tv
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Item is one movie, series or episode in the index. Paths holds every file
+// of that item (multi-version), best quality first.
+type Item struct {
+	ID        int64      `json:"id"`
+	LibraryID int64      `json:"library_id"`
+	Key       string     `json:"key"`
+	Kind      Kind       `json:"kind"`
+	Title     string     `json:"title"`
+	Year      int        `json:"year,omitempty"`
+	Season    int        `json:"season,omitempty"`
+	Episode   int        `json:"episode,omitempty"`
+	SeriesKey string     `json:"series_key,omitempty"`
+	Paths     []string   `json:"paths"`
+	TMDBID    int64      `json:"tmdb_id,omitempty"`
+	Overview  string     `json:"overview,omitempty"`
+	Poster    string     `json:"poster,omitempty"`   // TMDB path, e.g. /abc.jpg
+	Backdrop  string     `json:"backdrop,omitempty"` // TMDB path
+	Rating    float64    `json:"rating,omitempty"`
+	Runtime   int        `json:"runtime,omitempty"` // minutes
+	State     MatchState `json:"match_state"`
+	Score     float64    `json:"match_score,omitempty"`
+	UpdatedAt time.Time  `json:"updated_at,omitempty"`
+}
+
+// Query filters ListItems.
+type Query struct {
+	LibraryID int64
+	Kind      Kind
+	SeriesKey string
+	Search    string
+	Sort      Sort
+	Start     int
+	Limit     int
+}
+
+// Sort orders a listing.
+type Sort string
+
+const (
+	SortTitle    Sort = "title"
+	SortYear     Sort = "year"
+	SortRating   Sort = "rating"
+	SortUpdated  Sort = "updated"
+	SortSeasonEp Sort = "episode"
+)
+
+// Run is one scan/match pass.
+type Run struct {
+	ID         int64     `json:"id"`
+	LibraryID  int64     `json:"library_id"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at,omitempty"`
+	Status     string    `json:"status"` // running | done | failed | cancelled
+	Total      int       `json:"total"`
+	Matched    int       `json:"matched"`
+	Failed     int       `json:"failed"`
+	Message    string    `json:"message,omitempty"`
+}
+
+// Progress is reported while matching.
+type Progress struct {
+	LibraryID int64  `json:"library_id"`
+	Phase     string `json:"phase"` // scan | match
+	Total     int    `json:"total"`
+	Done      int    `json:"done"`
+	Matched   int    `json:"matched"`
+	Failed    int    `json:"failed"`
+	Current   string `json:"current,omitempty"`
+}
