@@ -9,11 +9,7 @@
   color: var(--header-text);
   box-shadow: 0 1px 0 var(--border), 0 6px 18px var(--shadow);
 }
-.top::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
-  background: linear-gradient(90deg, var(--accent2), var(--accent));
-  opacity: .85;
-}
+
 .brand { display: flex; align-items: center; gap: 10px; color: var(--header-text); text-decoration: none; font-weight: 700; font-size: 16px; letter-spacing: .2px; }
 .brand span {
   background: linear-gradient(90deg, var(--accent2), var(--accent));
