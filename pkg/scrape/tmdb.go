@@ -148,7 +148,14 @@ func (t *TMDB) SearchMovie(ctx context.Context, query string, year int) ([]Searc
 	if year > 0 {
 		q.Set("year", strconv.Itoa(year))
 	}
-	return t.search(ctx, "/search/movie", q)
+	hits, err := t.search(ctx, "/search/movie", q)
+	if err == nil && len(hits) == 0 && year > 0 {
+		// A wrong year (e.g. a season-pack folder year) filters out the
+		// right title; retry without it and let the scorer weigh the year.
+		q.Del("year")
+		return t.search(ctx, "/search/movie", q)
+	}
+	return hits, err
 }
 
 // SearchTV queries series by name and optional first-air year.
@@ -157,7 +164,12 @@ func (t *TMDB) SearchTV(ctx context.Context, query string, year int) ([]SearchRe
 	if year > 0 {
 		q.Set("first_air_date_year", strconv.Itoa(year))
 	}
-	return t.search(ctx, "/search/tv", q)
+	hits, err := t.search(ctx, "/search/tv", q)
+	if err == nil && len(hits) == 0 && year > 0 {
+		q.Del("first_air_date_year")
+		return t.search(ctx, "/search/tv", q)
+	}
+	return hits, err
 }
 
 func (t *TMDB) search(ctx context.Context, path string, q url.Values) ([]SearchResult, error) {

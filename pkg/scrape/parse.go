@@ -49,6 +49,9 @@ var releaseTags = map[string]bool{
 	"atvp": true, "atv": true, "nf": true, "amzn": true, "dsnp": true, "hmax": true, "hulu": true,
 	"apple": true, "netflix": true, "hdr10+": true, "ddp5": true, "ddp2": true,
 	"dd5": true, "dd2": true, "h": true, "265": true, "264": true,
+	"bd": true, "dtshd": true, "dtshd&ac3": true, "英国": true, "英国双语": true,
+	"内封特效中英": true, "特效": true, "全集": true, "全季": true, "完整版": true,
+	"v2": true, "v3": true, "subbed": true, "dubbed": true,
 	"中字": true, "字幕": true, "国语": true, "粤语": true, "双语": true, "中英": true, "内封": true,
 }
 
@@ -243,12 +246,25 @@ func cleanTitle(s string) string {
 		if i := strings.IndexByte(key, '-'); i > 0 && releaseTags[key[:i]] {
 			continue
 		}
+		if isReleaseToken(key) {
+			prevTag = true
+			continue
+		}
 		kept = append(kept, f)
 	}
 	s = strings.Join(kept, " ")
 	s = reTail.ReplaceAllString(s, "")
 	s = strings.Trim(s, " -_.·[](){}【】（）")
 	return reSpaces.ReplaceAllString(s, " ")
+}
+
+var releaseTokenRe = regexp.MustCompile(`^(?:truehd|dtshd|dts|ddp|dd|ac3|eac3|aac|flac|x264|x265|h264|h265|hevc|avc|av1|h|uhd|web|bd)[0-9.]*$`)
+var gluedGroupRe = regexp.MustCompile(`^[0-9]{1,2}-[a-z0-9]+$`)
+
+// isReleaseToken recognises codec/audio tokens with numbers glued on
+// ("TrueHD7", "DDP5.1") and audio-channel-plus-group tokens ("1-WiKi").
+func isReleaseToken(key string) bool {
+	return releaseTokenRe.MatchString(key) || gluedGroupRe.MatchString(key)
 }
 
 // qualityRank scores a file name so the best version becomes the main path.
@@ -308,6 +324,66 @@ func cnNumber(s string) int {
 		}
 	}
 	return total + cur
+}
+
+// TitleVariants returns progressively simpler search queries for a parsed
+// title: the cleaned title, its Latin-only and Chinese-only parts, and a short
+// leading form. Search hits the first useful one instead of failing on
+// release tags glued to the title.
+func TitleVariants(title string) []string {
+	cands := []string{strings.TrimSpace(title), cleanTitle(title)}
+	// Split into runs of Latin-ish and Han characters; keep meaningful runs.
+	var latin, han strings.Builder
+	flush := func() {
+		if latin.Len() >= 3 {
+			if cleaned := cleanTitle(latin.String()); cleaned != "" {
+				cands = append(cands, cleaned)
+			}
+		}
+		if utf8.RuneCountInString(han.String()) >= 2 {
+			cands = append(cands, strings.TrimSpace(han.String()))
+		}
+		latin.Reset()
+		han.Reset()
+	}
+	for _, r := range title {
+		switch {
+		case r >= 0x4e00 && r <= 0x9fff:
+			if latin.Len() > 0 {
+				flush()
+			}
+			han.WriteRune(r)
+		case isLatinTitleRune(r):
+			if han.Len() > 0 {
+				flush()
+			}
+			latin.WriteRune(r)
+		default:
+			if latin.Len() > 0 {
+				latin.WriteRune(' ')
+			}
+		}
+	}
+	flush()
+	if f := strings.Fields(cleanTitle(title)); len(f) > 4 {
+		cands = append(cands, strings.Join(f[:4], " "))
+	}
+	seen := map[string]bool{}
+	out := cands[:0]
+	for _, c := range cands {
+		k := strings.ToLower(strings.TrimSpace(c))
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, strings.TrimSpace(c))
+	}
+	return out
+}
+
+func isLatinTitleRune(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+		r == ' ' || r == '-' || r == '\'' || r == ':'
 }
 
 // NormKey normalises a title for grouping ("The  Matrix!" -> "the matrix").

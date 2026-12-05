@@ -45,6 +45,28 @@ func TestTMDBClientV3(t *testing.T) {
 	}
 }
 
+func TestSearchRetriesWithoutYear(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		calls = append(calls, q.Get("year")+"|"+q.Get("first_air_date_year"))
+		if q.Get("first_air_date_year") != "" {
+			w.Write([]byte(`{"results":[]}`))
+			return
+		}
+		w.Write([]byte(`{"results":[{"id":1,"name":"The Rings of Power","first_air_date":"2022-09-01"}]}`))
+	}))
+	defer srv.Close()
+	c, _ := NewTMDB(TMDBOptions{APIKey: "k", APIBase: srv.URL, Delay: time.Millisecond})
+	hits, err := c.SearchTV(context.Background(), "The Rings of Power", 2024)
+	if err != nil || len(hits) != 1 || hits[0].ID != 1 {
+		t.Fatalf("hits=%v err=%v", hits, err)
+	}
+	if len(calls) != 2 || calls[0] != "|2024" || calls[1] != "|" {
+		t.Fatalf("calls = %v", calls)
+	}
+}
+
 func TestTMDBClientV4Token(t *testing.T) {
 	var auth, key string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

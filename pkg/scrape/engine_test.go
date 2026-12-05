@@ -52,7 +52,7 @@ func TestEngineScanMatchStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Run.Status != "done" || res.Run.Total != 4 || res.Run.Matched != 2 {
+	if res.Run.Status != "done" || res.Run.Total != 4 || res.Run.Matched != 4 {
 		t.Fatalf("run = %+v", res.Run)
 	}
 
@@ -92,15 +92,35 @@ func TestEngineWithoutMatcherStillIndexes(t *testing.T) {
 
 func TestScoreMatch(t *testing.T) {
 	exact := SearchResult{Title: "Inception", ReleaseDate: "2010-07-15"}
-	if s := scoreMatch("Inception", 2010, exact); s < 0.99 {
+	if s := scoreMatch("Inception", 2010, exact, false); s < 0.99 {
 		t.Fatalf("exact match score = %v", s)
 	}
 	remake := SearchResult{Title: "Inception", ReleaseDate: "2020-01-01"}
-	if s := scoreMatch("Inception", 2010, remake); s >= MatchThreshold {
+	if s := scoreMatch("Inception", 2010, remake, false); s >= MatchThreshold {
 		t.Fatalf("wrong year should not match: %v", s)
 	}
 	other := SearchResult{Title: "Tenet", ReleaseDate: "2010-01-01"}
-	if s := scoreMatch("Inception", 2010, other); s >= MatchThreshold {
+	if s := scoreMatch("Inception", 2010, other, false); s >= MatchThreshold {
 		t.Fatalf("different title should not match: %v", s)
+	}
+	// Series: a season-pack year must not veto an exact title.
+	series := SearchResult{Name: "The Rings of Power", FirstAirDate: "2022-09-01"}
+	if s := scoreMatch("The Rings of Power", 2024, series, true); s < MatchThreshold {
+		t.Fatalf("lenient year should keep exact title: %v", s)
+	}
+}
+
+func TestTitleVariants(t *testing.T) {
+	vs := TitleVariants("知否知否应是绿肥红瘦 The Story of Ming Lan V2 SUBBED")
+	has := func(want string) bool {
+		for _, v := range vs {
+			if v == want {
+				return true
+			}
+		}
+		return false
+	}
+	if !has("知否知否应是绿肥红瘦") || !has("The Story of Ming Lan") {
+		t.Fatalf("variants = %q", vs)
 	}
 }

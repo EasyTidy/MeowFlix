@@ -96,6 +96,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: i + 1,
 				Matched: matched, Failed: failed, Current: it.Title})
 		}
+		dedupeByTMDB(scanRes)
 		// Episodes follow their series.
 		byKey := map[string]*Item{}
 		for _, it := range all {
@@ -112,6 +113,17 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			ep.Score = s.Score
 		}
 		enrichEpisodes(ctx, opts.Matcher, scanRes)
+		all = scanRes.All()
+		total = len(all)
+		matched, failed = 0, 0
+		for _, it := range all {
+			switch it.State {
+			case MatchAuto:
+				matched++
+			case MatchFailed:
+				failed++
+			}
+		}
 	}
 
 	if err := e.Store.ReplaceItems(lib.ID, all); err != nil {
@@ -133,12 +145,11 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 }
 
 func matchMovie(ctx context.Context, m Matcher, it *Item) error {
-	results, err := m.SearchMovie(ctx, it.Title, it.Year)
+	best, score, err := searchBest(ctx, m.SearchMovie, it.Title, it.Year, false)
 	if err != nil {
 		it.State = MatchFailed
 		return err
 	}
-	best, score := bestMatch(it.Title, it.Year, results)
 	if best == nil || score < MatchThreshold {
 		it.State = MatchFailed
 		it.Score = score
@@ -154,12 +165,11 @@ func matchMovie(ctx context.Context, m Matcher, it *Item) error {
 }
 
 func matchSeries(ctx context.Context, m Matcher, it *Item) error {
-	results, err := m.SearchTV(ctx, it.Title, it.Year)
+	best, score, err := searchBest(ctx, m.SearchTV, it.Title, it.Year, true)
 	if err != nil {
 		it.State = MatchFailed
 		return err
 	}
-	best, score := bestMatch(it.Title, it.Year, results)
 	if best == nil || score < MatchThreshold {
 		it.State = MatchFailed
 		it.Score = score
@@ -242,12 +252,49 @@ func applySearchHit(it *Item, r SearchResult) {
 	it.Rating = r.VoteAverage
 }
 
+// searchBest tries the title and its simplified variants and keeps the best
+// hit. lenientYear makes the year a bonus only (series folders often carry a
+// season year, not the show's first-air year).
+func searchBest(ctx context.Context, search func(context.Context, string, int) ([]SearchResult, error),
+	title string, year int, lenientYear bool) (*SearchResult, float64, error) {
+	var best *SearchResult
+	bestScore := 0.0
+	var firstErr error
+	pass := func(y int) {
+		for _, q := range TitleVariants(title) {
+			if ctx.Err() != nil {
+				return
+			}
+			hits, err := search(ctx, q, y)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			if cand, score := bestMatch(q, y, hits, lenientYear); cand != nil && score > bestScore {
+				best, bestScore = cand, score
+			}
+		}
+	}
+	pass(year)
+	if bestScore < MatchThreshold && year > 0 {
+		// The year may have filtered out the right title (season-pack year,
+		// localized release year); retry without it.
+		pass(0)
+	}
+	if best == nil && firstErr != nil {
+		return nil, 0, firstErr
+	}
+	return best, bestScore, nil
+}
+
 // bestMatch picks the highest scoring search hit.
-func bestMatch(title string, year int, results []SearchResult) (*SearchResult, float64) {
+func bestMatch(title string, year int, results []SearchResult, lenientYear bool) (*SearchResult, float64) {
 	var best *SearchResult
 	bestScore := 0.0
 	for i := range results {
-		s := scoreMatch(title, year, results[i])
+		s := scoreMatch(title, year, results[i], lenientYear)
 		if s > bestScore || (s == bestScore && best != nil && results[i].Popularity > best.Popularity) {
 			best, bestScore = &results[i], s
 		}
@@ -256,19 +303,31 @@ func bestMatch(title string, year int, results []SearchResult) (*SearchResult, f
 }
 
 // scoreMatch rates a hit: title similarity dominates, year breaks ties and
-// rejects remakes with a different year.
-func scoreMatch(title string, year int, r SearchResult) float64 {
-	qt, rt := NormKey(title), NormKey(r.displayTitle())
-	var titleScore float64
-	switch {
-	case qt == "" || rt == "":
+// rejects remakes with a different year. All names of a hit are considered,
+// because a zh-CN search returns localized names while the query may be in
+// English.
+func scoreMatch(title string, year int, r SearchResult, lenientYear bool) float64 {
+	qt := NormKey(title)
+	if qt == "" {
 		return 0
-	case qt == rt:
-		titleScore = 0.9
-	case strings.Contains(rt, qt) || strings.Contains(qt, rt):
-		titleScore = 0.8
-	default:
-		titleScore = 0.6 * tokenOverlap(qt, rt)
+	}
+	var titleScore float64
+	for _, name := range []string{r.Title, r.Name, r.OriginalTitle, r.OriginalName} {
+		rt := NormKey(name)
+		if rt == "" {
+			continue
+		}
+		switch {
+		case qt == rt:
+			titleScore = max(titleScore, 0.9)
+		case strings.Contains(rt, qt) || strings.Contains(qt, rt):
+			titleScore = max(titleScore, 0.8)
+		default:
+			titleScore = max(titleScore, 0.6*tokenOverlap(qt, rt))
+		}
+	}
+	if titleScore == 0 {
+		return 0
 	}
 	yearScore := 0.0
 	if year > 0 && r.year() > 0 {
@@ -277,7 +336,7 @@ func scoreMatch(title string, year int, r SearchResult) float64 {
 			yearScore = 0.1
 		case d == 1 || d == -1:
 			yearScore = 0.05
-		default:
+		case !lenientYear:
 			yearScore = -0.25
 		}
 	}
@@ -308,6 +367,65 @@ func tokenOverlap(a, b string) float64 {
 		}
 	}
 	return float64(hit) / float64(len(short))
+}
+
+// dedupeByTMDB merges items that resolved to the same TMDB entry (the same
+// show stored under a Chinese and a bilingual folder, or movie versions in
+// differently named folders).
+func dedupeByTMDB(r *ScanResult) {
+	keptSeries := map[int64]*Item{}
+	remap := map[string]string{}
+	series := r.Series[:0]
+	for _, s := range r.Series {
+		if s.State != MatchAuto || s.TMDBID == 0 {
+			series = append(series, s)
+			continue
+		}
+		if k, ok := keptSeries[s.TMDBID]; ok {
+			remap[s.Key] = k.Key
+			if len(s.Title) > len(k.Title) {
+				k.Title = s.Title
+				k.Year = s.Year
+			}
+			continue
+		}
+		keptSeries[s.TMDBID] = s
+		series = append(series, s)
+	}
+	r.Series = series
+	// Remapped episodes from two folders can collide: merge them into one
+	// item with both files (multi-version).
+	epByKey := map[string]*Item{}
+	episodes := r.Episodes[:0]
+	for _, ep := range r.Episodes {
+		if nk, ok := remap[ep.SeriesKey]; ok {
+			ep.SeriesKey = nk
+			ep.Key = "e:" + nk + ":" + itoa(ep.Season) + ":" + itoa(ep.Episode)
+		}
+		if kept, ok := epByKey[ep.Key]; ok {
+			kept.Paths = append(kept.Paths, ep.Paths...)
+			continue
+		}
+		epByKey[ep.Key] = ep
+		episodes = append(episodes, ep)
+	}
+	r.Episodes = episodes
+
+	keptMovies := map[int64]*Item{}
+	movies := r.Movies[:0]
+	for _, m := range r.Movies {
+		if m.State != MatchAuto || m.TMDBID == 0 {
+			movies = append(movies, m)
+			continue
+		}
+		if k, ok := keptMovies[m.TMDBID]; ok {
+			k.Paths = append(k.Paths, m.Paths...)
+			continue
+		}
+		keptMovies[m.TMDBID] = m
+		movies = append(movies, m)
+	}
+	r.Movies = movies
 }
 
 // SortedPaths is a helper for callers that need the main file first.
