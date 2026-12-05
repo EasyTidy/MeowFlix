@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/remote"
+	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
 // Mode is how the process was launched.
@@ -99,6 +101,8 @@ type Daemon struct {
 	quitOnce  sync.Once
 	installMu sync.Mutex
 	curApp    atomic.Pointer[app.App]
+	local     atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
+	imageBase atomic.Value                 // string: TMDB image base for the image proxy
 
 	// Owned by the Run goroutine.
 	cfg        *config.Config // last valid config (env applied)
@@ -398,6 +402,9 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	if old == nil || old.Update != cfg.Update {
 		d.configureUpdate(cfg.Update)
 	}
+	if old == nil || !reflect.DeepEqual(old.Scrape, cfg.Scrape) {
+		d.configureScrape(cfg.Scrape)
+	}
 }
 
 func (d *Daemon) configureLog(c config.LogConfig) {
@@ -518,6 +525,9 @@ func (d *Daemon) shutdown() {
 		d.setUIServer(nil)
 	}
 	d.closeTray()
+	if st := d.local.Swap(nil); st != nil {
+		_ = st.Close()
+	}
 	d.setStatus(func() { d.st.state = "stopped" })
 	d.log.Info("MeowFlix stopped")
 }
@@ -545,7 +555,6 @@ func (d *Daemon) setNote(key string, msg i18n.Msg) {
 	})
 }
 
-
 // setUIServer sets the settings server (Run goroutine) and its mirror.
 func (d *Daemon) setUIServer(srv *ui.Server) {
 	d.uiSrv = srv
@@ -557,6 +566,53 @@ func nowPlaying(a *app.App) *playback.NowPlaying {
 		return nil
 	}
 	return a.NowPlaying()
+}
+
+// configureScrape opens (or closes) the local scraped-library database.
+func (d *Daemon) configureScrape(c config.ScrapeConfig) {
+	if old := d.local.Swap(nil); old != nil {
+		_ = old.Close()
+	}
+	base := c.TMDB.ImageBase
+	if base == "" {
+		base = config.DefaultTMDBImages
+	}
+	d.imageBase.Store(base)
+	d.setNote("scrape", i18n.Msg{})
+	if !c.Enabled {
+		return
+	}
+	db := c.DB
+	if db == "" {
+		db = config.DefaultScrapeDB
+	}
+	if !filepath.IsAbs(db) {
+		db = filepath.Join(filepath.Dir(d.opts.ConfigPath), db)
+	}
+	st, err := scrape.Open(db)
+	if err != nil {
+		d.log.Error("local library unavailable", slog.String("path", db), slog.String("err", err.Error()))
+		d.setNote("scrape", i18n.M("本地刮削库不可用：%s", err))
+		return
+	}
+	d.local.Store(st)
+	d.log.Info("local library ready", slog.String("db", db))
+}
+
+// LocalLibrary implements ui.Backend.
+func (d *Daemon) LocalLibrary() ui.LocalLibrary {
+	if st := d.local.Load(); st != nil {
+		return st
+	}
+	return nil
+}
+
+// LocalImageBase implements ui.Backend.
+func (d *Daemon) LocalImageBase() string {
+	if v, ok := d.imageBase.Load().(string); ok && v != "" {
+		return v
+	}
+	return config.DefaultTMDBImages
 }
 
 // Library implements ui.Backend.
@@ -620,6 +676,14 @@ func (d *Daemon) Reload() {
 // Status implements ui.Backend; messages are rendered in lang.
 func (d *Daemon) Status(lang string) ui.Status {
 	a := d.curApp.Load()
+	localItems := 0
+	if st := d.local.Load(); st != nil {
+		if counts, err := st.Counts(0); err == nil {
+			for _, n := range counts {
+				localItems += n
+			}
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	notes := make([]string, 0, len(d.st.notes))
@@ -647,6 +711,8 @@ func (d *Daemon) Status(lang string) ui.Status {
 		Icon:           d.iconStyle(),
 		Theme:          d.st.theme,
 		Connected:      a != nil && a.Library() != nil,
+		Local:          d.local.Load() != nil,
+		LocalItems:     localItems,
 		NowPlaying:     nowPlaying(a),
 		Update:         d.st.update,
 		UpdateError:    d.st.updateErr,

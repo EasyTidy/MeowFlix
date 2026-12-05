@@ -283,6 +283,39 @@ Development builds (`dev` or `git describe` versions) only report new versions a
 never auto-install. As a Windows service, the process exits after updating and the
 service's failure-restart policy starts the new version.
 
+### `scrape` — Local Media Index (phase 1)
+
+```yaml
+scrape:
+  enabled: true
+  db: ./meowflix.db          # relative to the config file
+  tmdb:
+    api_key: ""              # v3 key, or a v4 token (starts with eyJ)
+    api_base: https://api.themoviedb.org/3
+    image_base: https://image.tmdb.org/t/p
+    language: zh-CN
+  roots:
+    - path: Z:\Movies       # local disk or a mounted cloud-drive path
+      kind: auto             # auto | movies | tv
+```
+
+The scanner recognises movie folders, series/season folders and episode files
+(Chinese titles, years, `S01E02`, `第01集`, `1x02`), merges multi-version files
+(2160p/1080p) into one item, and skips samples, extras and recycle bins. TMDB
+matching uses title similarity plus year; low-confidence hits are marked
+`failed` instead of writing wrong data. Results live in SQLite (`libraries`,
+`items`, `scrape_runs`) and a rescan replaces the library atomically.
+
+Command line for now (the settings page entry and the shared DLL follow):
+
+```bash
+meowflix scrape -config meowflix.yaml
+meowflix scrape -root "Z:\Movies" -json
+meowflix scrape -root "Z:\Movies" -no-match
+```
+
+If TMDB is slow or blocked, point `tmdb.api_base` / `image_base` at a mirror.
+
 ### Config Hot Reload
 
 The daemon checks the config file every second; a saved change applies within about

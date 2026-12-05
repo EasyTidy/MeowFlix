@@ -1,0 +1,338 @@
+package scrape
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite" // pure-Go SQLite driver (no CGO)
+)
+
+// schemaVersion is bumped when the schema changes; Open migrates forward.
+const schemaVersion = 1
+
+const schema = `
+CREATE TABLE IF NOT EXISTS libraries (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	root       TEXT NOT NULL UNIQUE,
+	kind       TEXT NOT NULL DEFAULT 'auto',
+	created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS items (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	library_id  INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+	key         TEXT NOT NULL,
+	kind        TEXT NOT NULL,
+	title       TEXT NOT NULL,
+	year        INTEGER NOT NULL DEFAULT 0,
+	season      INTEGER NOT NULL DEFAULT 0,
+	episode     INTEGER NOT NULL DEFAULT 0,
+	series_key  TEXT NOT NULL DEFAULT '',
+	paths       TEXT NOT NULL DEFAULT '[]',
+	tmdb_id     INTEGER NOT NULL DEFAULT 0,
+	overview    TEXT NOT NULL DEFAULT '',
+	poster      TEXT NOT NULL DEFAULT '',
+	backdrop    TEXT NOT NULL DEFAULT '',
+	rating      REAL NOT NULL DEFAULT 0,
+	runtime     INTEGER NOT NULL DEFAULT 0,
+	match_state TEXT NOT NULL DEFAULT 'unmatched',
+	match_score REAL NOT NULL DEFAULT 0,
+	updated_at  INTEGER NOT NULL,
+	UNIQUE (library_id, key)
+);
+CREATE INDEX IF NOT EXISTS idx_items_kind   ON items (kind);
+CREATE INDEX IF NOT EXISTS idx_items_series ON items (series_key);
+CREATE TABLE IF NOT EXISTS scrape_runs (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	library_id  INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+	started_at  INTEGER NOT NULL,
+	finished_at INTEGER NOT NULL DEFAULT 0,
+	status      TEXT NOT NULL,
+	total       INTEGER NOT NULL DEFAULT 0,
+	matched     INTEGER NOT NULL DEFAULT 0,
+	failed      INTEGER NOT NULL DEFAULT 0,
+	message     TEXT NOT NULL DEFAULT ''
+);
+`
+
+// Store is the SQLite-backed media index.
+type Store struct {
+	db *sql.DB
+}
+
+// Open opens (creating if needed) the index at path and migrates it.
+func Open(path string) (*Store, error) {
+	if path == "" {
+		return nil, fmt.Errorf("scrape: empty database path")
+	}
+	if dir := filepath.Dir(path); dir != "." && dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("scrape: create database dir: %w", err)
+		}
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("scrape: open database: %w", err)
+	}
+	// One writer keeps SQLite happy; WAL lets the library UI read while a
+	// scan writes.
+	db.SetMaxOpenConns(1)
+	for _, pragma := range []string{"PRAGMA journal_mode=WAL", "PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON"} {
+		if _, err := db.Exec(pragma); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("scrape: %s: %w", pragma, err)
+		}
+	}
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("scrape: create schema: %w", err)
+	}
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("scrape: set schema version: %w", err)
+	}
+	return &Store{db: db}, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// DB exposes the underlying handle for hosts that need their own queries.
+func (s *Store) DB() *sql.DB { return s.db }
+
+// ---- libraries ----------------------------------------------------------------
+
+// AddLibrary registers a scan root (idempotent) and returns it.
+func (s *Store) AddLibrary(root, kind string) (*Library, error) {
+	root = filepath.Clean(root)
+	if kind == "" {
+		kind = "auto"
+	}
+	_, err := s.db.Exec(`INSERT INTO libraries (root, kind, created_at) VALUES (?, ?, ?)
+		ON CONFLICT(root) DO UPDATE SET kind = excluded.kind`,
+		root, kind, time.Now().Unix())
+	if err != nil {
+		return nil, fmt.Errorf("scrape: add library: %w", err)
+	}
+	var l Library
+	var created int64
+	err = s.db.QueryRow(`SELECT id, root, kind, created_at FROM libraries WHERE root = ?`, root).
+		Scan(&l.ID, &l.Root, &l.Kind, &created)
+	if err != nil {
+		return nil, fmt.Errorf("scrape: read library: %w", err)
+	}
+	l.CreatedAt = time.Unix(created, 0)
+	return &l, nil
+}
+
+// Libraries lists configured roots.
+func (s *Store) Libraries() ([]Library, error) {
+	rows, err := s.db.Query(`SELECT id, root, kind, created_at FROM libraries ORDER BY root`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Library
+	for rows.Next() {
+		var l Library
+		var created int64
+		if err := rows.Scan(&l.ID, &l.Root, &l.Kind, &created); err != nil {
+			return nil, err
+		}
+		l.CreatedAt = time.Unix(created, 0)
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// DeleteLibrary removes a root and its items.
+func (s *Store) DeleteLibrary(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM libraries WHERE id = ?`, id)
+	return err
+}
+
+// ---- items --------------------------------------------------------------------
+
+// ReplaceItems swaps in a fresh scan result for one library in a single
+// transaction, so readers never see a half-written library.
+func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM items WHERE library_id = ?`, libraryID); err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`INSERT INTO items
+		(library_id, key, kind, title, year, season, episode, series_key, paths,
+		 tmdb_id, overview, poster, backdrop, rating, runtime, match_state, match_score, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	now := time.Now().Unix()
+	for _, it := range items {
+		it.LibraryID = libraryID
+		it.UpdatedAt = time.Unix(now, 0)
+		paths, _ := json.Marshal(it.Paths)
+		if _, err := stmt.Exec(libraryID, it.Key, string(it.Kind), it.Title, it.Year, it.Season, it.Episode,
+			it.SeriesKey, string(paths), it.TMDBID, it.Overview, it.Poster, it.Backdrop,
+			it.Rating, it.Runtime, string(it.State), it.Score, now); err != nil {
+			return fmt.Errorf("scrape: insert item %q: %w", it.Key, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ListItems returns a page of items and the total count matching q.
+func (s *Store) ListItems(q Query) ([]Item, int, error) {
+	where := []string{"1=1"}
+	args := []any{}
+	if q.LibraryID > 0 {
+		where = append(where, "library_id = ?")
+		args = append(args, q.LibraryID)
+	}
+	if q.Kind != "" {
+		where = append(where, "kind = ?")
+		args = append(args, string(q.Kind))
+	}
+	if q.SeriesKey != "" {
+		where = append(where, "series_key = ?")
+		args = append(args, q.SeriesKey)
+	}
+	if q.Search != "" {
+		where = append(where, "(title LIKE ? OR overview LIKE ?)")
+		like := "%" + q.Search + "%"
+		args = append(args, like, like)
+	}
+	cond := strings.Join(where, " AND ")
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM items WHERE `+cond, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	order := "title COLLATE NOCASE"
+	switch q.Sort {
+	case SortYear:
+		order = "year DESC, title COLLATE NOCASE"
+	case SortRating:
+		order = "rating DESC, title COLLATE NOCASE"
+	case SortUpdated:
+		order = "updated_at DESC"
+	case SortSeasonEp:
+		order = "season, episode"
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 60
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	args = append(args, limit, max(q.Start, 0))
+	rows, err := s.db.Query(`SELECT id, library_id, key, kind, title, year, season, episode, series_key,
+		paths, tmdb_id, overview, poster, backdrop, rating, runtime, match_state, match_score, updated_at
+		FROM items WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, it)
+	}
+	return out, total, rows.Err()
+}
+
+// GetItem loads one item by id.
+func (s *Store) GetItem(id int64) (*Item, error) {
+	row := s.db.QueryRow(itemColumns+` WHERE id = ?`, id)
+	it, err := scanItem(row)
+	if err == sql.ErrNoRows {
+		return nil, fmt.Errorf("scrape: item %d not found", id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &it, nil
+}
+
+const itemColumns = `SELECT id, library_id, key, kind, title, year, season, episode, series_key,
+	paths, tmdb_id, overview, poster, backdrop, rating, runtime, match_state, match_score, updated_at FROM items`
+
+type rowScanner interface{ Scan(...any) error }
+
+func scanItem(r rowScanner) (Item, error) {
+	var it Item
+	var kind, state, paths string
+	var updated int64
+	err := r.Scan(&it.ID, &it.LibraryID, &it.Key, &kind, &it.Title, &it.Year, &it.Season, &it.Episode,
+		&it.SeriesKey, &paths, &it.TMDBID, &it.Overview, &it.Poster, &it.Backdrop,
+		&it.Rating, &it.Runtime, &state, &it.Score, &updated)
+	if err != nil {
+		return it, err
+	}
+	it.Kind = Kind(kind)
+	it.State = MatchState(state)
+	_ = json.Unmarshal([]byte(paths), &it.Paths)
+	it.UpdatedAt = time.Unix(updated, 0)
+	return it, nil
+}
+
+// Counts returns item counts by kind for a library (0 = all libraries).
+func (s *Store) Counts(libraryID int64) (map[Kind]int, error) {
+	q := `SELECT kind, COUNT(*) FROM items`
+	args := []any{}
+	if libraryID > 0 {
+		q += ` WHERE library_id = ?`
+		args = append(args, libraryID)
+	}
+	q += ` GROUP BY kind`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[Kind]int{}
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		out[Kind(k)] = n
+	}
+	return out, rows.Err()
+}
+
+// ---- runs ---------------------------------------------------------------------
+
+// StartRun records the beginning of a scan/match pass.
+func (s *Store) StartRun(libraryID int64) (*Run, error) {
+	now := time.Now()
+	res, err := s.db.Exec(`INSERT INTO scrape_runs (library_id, started_at, status) VALUES (?, ?, 'running')`, libraryID, now.Unix())
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	return &Run{ID: id, LibraryID: libraryID, StartedAt: now, Status: "running"}, nil
+}
+
+// FinishRun closes a run with its outcome.
+func (s *Store) FinishRun(r *Run) error {
+	now := time.Now()
+	_, err := s.db.Exec(`UPDATE scrape_runs SET finished_at = ?, status = ?, total = ?, matched = ?, failed = ?, message = ? WHERE id = ?`,
+		now.Unix(), r.Status, r.Total, r.Matched, r.Failed, r.Message, r.ID)
+	r.FinishedAt = now
+	return err
+}

@@ -36,6 +36,58 @@ type Config struct {
 	UI       UIConfig       `yaml:"ui" json:"ui"`
 	Tray     TrayConfig     `yaml:"tray" json:"tray"`
 	Update   UpdateConfig   `yaml:"update" json:"update"`
+	Scrape   ScrapeConfig   `yaml:"scrape" json:"scrape"`
+}
+
+// ScrapeConfig configures the local media index (SQLite) and TMDB matching.
+type ScrapeConfig struct {
+	Enabled bool         `yaml:"enabled" json:"enabled"`
+	DB      string       `yaml:"db" json:"db"` // SQLite file; relative to the config file
+	TMDB    TMDBConfig   `yaml:"tmdb" json:"tmdb"`
+	Roots   []ScrapeRoot `yaml:"roots" json:"roots"`
+}
+
+// TMDBConfig points the scraper at TMDB or a compatible mirror.
+type TMDBConfig struct {
+	APIKey    string `yaml:"api_key" json:"api_key"`
+	APIBase   string `yaml:"api_base" json:"api_base"`
+	ImageBase string `yaml:"image_base" json:"image_base"`
+	Language  string `yaml:"language" json:"language"` // e.g. zh-CN
+}
+
+// ScrapeRoot is one folder to index.
+type ScrapeRoot struct {
+	Path string `yaml:"path" json:"path"`
+	Kind string `yaml:"kind" json:"kind"` // auto | movies | tv
+}
+
+// DefaultScrapeDB is the index file next to the config by default.
+const DefaultScrapeDB = "./meowflix.db"
+
+// DefaultTMDBAPI and DefaultTMDBImages are the public endpoints.
+const (
+	DefaultTMDBAPI    = "https://api.themoviedb.org/3"
+	DefaultTMDBImages = "https://image.tmdb.org/t/p"
+)
+
+// Validate checks the scrape section on its own.
+func (c ScrapeConfig) Validate() error {
+	for i, r := range c.Roots {
+		if strings.TrimSpace(r.Path) == "" {
+			return fmt.Errorf("scrape.roots[%d].path is required", i)
+		}
+		switch r.Kind {
+		case "", "auto", "movies", "tv":
+		default:
+			return fmt.Errorf("scrape.roots[%d].kind must be auto|movies|tv, got %q", i, r.Kind)
+		}
+	}
+	for name, v := range map[string]string{"scrape.tmdb.api_base": c.TMDB.APIBase, "scrape.tmdb.image_base": c.TMDB.ImageBase} {
+		if v != "" && !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+			return fmt.Errorf("%s must start with http:// or https://", name)
+		}
+	}
+	return nil
 }
 
 // UIConfig controls the built-in web settings page. It is only ever served on
@@ -243,6 +295,9 @@ func Default() *Config {
 		Log:      LogConfig{Level: "info", MaskSensitive: true},
 		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto"},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
+		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, TMDB: TMDBConfig{
+			APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
+		}},
 		Update: UpdateConfig{
 			Enabled:       true,
 			IntervalHours: 24,
@@ -329,6 +384,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Tray.Validate(); err != nil {
+		return err
+	}
+	if err := c.Scrape.Validate(); err != nil {
 		return err
 	}
 	return c.Update.Validate()

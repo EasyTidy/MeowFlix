@@ -63,4 +63,10 @@ var en = map[string]string{
 	"接下来":      "Next up",
 	"最新 · %s":  "Latest · %s",
 	"没有可播放的剧集": "No playable episodes",
+	"电影": "Movies", "剧集": "TV Shows",
+	"本地刮削库未启用或不可用": "the local library is disabled or unavailable",
+	"本地刮削库不可用：%s": "Local library unavailable: %s",
+	"无效的图片参数": "invalid image parameters",
+	"图片获取失败": "image fetch failed",
+	"无效的条目 ID": "invalid item id",
 }

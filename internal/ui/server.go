@@ -52,6 +52,8 @@ type Status struct {
 	Theme          string               `json:"theme"`     // ui.theme: auto | light | dark
 	Language       string               `json:"language"`  // ui.language: auto | zh | en
 	Connected      bool                 `json:"connected"` // authenticated with the media server
+	Local          bool                 `json:"local"`     // scraped local library available
+	LocalItems     int                  `json:"local_items,omitempty"`
 	NowPlaying     *playback.NowPlaying `json:"now_playing,omitempty"`
 	Update         *update.Result       `json:"update,omitempty"`
 	UpdateError    string               `json:"update_error,omitempty"`
@@ -79,6 +81,10 @@ type Backend interface {
 	IsService() bool
 	// InstallAction changes a start method and returns a message for the user.
 	InstallAction(ctx context.Context, action, lang string) (string, error)
+	// LocalLibrary is the scraped SQLite library, or nil when disabled.
+	LocalLibrary() LocalLibrary
+	// LocalImageBase is the TMDB image base used by the image proxy.
+	LocalImageBase() string
 }
 
 // Server is a running settings page.
@@ -177,6 +183,7 @@ func (h *handler) routes() http.Handler {
 	mux.HandleFunc("POST /api/update/check", h.checkUpdate)
 	mux.HandleFunc("POST /api/update/install", h.installUpdate)
 	h.libraryRoutes(mux)
+	h.localRoutes(mux)
 	mux.HandleFunc("GET /login", h.login)
 	mux.HandleFunc("POST /api/launch", h.launch)
 	return h.guard(h.requireSession(mux))

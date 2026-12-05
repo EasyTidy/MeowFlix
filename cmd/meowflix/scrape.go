@@ -1,0 +1,207 @@
+package main
+
+// The `scrape` subcommand indexes media folders into the local SQLite
+// library, optionally matching against TMDB. It is the same code path the
+// settings UI (and, later, the C-shared API) will call:
+//
+//	meowflix scrape -config meowflix.yaml                 # use scrape.roots
+//	meowflix scrape -root "Z:\电影" -root "Z:\剧集"        # explicit roots
+//	meowflix scrape -root Z:\电影 -no-match -json        # scan only
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/EasyTidy/MeowFlix/internal/config"
+	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+)
+
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+func runScrape(args []string) {
+	fs := flag.NewFlagSet("scrape", flag.ExitOnError)
+	cfgPath := fs.String("config", "meowflix.yaml", "path to config file")
+	dbPath := fs.String("db", "", "SQLite index path (default: scrape.db from the config)")
+	kind := fs.String("kind", "auto", "auto | movies | tv (applies to -root)")
+	noMatch := fs.Bool("no-match", false, "scan only; do not call TMDB")
+	jsonOut := fs.Bool("json", false, "print a JSON summary")
+	listN := fs.Int("list", 0, "after the scan, print up to N indexed items per library")
+	var roots multiFlag
+	fs.Var(&roots, "root", "media folder to index (repeatable)")
+	_ = fs.Parse(args)
+
+	absCfg, err := filepath.Abs(*cfgPath)
+	if err != nil {
+		fail(fmt.Errorf("config path: %w", err))
+	}
+	cfg, err := config.Load(absCfg)
+	if err != nil {
+		fail(err)
+	}
+	cfgDir := filepath.Dir(absCfg)
+
+	db := *dbPath
+	if db == "" {
+		db = cfg.Scrape.DB
+		if db == "" {
+			db = config.DefaultScrapeDB
+		}
+	}
+	if !filepath.IsAbs(db) {
+		db = filepath.Join(cfgDir, db)
+	}
+
+	type target struct{ path, kind string }
+	var targets []target
+	for _, r := range roots {
+		targets = append(targets, target{r, *kind})
+	}
+	if len(targets) == 0 {
+		for _, r := range cfg.Scrape.Roots {
+			k := r.Kind
+			if k == "" {
+				k = "auto"
+			}
+			targets = append(targets, target{r.Path, k})
+		}
+	}
+	if len(targets) == 0 {
+		fail(fmt.Errorf("no media folders: pass -root or set scrape.roots in %s", *cfgPath))
+	}
+
+	store, err := scrape.Open(db)
+	if err != nil {
+		fail(err)
+	}
+	defer store.Close()
+
+	var matcher scrape.Matcher
+	if !*noMatch {
+		if cfg.Scrape.TMDB.APIKey == "" {
+			fmt.Fprintln(os.Stderr, "note: scrape.tmdb.api_key is empty; indexing without matching")
+		} else {
+			t, err := scrape.NewTMDB(scrape.TMDBOptions{
+				APIKey:    cfg.Scrape.TMDB.APIKey,
+				APIBase:   cfg.Scrape.TMDB.APIBase,
+				ImageBase: cfg.Scrape.TMDB.ImageBase,
+				Language:  cfg.Scrape.TMDB.Language,
+			})
+			if err != nil {
+				fail(err)
+			}
+			matcher = t
+		}
+	}
+
+	engine := &scrape.Engine{Store: store}
+	type rootResult struct {
+		Root     string      `json:"root"`
+		Run      *scrape.Run `json:"run"`
+		Movies   int         `json:"movies"`
+		Series   int         `json:"series"`
+		Episodes int         `json:"episodes"`
+	}
+	var results []rootResult
+	var firstErr error
+	for _, t := range targets {
+		var last time.Time
+		res, err := engine.Run(context.Background(), scrape.RunOptions{
+			Root: t.path, Kind: t.kind, Matcher: matcher,
+			Progress: func(p scrape.Progress) {
+				if *jsonOut || !last.IsZero() && time.Since(last) < 300*time.Millisecond {
+					return
+				}
+				last = time.Now()
+				fmt.Fprintf(os.Stderr, "\r%-8s %d/%d  matched=%d failed=%d  %-40s",
+					p.Phase, p.Done, p.Total, p.Matched, p.Failed, truncate(p.Current, 40))
+			},
+		})
+		if !*jsonOut {
+			fmt.Fprintln(os.Stderr)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %s: %v\n", t.path, err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		results = append(results, rootResult{
+			Root: t.path, Run: res.Run,
+			Movies: len(res.Scan.Movies), Series: len(res.Scan.Series), Episodes: len(res.Scan.Episodes),
+		})
+	}
+
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(map[string]any{"database": db, "results": results})
+	} else {
+		for _, r := range results {
+			fmt.Printf("%s\n  movies=%d series=%d episodes=%d  matched=%d failed=%d  status=%s\n",
+				r.Root, r.Movies, r.Series, r.Episodes, r.Run.Matched, r.Run.Failed, r.Run.Status)
+		}
+		fmt.Printf("index: %s\n", db)
+	}
+	if *listN > 0 && !*jsonOut {
+		printIndex(store, *listN)
+	}
+	if firstErr != nil {
+		os.Exit(1)
+	}
+}
+
+// printIndex shows what the library now contains, so a scan can be checked
+// from the command line before the UI exists.
+func printIndex(st *scrape.Store, n int) {
+	libs, err := st.Libraries()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "list:", err)
+		return
+	}
+	for _, lib := range libs {
+		counts, _ := st.Counts(lib.ID)
+		fmt.Printf("\n%s  (movies=%d series=%d episodes=%d)\n", lib.Root, counts[scrape.KindMovie], counts[scrape.KindSeries], counts[scrape.KindEpisode])
+		for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries} {
+			items, total, err := st.ListItems(scrape.Query{LibraryID: lib.ID, Kind: kind, Limit: n})
+			if err != nil || len(items) == 0 {
+				continue
+			}
+			for _, it := range items {
+				line := fmt.Sprintf("  %-7s %s", kind, it.Title)
+				if it.Year > 0 {
+					line += fmt.Sprintf(" (%d)", it.Year)
+				}
+				line += fmt.Sprintf("  [%s %.2f]", it.State, it.Score)
+				if it.TMDBID > 0 {
+					line += fmt.Sprintf(" tmdb=%d", it.TMDBID)
+				}
+				fmt.Println(line)
+			}
+			if total > len(items) {
+				fmt.Printf("  … %d more %s\n", total-len(items), kind)
+			}
+		}
+	}
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "scrape:", err)
+	os.Exit(1)
+}

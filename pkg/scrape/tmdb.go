@@ -1,0 +1,306 @@
+package scrape
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// DefaultTMDBBase is the public TMDB API; APIBase can point at a mirror.
+const DefaultTMDBBase = "https://api.themoviedb.org/3"
+
+// DefaultTMDBImages is the public image host; ImageBase can point at a mirror.
+const DefaultTMDBImages = "https://image.tmdb.org/t/p"
+
+// TMDBOptions configures a TMDB client.
+type TMDBOptions struct {
+	APIKey    string // v3 key, or a v4 token starting with "eyJ"
+	APIBase   string // empty = DefaultTMDBBase (mirrors welcome)
+	ImageBase string // empty = DefaultTMDBImages
+	Language  string // e.g. zh-CN; empty = en-US
+	Client    *http.Client
+	// Delay between requests; empty/zero = 250ms. TMDB tolerates more, but
+	// scans are background work and should stay polite.
+	Delay time.Duration
+}
+
+// TMDB is a small TMDB v3 client (search, details, seasons, images).
+type TMDB struct {
+	key, base, images, language string
+	hc                          *http.Client
+	delay                       time.Duration
+	mu                          sync.Mutex
+	last                        time.Time
+}
+
+// NewTMDB builds a client; it returns an error when the key is missing.
+func NewTMDB(o TMDBOptions) (*TMDB, error) {
+	if strings.TrimSpace(o.APIKey) == "" {
+		return nil, fmt.Errorf("scrape: TMDB API key is empty")
+	}
+	t := &TMDB{
+		key:      strings.TrimSpace(o.APIKey),
+		base:     strings.TrimRight(orDefault(o.APIBase, DefaultTMDBBase), "/"),
+		images:   strings.TrimRight(orDefault(o.ImageBase, DefaultTMDBImages), "/"),
+		language: orDefault(o.Language, "en-US"),
+		hc:       o.Client,
+		delay:    o.Delay,
+	}
+	if t.hc == nil {
+		t.hc = &http.Client{Timeout: 20 * time.Second}
+	}
+	if t.delay <= 0 {
+		t.delay = 250 * time.Millisecond
+	}
+	return t, nil
+}
+
+// ImageURL builds a full image URL from a TMDB path and a size ("w342").
+func (t *TMDB) ImageURL(path, size string) string {
+	if path == "" {
+		return ""
+	}
+	if size == "" {
+		size = "original"
+	}
+	return t.images + "/" + size + path
+}
+
+// SearchResult is one TMDB search hit.
+type SearchResult struct {
+	ID            int64   `json:"id"`
+	Title         string  `json:"title"` // movies
+	Name          string  `json:"name"`  // tv
+	OriginalTitle string  `json:"original_title"`
+	OriginalName  string  `json:"original_name"`
+	ReleaseDate   string  `json:"release_date"`
+	FirstAirDate  string  `json:"first_air_date"`
+	Overview      string  `json:"overview"`
+	PosterPath    string  `json:"poster_path"`
+	BackdropPath  string  `json:"backdrop_path"`
+	VoteAverage   float64 `json:"vote_average"`
+	VoteCount     int     `json:"vote_count"`
+	Popularity    float64 `json:"popularity"`
+}
+
+// displayTitle returns the movie or TV name of a hit.
+func (r SearchResult) displayTitle() string {
+	if r.Title != "" {
+		return r.Title
+	}
+	return r.Name
+}
+
+func (r SearchResult) year() int {
+	d := orDefault(r.ReleaseDate, r.FirstAirDate)
+	if len(d) >= 4 {
+		if y, err := strconv.Atoi(d[:4]); err == nil {
+			return y
+		}
+	}
+	return 0
+}
+
+// MovieDetail is the subset of /movie/{id} we store.
+type MovieDetail struct {
+	ID         int64   `json:"id"`
+	Title      string  `json:"title"`
+	Overview   string  `json:"overview"`
+	PosterPath string  `json:"poster_path"`
+	Backdrop   string  `json:"backdrop_path"`
+	Runtime    int     `json:"runtime"`
+	Rating     float64 `json:"vote_average"`
+	Release    string  `json:"release_date"`
+}
+
+// TVDetail is the subset of /tv/{id} we store.
+type TVDetail struct {
+	ID         int64   `json:"id"`
+	Name       string  `json:"name"`
+	Overview   string  `json:"overview"`
+	PosterPath string  `json:"poster_path"`
+	Backdrop   string  `json:"backdrop_path"`
+	Rating     float64 `json:"vote_average"`
+	FirstAir   string  `json:"first_air_date"`
+}
+
+// EpisodeInfo is one episode of a season.
+type EpisodeInfo struct {
+	Number   int     `json:"episode_number"`
+	Name     string  `json:"name"`
+	Overview string  `json:"overview"`
+	Still    string  `json:"still_path"`
+	AirDate  string  `json:"air_date"`
+	Runtime  int     `json:"runtime"`
+	Rating   float64 `json:"vote_average"`
+}
+
+// SearchMovie queries movies by title and optional year.
+func (t *TMDB) SearchMovie(ctx context.Context, query string, year int) ([]SearchResult, error) {
+	q := url.Values{"query": {query}, "include_adult": {"false"}, "language": {t.language}}
+	if year > 0 {
+		q.Set("year", strconv.Itoa(year))
+	}
+	hits, err := t.search(ctx, "/search/movie", q)
+	if err == nil && len(hits) == 0 && year > 0 {
+		// A wrong year (e.g. a season-pack folder year) filters out the
+		// right title; retry without it and let the scorer weigh the year.
+		q.Del("year")
+		return t.search(ctx, "/search/movie", q)
+	}
+	return hits, err
+}
+
+// SearchTV queries series by name and optional first-air year.
+func (t *TMDB) SearchTV(ctx context.Context, query string, year int) ([]SearchResult, error) {
+	q := url.Values{"query": {query}, "include_adult": {"false"}, "language": {t.language}}
+	if year > 0 {
+		q.Set("first_air_date_year", strconv.Itoa(year))
+	}
+	hits, err := t.search(ctx, "/search/tv", q)
+	if err == nil && len(hits) == 0 && year > 0 {
+		q.Del("first_air_date_year")
+		return t.search(ctx, "/search/tv", q)
+	}
+	return hits, err
+}
+
+func (t *TMDB) search(ctx context.Context, path string, q url.Values) ([]SearchResult, error) {
+	var out struct {
+		Results []SearchResult `json:"results"`
+	}
+	if err := t.get(ctx, path, q, &out); err != nil {
+		return nil, err
+	}
+	return out.Results, nil
+}
+
+// Movie loads movie details.
+func (t *TMDB) Movie(ctx context.Context, id int64) (*MovieDetail, error) {
+	var out MovieDetail
+	if err := t.get(ctx, fmt.Sprintf("/movie/%d", id), t.langOnly(), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// TV loads series details.
+func (t *TMDB) TV(ctx context.Context, id int64) (*TVDetail, error) {
+	var out TVDetail
+	if err := t.get(ctx, fmt.Sprintf("/tv/%d", id), t.langOnly(), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Season loads one season's episodes.
+func (t *TMDB) Season(ctx context.Context, tvID int64, season int) ([]EpisodeInfo, error) {
+	var out struct {
+		Episodes []EpisodeInfo `json:"episodes"`
+	}
+	if err := t.get(ctx, fmt.Sprintf("/tv/%d/season/%d", tvID, season), t.langOnly(), &out); err != nil {
+		return nil, err
+	}
+	return out.Episodes, nil
+}
+
+func (t *TMDB) langOnly() url.Values { return url.Values{"language": {t.language}} }
+
+// get performs a rate-limited GET with retries for 429 and 5xx.
+func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) error {
+	if q == nil {
+		q = url.Values{}
+	}
+	v4 := strings.HasPrefix(t.key, "eyJ")
+	if !v4 {
+		q.Set("api_key", t.key)
+	}
+	endpoint := t.base + path
+	if enc := q.Encode(); enc != "" {
+		endpoint += "?" + enc
+	}
+
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		if err := t.wait(ctx); err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "MeowFlix-scraper")
+		if v4 {
+			req.Header.Set("Authorization", "Bearer "+t.key)
+		}
+		resp, err := t.hc.Do(req)
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		resp.Body.Close()
+		switch {
+		case resp.StatusCode == http.StatusOK:
+			if err := json.Unmarshal(body, out); err != nil {
+				return fmt.Errorf("scrape: decode %s: %w", path, err)
+			}
+			return nil
+		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+			lastErr = fmt.Errorf("scrape: TMDB %s: %s", path, resp.Status)
+			wait := time.Duration(attempt) * time.Second
+			if ra := resp.Header.Get("Retry-After"); ra != "" {
+				if secs, err := strconv.Atoi(ra); err == nil {
+					wait = time.Duration(secs) * time.Second
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(wait):
+			}
+		default:
+			snippet := strings.TrimSpace(string(body))
+			if len(snippet) > 200 {
+				snippet = snippet[:200]
+			}
+			return fmt.Errorf("scrape: TMDB %s: %s: %s", path, resp.Status, snippet)
+		}
+	}
+	return lastErr
+}
+
+func (t *TMDB) wait(ctx context.Context) error {
+	t.mu.Lock()
+	next := t.last.Add(t.delay)
+	t.mu.Unlock()
+	if d := time.Until(next); d > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(d):
+		}
+	}
+	t.mu.Lock()
+	t.last = time.Now()
+	t.mu.Unlock()
+	return nil
+}
+
+func orDefault(s, def string) string {
+	if strings.TrimSpace(s) == "" {
+		return def
+	}
+	return s
+}
