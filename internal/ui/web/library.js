@@ -266,6 +266,16 @@ function localError(e) {
     el("p", {}, el("a", { href: "#/settings" }, t("前往设置检查服务器连接")))]);
 }
 
+// syncTitleBar keeps the native window caption in step with the page top:
+// dark while the hero header floats over artwork, theme colour once solid.
+function syncTitleBar() {
+  if (!window.meowTheme?.setTitleBar) return;
+  const home = document.body.classList.contains("local-home");
+  const scrolled = document.querySelector(".top")?.classList.contains("scrolled");
+  if (home && !scrolled) window.meowTheme.setTitleBar("#18181d", true);
+  else window.meowTheme.setTitleBar(null);
+}
+
 function localHero(items) {
   const wrap = el("section", { class: "hero-slide" });
   const dots = el("div", { class: "dots" });
@@ -602,6 +612,7 @@ async function route() {
   document.body.classList.toggle("local-home", homeOverlay);
   const topBar = document.querySelector(".top");
   if (topBar) topBar.classList.toggle("scrolled", homeOverlay && window.scrollY > 40);
+  syncTitleBar();
   $("#view-settings").hidden = !settings;
   lib.hidden = settings;
   if (settings) return;
@@ -645,7 +656,10 @@ $("#search-form").addEventListener("submit", (ev) => {
 window.addEventListener("hashchange", route);
 window.addEventListener("scroll", () => {
   const bar = document.querySelector(".top");
-  if (bar) bar.classList.toggle("scrolled", document.body.classList.contains("local-home") && window.scrollY > 40);
+  if (bar) {
+    bar.classList.toggle("scrolled", document.body.classList.contains("local-home") && window.scrollY > 40);
+    syncTitleBar();
+  }
 }, { passive: true });
 // If the first status request fails, still show something.
 setTimeout(() => { if (firstRoute) { firstRoute = false; route(); } }, 4000);

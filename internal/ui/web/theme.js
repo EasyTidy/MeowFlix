@@ -31,10 +31,13 @@
   // In MeowFlix's own window (WebView2), the native title bar is
   // recolored to match; window.meowChrome is injected by the host.
   let icon = "classic";
+  let titleOverride = null; // {color, dark} while the page top is dark (e.g. hero)
   function syncChrome() {
     if (typeof window.meowChrome !== "function") return;
     const t = document.documentElement.dataset.theme || "light";
-    window.meowChrome({ color: TITLE_BAR[t], dark: t === "dark", title: document.title, icon });
+    const color = titleOverride ? titleOverride.color : TITLE_BAR[t];
+    const dark = titleOverride ? titleOverride.dark : t === "dark";
+    window.meowChrome({ color, dark, title: document.title, icon });
   }
   window.meowTheme = {
     // setConfigured is called with ui.theme from the status.
@@ -54,6 +57,11 @@
     // setIcon / titleChanged keep the native window icon and title in sync.
     setIcon(style) { if (style && style !== icon) { icon = style; syncChrome(); } },
     titleChanged: syncChrome,
+    // setTitleBar overrides the native caption colour (null = follow theme).
+    setTitleBar(color, dark) {
+      titleOverride = color ? { color, dark: !!dark } : null;
+      syncChrome();
+    },
     // relogin asks the host window for a fresh login link (the daemon
     // restarted and the session is gone). Returns false outside the window.
     relogin() {
