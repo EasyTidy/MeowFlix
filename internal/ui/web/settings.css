@@ -201,10 +201,12 @@
 body.nav-side #view-settings .savebar { left: var(--nav-w, 252px); }
 
 /* Settings hub: category cards, then a drill-in page with a back button. */
-#view-settings { display: block; padding: 24px 32px 110px; }
+/* style.css caps <main> at 860px for the library pages; settings uses the
+   full content area and centres a 980px column inside it. */
+#view-settings { display: block; max-width: none; padding: 24px 32px 110px; }
 .settings-head {
   display: flex; align-items: center; gap: 10px;
-  margin: 0 0 20px; padding: 0;
+  max-width: 980px; margin: 0 auto 20px; padding: 0;
 }
 .settings-head h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -.2px; }
 .settings-back {
@@ -216,9 +218,9 @@ body.nav-side #view-settings .savebar { left: var(--nav-w, 252px); }
 .settings-back svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .settings-back[hidden] { display: none; }
 #view-settings .tabs {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px;
+  display: grid; grid-template-columns: 1fr; gap: 12px;
   grid-column: auto; grid-row: auto; position: static;
-  margin: 0; padding: 0;
+  max-width: 980px; margin: 0 auto; padding: 0;
 }
 #view-settings .tabs[hidden] { display: none; }
 #view-settings .tabs button {
@@ -249,7 +251,7 @@ body.nav-side #view-settings .savebar { left: var(--nav-w, 252px); }
   transform: rotate(45deg); opacity: .6;
 }
 #view-settings .tabs button.active::before { display: none; }
-#view-settings .tab, #view-settings #form { grid-column: auto; max-width: 980px; margin: 0; }
+#view-settings .tab, #view-settings #form { grid-column: auto; max-width: 980px; margin: 0 auto; }
 #view-settings .tab[hidden], #view-settings #form[hidden] { display: none; }
 
 #view-settings .about-hero { display: flex; align-items: center; gap: 18px; padding: 20px 22px; }
