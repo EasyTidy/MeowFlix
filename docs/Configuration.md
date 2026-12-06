@@ -175,6 +175,10 @@ edit the raw file.
 The page has a light and a dark theme, set by `ui.theme` (default: follow the system) or
 under "界面与托盘"; the ◐ button at the top right switches it for the current window.
 
+The navigation layout is set by `ui.nav`: `top` (default) keeps the original header bar,
+while `side` moves it into a left rail. The side rail also adds a "Library settings"
+shortcut that opens the 媒体库 tab of the settings page directly.
+
 The language is set by `ui.language` (default: follow the system), Chinese or English, and
 applies to the settings page, the library and the tray menu; the 文/A button at the top right
 switches it for the current window. Titles, overviews and other library data come from the

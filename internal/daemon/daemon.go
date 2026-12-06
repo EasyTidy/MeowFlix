@@ -147,6 +147,7 @@ type Daemon struct {
 		icon           string
 		theme          string
 		lang           string // ui.language as configured
+		nav            string // ui.nav: top | side
 		updateCfg      config.UpdateConfig
 	}
 }
@@ -403,7 +404,7 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	d.shell = cfg
 	d.configureLog(cfg.Log)
 	i18n.SetDefault(cfg.UI.Language)
-	d.setStatus(func() { d.st.theme, d.st.lang = cfg.UI.Theme, cfg.UI.Language })
+	d.setStatus(func() { d.st.theme, d.st.lang, d.st.nav = cfg.UI.Theme, cfg.UI.Language, cfg.UI.Nav })
 	d.relabelTray()
 	if old == nil || old.UI != cfg.UI {
 		d.configureUI(cfg.UI)
@@ -785,6 +786,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 		EnvOverrides:   config.EnvOverriddenKeys(),
 		Icon:           d.iconStyle(),
 		Theme:          d.st.theme,
+		Nav:            d.st.nav,
 		Connected:      a != nil && a.Library() != nil,
 		Local:          d.local.Load() != nil,
 		LocalItems:     localItems,

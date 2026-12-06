@@ -52,6 +52,7 @@ type Status struct {
 	Icon           string               `json:"icon"`      // logo style in use
 	Theme          string               `json:"theme"`     // ui.theme: auto | light | dark
 	Language       string               `json:"language"`  // ui.language: auto | zh | en
+	Nav            string               `json:"nav"`       // ui.nav: top | side
 	Connected      bool                 `json:"connected"` // authenticated with the media server
 	Local          bool                 `json:"local"`     // scraped local library available
 	LocalItems     int                  `json:"local_items,omitempty"`

@@ -225,16 +225,25 @@ function hero(it, { detail = false } = {}) {
 
 let homeCache = null;
 let homeBgResize = null; // removes the page-background resize listener
+let homeBgSync = null;   // re-aligns the page artwork after a nav layout change
 
 // trackHeaderOffset keeps the page artwork aligned with the top of the page
-// when the header wraps to a different height (narrow windows).
+// when the header wraps to a different height (narrow windows), and puts it
+// back under the top of the content when the header is a side rail.
 function trackHeaderOffset(node) {
   const topBar = document.querySelector(".top");
-  const sync = () => node.style.setProperty("--top-offset", `${topBar ? topBar.offsetHeight : 0}px`);
+  const sync = () => {
+    const side = document.body.classList.contains("nav-side");
+    node.style.setProperty("--top-offset", side ? "0px" : `${topBar ? topBar.offsetHeight : 0}px`);
+  };
   if (homeBgResize) homeBgResize();
+  homeBgSync = sync;
   sync();
   window.addEventListener("resize", sync);
-  homeBgResize = () => window.removeEventListener("resize", sync);
+  homeBgResize = () => {
+    window.removeEventListener("resize", sync);
+    if (homeBgSync === sync) homeBgSync = null;
+  };
 }
 
 async function viewHome() {
@@ -791,7 +800,11 @@ async function route() {
   }
   $("#view-settings").hidden = !settings;
   lib.hidden = settings;
-  if (settings) return;
+  if (settings) {
+    // #/settings/libraries opens the media-library tab directly (side nav).
+    if (parts[1]) window.meowSelectSettingsTab?.(parts[1]);
+    return;
+  }
   switch (name) {
     case "movies": return viewGrid("movies", params);
     case "tv": return viewGrid("tv", params);
@@ -804,6 +817,11 @@ async function route() {
 
 window.onStatus = (s) => {
   lastStatus = s;
+  const side = s.nav === "side";
+  if (document.body.classList.contains("nav-side") !== side) {
+    document.body.classList.toggle("nav-side", side);
+    homeBgSync?.();
+  }
   renderNow(s.now_playing);
   if (!sourceChosen) {
     source = s.local && s.local_items > 0 ? "local" : "emby";

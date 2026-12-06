@@ -39,6 +39,8 @@ const SECTIONS = [
       labels: { auto: t("跟随系统"), zh: "中文", en: "English" }, hint: t("右上角 文/A 按钮可在本窗口临时切换") },
     { path: "ui.theme", label: t("界面风格"), type: "select", options: ["auto", "light", "dark"],
       labels: { auto: t("跟随系统"), light: t("明亮"), dark: t("暗色") }, hint: t("右上角 ◐ 按钮可在本窗口临时切换") },
+    { path: "ui.nav", label: t("导航栏位置"), type: "select", options: ["top", "side"],
+      labels: { top: t("顶部"), side: t("侧边") }, hint: t("侧边导航会显示媒体库设置入口") },
     { path: "library.ambient", label: t("首页背景"), type: "select", options: ["follow", "dark", "light"],
       labels: { follow: t("跟随海报"), dark: t("深色"), light: t("浅色") },
       hint: t("本地媒体库首页封面渐变的颜色；跟随海报会使用封面主色") },
@@ -359,19 +361,26 @@ async function busy(btn, fn) {
 
 // ---- wiring -----------------------------------------------------------------
 
+// showSettingsTab switches the settings page tab. It is also exposed for the
+// side navigation's "媒体库设置" shortcut (#/settings/libraries).
+async function showSettingsTab(name) {
+  const b = document.querySelector(`.tabs button[data-tab="${name}"]`);
+  if (!b) return;
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+  $("#form").hidden = name !== "form";
+  $("#yaml").hidden = name !== "yaml";
+  $("#scrape").hidden = name !== "scrape";
+  $("#libraries").hidden = name !== "libraries";
+  if (name === "yaml") await loadYAML();
+  else if (name === "scrape") await loadScrape();
+  else if (name === "libraries") await loadLibraries();
+  else await loadConfig();
+}
+window.meowSelectSettingsTab = showSettingsTab;
+
 document.addEventListener("DOMContentLoaded", async () => {
   for (const b of document.querySelectorAll(".tabs button")) {
-    b.addEventListener("click", async () => {
-      document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
-      $("#form").hidden = b.dataset.tab !== "form";
-      $("#yaml").hidden = b.dataset.tab !== "yaml";
-      $("#scrape").hidden = b.dataset.tab !== "scrape";
-      $("#libraries").hidden = b.dataset.tab !== "libraries";
-      if (b.dataset.tab === "yaml") await loadYAML();
-      else if (b.dataset.tab === "scrape") await loadScrape();
-      else if (b.dataset.tab === "libraries") await loadLibraries();
-      else await loadConfig();
-    });
+    b.addEventListener("click", () => showSettingsTab(b.dataset.tab));
   }
 
   $("#form").addEventListener("submit", (ev) => {

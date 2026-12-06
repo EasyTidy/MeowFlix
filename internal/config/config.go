@@ -127,6 +127,8 @@ type UIConfig struct {
 	Theme   string `yaml:"theme" json:"theme"`   // auto | light | dark; empty = auto
 	// Language of the settings page and tray menu: auto (system) | zh | en.
 	Language string `yaml:"language" json:"language"`
+	// Nav is the navigation layout: top (default) or side.
+	Nav string `yaml:"nav" json:"nav"`
 }
 
 // Languages are the ui.language values; "auto" follows the system.
@@ -134,6 +136,9 @@ var Languages = []string{"auto", "zh", "en"}
 
 // Themes are the settings page color themes; "auto" follows the system.
 var Themes = []string{"auto", "light", "dark"}
+
+// Navs are the ui.nav layouts; top is the original header bar.
+var Navs = []string{"top", "side"}
 
 // TrayConfig controls the system tray icon (Windows, console/autostart mode
 // only) and the logo style used by the tray and the settings page.
@@ -322,7 +327,7 @@ func Default() *Config {
 		Playback: PlaybackConfig{PathCheck: false, OneInstance: false},
 		Players:  PlayersConfig{Default: "mpv", Exe: map[string]string{}},
 		Log:      LogConfig{Level: "info", MaskSensitive: true},
-		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto"},
+		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto", Nav: "top"},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
 		Library:  LibraryConfig{GenreShelves: true, Ambient: "follow"},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
@@ -432,6 +437,9 @@ func (u UIConfig) Validate() error {
 	}
 	if u.Theme != "" && !slices.Contains(Themes, u.Theme) {
 		return fmt.Errorf("ui.theme must be one of %s, got %q", strings.Join(Themes, "|"), u.Theme)
+	}
+	if u.Nav != "" && !slices.Contains(Navs, u.Nav) {
+		return fmt.Errorf("ui.nav must be one of %s, got %q", strings.Join(Navs, "|"), u.Nav)
 	}
 	if !u.Enabled {
 		return nil

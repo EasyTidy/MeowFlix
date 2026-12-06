@@ -396,3 +396,65 @@ body.local-home-light .hero .btn-ghost {
 body.local-home-light .hero .btn-ghost:hover { background: rgba(255,255,255,.68); }
 body.local-home-light .hero-slide .dots i { background: rgba(0,0,0,.28); }
 body.local-home-light .hero-slide .dots i.on { background: #16161a; }
+
+/* Side navigation (ui.nav = side). Without body.nav-side the original top
+   header is untouched. The media-library shortcut only exists in this mode. */
+.mainnav .side-only { display: none; }
+
+body.nav-side .top {
+  position: fixed; inset: 0 auto 0 0;
+  width: 232px; height: 100vh; max-height: 100vh;
+  display: flex; flex-direction: column; flex-wrap: nowrap;
+  align-items: stretch; gap: 10px; padding: 16px 14px;
+  overflow-y: auto; z-index: 30;
+  background: var(--header-bg);
+  border-right: 1px solid var(--border);
+  border-bottom: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body.nav-side.local-home .top,
+body.nav-side.local-home .top.scrolled {
+  background: var(--chrome, var(--header-bg));
+}
+body.nav-side .top.scrolled { box-shadow: none; }
+body.nav-side .top .brand { flex: none; padding: 2px 6px 8px; }
+body.nav-side .top .source-switch { width: 100%; }
+body.nav-side .top .source-switch button { flex: 1; text-align: center; }
+body.nav-side .mainnav { flex-direction: column; gap: 2px; width: 100%; }
+body.nav-side .mainnav a { padding: 8px 12px; border-radius: 8px; }
+body.nav-side .mainnav .side-only {
+  display: block; margin-top: 8px; padding-top: 12px;
+  border-top: 1px solid var(--border); border-radius: 0;
+}
+body.nav-side .search { margin: 4px 0 auto; width: 100%; }
+body.nav-side .search input { width: 100%; }
+body.nav-side .top > #lang-toggle { margin-top: 6px; width: 100%; height: 34px; }
+body.nav-side .top > #theme-toggle { width: 100%; height: 34px; }
+body.nav-side #state { align-self: flex-start; }
+body.nav-side .library,
+body.nav-side #view-library { margin-left: 232px; }
+body.nav-side #view-settings { margin-left: 232px; margin-right: auto; }
+body.nav-side .nowbar { margin-left: 232px; top: 0; }
+
+@media (max-width: 900px) {
+  body.nav-side .top {
+    position: sticky; inset: auto; width: auto; height: auto; max-height: none;
+    flex-direction: row; flex-wrap: wrap; align-items: center;
+    padding: 10px 20px; border-right: 0;
+  }
+  body.nav-side .top .brand { padding: 0; }
+  body.nav-side .top .source-switch { width: auto; }
+  body.nav-side .mainnav { flex-direction: row; width: auto; }
+  body.nav-side .mainnav a { padding: 6px 10px; }
+  body.nav-side .mainnav .side-only { display: none; }
+  body.nav-side .search { width: auto; margin: 0 0 0 auto; }
+  body.nav-side .search input { width: 170px; }
+  body.nav-side .top > #lang-toggle,
+  body.nav-side .top > #theme-toggle { width: auto; height: auto; margin-top: 0; }
+  body.nav-side .library,
+  body.nav-side #view-library,
+  body.nav-side #view-settings { margin-left: 0; }
+  body.nav-side .nowbar { margin-left: 0; top: 52px; }
+}
