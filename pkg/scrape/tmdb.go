@@ -98,6 +98,12 @@ func (r SearchResult) displayTitle() string {
 	return r.Name
 }
 
+// DisplayTitle is the movie or TV title of a hit (exported for hosts).
+func (r SearchResult) DisplayTitle() string { return r.displayTitle() }
+
+// Year is the release / first-air year of a hit.
+func (r SearchResult) Year() int { return r.year() }
+
 func (r SearchResult) year() int {
 	d := orDefault(r.ReleaseDate, r.FirstAirDate)
 	if len(d) >= 4 {
@@ -306,6 +312,9 @@ func (t *TMDB) wait(ctx context.Context) error {
 }
 
 // genreNames flattens TMDB genre objects.
+// GenreNames flattens TMDB genre objects (exported for hosts).
+func GenreNames(genres []Genre) []string { return genreNames(genres) }
+
 func genreNames(genres []Genre) []string {
 	out := make([]string, 0, len(genres))
 	for _, g := range genres {

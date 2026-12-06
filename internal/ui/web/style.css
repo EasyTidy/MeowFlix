@@ -212,3 +212,33 @@ pre { white-space: pre-wrap; margin: 6px 0 0; font-size: 12px; }
 .install-row .row-actions { margin-top: 0; flex: 0 0 auto; }
 .pill { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--bg); border: 1px solid var(--border); }
 #install-msg { margin-top: 8px; }
+
+/* Scraper page */
+.scrape-progress {
+  height: 6px; border-radius: 99px; background: var(--border); margin: 12px 0 6px; overflow: hidden;
+}
+.scrape-progress > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent2), var(--accent)); transition: width .3s; }
+.scrape-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-height: 460px; overflow: auto; }
+.scrape-row {
+  display: flex; align-items: center; gap: 12px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
+}
+.scrape-row img { width: 36px; height: 54px; border-radius: 5px; object-fit: cover; background: var(--placeholder); }
+.scrape-row .main { flex: 1; min-width: 0; }
+.scrape-row .main b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scrape-state { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--border); }
+.scrape-state.auto { color: var(--ok); }
+.scrape-state.manual { color: var(--accent); }
+.scrape-state.failed { color: var(--err); }
+.scrape-state.unmatched { color: var(--muted); }
+.modal { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.55); display: grid; place-items: center; padding: 24px; }
+.modal[hidden] { display: none; }
+.modal-box {
+  width: min(760px, 100%); max-height: 80vh; overflow: auto;
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+  box-shadow: 0 30px 80px rgba(0,0,0,.4);
+}
+.match-results { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.match-hit { display: flex; gap: 12px; align-items: flex-start; padding: 8px; border-radius: 8px; cursor: pointer; border: 1px solid var(--border); }
+.match-hit:hover { border-color: var(--accent); }
+.match-hit img { width: 46px; height: 69px; border-radius: 6px; object-fit: cover; }

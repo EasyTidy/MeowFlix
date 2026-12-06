@@ -230,6 +230,10 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 		where = append(where, "genres LIKE ?")
 		args = append(args, "%"+`"`+q.Genre+`"`+"%")
 	}
+	if q.State != "" {
+		where = append(where, "match_state = ?")
+		args = append(args, string(q.State))
+	}
 	cond := strings.Join(where, " AND ")
 	var total int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM items WHERE `+cond, args...).Scan(&total); err != nil {
@@ -471,5 +475,37 @@ func (s *Store) Progress(itemID int64) (position, duration float64, ok bool) {
 // ClearProgress forgets local playback progress for an item.
 func (s *Store) ClearProgress(itemID int64) error {
 	_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID)
+	return err
+}
+
+// MatchUpdate writes the metadata of a manual/automatic match.
+type MatchUpdate struct {
+	Title    string
+	Overview string
+	Poster   string
+	Backdrop string
+	Rating   float64
+	Runtime  int
+	Genres   []string
+	TMDBID   int64
+	State    MatchState
+	Score    float64
+}
+
+// UpdateMatch replaces an item's metadata after a match.
+func (s *Store) UpdateMatch(id int64, u MatchUpdate) error {
+	genres, _ := json.Marshal(u.Genres)
+	_, err := s.db.Exec(`UPDATE items SET title=?, overview=?, poster=?, backdrop=?, rating=?,
+		runtime=?, genres=?, tmdb_id=?, match_state=?, match_score=?, updated_at=? WHERE id=?`,
+		u.Title, u.Overview, u.Poster, u.Backdrop, u.Rating, u.Runtime, string(genres),
+		u.TMDBID, string(u.State), u.Score, time.Now().Unix(), id)
+	return err
+}
+
+// UpdateSeriesEpisodes updates every episode of a series (genres and state).
+func (s *Store) UpdateSeriesEpisodes(seriesKey string, genres []string, state MatchState, score float64) error {
+	g, _ := json.Marshal(genres)
+	_, err := s.db.Exec(`UPDATE items SET genres=?, match_state=?, match_score=?, updated_at=?
+		WHERE kind='episode' AND series_key=?`, string(g), string(state), score, time.Now().Unix(), seriesKey)
 	return err
 }

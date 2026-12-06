@@ -362,7 +362,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
       $("#form").hidden = b.dataset.tab !== "form";
       $("#yaml").hidden = b.dataset.tab !== "yaml";
+      $("#scrape").hidden = b.dataset.tab !== "scrape";
       if (b.dataset.tab === "yaml") await loadYAML();
+      else if (b.dataset.tab === "scrape") await loadScrape();
       else await loadConfig();
     });
   }
@@ -506,3 +508,138 @@ async function loadYAML() {
     flash($("#yaml-msg"), t("读取失败：") + e.message, false);
   }
 }
+
+// ---- scraper page -------------------------------------------------------------
+
+let scrapePoll = null;
+let matchCtx = null;
+
+async function loadScrape() {
+  try {
+    renderScrapeStatus(await api("GET", "api/scrape/status"));
+  } catch (e) {
+    flash($("#scrape-msg"), e.message, false);
+  }
+  await loadScrapeItems();
+}
+
+function renderScrapeStatus(s) {
+  const counts = s.counts || {};
+  $("#scrape-summary").textContent = [
+    t("目录：{0}", (s.roots || []).join("、") || t("未配置")),
+    t("索引：电影 {0} · 剧集 {1} · 单集 {2}", counts.movie || 0, counts.series || 0, counts.episode || 0),
+    t("TMDB：{0}", s.tmdb ? t("已配置") : t("未配置")),
+    s.db ? "DB: " + s.db : "",
+  ].filter(Boolean).join("    ");
+  $("#scrape-start").disabled = !!s.running;
+  $("#scrape-cancel").hidden = !s.running;
+  const pct = s.total ? Math.min(100, Math.round((s.done / s.total) * 100)) : 0;
+  $("#scrape-fill").style.width = (s.running ? pct : 0) + "%";
+  let text = s.running
+    ? t("正在扫描：{0} {1}/{2}，匹配 {3}，失败 {4}", s.phase || "", s.done, s.total, s.matched, s.failed) +
+      (s.current ? "  " + s.current : "")
+    : t("空闲");
+  if (!s.running && s.done > 0) {
+    text = t("上次扫描：共 {0}，匹配 {1}，失败 {2}", s.total, s.matched, s.failed);
+  }
+  $("#scrape-progress-text").textContent = text;
+  $("#scrape-msg").textContent = s.error || "";
+  $("#scrape-msg").className = s.error ? "err" : "";
+  clearTimeout(scrapePoll);
+  if (s.running) scrapePoll = setTimeout(async () => {
+    try { renderScrapeStatus(await api("GET", "api/scrape/status")); } catch { /* ignore */ }
+  }, 1000);
+}
+
+async function loadScrapeItems() {
+  const state = $("#scrape-filter").value;
+  let page;
+  try {
+    page = await api("GET", "api/scrape/items?" + new URLSearchParams({ state, limit: 100 }));
+  } catch (e) {
+    $("#scrape-list").replaceChildren(el("div", { class: "muted small" }, e.message));
+    return;
+  }
+  if (!page.items.length) {
+    $("#scrape-list").replaceChildren(el("div", { class: "muted small" }, t("没有符合条件的条目。")));
+    return;
+  }
+  $("#scrape-list").replaceChildren(...page.items.map((it) => {
+    const img = el("img", { src: it.primary_url || "", alt: "" });
+    if (!it.primary_url) img.style.visibility = "hidden";
+    const stateText = { unmatched: t("未匹配"), auto: t("自动匹配"), manual: t("手动匹配"), failed: t("匹配失败") }[it.match_state] || it.match_state;
+    return el("div", { class: "scrape-row" },
+      img,
+      el("div", { class: "main" },
+        el("b", {}, it.name + (it.year ? ` (${it.year})` : "")),
+        el("span", { class: "muted small" }, it.type === "Movie" ? t("电影") : t("剧集") + (it.tmdb_id ? ` · TMDB ${it.tmdb_id}` : ""))),
+      el("span", { class: "scrape-state " + (it.match_state || "") }, stateText),
+      el("button", { type: "button", class: "small", onclick: () => openMatch(it) }, t("手动匹配")));
+  }));
+}
+
+function openMatch(item) {
+  matchCtx = item;
+  $("#match-title").textContent = t("手动匹配：{0}", item.name);
+  $("#match-q").value = item.name;
+  $("#match-kind").value = item.type === "Series" ? "tv" : "movie";
+  $("#match-results").replaceChildren(el("div", { class: "muted small" }, t("输入片名搜索 TMDB")));
+  $("#match-modal").hidden = false;
+  $("#match-q").focus();
+}
+
+async function searchMatch(ev) {
+  if (ev) ev.preventDefault();
+  const q = $("#match-q").value.trim();
+  if (!q) return;
+  $("#match-results").replaceChildren(el("div", { class: "muted small" }, t("搜索中…")));
+  let page;
+  try {
+    page = await api("GET", "api/scrape/search?" + new URLSearchParams({ q, kind: $("#match-kind").value }));
+  } catch (e) {
+    $("#match-results").replaceChildren(el("div", { class: "err" }, e.message));
+    return;
+  }
+  if (!page.items.length) {
+    $("#match-results").replaceChildren(el("div", { class: "muted small" }, t("没有找到「{0}」相关的内容。", q)));
+    return;
+  }
+  $("#match-results").replaceChildren(...page.items.map((hit) => {
+    const row = el("div", { class: "match-hit", role: "button", tabindex: "0" },
+      hit.poster ? el("img", { src: hit.poster, alt: "" }) : el("img", { alt: "" }),
+      el("div", {},
+        el("b", {}, hit.title + (hit.year ? ` (${hit.year})` : "")),
+        el("div", { class: "muted small" }, (hit.overview || "").slice(0, 120))));
+    row.onclick = () => applyMatch(hit.id);
+    row.onkeydown = (e) => { if (e.key === "Enter") applyMatch(hit.id); };
+    return row;
+  }));
+}
+
+async function applyMatch(tmdbID) {
+  if (!matchCtx) return;
+  try {
+    await api("POST", "api/scrape/match", { id: matchCtx.id, tmdb_id: tmdbID });
+    $("#match-modal").hidden = true;
+    flash($("#scrape-msg"), t("匹配已更新。"), true);
+    await loadScrape();
+  } catch (e) {
+    flash($("#scrape-msg"), e.message, false);
+  }
+}
+
+$("#scrape-start").addEventListener("click", (ev) => busy(ev.target, async () => {
+  try {
+    renderScrapeStatus(await api("POST", "api/scrape/scan", {}));
+    await loadScrapeItems();
+  } catch (e) {
+    flash($("#scrape-msg"), e.message, false);
+  }
+}));
+$("#scrape-cancel").addEventListener("click", async () => {
+  try { renderScrapeStatus(await api("POST", "api/scrape/cancel", {})); } catch { /* ignore */ }
+});
+$("#scrape-filter").addEventListener("change", loadScrapeItems);
+$("#match-form").addEventListener("submit", searchMatch);
+$("#match-close").addEventListener("click", () => { $("#match-modal").hidden = true; });
+$("#match-modal").addEventListener("click", (e) => { if (e.target.id === "match-modal") $("#match-modal").hidden = true; });

@@ -42,8 +42,15 @@ func (f *fakeBackend) LocalImageBase() string     { return "http://127.0.0.1:1" 
 func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 	return config.LibraryConfig{GenreShelves: true}
 }
-func (f *fakeBackend) LocalPlay(int64) error { return nil }
-func (f *fakeBackend) LocalStop() error      { return nil }
+func (f *fakeBackend) LocalPlay(int64) error      { return nil }
+func (f *fakeBackend) LocalStop() error           { return nil }
+func (f *fakeBackend) ScrapeStatus() ScrapeStatus { return ScrapeStatus{} }
+func (f *fakeBackend) ScrapeStart(string) error   { return nil }
+func (f *fakeBackend) ScrapeCancel()              {}
+func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit, error) {
+	return nil, nil
+}
+func (f *fakeBackend) ScrapeMatch(context.Context, int64, int64) error { return nil }
 
 var client *http.Client
 

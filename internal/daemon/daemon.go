@@ -104,6 +104,18 @@ type Daemon struct {
 	local     atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
 	imageBase atomic.Value                 // string: TMDB image base for the image proxy
 	libCfg    atomic.Value                 // config.LibraryConfig for the UI
+	scrapeCfg atomic.Value                 // config.ScrapeConfig for the scraper UI
+
+	scrapeMu      sync.Mutex
+	scrapeRunning bool
+	scrapePhase   string
+	scrapeTotal   int
+	scrapeDone    int
+	scrapeMatched int
+	scrapeFailed  int
+	scrapeCurrent string
+	scrapeErr     string
+	scrapeCancel  context.CancelFunc
 
 	// Owned by the Run goroutine.
 	cfg        *config.Config // last valid config (env applied)
@@ -528,6 +540,7 @@ func (d *Daemon) shutdown() {
 		d.uiSrv.Close()
 		d.setUIServer(nil)
 	}
+	d.cancelScrape()
 	d.closeTray()
 	if st := d.local.Swap(nil); st != nil {
 		_ = st.Close()
@@ -582,6 +595,7 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 		base = config.DefaultTMDBImages
 	}
 	d.imageBase.Store(base)
+	d.scrapeCfg.Store(c)
 	d.setNote("scrape", i18n.Msg{})
 	if !c.Enabled {
 		return

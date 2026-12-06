@@ -67,6 +67,7 @@ type Query struct {
 	SeriesKey string
 	Search    string
 	Genre     string
+	State     MatchState
 	Sort      Sort
 	Start     int
 	Limit     int
