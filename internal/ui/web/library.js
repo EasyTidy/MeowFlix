@@ -224,6 +224,18 @@ function hero(it, { detail = false } = {}) {
 // ---- views ------------------------------------------------------------------
 
 let homeCache = null;
+let homeBgResize = null; // removes the page-background resize listener
+
+// trackHeaderOffset keeps the page artwork aligned with the top of the page
+// when the header wraps to a different height (narrow windows).
+function trackHeaderOffset(node) {
+  const topBar = document.querySelector(".top");
+  const sync = () => node.style.setProperty("--top-offset", `${topBar ? topBar.offsetHeight : 0}px`);
+  if (homeBgResize) homeBgResize();
+  sync();
+  window.addEventListener("resize", sync);
+  homeBgResize = () => window.removeEventListener("resize", sync);
+}
 
 async function viewHome() {
   if (source === "local") return viewLocalHome();
@@ -406,6 +418,7 @@ async function viewLocalHome() {
   }
   const nodes = [];
   const pageBg = createPageBg();
+  trackHeaderOffset(pageBg.node);
   if (doc.featured?.length) {
     nodes.push(await localHero(doc.featured, pageBg));
   }
@@ -718,7 +731,10 @@ async function route() {
   const settings = name === "settings";
   const homeOverlay = source === "local" && name === "home";
   document.body.classList.toggle("local-home", homeOverlay);
-  if (!homeOverlay) clearAmbient();
+  if (!homeOverlay) {
+    clearAmbient();
+    if (homeBgResize) { homeBgResize(); homeBgResize = null; }
+  }
   $("#view-settings").hidden = !settings;
   lib.hidden = settings;
   if (settings) return;
