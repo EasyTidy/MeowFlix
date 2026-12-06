@@ -954,3 +954,24 @@ body.app-window.nav-side .side-head { margin-top: 6px; }
 }
 .search-hero-input::placeholder { color: var(--lib-muted); }
 .search-page .lib-msg { padding: 48px 28px; text-align: left; }
+
+/* Search page chrome: nav hidden, centered field, back button and type tabs. */
+body.searching .mainnav { display: none; }
+.search-top { position: relative; display: flex; justify-content: center; padding: 22px 28px 0; }
+.search-top .search-hero { margin: 0; width: min(720px, 100%); }
+.search-back {
+  position: absolute; left: 28px; top: 22px;
+  width: 40px; height: 40px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--card); color: var(--lib-text);
+  display: grid; place-items: center; cursor: pointer;
+  box-shadow: 0 4px 14px -10px var(--shadow-strong);
+}
+.search-back svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.search-back:hover { background: var(--chip-hover); }
+.search-tabs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 14px 28px 6px; }
+.search-tab {
+  height: 32px; padding: 0 14px; border-radius: 99px; cursor: pointer;
+  border: 1px solid var(--border); background: transparent; color: var(--lib-muted); font-size: 13px;
+}
+.search-tab:hover { color: var(--lib-text); background: var(--chip); }
+.search-tab.active { background: var(--chip-hover); border-color: transparent; color: var(--lib-text); }

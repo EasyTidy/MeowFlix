@@ -697,8 +697,15 @@ async function viewGrid(kind, params) {
   await load();
 }
 
-// A dedicated search page: large search field at the top, results below.
-function searchPage(term) {
+// A dedicated search page: back button, centered search field, type tabs.
+function searchTop(term, type) {
+  const back = el("button", { type: "button", class: "search-back", title: t("返回"), "aria-label": t("返回") });
+  back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
+  back.addEventListener("click", () => {
+    if (history.length > 1) history.back();
+    else location.hash = "#/home";
+  });
+
   const form = el("form", { class: "search-hero", role: "search" });
   const btn = el("button", { type: "submit", class: "search-hero-btn", "aria-label": t("搜索") });
   btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
@@ -710,53 +717,79 @@ function searchPage(term) {
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const q = input.value.trim();
-    location.hash = "#/search?" + new URLSearchParams({ q });
+    const p = new URLSearchParams({ q });
+    if (type) p.set("type", type);
+    location.hash = "#/search?" + p;
   });
-  return form;
+  return el("div", { class: "search-top" }, back, form);
 }
 
-function renderSearch(term, content) {
-  lib.replaceChildren(el("div", { class: "search-page" }, searchPage(term), ...content));
+function searchTabs(term, type) {
+  const wrap = el("div", { class: "search-tabs" });
+  const add = (value, label) => {
+    const b = el("button", { type: "button", class: "search-tab" + (type === value ? " active" : "") }, label);
+    b.addEventListener("click", () => {
+      const p = new URLSearchParams({ q: term });
+      if (value) p.set("type", value);
+      location.hash = "#/search?" + p;
+    });
+    wrap.append(b);
+  };
+  add("", t("聚合搜索"));
+  add("movie", t("电影"));
+  add("tv", t("剧集"));
+  return wrap;
+}
+
+function renderSearch(term, type, content) {
+  lib.replaceChildren(
+    el("div", { class: "search-page" }, searchTop(term, type), searchTabs(term, type), ...content));
   window.scrollTo(0, 0);
   requestAnimationFrame(() => document.querySelector(".search-hero-input")?.focus());
 }
 
 async function viewLocalSearch(params) {
   const term = (params.get("q") || "").trim();
+  const type = params.get("type") || "";
   $("#search-input").value = term;
   if (!term) {
-    return renderSearch("", [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
+    return renderSearch("", type, [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
   }
-  renderSearch(term, [el("div", { class: "lib-msg" }, el("p", {}, t("搜索中…")))]);
+  renderSearch(term, type, [el("div", { class: "lib-msg" }, el("p", {}, t("搜索中…")))]);
   let page;
   try {
     page = await api("GET", "api/local/search?" + new URLSearchParams({ q: term }));
   } catch (e) { return localError(e); }
-  if (!page.items.length) {
-    return renderSearch(term, [el("div", { class: "lib-msg" }, el("p", {}, t("没有找到「{0}」相关的内容。", term)))]);
+  let items = page.items || [];
+  if (type === "movie") items = items.filter((it) => it.type === "Movie");
+  else if (type === "tv") items = items.filter((it) => it.type === "Series");
+  if (!items.length) {
+    return renderSearch(term, type, [el("div", { class: "lib-msg" }, el("p", {}, t("没有找到「{0}」相关的内容。", term)))]);
   }
-  renderSearch(term, [
-    el("div", { class: "grid-head" }, el("h1", {}, t("搜索：{0}", term)), el("span", { class: "muted small" }, t("共 {0} 项", page.total))),
-    el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))),
+  renderSearch(term, type, [
+    el("div", { class: "grid-head" }, el("h1", {}, t("搜索：{0}", term)), el("span", { class: "muted small" }, t("共 {0} 项", items.length))),
+    el("div", { class: "grid" }, ...items.map((it) => card(it, false))),
   ]);
 }
 
 async function viewSearch(params) {
   if (source === "local") return viewLocalSearch(params);
   const term = (params.get("q") || "").trim();
+  const type = params.get("type") || "";
+  const apiType = type === "movie" ? "Movie" : type === "tv" ? "Series" : "Movie,Series,Episode";
   $("#search-input").value = term;
   if (!term) {
-    return renderSearch("", [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
+    return renderSearch("", type, [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
   }
-  renderSearch(term, [el("div", { class: "lib-msg" }, el("p", {}, t("搜索中…")))]);
+  renderSearch(term, type, [el("div", { class: "lib-msg" }, el("p", {}, t("搜索中…")))]);
   let page;
   try {
-    page = await api("GET", "api/library/items?" + new URLSearchParams({ type: "Movie,Series,Episode", search: term, limit: 60, sort: "SortName" }));
+    page = await api("GET", "api/library/items?" + new URLSearchParams({ type: apiType, search: term, limit: 60, sort: "SortName" }));
   } catch (e) { return notConnected(e); }
   if (!page.items.length) {
-    return renderSearch(term, [el("div", { class: "lib-msg" }, el("p", {}, t("没有找到「{0}」相关的内容。", term)))]);
+    return renderSearch(term, type, [el("div", { class: "lib-msg" }, el("p", {}, t("没有找到「{0}」相关的内容。", term)))]);
   }
-  renderSearch(term, [
+  renderSearch(term, type, [
     el("div", { class: "grid-head" }, el("h1", {}, t("搜索：{0}", term)), el("span", { class: "muted small" }, t("共 {0} 项", page.total))),
     el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))),
   ]);
@@ -921,6 +954,7 @@ async function route() {
   const settings = name === "settings";
   const homeOverlay = source === "local" && name === "home";
   document.body.classList.toggle("local-home", homeOverlay);
+  document.body.classList.toggle("searching", name === "search");
   if (!homeOverlay) {
     document.body.classList.remove("no-top-fade");
     clearAmbient();
