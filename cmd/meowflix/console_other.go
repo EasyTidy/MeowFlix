@@ -2,4 +2,4 @@
 
 package main
 
-func hideConsole() {}
+func setupConsole(bool) {}

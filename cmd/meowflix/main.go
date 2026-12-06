@@ -42,6 +42,7 @@ var (
 func main() {
 	// `meowflix scrape ...` indexes media folders without starting the daemon.
 	if len(os.Args) > 1 && os.Args[1] == "scrape" {
+		setupConsole(true)
 		runScrape(os.Args[2:])
 		return
 	}

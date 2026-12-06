@@ -2,18 +2,29 @@
 
 package main
 
-import "syscall"
-
-var (
-	user32           = syscall.NewLazyDLL("user32.dll")
-	getConsoleWindow = user32.NewProc("GetConsoleWindow")
-	showWindow       = user32.NewProc("ShowWindow")
+import (
+	"os"
+	"syscall"
 )
 
-// hideConsole hides the console window of GUI-style launches (daemon,
-// settings, window). CLI commands keep their console for output.
-func hideConsole() {
-	if h, _, _ := getConsoleWindow.Call(); h != 0 {
-		_, _, _ = showWindow.Call(h, 0) // SW_HIDE
+var (
+	consoleKernel32   = syscall.NewLazyDLL("kernel32.dll")
+	procAttachConsole = consoleKernel32.NewProc("AttachConsole")
+)
+
+// setupConsole reattaches stdout/stderr to the parent terminal for CLI
+// subcommands. The executable is built with -H=windowsgui so the daemon,
+// settings and window launches never allocate a console (Windows Terminal
+// would otherwise show a tab).
+func setupConsole(attach bool) {
+	if !attach {
+		return
+	}
+	if r, _, _ := procAttachConsole.Call(0xFFFFFFFF); r == 0 { // ATTACH_PARENT_PROCESS
+		return
+	}
+	if f, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0); err == nil {
+		os.Stdout = f
+		os.Stderr = f
 	}
 }
