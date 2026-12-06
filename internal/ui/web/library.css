@@ -951,3 +951,6 @@ body.app-window.nav-side .titlebar-strip::before {
   stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
 }
 body.app-window.nav-side #lang-toggle svg { width: 18px; height: 18px; }
+
+/* A little more breathing room above the side-rail logo. */
+body.app-window.nav-side .side-head { margin-top: 6px; }
