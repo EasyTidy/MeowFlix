@@ -809,3 +809,45 @@ body:not(.nav-side) .top .search { width: 36px; }
 body:not(.nav-side) .top .search-toggle { width: 36px; }
 body:not(.nav-side) .top .search.open { width: 280px; }
 body:not(.nav-side) .top .search.open input { height: 34px; padding-left: 36px; }
+
+/* Transparent top bar over artwork: dark frosted controls with white text
+   for readable labels on bright backdrops. Same 3px inner padding for the
+   source and navigation capsules. */
+body.local-home.no-top-fade .top {
+  color: #fff;
+}
+body.local-home.no-top-fade .top .source-switch,
+body.local-home.no-top-fade .top .mainnav,
+body.local-home.no-top-fade .top .search,
+body.local-home.no-top-fade .top .theme-toggle {
+  background: rgba(10, 14, 18, .38);
+  border: 1px solid rgba(255, 255, 255, .16);
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .14), inset 0 1px 0 rgba(255, 255, 255, .10);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+}
+body.local-home.no-top-fade .top .source-switch { padding: 3px; }
+body.local-home.no-top-fade .top .mainnav { padding: 3px; }
+body.local-home.no-top-fade .top .source-switch button,
+body.local-home.no-top-fade .top .mainnav a {
+  color: rgba(255, 255, 255, .80);
+  text-shadow: inherit;
+}
+body.local-home.no-top-fade .top .source-switch button:hover,
+body.local-home.no-top-fade .top .mainnav a:hover {
+  background: rgba(255, 255, 255, .10);
+  color: #fff;
+}
+body.local-home.no-top-fade .top .source-switch button.active,
+body.local-home.no-top-fade .top .mainnav a.active {
+  background: rgba(255, 255, 255, .18);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+body.local-home.no-top-fade .top .theme-toggle { color: #fff; }
+body.local-home.no-top-fade .top .search-ico { color: #fff; opacity: .85; }
+body.local-home.no-top-fade .top .search input { color: #fff; }
+body.local-home.no-top-fade .top .search input::placeholder { color: rgba(255, 255, 255, .65); }
+body.app-window.local-home-light.no-top-fade:not(.nav-side) .window-controls { color: #fff; }
