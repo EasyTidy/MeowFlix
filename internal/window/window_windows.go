@@ -3,9 +3,13 @@
 package window
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -225,15 +229,23 @@ func (c *chrome) setIcon(style string) {
 	if len(data) == 0 {
 		return
 	}
-	sum := sha256.Sum256(data)
-	path := filepath.Join(os.TempDir(), "meowflix-icon-"+hex.EncodeToString(sum[:6])+".ico")
-	if _, err := os.Stat(path); err != nil {
-		if os.WriteFile(path, data, 0o644) != nil {
-			return
-		}
-	}
-	p, _ := windows.UTF16PtrFromString(path)
+	// The page header already carries the brand logo. Hide the small caption
+	// icon so the same mark is not shown twice, while keeping the big icon in
+	// the taskbar and Alt+Tab.
+	small := transparentCaptionICO()
 	for _, k := range []struct{ which, metric uintptr }{{iconSmall, smCxSmIcon}, {iconBig, smCxIcon}} {
+		use := data
+		if k.which == iconSmall && len(small) > 0 {
+			use = small
+		}
+		sum := sha256.Sum256(use)
+		path := filepath.Join(os.TempDir(), "meowflix-icon-"+hex.EncodeToString(sum[:6])+".ico")
+		if _, err := os.Stat(path); err != nil {
+			if os.WriteFile(path, use, 0o644) != nil {
+				continue
+			}
+		}
+		p, _ := windows.UTF16PtrFromString(path)
 		size, _, _ := procGetSystemMetrics.Call(k.metric)
 		h, _, _ := procLoadImage.Call(0, uintptr(unsafe.Pointer(p)), imageIcon, size, size, lrLoadFromFile)
 		if h != 0 {
@@ -241,6 +253,28 @@ func (c *chrome) setIcon(style string) {
 		}
 	}
 	c.cur = style
+}
+
+// transparentCaptionICO returns a 16x16 fully transparent ICO. Windows uses
+// it for WM_SETICON/ICON_SMALL, which leaves the caption without a duplicate
+// app mark; ICON_BIG still supplies the taskbar icon.
+func transparentCaptionICO() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		return nil
+	}
+	payload := pngBuf.Bytes()
+	ico := make([]byte, 22+len(payload))
+	ico[2] = 1 // ICONDIR.type = icon
+	ico[4] = 1 // ICONDIR.count
+	ico[6], ico[7] = 16, 16
+	binary.LittleEndian.PutUint16(ico[10:], 1)  // planes
+	binary.LittleEndian.PutUint16(ico[12:], 32) // bit count
+	binary.LittleEndian.PutUint32(ico[14:], uint32(len(payload)))
+	binary.LittleEndian.PutUint32(ico[18:], 22) // image offset
+	copy(ico[22:], payload)
+	return ico
 }
 
 // singleInstance takes a per-data-dir mutex; first is false when another
