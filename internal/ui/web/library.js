@@ -291,6 +291,31 @@ async function viewHome() {
   lib.replaceChildren(...nodes);
 }
 
+async function viewRecent() {
+  message([el("p", {}, t("正在加载最近观看…"))]);
+  let row;
+  if (source === "local") {
+    let doc;
+    try { doc = await api("GET", "api/local/home"); } catch (e) { return localError(e); }
+    row = (doc.rows || []).find((r) => r.kind === "continue");
+  } else {
+    let doc = homeCache;
+    if (!doc) {
+      try { doc = await api("GET", "api/library/home"); } catch (e) { return notConnected(e); }
+      homeCache = doc;
+    }
+    row = (doc.rows || []).find((r) => r.kind === "resume");
+  }
+  const items = row?.items || [];
+  if (!items.length) return message([el("p", {}, t("还没有最近观看记录。"))]);
+  lib.replaceChildren(
+    el("div", { class: "grid-head" },
+      el("h1", {}, t("最近观看")),
+      el("span", { class: "muted small" }, t("共 {0} 项", items.length))),
+    el("div", { class: "grid" }, ...items.map((it) => card(it, false))));
+  window.scrollTo(0, 0);
+}
+
 const SORTS = [
   ["DateCreated:Descending", t("最新添加")],
   ["PremiereDate:Descending", t("最新上映")],
@@ -831,7 +856,7 @@ let lastRouteName = "";
 // direction of the navigation order.
 function animateRoute(prev, name) {
   const target = name === "settings" ? $("#view-settings") : lib;
-  const order = ["home", "movies", "tv", "settings"];
+  const order = ["home", "recent", "movies", "tv", "settings"];
   const pi = order.indexOf(prev), ni = order.indexOf(name);
   let cls = "view-anim";
   if (prev && pi >= 0 && ni >= 0 && pi !== ni) {
@@ -858,7 +883,7 @@ async function route() {
       document.querySelector('#top-settings')?.classList.add("active");
     }
   }
-  setTitle({ home: t("主页"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
+  setTitle({ home: t("主页"), recent: t("最近观看"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
   const settings = name === "settings";
   const homeOverlay = source === "local" && name === "home";
   document.body.classList.toggle("local-home", homeOverlay);
@@ -878,6 +903,7 @@ async function route() {
   }
   let viewDone;
   switch (name) {
+    case "recent": viewDone = viewRecent(); break;
     case "movies": viewDone = viewGrid("movies", params); break;
     case "tv": viewDone = viewGrid("tv", params); break;
     case "item": viewDone = viewItem(decodeURIComponent(parts[1] || "")); break;

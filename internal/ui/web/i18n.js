@@ -118,6 +118,8 @@ Object.assign(window.meowLang.EN, {
     "One genre per line, e.g. Action, Drama; leave empty to pick the most common ones",
   "类型：{0}": "Genre: {0}", "全部": "All",
   "继续观看": "Continue watching", "最近添加": "Recently added", "高分推荐": "Top rated",
+  "最近观看": "Recently watched", "正在加载最近观看…": "Loading recently watched…",
+  "还没有最近观看记录。": "Nothing watched recently.",
   "本地刮削库为空，请先在命令行运行 meowflix scrape。": "The local library is empty. Run meowflix scrape first.",
   "本地库播放将在下一步开放": "Playing from the local library comes in the next step",
   "该条目没有可用文件": "This item has no playable file",
