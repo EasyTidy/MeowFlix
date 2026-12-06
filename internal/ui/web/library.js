@@ -639,6 +639,13 @@ $("#search-form").addEventListener("submit", (ev) => {
 });
 
 window.addEventListener("hashchange", route);
+// Soft header transition: a blur is always on; the shadow fades in on scroll.
+const topBar = document.querySelector(".top");
+const syncHeader = () => {
+  if (topBar) topBar.classList.toggle("scrolled", window.scrollY > 8);
+};
+window.addEventListener("scroll", syncHeader, { passive: true });
+syncHeader();
 
 // If the first status request fails, still show something.
 setTimeout(() => { if (firstRoute) { firstRoute = false; route(); } }, 4000);
