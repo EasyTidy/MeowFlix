@@ -533,11 +533,27 @@ async function localHero(items, pageBg, mode) {
     dots.querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === n));
   };
 
+  // Auto-advance through the billboard; hovering pauses it, and a detached
+  // hero (after leaving the home) stops it.
+  let autoTimer = 0;
+  const stopAuto = () => { if (autoTimer) { clearInterval(autoTimer); autoTimer = 0; } };
+  const startAuto = () => {
+    stopAuto();
+    if (items.length < 2) return;
+    autoTimer = setInterval(() => {
+      if (!wrap.isConnected) { stopAuto(); return; }
+      if (document.hidden || swapping) return;
+      apply((current + 1) % items.length, false);
+    }, 7000);
+  };
   items.forEach((_, i) => dots.append(el("i", {
     class: i === 0 ? "on" : "",
-    onclick: () => { if (!swapping) apply(i, false); },
+    onclick: () => { if (!swapping) { apply(i, false); startAuto(); } },
   })));
+  wrap.addEventListener("mouseenter", stopAuto);
+  wrap.addEventListener("mouseleave", startAuto);
   apply(0, true);
+  startAuto();
   return wrap;
 }
 

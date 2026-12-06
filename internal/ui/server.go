@@ -23,6 +23,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
@@ -200,6 +201,12 @@ type handler struct {
 	hosts  map[string]bool
 	cookie string // per-port name: cookies are shared across ports of a host
 	server *Server
+
+	// Home billboard: drawn once per daemon run so it stays stable across
+	// navigation and reshuffles on restart.
+	featuredMu   sync.Mutex
+	featured     []localItem
+	featuredDone bool
 }
 
 // noCachePage makes the WebView revalidate the app shell and assets so a new

@@ -27,6 +27,7 @@ type LocalLibrary interface {
 	Counts(int64) (map[scrape.Kind]int, error)
 	Genres(libraryID int64) ([]string, error)
 	Continue(libraryID int64, limit int) ([]scrape.ContinueItem, error)
+	RandomFeatured(limit int) ([]scrape.Item, error)
 }
 
 // localItem is the JSON shape the library page already understands, with
@@ -129,6 +130,27 @@ func (h *handler) localImageURL(path, size string) string {
 		"&v=" + localImageCacheVersion
 }
 
+// featuredBillboard returns up to ten random movies/series with artwork and
+// an overview. The draw is cached for the life of the daemon, so navigating
+// back to the home keeps the same billboard; restarting picks a new set.
+func (h *handler) featuredBillboard(st LocalLibrary) []localItem {
+	h.featuredMu.Lock()
+	defer h.featuredMu.Unlock()
+	if h.featuredDone {
+		return h.featured
+	}
+	items, err := st.RandomFeatured(10)
+	if err != nil {
+		return nil
+	}
+	h.featured = make([]localItem, 0, len(items))
+	for _, it := range items {
+		h.featured = append(h.featured, h.toLocalItem(it))
+	}
+	h.featuredDone = true
+	return h.featured
+}
+
 func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	st := h.b.LocalLibrary()
 	if st == nil {
@@ -138,15 +160,7 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	lang := reqLang(r)
 	settings := h.b.LocalSettings()
 
-	// Featured billboard: well-rated items that have a backdrop.
-	var featured []localItem
-	if items, _, err := st.ListItems(scrape.Query{Kind: scrape.KindSeries, Sort: scrape.SortRating, Limit: 12}); err == nil {
-		for _, it := range items {
-			if it.Backdrop != "" && it.Overview != "" && len(featured) < 3 {
-				featured = append(featured, h.toLocalItem(it))
-			}
-		}
-	}
+	featured := h.featuredBillboard(st)
 
 	var rows []localRow
 

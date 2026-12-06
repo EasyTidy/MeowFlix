@@ -526,6 +526,30 @@ func (s *Store) Genres(libraryID int64) ([]string, error) {
 	return out, rows.Err()
 }
 
+// RandomFeatured returns up to limit random movies and series that have both
+// a backdrop and an overview, so the home billboard can change between runs
+// instead of always showing the same highest-rated titles.
+func (s *Store) RandomFeatured(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	rows, err := s.db.Query(itemColumns+` WHERE kind IN ('movie','series')
+		AND backdrop != '' AND overview != '' ORDER BY RANDOM() LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
 // SetProgress records local playback progress for an episode or movie.
 func (s *Store) SetProgress(itemID int64, position, duration float64) error {
 	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, updated_at)
