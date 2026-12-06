@@ -1327,3 +1327,29 @@ body.nav-side #view-settings .savebar { left: var(--nav-w, 252px); }
   #view-settings .field > div, #view-settings .field > select,
   #view-settings .field > input { grid-column: 1; grid-row: 3; justify-self: start; width: 100%; align-self: start; }
 }
+
+/* Hard override: settings text is left aligned, controls stay on the right. */
+#view-settings .field { grid-template-columns: minmax(0, 1fr) auto; text-align: left; }
+#view-settings .field > label {
+  grid-column: 1 !important; grid-row: 1 !important;
+  justify-self: start !important; width: auto !important; text-align: left !important;
+}
+#view-settings .field .hint,
+#view-settings .field .env {
+  grid-column: 1 !important; grid-row: 2 !important;
+  justify-self: start !important; width: auto !important; text-align: left !important;
+}
+#view-settings .field > div,
+#view-settings .field > select,
+#view-settings .field > input:not([type=checkbox]) {
+  grid-column: 2 !important; grid-row: 1 / span 2 !important;
+  justify-self: end !important; align-self: center !important;
+}
+@media (max-width: 900px) {
+  #view-settings .field > div,
+  #view-settings .field > select,
+  #view-settings .field > input:not([type=checkbox]) {
+    grid-column: 1 !important; grid-row: 3 !important;
+    justify-self: start !important; width: 100% !important; align-self: start !important;
+  }
+}
