@@ -498,6 +498,13 @@ async function localHero(items, pageBg, mode) {
   const dots = el("div", { class: "dots" });
   let current = -1;
   let swapping = false;
+  // Warm the title logos and backdrops so switching slides does not pop in
+  // the clearlogo a frame late.
+  for (const it of items) {
+    for (const u of [it.logo_url, it.backdrop_url]) {
+      if (u) { const im = new Image(); im.src = u; }
+    }
+  }
 
   const apply = (n, initial) => {
     if (n === current) return;
@@ -507,16 +514,18 @@ async function localHero(items, pageBg, mode) {
     if (initial) {
       wrap.append(fresh, dots);
     } else {
-      // The new slide fades in over the old one, then replaces it.
+      // The new slide fades in over the old one; the old text is hidden at
+      // once so two titles never overlap, then the old node is removed.
       fresh.classList.add("hero-enter");
       wrap.insertBefore(fresh, dots);
+      old?.classList.add("hero-leave");
       requestAnimationFrame(() => fresh.classList.add("hero-in"));
       swapping = true;
       setTimeout(() => {
         old?.remove();
         fresh.classList.remove("hero-enter", "hero-in");
         swapping = false;
-      }, 520);
+      }, 320);
     }
     current = n;
     pageBg?.set(items[n].backdrop_url);

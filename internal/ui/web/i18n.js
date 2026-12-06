@@ -106,7 +106,9 @@ Object.assign(window.meowLang.EN, {
   "TMDB：{0}": "TMDB: {0}", "未配置": "not configured", "已配置": "configured",
   "正在扫描：{0} {1}/{2}，匹配 {3}，失败 {4}": "Scanning: {0} {1}/{2}, matched {3}, failed {4}",
   "上次扫描：共 {0}，匹配 {1}，失败 {2}": "Last scan: {0} items, matched {1}, failed {2}",
-  "匹配项": "Matches", "未匹配": "Unmatched", "自动匹配": "Auto", "手动匹配": "Manual", "匹配失败": "Failed",
+  "匹配项": "Matches",
+  "按 TMDB 匹配状态筛选；点击条目可手动重新匹配":
+    "Filter by TMDB match status; click an item to search again", "未匹配": "Unmatched", "自动匹配": "Auto", "手动匹配": "Manual", "匹配失败": "Failed",
   "手动匹配：{0}": "Match manually: {0}", "输入片名搜索 TMDB": "Search TMDB by title",
   "没有符合条件的条目。": "No matching items.",
   "匹配已更新。": "Match updated.", "关闭窗口": "Close",
