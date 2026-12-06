@@ -7,11 +7,11 @@
 </h1>
 
 <p align="center"><sub>Formerly <b>MeowFlixEmby</b>. The executable (<code>meowflix.exe</code>), config file
-(<code>meowflix.yaml</code>), release asset names, the Windows service name and the install folder keep the
-old names so existing installs and auto-updates keep working.</sub></p>
+(<code>meowflix.yaml</code>), release assets, the Windows service name and the install folder keep the
+old names, so existing installs and auto-updates need no migration.</sub></p>
 
 <p align="center">
-  <strong>MeowFlix is a lightweight Emby / Jellyfin local playback bridge.</strong>
+  <strong>An Emby / Jellyfin casting bridge with a local media library companion.</strong>
 </p>
 
 <p align="center">
@@ -22,98 +22,112 @@ old names so existing installs and auto-updates keep working.</sub></p>
 </p>
 
 <p align="center">
-  <sub>Cast playback from the Emby / Jellyfin web UI to your local media player.<br>
-  Smart routing picks the best path — direct disk, cloud drive, or server stream.<br>
-  No userscripts · No server modifications · mpv / VLC / PotPlayer / MPC-HC</sub>
+  <sub>Cast Emby / Jellyfin web playback to a local player,<br>
+  and browse the same folders in a built-in library: scan local or mounted cloud storage,
+  scrape TMDB metadata, write NFO/artwork, play locally.<br>
+  Smart routing · no userscript · no server changes · mpv / VLC / MPC-HC / PotPlayer</sub>
 </p>
 
 <p align="center">
-  <a href="README.zh-CN.md">🇨🇳 中文文档</a> &nbsp;·&nbsp;
+  <a href="README.zh-CN.md">🇨🇳 简体中文</a> &nbsp;·&nbsp;
   <a href="docs/Getting-Started-Windows.md">📖 Getting Started (Windows)</a> &nbsp;·&nbsp;
-  <a href="docs/Configuration.md">⚙️ Configuration</a>
+  <a href="docs/Configuration.md">⚙️ Configuration Guide</a>
 </p>
 
 ---
 
-## Table of Contents
+## Contents
 
 - [How It Works](#how-it-works)
-- [Key Features](#key-features)
+- [Features](#features)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
-- [Configuration](#configuration)
-- [Build (from source)](#build-from-source)
+- [Media Library & Scraping](#media-library--scraping)
+- [Where Configuration Lives](#where-configuration-lives)
+- [Building from Source](#building-from-source)
 - [Running Modes](#running-modes)
-- [Advanced Usage](#advanced-usage)
+- [Advanced](#advanced)
 - [Design Docs](#design-docs)
 - [License](#license)
 
-## Demo
-
-> <!-- TODO: replace with actual screenshots / GIF -->
-> ![Play On 示例](docs/images/demo.gif)
->
-> **1.** Open Emby/Jellyfin in your browser → click a video → **Play On / Cast** → select **MeowFlix**
->
-> **2.** Your local media player launches and starts playing
->
-> **3.** Pause, seek, next episode from the web UI — all synced. Progress reported back to server.
->
-> ```
-> ┌─────────────────┐     WebSocket      ┌──────────────┐     IPC / CLI      ┌───────────┐
-> │  Emby / Jellyfin │ ◄────────────────► │  MeowFlix │ ─────────────────► │   mpv /   │
-> │    (Web UI)      │   PlayOn + Remote  │   (daemon)    │   launch & control │   VLC …   │
-> └─────────────────┘                    └──────────────┘                    └───────────┘
-> ```
-
 ## How It Works
 
-MeowFlix runs as a background daemon. It registers itself as a castable session with Emby/Jellyfin via WebSocket. When you click **Play On / Cast** in the web UI and select your device, the server sends the playback command to this process, which launches your local media player.
+MeowFlix is a local daemon with two cooperating paths:
+
+```
+① Web casting
+┌─────────────────┐     WebSocket      ┌──────────────┐     IPC / CLI      ┌───────────┐
+│  Emby / Jellyfin │ ◄────────────────► │   MeowFlix   │ ─────────────────► │   mpv /   │
+│    (web client)  │   PlayOn + remote  │  (this PC)   │   launch + control │   VLC …   │
+└─────────────────┘                    └──────┬───────┘                    └───────────┘
+                                              │ ② built-in media library (SQLite)
+                                              ▼
+                                    scan folders → TMDB match → index/NFO/artwork
+                                    browse locally → play here → keep progress
+```
+
+1. **Web casting**: registers itself as a castable session over WebSocket. Click **Play On** in the
+   web client and the server pushes playback here; the local player launches, and pause/seek/next
+   plus progress reports stay in sync.
+2. **Local media library**: scans mounted folders (local disks, NAS, cloud-drive mounts) directly,
+   matches metadata with TMDB, stores an SQLite index plus NFO/artwork, and lets you browse, search,
+   resume and play on this PC without streaming through the server.
 
 ### Smart Routing
 
-Automatically picks the best playback path:
-
-| Priority | Source | Method |
+| Priority | Source | Playback |
 |:---:|:---|:---|
-| 1 | Cloud drive (strm / direct HTTP URL) | **Direct cloud-drive URL** — bypass server relay |
-| 2 | NAS drive mounted locally | **Local disk path** — direct file access |
-| 3 | Everything else | **HTTP Direct Stream** via server |
+| 1 | Cloud-drive mount (strm / direct HTTP source) | **Direct cloud URL** — bypasses the server |
+| 2 | NAS disk mounted locally | **Local disk path** — direct file access |
+| 3 | Everything else | **HTTP Direct Stream** — server stream |
 
-## Key Features
+## Features
 
-- **Remote Cast** — Click "Play On" in the web UI, local player launches instantly
-- **Smart Routing** — 4-tier strategy: DirectDisk → Openlist Direct → DirectURL → HTTP Stream
-- **Multi-Player** — mpv (full remote), VLC, MPC-HC, PotPlayer, generic
-- **Playback Control** — Pause / Seek / Volume / Mute / Subtitle & Audio Track switching
-- **Auto-Next + Progress Sync** — Next episode at ≥90% completion; progress synced to server
-- **Settings Page** — Double-click `meowflix.exe` or use the tray menu to edit all settings in the browser; if it is already running, double-click just opens the page. Config file changes apply live
-- **System Tray** — Optional Windows tray icon (off by default) with settings / update / reload / quit, four icon styles
-- **Auto Update** — Checks GitHub Releases, verifies SHA256, swaps the binary and restarts; optional download mirror
-- **Cross-Platform Auto-Start** — Windows service / user-level startup, Linux systemd, macOS launchd
-- **Zero Server Changes** — No scripts, no plugins, no server modifications
-- **FFI Embedding** — Compiles to a C shared library for Electron / Tauri / Qt hosts
+**Casting & playback**
+- **Remote cast** — "Play On" in the web client launches the local player; remote control and progress sync
+- **Smart routing** — local disk → cloud direct → DirectURL → server stream
+- **Players** — mpv (full control), VLC, MPC-HC, PotPlayer, any executable
+- **Auto-next** — next episode at ≥90% completion
+
+**Built-in media library**
+- **Library UI** — home, movies, TV, detail, search; continue watching, optional genre shelves, poster wall
+- **TMDB scraping** — recognises movies, shows, seasons and episodes (including Chinese naming); title+year matching; manual re-match when unsure
+- **NFO / artwork** — Emby / Jellyfin / Kodi compatible `.nfo`, posters, fanart and episode stills
+- **Local playback & progress** — click an item to play here; progress is stored in SQLite and powers "Continue watching"
+- **Library management** — add/edit/delete folders, folder picker, per-library scan, live progress
+
+**Experience**
+- **Settings page** — double-click `meowflix.exe` or use the tray menu; changes apply without a restart
+- **Light / dark theme and Chinese / English UI**
+- **Tray icon** (optional, Windows): settings / check updates / reload / quit, four icon styles
+- **Auto-update** — GitHub Releases → SHA256 verification → replace and restart; configurable download mirror
+- **Cross-platform start-up** — Windows service / login autostart (no admin), Linux systemd, macOS launchd
+- **FFI embedding** — C shared library with the cast lifecycle and the full scraper API
 
 ## Installation
 
-### Download Prebuilt Binary (Recommended)
+### Download Prebuilt (Recommended)
 
-Go to the [Releases](https://github.com/EasyTidy/MeowFlix/releases) page. Every platform has an installer and a plain archive:
+From the [Releases](https://github.com/EasyTidy/MeowFlix/releases) page. Every platform has an
+installer and a plain archive:
 
-| Platform | Installer | Archive (extract and run) |
+| Platform | Installer | Archive |
 |:---|:---|:---|
 | Windows x64 / ARM64 | `meowflix_<version>_windows_<arch>_setup.exe` | `meowflix_<version>_windows_<arch>.zip` |
 | Linux x64 / ARM64 | `meowflix_<version>_linux_<arch>.deb` / `.rpm` | `meowflix_<version>_linux_<arch>.tar.gz` |
 | macOS (Intel + Apple silicon) | `meowflix_<version>_darwin_universal.pkg` | `meowflix_<version>_darwin_<arch>.tar.gz` |
 
-- **Windows installer**: installs per user to `%LOCALAPPDATA%\Programs\MeowFlixEmby` without admin rights, with an optional desktop shortcut; uninstalling keeps your config.
-- **Linux / macOS installers** install system-wide (`/usr/bin`, `/usr/local/bin`), so the in-app updater cannot replace them; upgrade by installing the new package.
-- The installers are unsigned: Windows shows a SmartScreen prompt ("More info → Run anyway"); on macOS right-click → Open, or allow it under System Settings → Privacy & Security.
-- Extract archives to a permanent folder (e.g. `C:\meowflix` on Windows, `~/meowflix` on Linux/macOS).
+- **Windows installer**: per-user install under `%LOCALAPPDATA%\Programs\MeowFlixEmby`, no admin,
+  optional desktop shortcut; uninstalling keeps the config.
+- **Linux / macOS installers** are system-wide (`/usr/bin`, `/usr/local/bin`); the in-app updater
+  cannot replace them, so upgrade by installing the new package.
+- Installers are unsigned: Windows shows SmartScreen ("More info → Run anyway"); on macOS
+  right-click → Open.
+- Archives can be extracted anywhere.
 
-> **Windows users:** see the [Getting Started Guide (Windows)](docs/Getting-Started-Windows.md) for a step-by-step walkthrough — no CLI needed.
+> **Windows users:** see the [Getting Started Guide](docs/Getting-Started-Windows.md).
 
-### Install from Source
+### From Source
 
 Requires [Go 1.25+](https://go.dev/dl/).
 
@@ -125,124 +139,209 @@ go build ./cmd/meowflix
 
 ## Quick Start
 
+1. **Prepare the config** (at minimum: server address, username, password):
+
 ```bash
-# 1. Create your config from the template
 cp configs/meowflix.example.yaml meowflix.yaml
-
-# 2. Edit meowflix.yaml — at minimum, set your server address and credentials:
-#    server:
-#      type: emby             # emby or jellyfin
-#      address: http://192.168.1.10:8096
-#      username: your-name
-#      password: "your-password"
-
-# 3. Run
-./meowflix -config meowflix.yaml
 ```
-
-You should see `authenticated` in the console. Open your Emby/Jellyfin web UI, play a video,
-click **Play On / Cast**, and select your device.
-
-## Configuration
-
-See the full **[Configuration Guide](docs/Configuration.md)** for every option.
-
-The minimal config only needs the `server` block:
 
 ```yaml
 server:
-  type: emby
-  address: http://your-server:8096
-  username: your-name
+  type: emby                 # emby | jellyfin
+  address: http://192.168.1.10:8096
+  username: your-user
   password: "your-password"
+players:
+  default: mpv
+  exe:
+    mpv: C:\Green\mpv\mpv.exe
 ```
 
-> **Important:** Only **username + password** works as a cast target. API Key alone cannot be discovered.
+2. **Start it**: double-click `meowflix.exe` (or run `meowflix -config meowflix.yaml`). A second
+   double-click only opens the settings page of the running instance.
 
-## Build (from Source)
+3. **Open the settings page** (double-click or tray → Open settings):
+   - **Settings**: server, players, path mapping, openlist, theme/language, tray, updates, log
+   - **Libraries**: folders, TMDB key/mirror/language, NFO and artwork toggles
+   - **Scraping**: scan progress, match list, manual re-match
+   - **YAML editor** (advanced): raw config file
+
+4. **Create a library**: Libraries → Add library → pick folder and kind → enter a TMDB key →
+   Save → Scan.
+
+5. **Use it**:
+   - Web client: play → **Play On** → this PC
+   - Or browse the built-in library and click play
+
+> For Emby to pick up the generated NFO/artwork, enable "prefer NFO / local images" in the
+> library settings and refresh metadata.
+
+## Media Library & Scraping
+
+### Storage
+
+All library data lives in an **SQLite** database next to the config (default `meowflix.db`):
+
+| Table / setting | Contents |
+|:---|:---|
+| `libraries` | folder name, path, kind (auto/movies/tv), enabled |
+| `settings` | TMDB key/API/image base/language, NFO and artwork toggles |
+| `items` | movies/shows/episodes: title, year, overview, rating, genres, TMDB id, images, match state |
+| `scrape_runs` | scan history |
+| `play_history` | local playback position (feeds "Continue watching", separate from Emby progress) |
+
+On first start, `scrape.roots`, TMDB settings and NFO/artwork toggles from the config file are
+imported as initial values; afterwards SQLite is authoritative. The database path and the scraper
+master switch stay in the config (`scrape.db`, `scrape.enabled`).
+
+### Scraper flow
+
+1. Scan folders: movies, show/season folders and episode files (Chinese names, years, `S01E02`,
+   `第01集`, `1x02`, multi-episode, multi-version merging).
+2. Match with TMDB (title variants, retry without year, localized and original names); low
+   confidence is never written silently.
+3. Write the SQLite index and, if enabled, NFO files and artwork.
+4. Re-match failures by hand from the Scraping tab.
+
+Sidecar naming:
+
+| Kind | Files |
+|:---|:---|
+| Movie | `<movie>.nfo` (or `movie.nfo` for generic names) + `-poster.jpg` / `-fanart.jpg` |
+| Show | `tvshow.nfo` + `poster.jpg` / `fanart.jpg` |
+| Episode | `<episode>.nfo` + `-thumb.jpg` |
+
+### Command Line
+
+```bash
+# every enabled library in SQLite
+meowflix scrape -config meowflix.yaml
+
+# folders as arguments (registered as libraries automatically)
+meowflix scrape -config meowflix.yaml "Z:\Movies" "Z:\TV"
+
+# one library by id (see the Libraries tab)
+meowflix scrape -config meowflix.yaml -library 2
+
+# index only
+meowflix scrape -config meowflix.yaml -no-match
+
+# override TMDB for this run only (not stored; handy for integrations)
+meowflix scrape -config meowflix.yaml "Z:\Movies" \
+  -tmdb-key KEY -tmdb-api https://api.themoviedb.org/3 \
+  -tmdb-image https://image.tmdb.org/t/p -tmdb-lang en-US
+```
+
+`-list N` prints indexed items, `-json` prints a machine-readable summary, `-db` selects another
+database.
+
+## Where Configuration Lives
+
+| What | Where |
+|:---|:---|
+| Server, players, path maps, openlist, subtitle/version preference, log, UI/language, tray, updates | `meowflix.yaml` (Settings tab) |
+| Library folders, TMDB key/mirror/language, NFO/artwork toggles | SQLite (Libraries tab) |
+| Index, matches, scan history, local playback progress | SQLite (`meowflix.db`) |
+
+Full reference: **[Configuration Guide](docs/Configuration.md)**.
+
+> **Note:** username + password are required to be a cast target; an API key alone cannot cast or
+> browse the library.
+
+## Building from Source
 
 ```bash
 go build ./...
 go test -race ./...
 
-# Cross-platform build → dist/
-scripts/build.sh          # current platform
-scripts/build.sh all      # windows/linux/darwin, amd64 + arm64
+scripts/build.sh          # host → dist/
+scripts/build.sh all      # windows/linux/darwin × amd64/arm64
+scripts/package.sh        # installers this host can build → dist/installers/
+scripts/build-shared.sh   # C shared library + header
 ```
 
-Version info is injected via `-ldflags`. Run `meowflix -version` to view.
+Version info is injected with `-ldflags`; `meowflix -version` prints it.
 
-### GitHub Actions Releases
+### GitHub Actions Release
 
-Push a `v*` tag to trigger [release.yml](.github/workflows/release.yml):
+Pushing a `v*` tag runs [release.yml](.github/workflows/release.yml):
 
-| Artifact | Description |
+| Artifact | Notes |
 |:---|:---|
-| **Binaries** | windows/linux/darwin × amd64/arm64. Windows `.zip`, others `.tar.gz` |
-| **FFI Libraries** | CGO-built `.dll` / `.so` / `.dylib` + header files |
-| **Checksums** | `SHA256SUMS.txt` |
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0   # Tags with `-` (e.g. v1.0.0-rc1) are marked as prerelease
-```
+| **Binaries** | windows/linux/darwin × amd64/arm64 (`.zip` on Windows, `.tar.gz` elsewhere) |
+| **Installers** | Windows NSIS `_setup.exe`, Linux `.deb`/`.rpm`, universal macOS `.pkg` (`packaging/`) |
+| **FFI library** | `.dll` / `.so` / `.dylib` + header |
+| **Checksums** | `SHA256SUMS.txt`, verified by the in-app updater |
 
 ## Running Modes
 
-Choose one. Auto-start and Windows Service are **mutually exclusive**.
+Use a login autostart or the Windows service, not both. Foreground always works.
 
 ### 1. Foreground (default)
 
 ```bash
-meowflix -config meowflix.yaml   # Ctrl+C to exit
+meowflix -config meowflix.yaml   # Ctrl+C to stop
 ```
 
-### 2. Windows User-Level Auto-Start (recommended, no admin)
+On Windows, double-click `2-启动.bat`.
+
+### 2. Windows Login Autostart (no admin)
 
 ```powershell
 deploy\windows\setup-autostart.ps1 -Action install -Exe C:\meowflix\meowflix.exe -Config C:\meowflix\meowflix.yaml
-deploy\windows\setup-autostart.ps1 -Action status
-deploy\windows\setup-autostart.ps1 -Action uninstall
 ```
 
-Console hidden by default. Set `log.file` in your config to persist logs.
+Or use the "Start methods" card on the settings page.
 
-### 3. Windows Service (requires admin)
+### 3. Windows Service (admin)
 
 ```powershell
-meowflix.exe -service install -config C:\meowflix\meowflix.yaml
-meowflix.exe -service start
+meowflix.exe -service install,start -config C:\meowflix\meowflix.yaml
 meowflix.exe -service stop
 meowflix.exe -service uninstall
 ```
 
-Auto-start with restart on failure. Set `log.file` — no console.
+The settings page can install/start/stop/uninstall it with one UAC prompt.
 
-### Linux (systemd user-level)
+### Windows Double-Click Entry Points
 
-See [deploy/systemd/meowflix.service](deploy/systemd/meowflix.service).
+| File | Purpose |
+|:---|:---|
+| `1-首次设置.bat` | create the config and open it in Notepad |
+| `2-启动.bat` | run in the foreground, keep errors visible |
+| `3-开机自启-安装.bat` / `-卸载.bat` | login autostart on/off |
+| double-click `meowflix.exe` | open the settings page (starts the daemon first if needed) |
 
-### macOS (launchd)
+### Linux (systemd user) / macOS (launchd)
 
-See [deploy/launchd/com.easytidy.meowflix.plist](deploy/launchd/com.easytidy.meowflix.plist).
+See [deploy/systemd/meowflix.service](deploy/systemd/meowflix.service) and
+[deploy/launchd/com.easytidy.meowflix.plist](deploy/launchd/com.easytidy.meowflix.plist).
 
-## Advanced Usage
+## Advanced
+
+### HTTP API
+
+The settings page is a loopback HTTP service (default `127.0.0.1:18096`, `ui.listen`) that only
+accepts local sessions. Main endpoints: `/api/status`, `/api/local/*` (browse/play the local
+library), `/api/scrape/*` (scan/match), `/api/libraries` (library management).
 
 ### FFI Embedding
 
-Build as a C shared library for embedding in native hosts:
-
 ```bash
-scripts/build-shared.sh   # produces dist/{meowflix.dll,libmeowflix.so,libmeowflix.dylib} + meowflix.h
+scripts/build-shared.sh   # dist/{meowflix.dll,libmeowflix.so,libmeowflix.dylib} + meowflix.h
 ```
 
-Ideal for Electron/Tauri sidecars, Qt/WinUI, etc. See [api/ffi/EVENTS.md](api/ffi/EVENTS.md) for the event callback JSON schema.
+- Lifecycle: `MeowflixStart/Stop/IsRunning/Version/LastError/SetEventCallback`; event schema in
+  [api/ffi/EVENTS.md](api/ffi/EVENTS.md)
+- Scraper: `MeowflixScrapeStart/Cancel/Status/List/Search/Match`, plus
+  `MeowflixScrapeStartEx` (per-run TMDB overrides) and `MeowflixScrapeSetTMDB` (persist to SQLite)
+- Scan progress arrives as `type: "scrape"` events
 
 ## Design Docs
 
-| No. | Document (English) | 中文 |
+| # | English | 中文 |
 |:---:|:---|:---|
-| 0 | [Getting Started Guide (Windows)](docs/Getting-Started-Windows.md) | [新手入门指南](docs/zh-CN/Getting-Started-Windows.md) |
+| 0 | [Getting Started (Windows)](docs/Getting-Started-Windows.md) | [新手入门指南](docs/zh-CN/Getting-Started-Windows.md) |
 | 1 | [Requirements & Background](docs/01-requirements-and-background.md) | [需求与背景分析](docs/zh-CN/01-requirements-and-background.md) |
 | 2 | [Architecture Decision & Language Rationale](docs/02-architecture-and-language-choice.md) | [方案选型与语言论证](docs/zh-CN/02-architecture-and-language-choice.md) |
 | 3 | [Architecture Design](docs/03-architecture-design.md) | [架构设计](docs/zh-CN/03-architecture-design.md) |
