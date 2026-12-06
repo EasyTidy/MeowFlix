@@ -499,7 +499,13 @@ async function viewLocalHome() {
   message([el("p", {}, t("正在加载媒体库…"))]);
   let doc;
   try { doc = await api("GET", "api/local/home"); } catch (e) { return localError(e); }
-  const mode = doc.ambient === "dark" || doc.ambient === "light" ? doc.ambient : "follow";
+  let mode = doc.ambient === "dark" || doc.ambient === "light" ? doc.ambient : "follow";
+  // The theme button previews the home in the chosen light/dark scheme for
+  // this window; the library appearance setting remains the default.
+  try {
+    const homeScheme = sessionStorage.getItem("meowflix-home-scheme");
+    if (homeScheme === "light" || homeScheme === "dark") mode = homeScheme;
+  } catch { /* ignore */ }
   document.body.classList.toggle("local-home-light", mode === "light");
   renderSideGenres(doc.nav_genres || []);
   const rows = doc.rows || [];
@@ -931,6 +937,15 @@ document.getElementById("nav-toggle")?.addEventListener("click", () => {
 });
 // Also exposed for the native caption icon fallback.
 window.meowToggleNav = () => setNavCollapsed(!document.body.classList.contains("nav-collapsed"));
+
+// meowHomeToggle flips the local home scheme from its current state. The
+// configured library.ambient remains the default until the user toggles.
+window.meowHomeToggle = () => {
+  if (!document.body.classList.contains("local-home") || source !== "local") return;
+  const next = document.body.classList.contains("local-home-light") ? "dark" : "light";
+  try { sessionStorage.setItem("meowflix-home-scheme", next); } catch { /* ignore */ }
+  route();
+};
 try {
   if (localStorage.getItem(NAV_COLLAPSE_KEY) === "1") document.body.classList.add("nav-collapsed");
 } catch { /* ignore */ }

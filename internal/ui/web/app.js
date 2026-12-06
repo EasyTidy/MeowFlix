@@ -443,7 +443,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
 
-  $("#theme-toggle").addEventListener("click", () => window.meowTheme.toggle());
+  $("#theme-toggle").addEventListener("click", () => {
+    if (document.body.classList.contains("local-home") && window.meowHomeToggle) {
+      window.meowHomeToggle();
+    }
+    window.meowTheme.toggle();
+  });
   $("#lang-toggle").addEventListener("click", () => window.meowLang.toggle());
   // In our own window, links that would open a new window go to the
   // default browser instead.
