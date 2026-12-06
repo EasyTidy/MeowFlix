@@ -102,10 +102,13 @@ type Daemon struct {
 	installMu sync.Mutex
 	curApp    atomic.Pointer[app.App]
 	restartCh chan struct{}
-	local     atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
-	imageBase atomic.Value                 // string: TMDB image base for the image proxy
-	libCfg    atomic.Value                 // config.LibraryConfig for the UI
-	scrapeCfg atomic.Value                 // config.ScrapeConfig for the scraper UI
+	// currentServer is a runtime-only Emby server choice (side nav switch);
+	// 0 means the config file's server. It resets when the daemon restarts.
+	currentServer atomic.Int64
+	local         atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
+	imageBase     atomic.Value                 // string: TMDB image base for the image proxy
+	libCfg        atomic.Value                 // config.LibraryConfig for the UI
+	scrapeCfg     atomic.Value                 // config.ScrapeConfig for the scraper UI
 
 	scrapeMu      sync.Mutex
 	scrapeRunning bool
@@ -464,7 +467,25 @@ func (d *Daemon) configureLog(c config.LogConfig) {
 // ---- app lifecycle ------------------------------------------------------------
 
 func (d *Daemon) startApp() {
-	a := app.New(d.cfg, d.log, filepath.Dir(d.opts.ConfigPath))
+	// A runtime switch from the side navigation overrides the config for this
+	// app instance only; the config file is never rewritten by it.
+	cfg := *d.cfg
+	if id := d.currentServer.Load(); id > 0 {
+		if st := d.local.Load(); st != nil {
+			if srv, err := st.EmbyServerByID(id); err == nil && srv != nil {
+				cfg.Server.Type = config.ServerType(srv.Type)
+				cfg.Server.Address = srv.Address
+				cfg.Server.Username = srv.Username
+				cfg.Server.Password = srv.Password
+				cfg.Server.APIKey = srv.APIKey
+				if srv.DeviceName != "" {
+					cfg.Server.DeviceName = srv.DeviceName
+				}
+				cfg.Server.SkipTLSVerify = srv.SkipTLSVerify
+			}
+		}
+	}
+	a := app.New(&cfg, d.log, filepath.Dir(d.opts.ConfigPath))
 	ctx, cancel := context.WithCancel(d.ctx)
 	r := &appRun{app: a, cancel: cancel, done: make(chan error, 1), started: time.Now()}
 	go func() { r.done <- a.Run(ctx) }()

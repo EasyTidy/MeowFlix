@@ -298,6 +298,7 @@ Object.assign(window.meowLang.EN, {
   "正在切换服务器…": "Switching server…", "操作失败：": "Failed: ",
   "已设置，留空保持不变": "Set; leave blank to keep", "可选": "Optional",
   "已保存": "Saved", "已删除": "Deleted",
+  "设为默认": "Set as default", "默认": "Default", "服务器": "Servers", "配置文件": "Config file",
   "演职人员": "Cast", "导演": "Director", "编剧": "Writer", "创作者": "Creator", "故事": "Story",
   "版本": "Version", "音频": "Audio", "（默认）": "(default)", "音轨 {0}": "Track {0}",
   "出品：": "Studios: ", "播放": "Play",

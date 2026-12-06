@@ -29,6 +29,7 @@ function setSource(next) {
   if (genres) genres.replaceChildren();
   renderSourceButtons();
   route();
+  window.meowRefreshServers?.();
 }
 
 // ---- helpers ----------------------------------------------------------------

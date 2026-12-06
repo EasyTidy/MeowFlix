@@ -72,6 +72,8 @@ func (f *fakeBackend) EmbyServers() (EmbyServersStatus, error)                 {
 func (f *fakeBackend) SaveEmbyServer(int64, EmbyServerInput) (int64, error)    { return 0, nil }
 func (f *fakeBackend) DeleteEmbyServer(int64) error                            { return nil }
 func (f *fakeBackend) ActivateEmbyServer(int64) error                          { return nil }
+func (f *fakeBackend) SetCurrentEmbyServer(int64) error                        { return nil }
+func (f *fakeBackend) EmbyServerImage(int64) ([]byte, string, error)           { return nil, "", nil }
 
 var client *http.Client
 

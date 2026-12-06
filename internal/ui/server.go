@@ -102,8 +102,12 @@ type EmbyServerInput struct {
 
 // EmbyServersStatus is the saved-server list plus the active selection.
 type EmbyServersStatus struct {
-	Servers  []EmbyServerInfo `json:"servers"`
-	ActiveID int64            `json:"active_id"`
+	Servers   []EmbyServerInfo `json:"servers"`
+	ActiveID  int64            `json:"active_id"`  // config default (settings page)
+	CurrentID int64            `json:"current_id"` // runtime switch (side nav), 0 = config
+	// ConfigAddress lets the page mark the saved server that the config file
+	// currently mirrors when CurrentID is 0.
+	ConfigAddress string `json:"config_address,omitempty"`
 }
 
 // LocalPlayOptions selects where and how local playback starts.
@@ -163,6 +167,8 @@ type Backend interface {
 	SaveEmbyServer(id int64, in EmbyServerInput) (int64, error)
 	DeleteEmbyServer(id int64) error
 	ActivateEmbyServer(id int64) error
+	SetCurrentEmbyServer(id int64) error
+	EmbyServerImage(id int64) ([]byte, string, error)
 }
 
 // Server is a running settings page.

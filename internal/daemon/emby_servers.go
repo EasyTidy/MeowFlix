@@ -1,16 +1,24 @@
 package daemon
 
 // Saved Emby/Jellyfin servers live in the local SQLite database; the YAML
-// server section remains the default entry (active id 0). Activating another
-// server restarts the app so the cast session reconnects with it.
+// server section is the persistent default. The side navigation can switch
+// the running server without touching the config (it resets on restart).
 
 import (
+	"context"
+	"crypto/tls"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
+	"github.com/EasyTidy/MeowFlix/pkg/mediaserver/emby"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
@@ -29,7 +37,10 @@ func (d *Daemon) EmbyServers() (ui.EmbyServersStatus, error) {
 	if err != nil {
 		return ui.EmbyServersStatus{}, err
 	}
-	out := ui.EmbyServersStatus{ActiveID: active, Servers: []ui.EmbyServerInfo{}}
+	out := ui.EmbyServersStatus{
+		ActiveID: active, CurrentID: d.currentServer.Load(), Servers: []ui.EmbyServerInfo{},
+		ConfigAddress: d.cfg.Server.Address,
+	}
 	for _, s := range list {
 		out.Servers = append(out.Servers, ui.EmbyServerInfo{
 			ID: s.ID, Name: s.Name, Type: s.Type, Address: s.Address, Username: s.Username,
@@ -123,11 +134,16 @@ func (d *Daemon) DeleteEmbyServer(id int64) error {
 	}
 	if active, _ := st.ActiveEmbyServerID(); active == id {
 		_ = st.SetActiveEmbyServerID(0)
+	}
+	if d.currentServer.Load() == id {
+		d.currentServer.Store(0)
 		d.requestRestart()
 	}
 	return nil
 }
 
+// ActivateEmbyServer makes a server the persistent default: it replaces the
+// YAML server section and ends any runtime-only switch.
 func (d *Daemon) ActivateEmbyServer(id int64) error {
 	st := d.local.Load()
 	if st == nil {
@@ -141,9 +157,6 @@ func (d *Daemon) ActivateEmbyServer(id int64) error {
 		if srv == nil {
 			return i18n.Errorf("服务器不存在")
 		}
-		// Switching the default replaces the server section in the config
-		// file, so the standalone cast path and a manual start read the same
-		// connection.
 		if err := d.applyServerToConfig(srv); err != nil {
 			return err
 		}
@@ -151,6 +164,28 @@ func (d *Daemon) ActivateEmbyServer(id int64) error {
 	if err := st.SetActiveEmbyServerID(id); err != nil {
 		return err
 	}
+	d.currentServer.Store(0)
+	d.requestRestart()
+	return nil
+}
+
+// SetCurrentEmbyServer switches the server used right now, without changing
+// the config file or the stored default. It lasts until the daemon restarts.
+func (d *Daemon) SetCurrentEmbyServer(id int64) error {
+	st := d.local.Load()
+	if st == nil {
+		return errNoLocalDB
+	}
+	if id > 0 {
+		srv, err := st.EmbyServerByID(id)
+		if err != nil {
+			return err
+		}
+		if srv == nil {
+			return i18n.Errorf("服务器不存在")
+		}
+	}
+	d.currentServer.Store(id)
 	d.requestRestart()
 	return nil
 }
@@ -184,4 +219,109 @@ func (d *Daemon) requestRestart() {
 	case d.restartCh <- struct{}{}:
 	default:
 	}
+}
+
+// ---- server avatar ------------------------------------------------------------
+
+type embyAvatar struct {
+	data  []byte
+	ctype string
+	at    time.Time
+}
+
+const avatarCacheTTL = 10 * time.Minute
+
+var embyAvatarCache = struct {
+	sync.Mutex
+	m map[int64]embyAvatar
+}{m: map[int64]embyAvatar{}}
+
+// embyServerFields resolves a server id (0 = config default) to connection
+// fields for the image proxy.
+func (d *Daemon) embyServerFields(id int64) (address, typ, user, pass, key, device string, skip bool) {
+	if id == 0 {
+		s := d.cfg.Server
+		return s.Address, string(s.Type), s.Username, s.Password, s.APIKey, s.DeviceName, s.SkipTLSVerify
+	}
+	st := d.local.Load()
+	if st == nil {
+		return
+	}
+	srv, err := st.EmbyServerByID(id)
+	if err != nil || srv == nil {
+		return
+	}
+	return srv.Address, srv.Type, srv.Username, srv.Password, srv.APIKey, srv.DeviceName, srv.SkipTLSVerify
+}
+
+// EmbyServerImage returns a server's branding splashscreen, or the signed-in
+// user's avatar, whichever the server actually has.
+func (d *Daemon) EmbyServerImage(id int64) ([]byte, string, error) {
+	embyAvatarCache.Lock()
+	if e, ok := embyAvatarCache.m[id]; ok && time.Since(e.at) < avatarCacheTTL {
+		embyAvatarCache.Unlock()
+		return e.data, e.ctype, nil
+	}
+	embyAvatarCache.Unlock()
+
+	address, typ, user, pass, key, device, skip := d.embyServerFields(id)
+	if address == "" {
+		return nil, "", errors.New("服务器地址为空")
+	}
+	flavor := emby.FlavorEmby
+	if typ == "jellyfin" {
+		flavor = emby.FlavorJellyfin
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	tr := &http.Transport{}
+	if skip {
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // opt-in per server
+	}
+	hc := &http.Client{Timeout: 10 * time.Second, Transport: tr}
+	client := emby.New(emby.Options{
+		Address: address, Username: user, Password: pass, APIKey: key,
+		DeviceName: device, DeviceID: "meowflix-avatar", Flavor: flavor,
+		SkipTLSVerify: skip, HTTPClient: hc,
+	})
+	if err := client.Authenticate(ctx); err != nil {
+		return nil, "", err
+	}
+	fetch := func(path string) ([]byte, string, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(address, "/")+path, nil)
+		if err != nil {
+			return nil, "", err
+		}
+		req.Header.Set("X-Emby-Token", client.Token())
+		req.Header.Set("User-Agent", "MeowFlix")
+		resp, err := hc.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+		defer resp.Body.Close()
+		ct := resp.Header.Get("Content-Type")
+		if resp.StatusCode != http.StatusOK || !strings.HasPrefix(ct, "image/") {
+			return nil, "", fmt.Errorf("image: HTTP %d", resp.StatusCode)
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		if err != nil || len(data) == 0 {
+			return nil, "", errors.New("image: empty body")
+		}
+		return data, ct, nil
+	}
+	save := func(data []byte, ct string) ([]byte, string, error) {
+		embyAvatarCache.Lock()
+		embyAvatarCache.m[id] = embyAvatar{data: data, ctype: ct, at: time.Now()}
+		embyAvatarCache.Unlock()
+		return data, ct, nil
+	}
+	if data, ct, err := fetch("/Branding/Splashscreen"); err == nil {
+		return save(data, ct)
+	}
+	if uid := client.UserID(); uid != "" {
+		if data, ct, err := fetch("/Users/" + uid + "/Images/Primary"); err == nil {
+			return save(data, ct)
+		}
+	}
+	return nil, "", errors.New("没有可用的服务器图片")
 }

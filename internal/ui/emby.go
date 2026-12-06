@@ -21,6 +21,8 @@ func (h *handler) embyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/emby/servers/{id}", h.updateEmbyServer)
 	mux.HandleFunc("DELETE /api/emby/servers/{id}", h.deleteEmbyServer)
 	mux.HandleFunc("POST /api/emby/servers/activate", h.activateEmbyServer)
+	mux.HandleFunc("POST /api/emby/servers/current", h.currentEmbyServer)
+	mux.HandleFunc("GET /api/emby/server/{id}/image", h.embyServerImage)
 }
 
 func (h *handler) listEmbyServers(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +77,41 @@ func (h *handler) deleteEmbyServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+// currentEmbyServer switches the runtime server without touching the config.
+func (h *handler) currentEmbyServer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		writeErr(w, r, http.StatusBadRequest, err)
+		return
+	}
+	if err := h.b.SetCurrentEmbyServer(req.ID); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"current_id": req.ID})
+}
+
+// embyServerImage proxies the server's branding splashscreen or the user's
+// avatar; the page falls back to an initial when nothing is available.
+func (h *handler) embyServerImage(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 0 {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的服务器 ID"))
+		return
+	}
+	data, ctype, err := h.b.EmbyServerImage(id)
+	if err != nil {
+		writeErr(w, r, http.StatusNotFound, err)
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_, _ = w.Write(data)
 }
 
 func (h *handler) activateEmbyServer(w http.ResponseWriter, r *http.Request) {

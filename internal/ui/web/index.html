@@ -26,6 +26,13 @@
     <button type="button" data-source="local">资源库</button>
     <button type="button" data-source="emby">Emby</button>
   </div>
+  <div id="server-picker" class="server-picker">
+    <button type="button" id="server-picker-btn" class="server-chip" aria-haspopup="menu" aria-expanded="false">
+      <span id="server-picker-avatar" class="srv-avatar"></span>
+      <span id="server-picker-name" class="srv-name"></span>
+    </button>
+    <div id="server-picker-menu" class="server-menu" role="menu" hidden></div>
+  </div>
   <nav class="mainnav">
     <div class="nav-section">媒体库</div>
     <a href="#/home" data-route="home" title="主页">
@@ -45,6 +52,10 @@
       <span>剧集</span>
     </a>
     <div id="side-genres" class="side-genres"></div>
+    <div id="side-servers" class="nav-servers">
+      <div class="nav-section">服务器</div>
+      <div id="side-server-list" class="server-nav"></div>
+    </div>
   </nav>
   <div class="nav-bottom">
     <a href="#/settings/libraries" data-route="library-settings" title="媒体库设置">
