@@ -921,15 +921,14 @@ body.app-window.nav-side #theme-toggle:hover { background: rgba(127,127,127,.22)
 body.nav-side.nav-collapsed #lang-toggle,
 body.nav-side.nav-collapsed #theme-toggle { display: grid; }
 
-/* The side rail/title strip bulges into the content with a rounded corner,
-   matching the reference layout rather than rounding the content itself. */
+/* The content starts below the title strip with a natural rounded top-left
+   corner; the strip, side rail and content meet with a real radius. */
 body.app-window.nav-side .titlebar-strip { left: var(--nav-w); }
 body.app-window.nav-side #view-library,
-body.app-window.nav-side #view-settings { position: relative; }
-body.app-window.nav-side #view-library::before,
-body.app-window.nav-side #view-settings::before {
-  content: ""; position: absolute; top: 40px; left: 0;
-  width: 8px; height: 8px; z-index: 3; pointer-events: none;
-  background: var(--chrome, var(--header-bg));
-  border-bottom-right-radius: 8px;
+body.app-window.nav-side #view-settings {
+  margin-top: 40px;
+  border-top-left-radius: 10px;
 }
+body.app-window.nav-side #view-library { overflow: hidden; }
+body.app-window.nav-side #view-library { padding-top: 0; }
+body.app-window.nav-side #view-settings { padding-top: 16px; }
