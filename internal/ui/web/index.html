@@ -98,12 +98,23 @@
 <main id="view-library" class="library"></main>
 
 <main id="view-settings" hidden>
-  <nav class="tabs">
-    <button type="button" data-tab="general" class="active">常规</button>
-    <button type="button" data-tab="library">媒体库</button>
-    <button type="button" data-tab="playback">播放</button>
-    <button type="button" data-tab="emby">Emby 插件</button>
-    <button type="button" data-tab="yaml" class="advanced">高级</button>
+  <header class="settings-head"><h1>设置</h1></header>
+  <nav class="tabs" aria-label="设置分类">
+    <button type="button" data-tab="general" class="active">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.2"/></svg>
+      <span>常规</span></button>
+    <button type="button" data-tab="library">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M9 4.5v15"/></svg>
+      <span>媒体库</span></button>
+    <button type="button" data-tab="playback">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m10 8.5 5.5 3.5-5.5 3.5z"/></svg>
+      <span>播放</span></button>
+    <button type="button" data-tab="emby">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg>
+      <span>Emby 插件</span></button>
+    <button type="button" data-tab="yaml" class="advanced">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13 5l-2 14"/></svg>
+      <span>高级</span></button>
   </nav>
 
   <div id="general-cards" class="tab">
