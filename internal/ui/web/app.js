@@ -513,7 +513,7 @@ function renderServerSwitchers() {
   const chipAvatar = $("#server-picker-avatar");
   if (!side || !sideList || !picker || !menu || !chipName || !chipAvatar) return;
   const list = embyServers.servers || [];
-  const show = embySourceActive() && list.length > 2;
+  const show = embySourceActive() && list.length >= 2;
   const current = configCurrentID();
   const makeRow = (s) => el("button", {
     type: "button", role: "menuitem",
