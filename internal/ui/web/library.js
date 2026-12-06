@@ -860,6 +860,8 @@ window.onStatus = (s) => {
   if (document.body.classList.contains("nav-side") !== side) {
     document.body.classList.toggle("nav-side", side);
     homeBgSync?.();
+    // Refresh the native caption icon: side mode shows the hamburger there.
+    window.meowTheme?.titleChanged();
   }
   // The Emby source only exists while the plugin is on. The local library is
   // the primary experience and must work when the plugin is disabled.
@@ -922,9 +924,9 @@ function setNavCollapsed(collapsed) {
   try { localStorage.setItem(NAV_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch { /* ignore */ }
   homeBgSync?.();
 }
-document.getElementById("nav-toggle")?.addEventListener("click", () => {
-  setNavCollapsed(!document.body.classList.contains("nav-collapsed"));
-});
+// The hamburger lives in the native caption; the host calls this after a
+// click on the caption icon.
+window.meowToggleNav = () => setNavCollapsed(!document.body.classList.contains("nav-collapsed"));
 try {
   if (localStorage.getItem(NAV_COLLAPSE_KEY) === "1") document.body.classList.add("nav-collapsed");
 } catch { /* ignore */ }
