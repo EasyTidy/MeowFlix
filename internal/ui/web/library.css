@@ -349,11 +349,11 @@ body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(-
    the hero keeps a dark scrim for the title over the artwork. */
 body.local-home-light { background-color: var(--ambient, #f2f0eb); }
 body.local-home-light .library {
-  --text: #1b1b1f;
-  --muted: rgba(0,0,0,.6);
-  --border: rgba(0,0,0,.12);
+  --text: #222;
+  --muted: #6b6b6b;
+  --border: #e3e3e7;
   --card: #ffffff;
-  --placeholder: rgba(0,0,0,.3);
+  --placeholder: #e9e9ec;
   --lib-bg: var(--ambient, #f2f0eb);
   --lib-card: var(--card);
   --lib-text: var(--text);
