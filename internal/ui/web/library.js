@@ -866,6 +866,20 @@ async function viewSearch(params) {
   ]);
 }
 
+// preloadImage resolves when the image is decoded (or after a short timeout),
+// so artwork does not pop in a frame after the page is revealed.
+function preloadImage(url, timeout = 700) {
+  return new Promise((resolve) => {
+    if (!url) return resolve();
+    const im = new Image();
+    const done = () => resolve();
+    const t = setTimeout(done, timeout);
+    im.onload = () => { clearTimeout(t); done(); };
+    im.onerror = () => { clearTimeout(t); done(); };
+    im.src = url;
+  });
+}
+
 // roleLabel localizes the crew jobs stored from TMDB credits.
 function roleLabel(role) {
   switch (role) {
@@ -958,7 +972,8 @@ async function attachMediaOptions(heroNode, itemId) {
 }
 
 async function viewLocalItem(id) {
-  message([el("p", {}, t("正在加载…"))]);
+  // Keep the previous page on screen until the detail is ready; a blank
+  // loading page between two artwork pages reads as a dark flash.
   let doc;
   try { doc = await api("GET", "api/local/item/" + encodeURIComponent(id)); } catch (e) { return localError(e); }
   const it = doc.item;
@@ -969,6 +984,10 @@ async function viewLocalItem(id) {
     const hs = sessionStorage.getItem("meowflix-home-scheme");
     if (hs === "light" || hs === "dark") mode = hs;
   } catch { /* ignore */ }
+  const backdrop = it.backdrop_url || img(it.backdrop || it.thumb, 1920);
+  const poster = it.primary_url || img(it.primary, 400);
+  const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
+  await Promise.all([preloadImage(backdrop), preloadImage(poster), preloadImage(logo)]);
   document.body.classList.add("local-home");
   document.body.classList.toggle("local-home-light", mode === "light");
   document.body.classList.toggle("no-top-fade", doc.top_fade === false);
@@ -987,7 +1006,6 @@ async function viewLocalItem(id) {
     setAmbientColor(bg, cs.getPropertyValue("--header-bg").trim() || bg, mode === "light");
   }
   const nodes = [];
-  const backdrop = it.backdrop_url || img(it.backdrop || it.thumb, 1920);
   if (backdrop) {
     // Same full-bleed artwork + gradient fade as the home billboard.
     const pageBg = createPageBg();
@@ -1040,11 +1058,14 @@ async function viewLocalItem(id) {
 
 async function viewItem(id) {
   if (source === "local") return viewLocalItem(id);
-  message([el("p", {}, t("正在加载…"))]);
   let doc;
   try { doc = await api("GET", "api/library/item/" + encodeURIComponent(id)); } catch (e) { return notConnected(e); }
   const it = doc.item;
   setTitle(it.name);
+  const backdrop = it.backdrop_url || img(it.backdrop || it.thumb, 1920);
+  const poster = it.primary_url || img(it.primary, 400);
+  const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
+  await Promise.all([preloadImage(backdrop), preloadImage(poster), preloadImage(logo)]);
   document.body.classList.add("local-home");
   document.body.classList.remove("local-home-light");
   document.body.classList.toggle("no-top-fade", doc.top_fade === false);
@@ -1054,7 +1075,6 @@ async function viewItem(id) {
     setAmbientColor(bg, cs.getPropertyValue("--header-bg").trim() || bg, false);
   }
   const nodes = [];
-  const backdrop = it.backdrop_url || img(it.backdrop || it.thumb, 1920);
   if (backdrop) {
     const pageBg = createPageBg();
     trackHeaderOffset(pageBg.node);
@@ -1153,6 +1173,7 @@ let lastRouteName = "";
 // Trakt-like transition: the incoming page fades and slides in from the
 // direction of the navigation order.
 function animateRoute(prev, name) {
+  if (name === "item") return; // detail pages appear together with their artwork
   const target = name === "settings" ? $("#view-settings") : lib;
   const order = ["home", "recent", "movies", "tv", "settings"];
   const pi = order.indexOf(prev), ni = order.indexOf(name);
