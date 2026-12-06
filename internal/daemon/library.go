@@ -1,0 +1,248 @@
+package daemon
+
+// Media library management for the settings page, stored in SQLite like
+// tinyMediaManager's library sources. The config file only seeds the database
+// on first run; afterwards the database is authoritative.
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/EasyTidy/MeowFlix/internal/config"
+	"github.com/EasyTidy/MeowFlix/internal/ui"
+	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+)
+
+const (
+	setTMDBKey      = "tmdb.api_key"
+	setTMDBAPI      = "tmdb.api_base"
+	setTMDBImage    = "tmdb.image_base"
+	setTMDBLanguage = "tmdb.language"
+	setWriteNFO     = "scrape.write_nfo"
+	setImages       = "scrape.download_images"
+)
+
+// mergeScrapeSettings overlays the SQLite settings on the config (seeding the
+// database from the config once) and imports config roots as libraries.
+func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) config.ScrapeConfig {
+	kv, err := st.Settings()
+	if err != nil {
+		d.log.Warn("read scrape settings", "err", err)
+		return c
+	}
+	seed := map[string]string{}
+	if _, ok := kv[setTMDBAPI]; !ok && c.TMDB.APIBase != "" {
+		seed[setTMDBAPI] = c.TMDB.APIBase
+	}
+	if _, ok := kv[setTMDBImage]; !ok && c.TMDB.ImageBase != "" {
+		seed[setTMDBImage] = c.TMDB.ImageBase
+	}
+	if _, ok := kv[setTMDBLanguage]; !ok && c.TMDB.Language != "" {
+		seed[setTMDBLanguage] = c.TMDB.Language
+	}
+	if _, ok := kv[setTMDBKey]; !ok && c.TMDB.APIKey != "" {
+		seed[setTMDBKey] = c.TMDB.APIKey
+	}
+	if _, ok := kv[setWriteNFO]; !ok {
+		seed[setWriteNFO] = strconv.FormatBool(c.WriteNFO)
+	}
+	if _, ok := kv[setImages]; !ok {
+		seed[setImages] = strconv.FormatBool(c.DownloadImages)
+	}
+	if len(seed) > 0 {
+		if err := st.SetSettings(seed); err != nil {
+			d.log.Warn("seed scrape settings", "err", err)
+		}
+		for k, v := range seed {
+			kv[k] = v
+		}
+	}
+
+	if v, ok := kv[setTMDBKey]; ok {
+		c.TMDB.APIKey = v
+	}
+	if v, ok := kv[setTMDBAPI]; ok && v != "" {
+		c.TMDB.APIBase = v
+	}
+	if v, ok := kv[setTMDBImage]; ok && v != "" {
+		c.TMDB.ImageBase = v
+	}
+	if v, ok := kv[setTMDBLanguage]; ok && v != "" {
+		c.TMDB.Language = v
+	}
+	if v, ok := kv[setWriteNFO]; ok {
+		c.WriteNFO, _ = strconv.ParseBool(v)
+	}
+	if v, ok := kv[setImages]; ok {
+		c.DownloadImages, _ = strconv.ParseBool(v)
+	}
+
+	libs, err := st.Libraries()
+	if err != nil {
+		d.log.Warn("read libraries", "err", err)
+		return c
+	}
+	if len(libs) == 0 && len(c.Roots) > 0 {
+		for _, r := range c.Roots {
+			if _, err := st.AddLibraryFull(filepath.Base(filepath.Clean(r.Path)), r.Path, r.Kind); err != nil {
+				d.log.Warn("import scrape root", "path", r.Path, "err", err)
+			}
+		}
+		if libs, err = st.Libraries(); err != nil {
+			return c
+		}
+	}
+	// Backfill names for libraries created before the column existed.
+	for i := range libs {
+		if libs[i].Name == "" {
+			name := filepath.Base(filepath.Clean(libs[i].Root))
+			if err := st.UpdateLibrary(libs[i].ID, name, libs[i].Root, libs[i].Kind, libs[i].Enabled); err == nil {
+				libs[i].Name = name
+			}
+		}
+	}
+	c.Roots = c.Roots[:0]
+	for _, l := range libs {
+		if l.Enabled {
+			c.Roots = append(c.Roots, config.ScrapeRoot{Path: l.Root, Kind: l.Kind})
+		}
+	}
+	return c
+}
+
+// refreshScrapeConfig reloads settings and roots from the database.
+func (d *Daemon) refreshScrapeConfig() {
+	st := d.local.Load()
+	if st == nil {
+		return
+	}
+	c := d.mergeScrapeSettings(st, d.scrapeConfig())
+	if c.TMDB.ImageBase == "" {
+		c.TMDB.ImageBase = config.DefaultTMDBImages
+	}
+	d.imageBase.Store(c.TMDB.ImageBase)
+	d.scrapeCfg.Store(c)
+}
+
+// Libraries implements ui.Backend.
+func (d *Daemon) Libraries() ([]scrape.Library, error) {
+	st := d.local.Load()
+	if st == nil {
+		return nil, fmt.Errorf("本地刮削库未启用或不可用")
+	}
+	return st.Libraries()
+}
+
+// AddLibrary implements ui.Backend.
+func (d *Daemon) AddLibrary(name, path, kind string) (*scrape.Library, error) {
+	st := d.local.Load()
+	if st == nil {
+		return nil, fmt.Errorf("本地刮削库未启用或不可用")
+	}
+	lib, err := st.AddLibraryFull(name, path, kind)
+	if err != nil {
+		return nil, err
+	}
+	d.refreshScrapeConfig()
+	return lib, nil
+}
+
+// UpdateLibrary implements ui.Backend.
+func (d *Daemon) UpdateLibrary(id int64, name, path, kind string, enabled bool) error {
+	st := d.local.Load()
+	if st == nil {
+		return fmt.Errorf("本地刮削库未启用或不可用")
+	}
+	if err := st.UpdateLibrary(id, name, path, kind, enabled); err != nil {
+		return err
+	}
+	d.refreshScrapeConfig()
+	return nil
+}
+
+// DeleteLibrary implements ui.Backend.
+func (d *Daemon) DeleteLibrary(id int64) error {
+	st := d.local.Load()
+	if st == nil {
+		return fmt.Errorf("本地刮削库未启用或不可用")
+	}
+	if err := st.DeleteLibrary(id); err != nil {
+		return err
+	}
+	d.refreshScrapeConfig()
+	return nil
+}
+
+// ScrapeSettings implements ui.Backend.
+func (d *Daemon) ScrapeSettings() ui.ScrapeSettings {
+	c := d.scrapeConfig()
+	return ui.ScrapeSettings{
+		TMDBAPI: c.TMDB.APIBase, TMDBImage: c.TMDB.ImageBase, TMDBLanguage: c.TMDB.Language,
+		WriteNFO: c.WriteNFO, DownloadImages: c.DownloadImages,
+	}
+}
+
+// ScrapeSettingsKeySet reports whether a TMDB key is configured (without
+// exposing it to the page).
+func (d *Daemon) ScrapeSettingsKeySet() bool { return d.scrapeConfig().TMDB.APIKey != "" }
+
+// SaveScrapeSettings implements ui.Backend. The API key is only replaced when
+// a non-empty value is sent.
+func (d *Daemon) SaveScrapeSettings(s ui.ScrapeSettings) error {
+	st := d.local.Load()
+	if st == nil {
+		return fmt.Errorf("本地刮削库未启用或不可用")
+	}
+	kv := map[string]string{
+		setTMDBAPI:      s.TMDBAPI,
+		setTMDBImage:    s.TMDBImage,
+		setTMDBLanguage: s.TMDBLanguage,
+		setWriteNFO:     strconv.FormatBool(s.WriteNFO),
+		setImages:       strconv.FormatBool(s.DownloadImages),
+	}
+	if s.TMDBKey != "" {
+		kv[setTMDBKey] = s.TMDBKey
+	}
+	if err := st.SetSettings(kv); err != nil {
+		return err
+	}
+	d.refreshScrapeConfig()
+	return nil
+}
+
+// BrowseDirs lists subdirectories of path ("" = drives) for the folder picker.
+func (d *Daemon) BrowseDirs(path string) ([]ui.DirEntry, error) {
+	if strings.TrimSpace(path) == "" {
+		var out []ui.DirEntry
+		if runtime.GOOS == "windows" {
+			for c := 'A'; c <= 'Z'; c++ {
+				root := string(c) + ":\\"
+				if fi, err := os.Stat(root); err == nil && fi.IsDir() {
+					out = append(out, ui.DirEntry{Name: root, Path: root})
+				}
+			}
+		} else {
+			out = append(out, ui.DirEntry{Name: "/", Path: "/"})
+		}
+		return out, nil
+	}
+	dir := filepath.Clean(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ui.DirEntry, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		out = append(out, ui.DirEntry{Name: e.Name(), Path: filepath.Join(dir, e.Name())})
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out, nil
+}

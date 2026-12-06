@@ -6,6 +6,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,6 +32,23 @@ type ScrapeStatus struct {
 	DB      string         `json:"db,omitempty"`
 }
 
+// ScrapeSettings are the library/scraper settings stored in SQLite.
+type ScrapeSettings struct {
+	TMDBKey        string `json:"tmdb_key,omitempty"` // only sent when replacing
+	KeySet         bool   `json:"key_set"`
+	TMDBAPI        string `json:"tmdb_api"`
+	TMDBImage      string `json:"tmdb_image"`
+	TMDBLanguage   string `json:"tmdb_language"`
+	WriteNFO       bool   `json:"write_nfo"`
+	DownloadImages bool   `json:"download_images"`
+}
+
+// DirEntry is one folder in the library folder picker.
+type DirEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
 // ScrapeHit is one TMDB search result for manual matching.
 type ScrapeHit struct {
 	ID       int64  `json:"id"`
@@ -42,6 +60,13 @@ type ScrapeHit struct {
 
 func (h *handler) scrapeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/scrape/status", h.scrapeStatus)
+	mux.HandleFunc("GET /api/libraries", h.listLibraries)
+	mux.HandleFunc("POST /api/libraries", h.createLibrary)
+	mux.HandleFunc("PUT /api/libraries/{id}", h.updateLibrary)
+	mux.HandleFunc("DELETE /api/libraries/{id}", h.deleteLibrary)
+	mux.HandleFunc("GET /api/library/settings", h.getScrapeSettings)
+	mux.HandleFunc("PUT /api/library/settings", h.putScrapeSettings)
+	mux.HandleFunc("GET /api/fs/dirs", h.browseDirs)
 	mux.HandleFunc("POST /api/scrape/scan", h.scrapeScan)
 	mux.HandleFunc("POST /api/scrape/cancel", h.scrapeCancel)
 	mux.HandleFunc("GET /api/scrape/items", h.scrapeItems)
@@ -55,10 +80,30 @@ func (h *handler) scrapeStatus(w http.ResponseWriter, _ *http.Request) {
 
 func (h *handler) scrapeScan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Root string `json:"root"`
+		Root      string `json:"root"`
+		LibraryID int64  `json:"library_id"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	if err := h.b.ScrapeStart(strings.TrimSpace(req.Root)); err != nil {
+	root := strings.TrimSpace(req.Root)
+	if req.LibraryID > 0 {
+		libs, err := h.b.Libraries()
+		if err != nil {
+			writeErr(w, r, http.StatusServiceUnavailable, err)
+			return
+		}
+		root = ""
+		for _, l := range libs {
+			if l.ID == req.LibraryID {
+				root = l.Root
+				break
+			}
+		}
+		if root == "" {
+			writeErr(w, r, http.StatusNotFound, i18n.Errorf("媒体库不存在"))
+			return
+		}
+	}
+	if err := h.b.ScrapeStart(root); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
@@ -130,4 +175,96 @@ func (h *handler) scrapeMatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *handler) listLibraries(w http.ResponseWriter, r *http.Request) {
+	libs, err := h.b.Libraries()
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": libs})
+}
+
+func (h *handler) createLibrary(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+		Kind string `json:"kind"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("路径不能为空"))
+		return
+	}
+	lib, err := h.b.AddLibrary(req.Name, req.Path, req.Kind)
+	if err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, lib)
+}
+
+func (h *handler) updateLibrary(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		return
+	}
+	var req struct {
+		Name    string `json:"name"`
+		Path    string `json:"path"`
+		Kind    string `json:"kind"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("路径不能为空"))
+		return
+	}
+	if err := h.b.UpdateLibrary(id, req.Name, req.Path, req.Kind, req.Enabled); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *handler) deleteLibrary(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		return
+	}
+	if err := h.b.DeleteLibrary(id); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *handler) getScrapeSettings(w http.ResponseWriter, _ *http.Request) {
+	s := h.b.ScrapeSettings()
+	// KeySet lets the page show "configured" without exposing the secret.
+	s.KeySet = h.b.ScrapeSettingsKeySet()
+	writeJSON(w, http.StatusOK, s)
+}
+
+func (h *handler) putScrapeSettings(w http.ResponseWriter, r *http.Request) {
+	var s ScrapeSettings
+	if err := json.NewDecoder(r.Body).Decode(&s); err != nil {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	if err := h.b.SaveScrapeSettings(s); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *handler) browseDirs(w http.ResponseWriter, r *http.Request) {
+	dirs, err := h.b.BrowseDirs(r.URL.Query().Get("path"))
+	if err != nil {
+		writeErr(w, r, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": dirs})
 }

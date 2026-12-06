@@ -4,6 +4,36 @@
 
 ## [Unreleased]
 
+### TMDB 参数传递与镜像地址清理
+
+#### Added
+- CLI 新增 `-tmdb-key` / `-tmdb-api` / `-tmdb-image` / `-tmdb-lang`，可在单次运行中覆盖
+  SQLite 里的 TMDB 设置，便于其他工具集成；
+- 共享库新增 `MeowflixScrapeStartEx`（本次运行覆盖）与 `MeowflixScrapeSetTMDB`
+  （写入 SQLite）；`Search`/`Match` 改为读取 SQLite 设置。
+
+#### Changed
+- 从代码仓库移除个人 TMDB 镜像地址（设计稿改用官方 image.tmdb.org）；镜像地址只保留在
+  本机配置/SQLite 中，不再随源码发布。
+
+### 命令行刮削目录
+
+#### Added
+- `meowflix scrape` 支持把目录作为位置参数直接传入（可多个），新增 `-library <id>`
+  按媒体库扫描；不带目录时扫描 SQLite 中所有启用的媒体库。
+- CLI 现在优先读取 SQLite 中的刮削设置（TMDB Key/镜像/语言、NFO/图片开关），
+  传入的目录会自动登记为媒体库。
+
+### 媒体库设置入库与可视化管理
+
+#### Added
+- 媒体库目录（名称/路径/类型/启用）与刮削参数（TMDB Key、镜像、语言、NFO、图片开关）
+  改为保存在 SQLite（schema v3：`libraries` 增加 name/enabled，新增 `settings` 表），
+  类似 tinyMediaManager；首次启动从配置导入作为初始值。
+- 设置页新增「媒体库」页：媒体库增删改、目录浏览选择器、单库扫描、刮削设置表单。
+- `/api/libraries`、`/api/library/settings`、`/api/fs/dirs`，扫描支持按 library_id；
+  设置页「刮削」页的统计与扫描改为以 SQLite 媒体库为准。
+
 ### NFO/图片落盘与共享库刮削 API
 
 #### Added

@@ -14,14 +14,20 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 2
+const schemaVersion = 3
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
 	root       TEXT NOT NULL UNIQUE,
 	kind       TEXT NOT NULL DEFAULT 'auto',
+	name       TEXT NOT NULL DEFAULT '',
+	enabled    INTEGER NOT NULL DEFAULT 1,
 	created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS items (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -99,7 +105,16 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("scrape: create schema: %w", err)
 	}
-	// v2: genres on items (existing databases need the column added).
+	// v2: genres on items; v3: library name/enabled and the settings table.
+	for _, stmt := range []string{
+		`ALTER TABLE libraries ADD COLUMN name TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE libraries ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`,
+	} {
+		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			db.Close()
+			return nil, fmt.Errorf("scrape: migrate libraries: %w", err)
+		}
+	}
 	if _, err := db.Exec(`ALTER TABLE items ADD COLUMN genres TEXT NOT NULL DEFAULT '[]'`); err != nil &&
 		!strings.Contains(err.Error(), "duplicate column") {
 		db.Close()
@@ -126,26 +141,76 @@ func (s *Store) AddLibrary(root, kind string) (*Library, error) {
 	if kind == "" {
 		kind = "auto"
 	}
-	_, err := s.db.Exec(`INSERT INTO libraries (root, kind, created_at) VALUES (?, ?, ?)
+	name := filepath.Base(root)
+	_, err := s.db.Exec(`INSERT INTO libraries (root, kind, name, enabled, created_at) VALUES (?, ?, ?, 1, ?)
 		ON CONFLICT(root) DO UPDATE SET kind = excluded.kind`,
-		root, kind, time.Now().Unix())
+		root, kind, name, time.Now().Unix())
 	if err != nil {
 		return nil, fmt.Errorf("scrape: add library: %w", err)
 	}
+	return s.LibraryByRoot(root)
+}
+
+// AddLibraryFull registers a library with an explicit name.
+func (s *Store) AddLibraryFull(name, root, kind string) (*Library, error) {
+	root = filepath.Clean(root)
+	if kind == "" {
+		kind = "auto"
+	}
+	if name == "" {
+		name = filepath.Base(root)
+	}
+	_, err := s.db.Exec(`INSERT INTO libraries (root, kind, name, enabled, created_at) VALUES (?, ?, ?, 1, ?)`,
+		root, kind, name, time.Now().Unix())
+	if err != nil {
+		return nil, fmt.Errorf("scrape: add library: %w", err)
+	}
+	return s.LibraryByRoot(root)
+}
+
+// UpdateLibrary changes a library's name, path, kind or enabled state.
+func (s *Store) UpdateLibrary(id int64, name, root, kind string, enabled bool) error {
+	root = filepath.Clean(root)
+	if kind == "" {
+		kind = "auto"
+	}
+	if name == "" {
+		name = filepath.Base(root)
+	}
+	en := 0
+	if enabled {
+		en = 1
+	}
+	res, err := s.db.Exec(`UPDATE libraries SET name=?, root=?, kind=?, enabled=? WHERE id=?`,
+		name, root, kind, en, id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("scrape: library %d not found", id)
+	}
+	return nil
+}
+
+// LibraryByRoot loads one library by its root path.
+func (s *Store) LibraryByRoot(root string) (*Library, error) {
 	var l Library
 	var created int64
-	err = s.db.QueryRow(`SELECT id, root, kind, created_at FROM libraries WHERE root = ?`, root).
-		Scan(&l.ID, &l.Root, &l.Kind, &created)
+	var en int
+	err := s.db.QueryRow(`SELECT id, name, root, kind, enabled, created_at FROM libraries WHERE root = ?`,
+		filepath.Clean(root)).Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &en, &created)
 	if err != nil {
 		return nil, fmt.Errorf("scrape: read library: %w", err)
 	}
+	l.Enabled = en != 0
 	l.CreatedAt = time.Unix(created, 0)
 	return &l, nil
 }
 
 // Libraries lists configured roots.
 func (s *Store) Libraries() ([]Library, error) {
-	rows, err := s.db.Query(`SELECT id, root, kind, created_at FROM libraries ORDER BY root`)
+	rows, err := s.db.Query(`SELECT id, name, root, kind, enabled, created_at FROM libraries ORDER BY name, root`)
 	if err != nil {
 		return nil, err
 	}
@@ -154,13 +219,51 @@ func (s *Store) Libraries() ([]Library, error) {
 	for rows.Next() {
 		var l Library
 		var created int64
-		if err := rows.Scan(&l.ID, &l.Root, &l.Kind, &created); err != nil {
+		var en int
+		if err := rows.Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &en, &created); err != nil {
 			return nil, err
 		}
+		l.Enabled = en != 0
 		l.CreatedAt = time.Unix(created, 0)
 		out = append(out, l)
 	}
 	return out, rows.Err()
+}
+
+// ---- settings -----------------------------------------------------------------
+
+// Settings returns all key/value settings.
+func (s *Store) Settings() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT key, value FROM settings`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
+// SetSettings upserts key/value pairs atomically.
+func (s *Store) SetSettings(kv map[string]string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for k, v := range kv {
+		if _, err := tx.Exec(`INSERT INTO settings (key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // DeleteLibrary removes a root and its items.

@@ -363,8 +363,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       $("#form").hidden = b.dataset.tab !== "form";
       $("#yaml").hidden = b.dataset.tab !== "yaml";
       $("#scrape").hidden = b.dataset.tab !== "scrape";
+      $("#libraries").hidden = b.dataset.tab !== "libraries";
       if (b.dataset.tab === "yaml") await loadYAML();
       else if (b.dataset.tab === "scrape") await loadScrape();
+      else if (b.dataset.tab === "libraries") await loadLibraries();
       else await loadConfig();
     });
   }
@@ -643,3 +645,147 @@ $("#scrape-filter").addEventListener("change", loadScrapeItems);
 $("#match-form").addEventListener("submit", searchMatch);
 $("#match-close").addEventListener("click", () => { $("#match-modal").hidden = true; });
 $("#match-modal").addEventListener("click", (e) => { if (e.target.id === "match-modal") $("#match-modal").hidden = true; });
+
+// ---- media libraries (SQLite, tinyMediaManager-like) ---------------------------
+
+let editLibraryID = 0;
+let dirState = { path: "" };
+
+const KIND_TEXT = { auto: t("自动"), movies: t("电影"), tv: t("剧集") };
+
+async function loadLibraries() {
+  let page;
+  try { page = await api("GET", "api/libraries"); } catch (e) {
+    $("#lib-list").replaceChildren(el("div", { class: "muted small" }, e.message));
+    return;
+  }
+  const rows = (page.items || []).map((lib) => el("div", { class: "lib-row" },
+    el("div", { class: "main" },
+      el("b", {}, lib.name || lib.root),
+      el("span", {}, `${lib.root} · ${KIND_TEXT[lib.kind] || lib.kind} · ${lib.enabled ? t("已启用") : t("已停用")}`)),
+    el("button", { type: "button", class: "small", onclick: () => scanLibrary(lib.id) }, t("扫描")),
+    el("button", { type: "button", class: "small", onclick: () => openLibrary(lib) }, t("编辑")),
+    el("button", { type: "button", class: "small", onclick: () => deleteLibrary(lib) }, t("删除"))));
+  $("#lib-list").replaceChildren(...(rows.length ? rows : [el("div", { class: "muted small" }, t("还没有媒体库，点击右上角添加。"))]));
+  await loadLibSettings();
+}
+
+async function loadLibSettings() {
+  let s;
+  try { s = await api("GET", "api/library/settings"); } catch { return; }
+  $("#set-key").value = "";
+  $("#set-key-hint").textContent = s.key_set ? t("已配置，留空保持不变") : t("未配置");
+  $("#set-api").value = s.tmdb_api || "";
+  $("#set-img").value = s.tmdb_image || "";
+  const langSel = $("#set-lang");
+  const lang = s.tmdb_language || "zh-CN";
+  if (![...langSel.options].some((o) => o.value === lang)) {
+    langSel.append(el("option", { value: lang }, lang));
+  }
+  langSel.value = lang;
+  $("#set-nfo").checked = !!s.write_nfo;
+  $("#set-images").checked = !!s.download_images;
+}
+
+function openLibrary(lib) {
+  editLibraryID = lib ? lib.id : 0;
+  $("#lib-modal-title").textContent = lib ? t("编辑媒体库") : t("添加媒体库");
+  $("#lib-name").value = lib?.name || "";
+  $("#lib-path").value = lib?.root || "";
+  $("#lib-kind").value = lib?.kind || "auto";
+  $("#lib-enabled").checked = lib ? !!lib.enabled : true;
+  $("#lib-modal").hidden = false;
+}
+
+async function saveLibrary() {
+  const body = {
+    name: $("#lib-name").value.trim(),
+    path: $("#lib-path").value.trim(),
+    kind: $("#lib-kind").value,
+    enabled: $("#lib-enabled").checked,
+  };
+  if (!body.path) { flash($("#lib-settings-msg"), t("路径不能为空"), false); return; }
+  try {
+    if (editLibraryID) await api("PUT", "api/libraries/" + editLibraryID, body);
+    else await api("POST", "api/libraries", body);
+    $("#lib-modal").hidden = true;
+    flash($("#lib-settings-msg"), t("已保存。"), true);
+    await loadLibraries();
+  } catch (e) {
+    flash($("#lib-settings-msg"), e.message, false);
+  }
+}
+
+async function deleteLibrary(lib) {
+  if (!confirm(t("删除媒体库「{0}」？该库的索引数据也会删除。", lib.name || lib.root))) return;
+  try {
+    await api("DELETE", "api/libraries/" + lib.id);
+    await loadLibraries();
+  } catch (e) { flash($("#lib-settings-msg"), e.message, false); }
+}
+
+async function scanLibrary(id) {
+  try {
+    renderScrapeStatus(await api("POST", "api/scrape/scan", { library_id: id }));
+    flash($("#lib-settings-msg"), t("扫描已开始，可在「刮削」页查看进度。"), true);
+  } catch (e) { flash($("#lib-settings-msg"), e.message, false); }
+}
+
+function parentDir(p) {
+  p = String(p || "").replace(/[\\/]+$/, "");
+  if (!p) return "";
+  const i = Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
+  if (i < 0) return "";
+  const parent = p.slice(0, i);
+  return /^[A-Za-z]:$/.test(parent) ? parent + "\\" : parent;
+}
+
+async function browseDir(path) {
+  dirState.path = path || "";
+  $("#dir-path").textContent = dirState.path || t("磁盘");
+  let page;
+  try { page = await api("GET", "api/fs/dirs?" + new URLSearchParams({ path: dirState.path })); }
+  catch (e) { flash($("#lib-settings-msg"), e.message, false); return; }
+  $("#dir-list").replaceChildren(...(page.items || []).map((d) =>
+    el("button", { type: "button", class: "dir-item", onclick: () => browseDir(d.path) }, "📁 " + d.name)));
+}
+
+$("#lib-add").addEventListener("click", () => openLibrary(null));
+$("#lib-cancel").addEventListener("click", () => { $("#lib-modal").hidden = true; });
+$("#lib-save").addEventListener("click", saveLibrary);
+$("#lib-browse").addEventListener("click", () => {
+  $("#dir-modal").hidden = false;
+  browseDir($("#lib-path").value.trim());
+});
+$("#dir-close").addEventListener("click", () => { $("#dir-modal").hidden = true; });
+$("#dir-up").addEventListener("click", () => browseDir(parentDir(dirState.path)));
+$("#dir-choose").addEventListener("click", () => {
+  if (dirState.path) {
+    $("#lib-path").value = dirState.path;
+    if (!$("#lib-name").value) {
+      const parts = dirState.path.replace(/[\\/]+$/, "").split(/[\\/]/);
+      $("#lib-name").value = parts[parts.length - 1] || dirState.path;
+    }
+  }
+  $("#dir-modal").hidden = true;
+});
+$("#lib-settings-save").addEventListener("click", async (ev) => {
+  const btn = ev.target;
+  btn.disabled = true;
+  try {
+    const body = {
+      tmdb_api: $("#set-api").value.trim(),
+      tmdb_image: $("#set-img").value.trim(),
+      tmdb_language: $("#set-lang").value.trim(),
+      write_nfo: $("#set-nfo").checked,
+      download_images: $("#set-images").checked,
+    };
+    const key = $("#set-key").value.trim();
+    if (key) body.tmdb_key = key;
+    await api("PUT", "api/library/settings", body);
+    flash($("#lib-settings-msg"), t("已保存。"), true);
+    await loadLibSettings();
+  } catch (e) {
+    flash($("#lib-settings-msg"), e.message, false);
+  } finally { btn.disabled = false; }
+});

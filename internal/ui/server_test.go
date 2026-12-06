@@ -16,6 +16,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
+	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
 type fakeBackend struct {
@@ -51,6 +52,16 @@ func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit
 	return nil, nil
 }
 func (f *fakeBackend) ScrapeMatch(context.Context, int64, int64) error { return nil }
+func (f *fakeBackend) Libraries() ([]scrape.Library, error)            { return nil, nil }
+func (f *fakeBackend) AddLibrary(string, string, string) (*scrape.Library, error) {
+	return &scrape.Library{}, nil
+}
+func (f *fakeBackend) UpdateLibrary(int64, string, string, string, bool) error { return nil }
+func (f *fakeBackend) DeleteLibrary(int64) error                               { return nil }
+func (f *fakeBackend) ScrapeSettings() ScrapeSettings                          { return ScrapeSettings{} }
+func (f *fakeBackend) ScrapeSettingsKeySet() bool                              { return false }
+func (f *fakeBackend) SaveScrapeSettings(ScrapeSettings) error                 { return nil }
+func (f *fakeBackend) BrowseDirs(string) ([]DirEntry, error)                   { return nil, nil }
 
 var client *http.Client
 
