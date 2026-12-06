@@ -20,8 +20,9 @@ import (
 )
 
 type fakeBackend struct {
-	path    string
-	reloads atomic.Int32
+	path      string
+	imageBase string
+	reloads   atomic.Int32
 }
 
 func (f *fakeBackend) Status(string) Status { return Status{State: "running"} }
@@ -39,7 +40,12 @@ func (f *fakeBackend) InstallAction(context.Context, string, string) (string, er
 	return "", nil
 }
 func (f *fakeBackend) LocalLibrary() LocalLibrary { return nil }
-func (f *fakeBackend) LocalImageBase() string     { return "http://127.0.0.1:1" }
+func (f *fakeBackend) LocalImageBase() string {
+	if f.imageBase != "" {
+		return f.imageBase
+	}
+	return "http://127.0.0.1:1"
+}
 func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 	return config.LibraryConfig{GenreShelves: true}
 }

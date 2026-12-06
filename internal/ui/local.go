@@ -101,11 +101,17 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 	return d
 }
 
+// localImageCacheVersion is part of every image URL. Bump it when the proxy
+// changes so clients do not keep serving an image cached under the old rules
+// (a truncated JPEG cached for a week showed up as a half-painted backdrop).
+const localImageCacheVersion = "2"
+
 func (h *handler) localImageURL(path, size string) string {
 	if path == "" {
 		return ""
 	}
-	return "/api/local/image?size=" + url.QueryEscape(size) + "&path=" + url.QueryEscape(path)
+	return "/api/local/image?size=" + url.QueryEscape(size) + "&path=" + url.QueryEscape(path) +
+		"&v=" + localImageCacheVersion
 }
 
 func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
@@ -373,7 +379,18 @@ func (h *handler) localImage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadGateway, i18n.Errorf("图片获取失败"))
 		return
 	}
+	// Read the whole image first. Streaming straight to the response would
+	// let an upstream hiccup (or the page closing) end a 200 response
+	// mid-image, and browsers happily cache that truncated JPEG and paint
+	// only the rows that decoded. With the body buffered we can reject a
+	// short read instead of publishing a broken image.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+	if err != nil || resp.ContentLength >= 0 && int64(len(body)) != resp.ContentLength {
+		writeErr(w, r, http.StatusBadGateway, i18n.Errorf("图片获取失败"))
+		return
+	}
 	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.Header().Set("Cache-Control", "public, max-age=604800")
-	_, _ = io.Copy(w, io.LimitReader(resp.Body, 20<<20))
+	_, _ = w.Write(body)
 }
