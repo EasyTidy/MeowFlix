@@ -72,7 +72,9 @@ const (
 	dwmwaCaptionColor           = 35 // Windows 11
 	dwmwaTextColor              = 36 // Windows 11
 	dwmwaWindowCornerPreference = 33 // Windows 11
+	dwmwaSystemBackdropType     = 38 // Windows 11 22H2+
 	dwmwaColorNone              = 0xFFFFFFFE
+	dwmsbtMainWindow            = 2 // DWMSBT_MAINWINDOW (Mica)
 	dwmcpRound                  = 2 // DWMWCP_ROUND
 
 	wmSetIcon      = 0x0080

@@ -29,6 +29,7 @@ type Chromium struct {
 	navigationCompleted   *ICoreWebView2NavigationCompletedEventHandler
 
 	environment *ICoreWebView2Environment
+	bgColor     *COREWEBVIEW2_COLOR
 
 	// Settings
 	DataPath string
@@ -148,6 +149,26 @@ func (e *Chromium) Eval(script string) {
 	)
 }
 
+// SetBackgroundColor makes the WebView surface transparent when a=0. The
+// controller may not exist yet, so the colour is applied again when it is
+// created.
+func (e *Chromium) SetBackgroundColor(a, r, g, b uint8) {
+	col := COREWEBVIEW2_COLOR{A: a, R: r, G: g, B: b}
+	e.bgColor = &col
+	e.applyBackgroundColor()
+}
+
+func (e *Chromium) applyBackgroundColor() {
+	if e.bgColor == nil || e.controller == nil {
+		return
+	}
+	c2 := e.controller.GetICoreWebView2Controller2()
+	if c2 == nil {
+		return
+	}
+	_ = c2.PutDefaultBackgroundColor(*e.bgColor)
+}
+
 func (e *Chromium) Show() error {
 	return e.controller.PutIsVisible(true)
 }
@@ -189,6 +210,7 @@ func (e *Chromium) CreateCoreWebView2ControllerCompleted(res uintptr, controller
 	}
 	_, _, _ = controller.vtbl.AddRef.Call(uintptr(unsafe.Pointer(controller)))
 	e.controller = controller
+	e.applyBackgroundColor()
 
 	var token _EventRegistrationToken
 	_, _, _ = controller.vtbl.GetCoreWebView2.Call(

@@ -87,6 +87,8 @@
       return true;
     },
     current: effective,
+    // isAuto reports whether ui.theme is the "follow system" default.
+    isAuto() { return configured === "auto"; },
   };
   // Auto-hiding scrollbars: show while scrolling the page (or a text box),
   // hide again shortly after the last scroll event.

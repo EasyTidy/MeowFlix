@@ -509,6 +509,13 @@ async function viewLocalHome() {
   } catch { /* ignore */ }
   document.body.classList.toggle("local-home-light", mode === "light");
   document.body.classList.toggle("no-top-fade", doc.top_fade === false);
+  // The home's explicit light/dark appearance is the primary look. While the
+  // UI theme follows the system (auto), keep the other pages in that same
+  // scheme instead of letting the system dark mode make them look different.
+  if (window.meowTheme?.isAuto?.() && (mode === "light" || mode === "dark") &&
+      window.meowTheme.current() !== mode) {
+    window.meowTheme.set(mode);
+  }
   renderSideGenres(doc.nav_genres || []);
   const rows = doc.rows || [];
   if (!rows.length) {

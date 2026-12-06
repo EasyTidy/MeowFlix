@@ -44,6 +44,7 @@ type browser interface {
 	Eval(script string)
 	NotifyParentWindowPositionChanged() error
 	Focus()
+	SetBackgroundColor(a, r, g, b uint8)
 }
 
 type webview struct {
@@ -406,6 +407,12 @@ func (w *webview) Navigate(url string) {
 
 func (w *webview) SetHtml(html string) {
 	w.browser.NavigateToString(html)
+}
+
+func (w *webview) SetBackgroundColor(a, r, g, b uint8) {
+	if w.browser != nil {
+		w.browser.SetBackgroundColor(a, r, g, b)
+	}
 }
 
 func (w *webview) SetTitle(title string) {
