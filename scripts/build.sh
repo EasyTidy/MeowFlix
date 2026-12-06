@@ -30,9 +30,12 @@ build_one() {
   local ext=""
   [ "$goos" = "windows" ] && ext=".exe"
   local out="${OUT_DIR}/meowflix-${goos}-${goarch}${ext}"
+  local ldflags="$LDFLAGS"
+  # GUI subsystem: daemon/settings/window must never allocate a console.
+  if [ "$goos" = "windows" ]; then ldflags="$LDFLAGS -H=windowsgui"; fi
   echo "==> building ${out} (version=${VERSION})"
   GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
-    go build -trimpath -ldflags "$LDFLAGS" -o "$out" "$PKG"
+    go build -trimpath -ldflags "$ldflags" -o "$out" "$PKG"
 }
 
 case "${1:-host}" in
