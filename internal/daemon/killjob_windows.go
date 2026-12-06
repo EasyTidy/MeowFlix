@@ -57,8 +57,12 @@ type jobExtendedLimit struct {
 // closes the handle (including a crash).
 type killJob struct{ h windows.Handle }
 
-func newKillJob() *killJob {
-	h, _, _ := procCreateJobObjectW.Call(0, 0)
+func newKillJob(name string) *killJob {
+	var namep *uint16
+	if name != "" {
+		namep, _ = windows.UTF16PtrFromString(name)
+	}
+	h, _, _ := procCreateJobObjectW.Call(0, uintptr(unsafe.Pointer(namep)))
 	if h == 0 {
 		return nil
 	}

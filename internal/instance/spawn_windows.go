@@ -26,5 +26,6 @@ func SpawnWindow(exe, cfgPath string) (int, error) {
 	if err := cmd.Process.Release(); err != nil {
 		return 0, err
 	}
+	assignToWindowJob(pid, WindowJobName(cfgPath))
 	return pid, nil
 }

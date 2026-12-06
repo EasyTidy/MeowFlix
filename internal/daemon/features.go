@@ -186,7 +186,7 @@ func (d *Daemon) openSettings() {
 		if pid, err := instance.SpawnWindow(exe, d.opts.ConfigPath); err == nil {
 			d.windowJobMu.Lock()
 			if d.windowJob == nil {
-				d.windowJob = newKillJob()
+				d.windowJob = newKillJob(instance.WindowJobName(d.opts.ConfigPath))
 			}
 			d.windowJob.assign(pid)
 			d.windowJobMu.Unlock()
