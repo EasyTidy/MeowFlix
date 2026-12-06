@@ -76,10 +76,19 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 
 var errLocalDisabled = i18n.Errorf("本地刮削库未启用或不可用")
 
+// Release tags that leak from file names into episode titles.
+var releaseSuffix = regexp.MustCompile(`(?i)\s+(?:AC3|EAC3|DTS(?:-HD)?|DDP?(?:\s*[0-9.]+)?|AAC|FLAC|TRUEHD|x264|x265|H\.?264|H\.?265|HEVC|AVC|AV1|10bit|8bit|WEB[-.]?DL|BluRay|BDRip|BRRip|HDTV|4K|UHD|2160p|1080p|720p|480p).*$`)
+
+// cleanDisplayName strips audio-codec / release-group suffixes from a title.
+func cleanDisplayName(s string) string {
+	s = releaseSuffix.ReplaceAllString(s, "")
+	return strings.TrimSpace(strings.TrimRight(s, " .-_"))
+}
+
 // toLocalItem converts a stored item, adding image proxy URLs.
 func (h *handler) toLocalItem(it scrape.Item) localItem {
 	d := localItem{
-		ID: it.ID, Name: it.Title, Overview: it.Overview, Year: it.Year,
+		ID: it.ID, Name: cleanDisplayName(it.Title), Overview: it.Overview, Year: it.Year,
 		Rating: it.Rating, Season: it.Season, Episode: it.Episode,
 		SeriesKey: it.SeriesKey, TMDBID: it.TMDBID, MatchState: string(it.State),
 		Genres:       it.Genres,
@@ -145,7 +154,7 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 		for _, c := range cont {
 			d := h.toLocalItem(c.Item)
 			d.SeriesID = c.SeriesID
-			d.SeriesName = c.SeriesTitle
+			d.SeriesName = cleanDisplayName(c.SeriesTitle)
 			// Episodes often have no still of their own; use the series art so
 			// the continue/recent cards never fall back to a blank text card.
 			if d.PrimaryURL == "" {
