@@ -30,6 +30,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
+	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
 //go:embed web
@@ -96,6 +97,15 @@ type Backend interface {
 	ScrapeCancel()
 	ScrapeSearch(ctx context.Context, query, kind string) ([]ScrapeHit, error)
 	ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error
+	// Library management (stored in SQLite).
+	Libraries() ([]scrape.Library, error)
+	AddLibrary(name, path, kind string) (*scrape.Library, error)
+	UpdateLibrary(id int64, name, path, kind string, enabled bool) error
+	DeleteLibrary(id int64) error
+	ScrapeSettings() ScrapeSettings
+	ScrapeSettingsKeySet() bool
+	SaveScrapeSettings(s ScrapeSettings) error
+	BrowseDirs(path string) ([]DirEntry, error)
 }
 
 // Server is a running settings page.
@@ -305,13 +315,18 @@ func (h *handler) guard(next http.Handler) http.Handler {
 				http.Error(w, "cross-site request rejected", http.StatusForbidden)
 				return
 			}
-			// Requiring JSON forces a CORS preflight for any cross-origin
-			// fetch, which this server never answers.
-			if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
-				http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
-				return
+			// Requiring JSON (where a body is expected) forces a CORS preflight
+			// for any cross-origin fetch, which this server never answers.
+			// DELETE carries no body, so it is exempt.
+			switch r.Method {
+			case http.MethodDelete:
+			default:
+				if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+					http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
+					return
+				}
+				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		}
 		next.ServeHTTP(w, r)
 	})

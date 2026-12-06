@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 媒体库设置入库与可视化管理
+
+#### Added
+- 媒体库目录（名称/路径/类型/启用）与刮削参数（TMDB Key、镜像、语言、NFO、图片开关）
+  改为保存在 SQLite（schema v3：`libraries` 增加 name/enabled，新增 `settings` 表），
+  类似 tinyMediaManager；首次启动从配置导入作为初始值。
+- 设置页新增「媒体库」页：媒体库增删改、目录浏览选择器、单库扫描、刮削设置表单。
+- `/api/libraries`、`/api/library/settings`、`/api/fs/dirs`，扫描支持按 library_id；
+  设置页「刮削」页的统计与扫描改为以 SQLite 媒体库为准。
+
 ### NFO/图片落盘与共享库刮削 API
 
 #### Added

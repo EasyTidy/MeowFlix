@@ -30,8 +30,10 @@ const (
 // Library is one configured scan root.
 type Library struct {
 	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
 	Root      string    `json:"root"`
 	Kind      string    `json:"kind"` // auto | movies | tv
+	Enabled   bool      `json:"enabled"`
 	CreatedAt time.Time `json:"created_at"`
 }
 

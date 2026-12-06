@@ -590,14 +590,13 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 	if old := d.local.Swap(nil); old != nil {
 		_ = old.Close()
 	}
-	base := c.TMDB.ImageBase
-	if base == "" {
-		base = config.DefaultTMDBImages
-	}
-	d.imageBase.Store(base)
-	d.scrapeCfg.Store(c)
 	d.setNote("scrape", i18n.Msg{})
 	if !c.Enabled {
+		if c.TMDB.ImageBase == "" {
+			c.TMDB.ImageBase = config.DefaultTMDBImages
+		}
+		d.imageBase.Store(c.TMDB.ImageBase)
+		d.scrapeCfg.Store(c)
 		return
 	}
 	db := c.DB
@@ -614,7 +613,17 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 		return
 	}
 	d.local.Store(st)
+	c = d.mergeScrapeSettings(st, c)
+	d.imageBase.Store(orDefaultStr(c.TMDB.ImageBase, config.DefaultTMDBImages))
+	d.scrapeCfg.Store(c)
 	d.log.Info("local library ready", slog.String("db", db))
+}
+
+func orDefaultStr(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
 }
 
 // LocalLibrary implements ui.Backend.

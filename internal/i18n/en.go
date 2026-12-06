@@ -72,6 +72,8 @@ var en = map[string]string{
 	"扫描已取消":            "scan cancelled",
 	"未配置 TMDB API Key": "TMDB API key is not configured",
 	"该条目类型不支持手动匹配":     "this item type cannot be matched manually",
+	"媒体库不存在":           "library not found",
+	"路径不能为空":           "folder is required",
 	"本地刮削库不可用：%s":      "Local library unavailable: %s",
 	"无效的图片参数":          "invalid image parameters",
 	"图片获取失败":           "image fetch failed",

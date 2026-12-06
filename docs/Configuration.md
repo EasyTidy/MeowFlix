@@ -236,6 +236,13 @@ Genres come from TMDB and are stored in SQLite during scraping; turning the shel
 keeps the data, so switching back on does not need a rescan. The "资源库" section on the
 settings page toggles it and takes effect immediately.
 
+**Library folders and scraper options live in SQLite (like tinyMediaManager).** The
+"媒体库" tab on the settings page adds/edits/removes media folders (name, path, kind,
+enabled) and configures the TMDB key/mirror/language plus NFO and artwork toggles. On
+first start the config file's `scrape.roots`, `scrape.tmdb.*`, `write_nfo` and
+`download_images` are imported as initial values; afterwards SQLite is authoritative for
+those fields (`scrape.db` and `scrape.enabled` still come from the config file).
+
 ### `tray` — System Tray Icon
 
 ```yaml
@@ -295,7 +302,7 @@ Development builds (`dev` or `git describe` versions) only report new versions a
 never auto-install. As a Windows service, the process exits after updating and the
 service's failure-restart policy starts the new version.
 
-### `scrape` — Local Media Index (phase 1)
+### `scrape` — Local Media Index
 
 ```yaml
 scrape:

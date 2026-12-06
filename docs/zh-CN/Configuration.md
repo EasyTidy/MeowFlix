@@ -216,6 +216,12 @@ library:
 类型来自刮削时写入 SQLite 的 TMDB genres；关闭货架不会删除数据，重新打开无需重扫。
 设置页「资源库」分区可以开关和填写指定类型，保存后即时生效。
 
+**媒体库与刮削参数保存在 SQLite（类似 tinyMediaManager）**：设置页「媒体库」页可以
+添加/编辑/删除媒体库目录、选择类型与启用状态，并配置 TMDB Key/镜像/语言、NFO 与图片开关。
+首次启动会把配置文件中的 `scrape.roots`、`scrape.tmdb.*`、`write_nfo`、`download_images`
+导入 SQLite 作为初始值；之后以 SQLite 为准，修改配置文件中的这些字段不再生效
+（`scrape.db` 与 `scrape.enabled` 仍由配置文件决定）。
+
 ### `tray` — 系统托盘图标
 
 ```yaml
@@ -269,7 +275,7 @@ update:
 开发版（`dev` 或 `git describe` 生成的版本号）只提示新版本，不会自动安装。
 以 Windows 服务运行时，更新后进程退出，由服务的失败重启策略拉起新版本。
 
-### `scrape` — 本地媒体库刮削（第一阶段）
+### `scrape` — 本地媒体库刮削
 
 ```yaml
 scrape:
