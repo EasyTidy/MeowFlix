@@ -985,55 +985,13 @@ if (typeof window.meowWindow === "function") {
     maxBtn.innerHTML = max ? RESTORE_ICON : MAX_ICON;
     maxBtn.title = max ? t("还原") : t("最大化");
   };
-  const snapMenu = document.getElementById("snap-menu");
-  if (snapMenu) {
-    const layouts = [
-      ["two", ["left", "right"]],
-      ["quad", ["tl", "tr", "bl", "br"]],
-      ["three", ["l3", "c3", "r3"]],
-      ["rows", ["top", "bottom"]],
-    ];
-    for (const [cls, zones] of layouts) {
-      const card = document.createElement("div");
-      card.className = "snap-card " + cls;
-      for (const zone of zones) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "zone";
-        b.dataset.zone = zone;
-        card.append(b);
-      }
-      snapMenu.append(card);
-    }
-    let openTimer, hideTimer;
-    const openSnap = () => {
-      clearTimeout(hideTimer);
-      clearTimeout(openTimer);
-      openTimer = setTimeout(() => snapMenu.classList.add("open"), 450);
-    };
-    const closeSnap = (delay = 250) => {
-      clearTimeout(openTimer);
-      clearTimeout(hideTimer);
-      hideTimer = setTimeout(() => snapMenu.classList.remove("open"), delay);
-    };
-    maxBtn?.addEventListener("mouseenter", openSnap);
-    maxBtn?.addEventListener("mouseleave", () => closeSnap());
-    snapMenu.addEventListener("mouseenter", () => { clearTimeout(hideTimer); });
-    snapMenu.addEventListener("mouseleave", () => closeSnap(160));
-    snapMenu.addEventListener("click", (e) => {
-      const b = e.target.closest("[data-zone]");
-      if (!b) return;
-      snapMenu.classList.remove("open");
-      act("snap:" + b.dataset.zone);
-    });
-    maxBtn?.addEventListener("click", () => { clearTimeout(openTimer); snapMenu.classList.remove("open"); act("maximize"); });
-    document.addEventListener("click", (e) => {
-      if (snapMenu.classList.contains("open") && !snapMenu.contains(e.target) && !maxBtn?.contains(e.target)) {
-        snapMenu.classList.remove("open");
-      }
-    });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") snapMenu.classList.remove("open"); });
-  }
+  let hoverTimer;
+  maxBtn?.addEventListener("mouseenter", () => {
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => act("snap"), 700);
+  });
+  maxBtn?.addEventListener("mouseleave", () => clearTimeout(hoverTimer));
+  maxBtn?.addEventListener("click", () => { clearTimeout(hoverTimer); act("maximize"); });
   document.getElementById("win-min")?.addEventListener("click", () => act("minimize"));
   document.getElementById("win-close")?.addEventListener("click", () => act("close"));
 }

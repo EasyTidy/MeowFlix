@@ -646,29 +646,3 @@ body.app-window.nav-side .window-controls button { height: 40px; }
 body.app-window.nav-side .window-controls { color: #fff; }
 body.app-window.nav-side.local-home-light .window-controls { color: #16161a; }
 body.app-window.nav-side:not(.local-home) .window-controls { color: var(--header-text); }
-
-/* In-app Snap Layouts picker (no system keyboard numbers). */
-.snap-menu {
-  position: fixed; top: 44px; right: 8px; z-index: 210;
-  display: none; grid-template-columns: repeat(2, 104px); gap: 10px;
-  padding: 10px; border-radius: 12px;
-  background: var(--card); color: var(--text);
-  border: 1px solid var(--border);
-  box-shadow: 0 18px 44px -16px rgba(0,0,0,.5);
-}
-.snap-menu.open { display: grid; }
-.snap-card { display: grid; gap: 3px; width: 104px; height: 64px; }
-.snap-card.two { grid-template-columns: 1fr 1fr; }
-.snap-card.quad { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
-.snap-card.three { grid-template-columns: 1fr 1fr 1fr; }
-.snap-card.rows { grid-template-rows: 1fr 1fr; }
-.snap-card .zone {
-  border: 1px solid currentColor; opacity: .38; border-radius: 4px;
-  background: transparent; padding: 0; cursor: pointer; min-width: 0; min-height: 0;
-}
-.snap-card .zone:hover {
-  opacity: 1; border-color: var(--accent2);
-  background: color-mix(in srgb, var(--accent2) 20%, transparent);
-}
-body.local-home-light .snap-menu { background: #fff; color: #1b1b1f; border-color: rgba(0,0,0,.12); }
-body.local-home:not(.local-home-light) .snap-menu { background: #1a1b20; color: #fff; border-color: rgba(255,255,255,.14); }
