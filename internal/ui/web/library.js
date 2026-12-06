@@ -887,11 +887,11 @@ let lastListRoute = "#/home";
 
 // Floating back button over the detail artwork, styled like the settings
 // page's circular back button.
-function detailBack() {
+function detailBack(parent) {
   const b = el("button", { type: "button", class: "detail-back", title: t("返回"), "aria-label": t("返回") });
   b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
   b.addEventListener("click", () => {
-    const target = lastListRoute || "#/home";
+    const target = parent || lastListRoute || "#/home";
     if (location.hash === target) location.hash = "#/home";
     else location.replace(target); // replace, so browser Back never re-enters the detail
   });
@@ -1011,7 +1011,7 @@ async function viewLocalItem(id) {
     nodes.push(pageBg.node);
   }
   const heroNode = hero(it, { detail: true });
-  heroNode.append(detailBack());
+  heroNode.append(detailBack(it.type === "Episode" && it.series_id ? `#/item/${it.series_id}` : ""));
   nodes.push(heroNode);
   attachMediaOptions(heroNode, it.id);
   const episodes = (doc.episodes || []).map((e) => ({
@@ -1078,7 +1078,7 @@ async function viewItem(id) {
     nodes.push(pageBg.node);
   }
   const heroNode = hero(it, { detail: true });
-  heroNode.append(detailBack());
+  heroNode.append(detailBack(it.type === "Episode" && it.series_id ? `#/item/${it.series_id}` : ""));
   nodes.push(heroNode);
 
   if (doc.seasons?.length || doc.episodes?.length) {
@@ -1126,12 +1126,16 @@ function episodeRow(ep) {
   if (ep.played) side.append(el("div", { class: "check" }, t("✓ 已看")));
   else if (ep.position_ticks > 0) side.append(el("div", {}, t("看到 ") + fmtClock(ep.position_ticks / 1e7)));
   else if (ep.position > 0) side.append(el("div", {}, t("看到 ") + fmtClock(ep.position)));
-  const row = el("div", { class: "episode", role: "button", tabindex: "0", title: t("播放") },
+  const row = el("a", { class: "episode", href: `#/item/${encodeURIComponent(ep.id)}`, title: ep.name },
     art,
     el("div", {}, el("h3", {}, `${ep.episode_number ? ep.episode_number + ". " : ""}${ep.name}`), el("p", {}, ep.overview || "")),
     side);
-  row.onclick = () => play(ep.id);
-  row.onkeydown = (e) => { if (e.key === "Enter") play(ep.id); };
+  // The circular badge plays this episode; the rest of the row opens its detail.
+  art.querySelector(".play-overlay").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    play(ep.id);
+  });
   return row;
 }
 

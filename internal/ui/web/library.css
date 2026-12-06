@@ -329,6 +329,7 @@ body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(-
 .episode {
   display: grid; grid-template-columns: 220px 1fr auto; gap: 16px; align-items: center;
   padding: 10px; border-radius: 12px; background: var(--lib-card); cursor: pointer;
+  color: inherit; text-decoration: none;
 }
 .episode:hover { outline: 2px solid var(--accent2); }
 .episode .art { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; background: var(--placeholder) center / cover no-repeat; overflow: hidden; }

@@ -30,6 +30,7 @@ type LocalLibrary interface {
 	RandomFeatured(limit int) ([]scrape.Item, error)
 	Progress(itemID int64) (position, duration float64, ok bool)
 	ResumeEpisode(seriesKey string) (scrape.Item, float64, float64, bool, error)
+	ItemByKey(kind scrape.Kind, key string) (*scrape.Item, error)
 }
 
 // localItem is the JSON shape the library page already understands, with
@@ -382,6 +383,23 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	case scrape.KindSeries:
 		if _, pos, dur, ok, err := st.ResumeEpisode(it.Key); err == nil && ok {
 			d.Position, d.Duration = pos, dur
+		}
+	case scrape.KindEpisode:
+		if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+			d.Position, d.Duration = pos, dur
+		}
+		// The episode detail page borrows the parent series' art and name.
+		if it.SeriesKey != "" {
+			if ser, err := st.ItemByKey(scrape.KindSeries, it.SeriesKey); err == nil && ser != nil {
+				d.SeriesID = ser.ID
+				d.SeriesName = cleanDisplayName(ser.Title)
+				if d.BackdropURL == "" {
+					d.BackdropURL = h.localImageURL(ser.Backdrop, "w780")
+				}
+				if d.LogoURL == "" {
+					d.LogoURL = h.localImageURL(ser.Logo, "w500")
+				}
+			}
 		}
 	}
 	settings := h.b.LocalSettings()

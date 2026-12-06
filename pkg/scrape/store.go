@@ -442,6 +442,20 @@ func scanItem(r rowScanner) (Item, error) {
 	return it, nil
 }
 
+// ItemByKey returns one item by its kind and library key (used to resolve an
+// episode's parent series for the detail page).
+func (s *Store) ItemByKey(kind Kind, key string) (*Item, error) {
+	row := s.db.QueryRow(itemColumns+` WHERE kind = ? AND key = ? LIMIT 1`, string(kind), key)
+	it, err := scanItem(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &it, nil
+}
+
 // Counts returns item counts by kind for a library (0 = all libraries).
 func (s *Store) Counts(libraryID int64) (map[Kind]int, error) {
 	q := `SELECT kind, COUNT(*) FROM items`
