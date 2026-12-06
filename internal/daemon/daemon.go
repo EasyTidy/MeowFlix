@@ -691,7 +691,7 @@ func (d *Daemon) LocalLibrary() ui.LocalLibrary {
 
 // LocalPlay implements ui.Backend: play a local-library item on this PC and
 // record its progress in SQLite.
-func (d *Daemon) LocalPlay(itemID int64) error {
+func (d *Daemon) LocalPlay(itemID int64, fromStart bool) error {
 	st := d.local.Load()
 	if st == nil {
 		return i18n.Errorf("本地刮削库未启用或不可用")
@@ -716,11 +716,8 @@ func (d *Daemon) LocalPlay(itemID int64) error {
 			return i18n.Errorf("该剧集没有可用剧集")
 		}
 		target = &eps[0]
-		for i := range eps {
-			if pos, dur, ok := st.Progress(eps[i].ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
-				target = &eps[i]
-				break
-			}
+		if ep, _, _, ok, err := st.ResumeEpisode(it.Key); err == nil && ok {
+			target = &ep
 		}
 		if target.Title != "" {
 			title = it.Title + " · " + target.Title
@@ -735,8 +732,10 @@ func (d *Daemon) LocalPlay(itemID int64) error {
 		return app.ErrNotConnected
 	}
 	start := 0.0
-	if pos, dur, ok := st.Progress(target.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
-		start = pos
+	if !fromStart {
+		if pos, dur, ok := st.Progress(target.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+			start = pos
+		}
 	}
 	last := time.Now()
 	return a.PlayLocal(paths, title, start, func(pos, dur float64) {

@@ -101,7 +101,7 @@ type Backend interface {
 	// LocalSettings controls the local library homepage layout.
 	LocalSettings() config.LibraryConfig
 	// LocalPlay plays a local-library item; LocalStop stops it.
-	LocalPlay(itemID int64) error
+	LocalPlay(itemID int64, fromStart bool) error
 	LocalStop() error
 	// Scraping management.
 	ScrapeStatus() ScrapeStatus
@@ -205,7 +205,7 @@ type handler struct {
 	// Home billboard: drawn once per daemon run so it stays stable across
 	// navigation and reshuffles on restart.
 	featuredMu   sync.Mutex
-	featured     []localItem
+	featuredRaw  []scrape.Item
 	featuredDone bool
 }
 

@@ -132,7 +132,7 @@ function notConnected(err) {
 async function play(itemId, fromStart) {
   if (source === "local") {
     try {
-      await api("POST", "api/local/play", { id: Number(itemId) });
+      await api("POST", "api/local/play", { id: Number(itemId), from_start: !!fromStart });
       toast(t("已在本机播放器中开始播放"));
     } catch (e) {
       toast(t("播放失败：") + e.message, true);
@@ -242,9 +242,13 @@ function hero(it, { detail = false } = {}) {
   if (it.overview) body.append(el("p", { class: "overview" }, it.overview));
 
   const actions = el("div", { class: "actions" });
-  const resumable = it.position_ticks > 0 && !it.played;
+  // Emby reports position in ticks; local items report seconds plus duration.
+  const localResume = (it.position || 0) > 0 &&
+    (!it.duration || it.position < it.duration * 0.95);
+  const resumable = (it.position_ticks > 0 && !it.played) || localResume;
+  const resumeSec = it.position_ticks > 0 ? it.position_ticks / 1e7 : (it.position || 0);
   actions.append(el("button", { type: "button", class: "btn-play", onclick: () => play(it.id) },
-    resumable ? t("▶ 继续播放（{0}）", fmtClock(it.position_ticks / 1e7)) : t("▶ 播放")));
+    resumable ? t("▶ 继续播放（{0}）", fmtClock(resumeSec)) : t("▶ 播放")));
   if (resumable) actions.append(el("button", { type: "button", class: "btn-ghost", onclick: () => play(it.id, true) }, t("从头播放")));
   if (!detail) {
     const target = it.type === "Episode" ? (it.series_id || it.id) : it.id;

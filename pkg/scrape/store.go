@@ -610,6 +610,32 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 	return out, rows.Err()
 }
 
+// ResumeEpisode returns the most recently watched unfinished episode of a
+// series together with its saved position, so "continue" on a series lands on
+// the episode the viewer actually stopped in.
+func (s *Store) ResumeEpisode(seriesKey string) (Item, float64, float64, bool, error) {
+	if seriesKey == "" {
+		return Item{}, 0, 0, false, nil
+	}
+	row := s.db.QueryRow(itemColumns+` WHERE kind = 'episode' AND series_key = ?
+		AND id IN (SELECT item_id FROM play_history
+			WHERE position > 0 AND (duration <= 0 OR position < duration * 0.95))
+		ORDER BY (SELECT updated_at FROM play_history WHERE item_id = items.id) DESC
+		LIMIT 1`, seriesKey)
+	it, err := scanItem(row)
+	if err == sql.ErrNoRows {
+		return Item{}, 0, 0, false, nil
+	}
+	if err != nil {
+		return Item{}, 0, 0, false, err
+	}
+	pos, dur, ok := s.Progress(it.ID)
+	if !ok {
+		return Item{}, 0, 0, false, nil
+	}
+	return it, pos, dur, true, nil
+}
+
 // Progress returns the saved local playback position for an item.
 func (s *Store) Progress(itemID int64) (position, duration float64, ok bool) {
 	err := s.db.QueryRow(`SELECT position, duration FROM play_history WHERE item_id = ?`, itemID).

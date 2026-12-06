@@ -28,6 +28,8 @@ type LocalLibrary interface {
 	Genres(libraryID int64) ([]string, error)
 	Continue(libraryID int64, limit int) ([]scrape.ContinueItem, error)
 	RandomFeatured(limit int) ([]scrape.Item, error)
+	Progress(itemID int64) (position, duration float64, ok bool)
+	ResumeEpisode(seriesKey string) (scrape.Item, float64, float64, bool, error)
 }
 
 // localItem is the JSON shape the library page already understands, with
@@ -130,25 +132,37 @@ func (h *handler) localImageURL(path, size string) string {
 		"&v=" + localImageCacheVersion
 }
 
-// featuredBillboard returns up to ten random movies/series with artwork and
-// an overview. The draw is cached for the life of the daemon, so navigating
-// back to the home keeps the same billboard; restarting picks a new set.
-func (h *handler) featuredBillboard(st LocalLibrary) []localItem {
+// featuredItems returns up to ten random movies/series with artwork and an
+// overview. The draw is cached for the life of the daemon, so navigating back
+// to the home keeps the same billboard; restarting picks a new set. Playback
+// progress is read fresh on every call so "继续播放" reflects the latest watch.
+func (h *handler) featuredItems(st LocalLibrary) []localItem {
 	h.featuredMu.Lock()
-	defer h.featuredMu.Unlock()
-	if h.featuredDone {
-		return h.featured
+	if !h.featuredDone {
+		if items, err := st.RandomFeatured(10); err == nil {
+			h.featuredRaw = items
+			h.featuredDone = true
+		}
 	}
-	items, err := st.RandomFeatured(10)
-	if err != nil {
-		return nil
+	raw := h.featuredRaw
+	h.featuredMu.Unlock()
+
+	out := make([]localItem, 0, len(raw))
+	for _, it := range raw {
+		d := h.toLocalItem(it)
+		switch it.Kind {
+		case scrape.KindMovie:
+			if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+				d.Position, d.Duration = pos, dur
+			}
+		case scrape.KindSeries:
+			if _, pos, dur, ok, err := st.ResumeEpisode(it.Key); err == nil && ok {
+				d.Position, d.Duration = pos, dur
+			}
+		}
+		out = append(out, d)
 	}
-	h.featured = make([]localItem, 0, len(items))
-	for _, it := range items {
-		h.featured = append(h.featured, h.toLocalItem(it))
-	}
-	h.featuredDone = true
-	return h.featured
+	return out
 }
 
 func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +174,7 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	lang := reqLang(r)
 	settings := h.b.LocalSettings()
 
-	featured := h.featuredBillboard(st)
+	featured := h.featuredItems(st)
 
 	var rows []localRow
 
@@ -385,13 +399,14 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID int64 `json:"id"`
+		ID        int64 `json:"id"`
+		FromStart bool  `json:"from_start"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
 		return
 	}
-	if err := h.b.LocalPlay(req.ID); err != nil {
+	if err := h.b.LocalPlay(req.ID, req.FromStart); err != nil {
 		writeErr(w, r, http.StatusServiceUnavailable, err)
 		return
 	}
