@@ -966,7 +966,9 @@ if (typeof window.meowWindow === "function") {
       try { window.meowWindow("resize:" + dir); } catch { /* ignore */ }
       return;
     }
-    if (e.clientY > 32) return;
+    const dragLimit = document.body.classList.contains("nav-side")
+      ? 40 : (document.querySelector(".top")?.offsetHeight || 64);
+    if (e.clientY > dragLimit) return;
     if (e.target.closest("a:not(.brand)")) return;
     e.preventDefault();
     try { window.meowWindow("drag"); } catch { /* ignore */ }
