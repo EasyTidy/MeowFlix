@@ -419,11 +419,15 @@ function shadeHex(color, factor) {
   return "#" + c.join("");
 }
 
-// Fixed alternatives to the sampled artwork colours (library.ambient).
-const FIXED_AMBIENT = {
-  dark: { ambient: "#15161b", chrome: "#0f1116", light: false },
-  light: { ambient: "#f2f0eb", chrome: "#f5f3ee", light: true },
-};
+// Fixed alternatives use the active app theme colours (the same values the
+// rest of the UI uses) instead of hand-picked tints.
+function fixedAmbient(mode) {
+  if (mode !== "light" && mode !== "dark") return null;
+  const cs = getComputedStyle(document.documentElement);
+  const ambient = cs.getPropertyValue("--bg").trim() || (mode === "dark" ? "#101014" : "#f6f5f3");
+  const chrome = cs.getPropertyValue("--header-bg").trim() || (mode === "dark" ? "#18181d" : "#ffffff");
+  return { ambient, chrome, light: mode === "light" };
+}
 
 function setAmbientColor(color, chrome, light = false) {
   if (!document.body.classList.contains("local-home")) return;
@@ -447,7 +451,7 @@ async function localHero(items, pageBg, mode) {
   // Pre-compute every featured backdrop's colours so switching slides does
   // not wait for a canvas read (which caused a visible colour hop). In the
   // fixed dark/light modes no sampling is needed at all.
-  const fixed = FIXED_AMBIENT[mode] || null;
+  const fixed = fixedAmbient(mode);
   const palettes = fixed
     ? items.map(() => fixed)
     : await Promise.all(items.map((it) => computePalette(it.backdrop_url)));
@@ -520,9 +524,9 @@ async function viewLocalHome() {
   trackHeaderOffset(pageBg.node);
   if (doc.featured?.length) {
     nodes.push(await localHero(doc.featured, pageBg, mode));
-  } else if (FIXED_AMBIENT[mode]) {
-    const f = FIXED_AMBIENT[mode];
-    setAmbientColor(f.ambient, f.chrome, f.light);
+  } else {
+    const f = fixedAmbient(mode);
+    if (f) setAmbientColor(f.ambient, f.chrome, f.light);
   }
 
   const hasGenreRows = rows.some((r) => r.kind === "genre");
