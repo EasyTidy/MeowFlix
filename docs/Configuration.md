@@ -335,7 +335,12 @@ meowflix scrape -config meowflix.yaml "Z:\Movies" "Z:\TV" # folders as arguments
 meowflix scrape -config meowflix.yaml -library 2           # one library by id
 meowflix scrape -config meowflix.yaml -root "Z:\Movies" -json
 meowflix scrape -config meowflix.yaml -no-match            # index only
+meowflix scrape -config meowflix.yaml -tmdb-key KEY -tmdb-api URL -tmdb-image URL
+                                                          # override TMDB for this run
 ```
+
+`-tmdb-key`, `-tmdb-api`, `-tmdb-image` and `-tmdb-lang` override the stored settings for a
+single run without changing the SQLite configuration.
 
 The CLI uses the scraper settings stored in SQLite (TMDB key/mirror/language, NFO/artwork
 toggles) and the libraries from the database. Folders passed as arguments are registered

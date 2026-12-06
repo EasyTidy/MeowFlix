@@ -67,13 +67,79 @@ func emitScrape(force bool) {
 	emitRaw(string(payload))
 }
 
-// MeowflixScrapeStart starts a scan of the configured media folders.
-// Progress is delivered through MeowflixSetEventCallback as {"type":"scrape"}.
+type tmdbOverride struct{ key, api, image, language string }
+
+func scrapeDBPath(cfg *config.Config, cfgPath string) string {
+	db := cfg.Scrape.DB
+	if db == "" {
+		db = config.DefaultScrapeDB
+	}
+	if !filepath.IsAbs(db) {
+		db = filepath.Join(filepath.Dir(cfgPath), db)
+	}
+	return db
+}
+
+func kvGet(kv map[string]string, key, def string) string {
+	if v, ok := kv[key]; ok && v != "" {
+		return v
+	}
+	return def
+}
+
+func kvBool(kv map[string]string, key string, def bool) bool {
+	if v, ok := kv[key]; ok {
+		return v == "true" || v == "1"
+	}
+	return def
+}
+
+func buildTMDB(cfg *config.Config, kv map[string]string, ov tmdbOverride) (scrape.TMDBOptions, bool) {
+	o := scrape.TMDBOptions{
+		APIKey:    kvGet(kv, "tmdb.api_key", cfg.Scrape.TMDB.APIKey),
+		APIBase:   kvGet(kv, "tmdb.api_base", cfg.Scrape.TMDB.APIBase),
+		ImageBase: kvGet(kv, "tmdb.image_base", cfg.Scrape.TMDB.ImageBase),
+		Language:  kvGet(kv, "tmdb.language", cfg.Scrape.TMDB.Language),
+	}
+	if ov.key != "" {
+		o.APIKey = ov.key
+	}
+	if ov.api != "" {
+		o.APIBase = ov.api
+	}
+	if ov.image != "" {
+		o.ImageBase = ov.image
+	}
+	if ov.language != "" {
+		o.Language = ov.language
+	}
+	return o, o.APIKey != ""
+}
+
+// MeowflixScrapeStart starts a scan of the libraries stored in SQLite (or the
+// config roots when the database has none). Progress is delivered through
+// MeowflixSetEventCallback as {"type":"scrape"}.
 // Returns 0 on success, 2 for a config error, 1 if a scan is already running.
 //
 //export MeowflixScrapeStart
 func MeowflixScrapeStart(cfgPath *C.char) C.int {
-	path, err := filepath.Abs(C.GoString(cfgPath))
+	return scrapeStart(C.GoString(cfgPath), tmdbOverride{})
+}
+
+// MeowflixScrapeStartEx is MeowflixScrapeStart with optional TMDB overrides
+// for this run (empty strings keep the stored settings). Handy for hosts that
+// pass their own key or mirror instead of storing it.
+//
+//export MeowflixScrapeStartEx
+func MeowflixScrapeStartEx(cfgPath, apiKey, apiBase, imageBase, language *C.char) C.int {
+	return scrapeStart(C.GoString(cfgPath), tmdbOverride{
+		key: C.GoString(apiKey), api: C.GoString(apiBase),
+		image: C.GoString(imageBase), language: C.GoString(language),
+	})
+}
+
+func scrapeStart(cfgArg string, ov tmdbOverride) C.int {
+	path, err := filepath.Abs(cfgArg)
 	if err != nil {
 		setErr(err)
 		return 2
@@ -87,16 +153,33 @@ func MeowflixScrapeStart(cfgPath *C.char) C.int {
 		setErr(fmt.Errorf("scrape is disabled in the config"))
 		return 2
 	}
-	db := cfg.Scrape.DB
-	if db == "" {
-		db = config.DefaultScrapeDB
-	}
-	if !filepath.IsAbs(db) {
-		db = filepath.Join(filepath.Dir(path), db)
-	}
+	db := scrapeDBPath(cfg, path)
 	store, err := scrape.Open(db)
 	if err != nil {
 		setErr(err)
+		return 2
+	}
+	kv, _ := store.Settings()
+	libs, _ := store.Libraries()
+	tmdb, hasKey := buildTMDB(cfg, kv, ov)
+	writeNFO := kvBool(kv, "scrape.write_nfo", cfg.Scrape.WriteNFO)
+	downloadImages := kvBool(kv, "scrape.download_images", cfg.Scrape.DownloadImages)
+
+	type target struct{ path, kind string }
+	var targets []target
+	for _, l := range libs {
+		if l.Enabled {
+			targets = append(targets, target{l.Root, l.Kind})
+		}
+	}
+	if len(targets) == 0 {
+		for _, r := range cfg.Scrape.Roots {
+			targets = append(targets, target{r.Path, r.Kind})
+		}
+	}
+	if len(targets) == 0 {
+		store.Close()
+		setErr(fmt.Errorf("no media folders configured"))
 		return 2
 	}
 
@@ -113,21 +196,17 @@ func MeowflixScrapeStart(cfgPath *C.char) C.int {
 	scrapeMu.Unlock()
 
 	var matcher scrape.Matcher
-	if cfg.Scrape.TMDB.APIKey != "" {
-		if t, terr := scrape.NewTMDB(scrape.TMDBOptions{
-			APIKey: cfg.Scrape.TMDB.APIKey, APIBase: cfg.Scrape.TMDB.APIBase,
-			ImageBase: cfg.Scrape.TMDB.ImageBase, Language: cfg.Scrape.TMDB.Language,
-		}); terr == nil {
+	if hasKey {
+		if t, terr := scrape.NewTMDB(tmdb); terr == nil {
 			matcher = t
 		} else {
 			setErr(terr)
 		}
 	}
 	var exporter *scrape.Exporter
-	if cfg.Scrape.WriteNFO || cfg.Scrape.DownloadImages {
+	if writeNFO || downloadImages {
 		exporter = scrape.NewExporter(scrape.ExportOptions{
-			NFO: cfg.Scrape.WriteNFO, Images: cfg.Scrape.DownloadImages,
-			ImageBase: cfg.Scrape.TMDB.ImageBase,
+			NFO: writeNFO, Images: downloadImages, ImageBase: tmdb.ImageBase,
 		})
 	}
 
@@ -135,13 +214,13 @@ func MeowflixScrapeStart(cfgPath *C.char) C.int {
 		defer store.Close()
 		engine := &scrape.Engine{Store: store}
 		var lastErr error
-		for _, root := range cfg.Scrape.Roots {
-			kind := root.Kind
+		for _, t := range targets {
+			kind := t.kind
 			if kind == "" {
 				kind = "auto"
 			}
 			if _, err := engine.Run(ctx, scrape.RunOptions{
-				Root: root.Path, Kind: kind, Matcher: matcher, Exporter: exporter,
+				Root: t.path, Kind: kind, Matcher: matcher, Exporter: exporter,
 				Progress: func(p scrape.Progress) {
 					scrapeMu.Lock()
 					scrapeState.Phase = p.Phase
@@ -176,6 +255,50 @@ func MeowflixScrapeStart(cfgPath *C.char) C.int {
 		emitScrape(true)
 	}()
 	emitScrape(true)
+	return 0
+}
+
+// MeowflixScrapeSetTMDB stores TMDB settings in SQLite for later scans.
+// Empty strings leave the current value unchanged.
+//
+//export MeowflixScrapeSetTMDB
+func MeowflixScrapeSetTMDB(cfgPath, apiKey, apiBase, imageBase, language *C.char) C.int {
+	path, err := filepath.Abs(C.GoString(cfgPath))
+	if err != nil {
+		setErr(err)
+		return 1
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		setErr(err)
+		return 1
+	}
+	store, err := scrape.Open(scrapeDBPath(cfg, path))
+	if err != nil {
+		setErr(err)
+		return 1
+	}
+	defer store.Close()
+	kv := map[string]string{}
+	if v := C.GoString(apiKey); v != "" {
+		kv["tmdb.api_key"] = v
+	}
+	if v := C.GoString(apiBase); v != "" {
+		kv["tmdb.api_base"] = v
+	}
+	if v := C.GoString(imageBase); v != "" {
+		kv["tmdb.image_base"] = v
+	}
+	if v := C.GoString(language); v != "" {
+		kv["tmdb.language"] = v
+	}
+	if len(kv) == 0 {
+		return 0
+	}
+	if err := store.SetSettings(kv); err != nil {
+		setErr(err)
+		return 1
+	}
 	return 0
 }
 
@@ -253,13 +376,17 @@ func MeowflixScrapeSearch(cfgPath *C.char, query *C.char, kind *C.char) *C.char 
 	if err != nil {
 		return jsonC(map[string]string{"error": err.Error()})
 	}
-	if cfg.Scrape.TMDB.APIKey == "" {
+	store, err := scrape.Open(scrapeDBPath(cfg, path))
+	if err != nil {
+		return jsonC(map[string]string{"error": err.Error()})
+	}
+	kv, _ := store.Settings()
+	store.Close()
+	tmdb, hasKey := buildTMDB(cfg, kv, tmdbOverride{})
+	if !hasKey {
 		return jsonC(map[string]string{"error": "TMDB API key is not configured"})
 	}
-	tm, err := scrape.NewTMDB(scrape.TMDBOptions{
-		APIKey: cfg.Scrape.TMDB.APIKey, APIBase: cfg.Scrape.TMDB.APIBase,
-		ImageBase: cfg.Scrape.TMDB.ImageBase, Language: cfg.Scrape.TMDB.Language,
-	})
+	tm, err := scrape.NewTMDB(tmdb)
 	if err != nil {
 		return jsonC(map[string]string{"error": err.Error()})
 	}
@@ -315,14 +442,13 @@ func MeowflixScrapeMatch(cfgPath *C.char, itemID C.longlong, tmdbID C.longlong) 
 		return 1
 	}
 	defer store.Close()
-	if cfg.Scrape.TMDB.APIKey == "" {
+	kv, _ := store.Settings()
+	tmdb, hasKey := buildTMDB(cfg, kv, tmdbOverride{})
+	if !hasKey {
 		setErr(fmt.Errorf("TMDB API key is not configured"))
 		return 1
 	}
-	tm, err := scrape.NewTMDB(scrape.TMDBOptions{
-		APIKey: cfg.Scrape.TMDB.APIKey, APIBase: cfg.Scrape.TMDB.APIBase,
-		ImageBase: cfg.Scrape.TMDB.ImageBase, Language: cfg.Scrape.TMDB.Language,
-	})
+	tm, err := scrape.NewTMDB(tmdb)
 	if err != nil {
 		setErr(err)
 		return 1
@@ -335,8 +461,9 @@ func MeowflixScrapeMatch(cfgPath *C.char, itemID C.longlong, tmdbID C.longlong) 
 		return 1
 	}
 	exporter := scrape.NewExporter(scrape.ExportOptions{
-		NFO: cfg.Scrape.WriteNFO, Images: cfg.Scrape.DownloadImages,
-		ImageBase: cfg.Scrape.TMDB.ImageBase,
+		NFO:       kvBool(kv, "scrape.write_nfo", cfg.Scrape.WriteNFO),
+		Images:    kvBool(kv, "scrape.download_images", cfg.Scrape.DownloadImages),
+		ImageBase: tmdb.ImageBase,
 	})
 	switch it.Kind {
 	case scrape.KindMovie:

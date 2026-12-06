@@ -305,7 +305,12 @@ meowflix scrape -config meowflix.yaml "Z:\电影" "Z:\剧集"  # 直接传入目
 meowflix scrape -config meowflix.yaml -library 2            # 按媒体库 ID 扫描
 meowflix scrape -config meowflix.yaml -root "Z:\电影" -json # 指定目录并输出 JSON
 meowflix scrape -config meowflix.yaml -no-match             # 只建索引，不访问 TMDB
+meowflix scrape -config meowflix.yaml -tmdb-key KEY -tmdb-api URL -tmdb-image URL
+                                                           # 本次运行覆盖 TMDB 参数（不写库）
 ```
+
+TMDB 参数也可以临时覆盖：`-tmdb-key`、`-tmdb-api`、`-tmdb-image`、`-tmdb-lang`；
+覆盖只对本次运行生效，不修改 SQLite 中的设置。
 
 命令行会优先使用 SQLite 里的刮削设置（TMDB Key/镜像/语言、NFO/图片开关），
 并用数据库中的媒体库目录；传入的目录会顺带登记成媒体库，之后可以在设置页管理。

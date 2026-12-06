@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### TMDB 参数传递与镜像地址清理
+
+#### Added
+- CLI 新增 `-tmdb-key` / `-tmdb-api` / `-tmdb-image` / `-tmdb-lang`，可在单次运行中覆盖
+  SQLite 里的 TMDB 设置，便于其他工具集成；
+- 共享库新增 `MeowflixScrapeStartEx`（本次运行覆盖）与 `MeowflixScrapeSetTMDB`
+  （写入 SQLite）；`Search`/`Match` 改为读取 SQLite 设置。
+
+#### Changed
+- 从代码仓库移除个人 TMDB 镜像地址（设计稿改用官方 image.tmdb.org）；镜像地址只保留在
+  本机配置/SQLite 中，不再随源码发布。
+
 ### 命令行刮削目录
 
 #### Added

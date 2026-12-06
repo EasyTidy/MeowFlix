@@ -96,12 +96,22 @@ Progress events are throttled to about one per second; the final event has
 
 ```c
 int  MeowflixScrapeStart(const char* cfgPath);   // 0 ok, 1 already running, 2 config error
+int  MeowflixScrapeStartEx(const char* cfgPath, const char* apiKey,
+                           const char* apiBase, const char* imageBase, const char* language);
+int  MeowflixScrapeSetTMDB(const char* cfgPath, const char* apiKey,
+                           const char* apiBase, const char* imageBase, const char* language);
 int  MeowflixScrapeCancel(void);                 // 0 sent, 1 nothing running
 char* MeowflixScrapeStatus(void);                // JSON scrapeProgress, free with MeowflixFreeString
 char* MeowflixScrapeList(const char* cfgPath, const char* state, const char* kind, long long limit);
 char* MeowflixScrapeSearch(const char* cfgPath, const char* query, const char* kind); // kind: movie|tv
 int  MeowflixScrapeMatch(const char* cfgPath, long long itemID, long long tmdbID);
 ```
+
+`MeowflixScrapeStartEx` applies TMDB overrides for this run only (empty
+strings keep the stored values), so hosts can pass their own key or mirror.
+`MeowflixScrapeSetTMDB` persists the given values in SQLite (empty strings are
+left unchanged); `MeowflixScrapeSearch` and `MeowflixScrapeMatch` use those
+stored values.
 
 `MeowflixScrapeList` returns `{"items":[...],"total":n}`; `MeowflixScrapeSearch`
 returns `{"items":[{"id","title","year","overview","poster"}]}`. All JSON

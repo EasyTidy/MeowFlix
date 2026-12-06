@@ -8,6 +8,8 @@ package main
 //	meowflix scrape -config meowflix.yaml "Z:\电影" "Z:\剧集"  # explicit folders
 //	meowflix scrape -config meowflix.yaml -library 2      # one library by id
 //	meowflix scrape -config meowflix.yaml -no-match -json # index only
+//	meowflix scrape -config meowflix.yaml -tmdb-key KEY -tmdb-api URL -tmdb-image URL
+//	                                                    # override TMDB for this run
 import (
 	"context"
 	"encoding/json"
@@ -37,6 +39,10 @@ func runScrape(args []string) {
 	jsonOut := fs.Bool("json", false, "print a JSON summary")
 	listN := fs.Int("list", 0, "after the scan, print up to N indexed items per library")
 	libraryID := fs.Int64("library", 0, "scan one library from the SQLite index by id (see the Media Libraries tab)")
+	tmdbKey := fs.String("tmdb-key", "", "override the TMDB API key for this run")
+	tmdbAPI := fs.String("tmdb-api", "", "override the TMDB API base URL for this run")
+	tmdbImage := fs.String("tmdb-image", "", "override the TMDB image base URL for this run")
+	tmdbLang := fs.String("tmdb-lang", "", "override the TMDB language for this run")
 	var roots multiFlag
 	fs.Var(&roots, "root", "media folder to index (repeatable; folders may also be passed as arguments)")
 	_ = fs.Parse(args)
@@ -79,10 +85,22 @@ func runScrape(args []string) {
 		}
 		return fallback
 	}
-	tmdbKey := setting("tmdb.api_key", cfg.Scrape.TMDB.APIKey)
-	tmdbAPI := setting("tmdb.api_base", cfg.Scrape.TMDB.APIBase)
-	tmdbImage := setting("tmdb.image_base", cfg.Scrape.TMDB.ImageBase)
-	tmdbLang := setting("tmdb.language", cfg.Scrape.TMDB.Language)
+	tmdbKeyVal := setting("tmdb.api_key", cfg.Scrape.TMDB.APIKey)
+	tmdbAPIVal := setting("tmdb.api_base", cfg.Scrape.TMDB.APIBase)
+	tmdbImageVal := setting("tmdb.image_base", cfg.Scrape.TMDB.ImageBase)
+	tmdbLangVal := setting("tmdb.language", cfg.Scrape.TMDB.Language)
+	if *tmdbKey != "" {
+		tmdbKeyVal = *tmdbKey
+	}
+	if *tmdbAPI != "" {
+		tmdbAPIVal = *tmdbAPI
+	}
+	if *tmdbImage != "" {
+		tmdbImageVal = *tmdbImage
+	}
+	if *tmdbLang != "" {
+		tmdbLangVal = *tmdbLang
+	}
 	writeNFO := cfg.Scrape.WriteNFO
 	if v, ok := kv["scrape.write_nfo"]; ok {
 		writeNFO, _ = strconv.ParseBool(v)
@@ -137,11 +155,11 @@ func runScrape(args []string) {
 
 	var matcher scrape.Matcher
 	if !*noMatch {
-		if tmdbKey == "" {
+		if tmdbKeyVal == "" {
 			fmt.Fprintln(os.Stderr, "note: no TMDB API key configured; indexing without matching")
 		} else {
 			t, err := scrape.NewTMDB(scrape.TMDBOptions{
-				APIKey: tmdbKey, APIBase: tmdbAPI, ImageBase: tmdbImage, Language: tmdbLang,
+				APIKey: tmdbKeyVal, APIBase: tmdbAPIVal, ImageBase: tmdbImageVal, Language: tmdbLangVal,
 			})
 			if err != nil {
 				fail(err)
@@ -154,7 +172,7 @@ func runScrape(args []string) {
 	var exporter *scrape.Exporter
 	if writeNFO || downloadImages {
 		exporter = scrape.NewExporter(scrape.ExportOptions{
-			NFO: writeNFO, Images: downloadImages, ImageBase: tmdbImage,
+			NFO: writeNFO, Images: downloadImages, ImageBase: tmdbImageVal,
 		})
 	}
 	type rootResult struct {
