@@ -5,8 +5,10 @@ package daemon
 // server restarts the app so the cast session reconnects with it.
 
 import (
+	"errors"
 	"strings"
 
+	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
@@ -72,7 +74,27 @@ func (d *Daemon) SaveEmbyServer(id int64, in ui.EmbyServerInput) (int64, error) 
 		Password: in.Password, APIKey: in.APIKey, DeviceName: in.DeviceName, SkipTLSVerify: in.SkipTLSVerify,
 	}
 	if id == 0 {
-		return st.AddEmbyServer(e)
+		// The first saved server becomes the config-file default.
+		list, err := st.EmbyServers()
+		if err != nil {
+			return 0, err
+		}
+		first := len(list) == 0
+		newID, err := st.AddEmbyServer(e)
+		if err != nil {
+			return 0, err
+		}
+		if first {
+			e.ID = newID
+			if err := d.applyServerToConfig(&e); err != nil {
+				return newID, err
+			}
+			if err := st.SetActiveEmbyServerID(newID); err != nil {
+				return newID, err
+			}
+			go d.Reload()
+		}
+		return newID, nil
 	}
 	old, err := st.EmbyServerByID(id)
 	if err != nil {
@@ -119,12 +141,37 @@ func (d *Daemon) ActivateEmbyServer(id int64) error {
 		if srv == nil {
 			return i18n.Errorf("服务器不存在")
 		}
+		// Switching the default replaces the server section in the config
+		// file, so the standalone cast path and a manual start read the same
+		// connection.
+		if err := d.applyServerToConfig(srv); err != nil {
+			return err
+		}
 	}
 	if err := st.SetActiveEmbyServerID(id); err != nil {
 		return err
 	}
 	d.requestRestart()
 	return nil
+}
+
+// applyServerToConfig writes one saved server into the YAML server section,
+// preserving the rest of the file (including comments).
+func (d *Daemon) applyServerToConfig(srv *scrape.EmbyServer) error {
+	if d.cfg == nil {
+		return errors.New("配置尚未加载")
+	}
+	cfg := d.cfg.Clone()
+	cfg.Server.Type = config.ServerType(srv.Type)
+	cfg.Server.Address = srv.Address
+	cfg.Server.Username = srv.Username
+	cfg.Server.Password = srv.Password
+	cfg.Server.APIKey = srv.APIKey
+	if srv.DeviceName != "" {
+		cfg.Server.DeviceName = srv.DeviceName
+	}
+	cfg.Server.SkipTLSVerify = srv.SkipTLSVerify
+	return config.Save(d.opts.ConfigPath, cfg)
 }
 
 // requestRestart asks the supervisor loop to restart the app (and reconnect

@@ -290,6 +290,8 @@ Object.assign(window.meowLang.EN, {
   "Emby 服务器": "Emby servers",
   "可保存多个服务器并选择当前使用的一个；配置文件里的「媒体服务器」作为默认项":
     "Save multiple servers and choose the active one; the media-server section in the config file is the default",
+  "可保存多个服务器；切换时会把该服务器的配置写入配置文件，作为默认值":
+    "Save multiple servers; switching writes that server into the config file as the default",
   "添加服务器": "Add server", "编辑服务器": "Edit server", "默认（配置文件）": "Default (config file)",
   "尚未配置服务器地址": "No server address configured", "使用": "Use", "使用中": "Active",
   "请填写服务器地址": "Enter the server address", "删除这个服务器？": "Delete this server?",

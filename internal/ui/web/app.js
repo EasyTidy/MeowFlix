@@ -503,6 +503,7 @@ async function saveEmby() {
     if (editingEmby) await api("PUT", "api/emby/servers/" + editingEmby, input);
     else await api("POST", "api/emby/servers", input);
     closeEmbyModal();
+    await loadConfig();
     await loadEmbyServers();
     say(t("已保存"));
   } catch (e) {
@@ -514,6 +515,7 @@ async function deleteEmby(id) {
   if (!confirm(t("删除这个服务器？"))) return;
   try {
     await api("DELETE", "api/emby/servers/" + id);
+    await loadConfig();
     await loadEmbyServers();
     say(t("已删除"));
   } catch (e) {
@@ -525,6 +527,7 @@ async function activateEmby(id) {
   try {
     await api("POST", "api/emby/servers/activate", { id });
     say(t("正在切换服务器…"));
+    await loadConfig();
     await loadEmbyServers();
     setTimeout(refreshStatus, 1500);
   } catch (e) {
