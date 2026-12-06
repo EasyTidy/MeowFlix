@@ -891,6 +891,7 @@ window.onStatus = (s) => {
   const side = s.nav === "side";
   if (document.body.classList.contains("nav-side") !== side) {
     document.body.classList.toggle("nav-side", side);
+    window.meowSyncControls?.();
     syncBrandSlot();
     homeBgSync?.();
     // Refresh the native caption icon: side mode shows the hamburger there.
@@ -1098,6 +1099,8 @@ if (typeof window.meowWindow === "function") {
 const winControls = document.querySelector(".window-controls");
 if (winControls) {
   let hideControlsTimer, scrollHoldUntil = 0;
+  // The side rail keeps its window buttons visible all the time.
+  const sideMode = () => document.body.classList.contains("nav-side");
   const nearControls = (x, y) => {
     const r = winControls.getBoundingClientRect();
     return x >= r.left - 260 && x <= r.right + 24 && y >= 0 && y <= r.bottom + 36;
@@ -1107,11 +1110,13 @@ if (winControls) {
     clearTimeout(hideControlsTimer);
   };
   const scheduleHideControls = () => {
+    if (sideMode()) return;
     clearTimeout(hideControlsTimer);
     hideControlsTimer = setTimeout(() => document.body.classList.add("controls-hidden"), 1200);
   };
-  document.body.classList.add("controls-hidden");
+  if (!sideMode()) document.body.classList.add("controls-hidden");
   const hideForScroll = () => {
+    if (sideMode()) return;
     scrollHoldUntil = Date.now() + 500;
     clearTimeout(hideControlsTimer);
     document.body.classList.add("controls-hidden");
@@ -1119,11 +1124,15 @@ if (winControls) {
   window.addEventListener("wheel", hideForScroll, { passive: true });
   window.addEventListener("scroll", hideForScroll, { passive: true });
   window.addEventListener("mousemove", (e) => {
+    if (sideMode()) { revealControls(); return; }
     if (Date.now() < scrollHoldUntil) return;
     if (nearControls(e.clientX, e.clientY)) revealControls(); else scheduleHideControls();
   }, { passive: true });
   document.addEventListener("mouseleave", scheduleHideControls);
   winControls.addEventListener("mouseenter", revealControls);
   winControls.addEventListener("mouseleave", scheduleHideControls);
+  window.meowSyncControls = () => {
+    if (sideMode()) revealControls(); else scheduleHideControls();
+  };
 }
 syncBrandSlot();

@@ -904,3 +904,19 @@ body.app-window #view-settings { background: transparent; }
 body.app-window #view-settings .card {
   background: color-mix(in srgb, var(--card) 88%, transparent);
 }
+
+/* Side rail: language and theme move into the title strip, left of the
+   window buttons (which stay visible in this layout). */
+body.app-window.nav-side #lang-toggle,
+body.app-window.nav-side #theme-toggle {
+  position: fixed; top: 0; height: 40px; z-index: 121;
+  display: grid; place-items: center;
+  width: 40px; min-width: 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: inherit;
+}
+body.app-window.nav-side #theme-toggle { right: 138px; }
+body.app-window.nav-side #lang-toggle { right: 182px; width: 44px; font-size: 12px; font-weight: 600; }
+body.app-window.nav-side #lang-toggle:hover,
+body.app-window.nav-side #theme-toggle:hover { background: rgba(127,127,127,.22); }
+body.nav-side.nav-collapsed #lang-toggle,
+body.nav-side.nav-collapsed #theme-toggle { display: grid; }
