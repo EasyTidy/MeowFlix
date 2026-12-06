@@ -107,6 +107,8 @@ function yearText(it) {
   const y = Number(it.year) || 0;
   const e = Number(it.year_end) || 0;
   if (!y) return "";
+  const ongoing = ["Returning Series", "In Production", "Planned", "Pilot"].includes(it.status);
+  if (ongoing) return `${y}-${t("至今")}`;
   return e > y ? `${y}-${e}` : String(y);
 }
 

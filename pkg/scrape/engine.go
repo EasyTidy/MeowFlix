@@ -199,6 +199,7 @@ func matchSeries(ctx context.Context, m Matcher, it *Item) error {
 		if y := yearFromDate(d.LastAir); y > 0 {
 			it.EndYear = y
 		}
+		it.Status = d.Status
 	} else {
 		applySearchHit(it, *best)
 	}
@@ -526,7 +527,7 @@ func BackfillYears(ctx context.Context, st *Store, m Matcher, limit int) (int, e
 		if err := ctx.Err(); err != nil {
 			return done, err
 		}
-		year, end := it.Year, it.EndYear
+		year, end, status := it.Year, it.EndYear, it.Status
 		switch it.Kind {
 		case KindMovie:
 			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
@@ -542,10 +543,13 @@ func BackfillYears(ctx context.Context, st *Store, m Matcher, limit int) (int, e
 				if y := yearFromDate(d.LastAir); y > 0 {
 					end = y
 				}
+				if d.Status != "" {
+					status = d.Status
+				}
 			}
 		}
-		if year != it.Year || end != it.EndYear {
-			if err := st.SetItemYears(it.ID, year, end); err == nil {
+		if year != it.Year || end != it.EndYear || status != it.Status {
+			if err := st.SetItemYears(it.ID, year, end, status); err == nil {
 				done++
 			}
 		}

@@ -260,7 +260,7 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 		genres := scrape.GenreNames(tv.Genres)
 		if err := st.UpdateMatch(itemID, scrape.MatchUpdate{
 			Title: tv.Name, Year: max(scrape.YearOf(tv.FirstAir), 0), EndYear: max(scrape.YearOf(tv.LastAir), 0),
-			Overview: tv.Overview, Poster: tv.PosterPath, Backdrop: tv.Backdrop, Logo: tv.Logo,
+			Status: tv.Status, Overview: tv.Overview, Poster: tv.PosterPath, Backdrop: tv.Backdrop, Logo: tv.Logo,
 			Rating: tv.Rating, Genres: genres, TMDBID: tmdbID, State: scrape.MatchManual, Score: 1,
 		}); err != nil {
 			return err
@@ -269,7 +269,7 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 			return err
 		}
 		it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = tv.Name, tv.Overview, tv.PosterPath, tv.Backdrop, tv.Logo
-		it.Year, it.EndYear = max(scrape.YearOf(tv.FirstAir), it.Year), max(scrape.YearOf(tv.LastAir), it.EndYear)
+		it.Year, it.EndYear, it.Status = max(scrape.YearOf(tv.FirstAir), it.Year), max(scrape.YearOf(tv.LastAir), it.EndYear), tv.Status
 		it.Rating, it.Genres, it.State, it.TMDBID = tv.Rating, genres, scrape.MatchManual, tmdbID
 		exporter.Export(ctx, []*scrape.Item{it}, nil)
 		return nil

@@ -47,6 +47,7 @@ type Item struct {
 	Title     string     `json:"title"`
 	Year      int        `json:"year,omitempty"`
 	EndYear   int        `json:"end_year,omitempty"`
+	Status    string     `json:"status,omitempty"` // TMDB tv status: Returning Series / Ended / ...
 	Season    int        `json:"season,omitempty"`
 	Episode   int        `json:"episode,omitempty"`
 	SeriesKey string     `json:"series_key,omitempty"`
