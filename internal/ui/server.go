@@ -73,6 +73,39 @@ type EmbyStatus struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// EmbyServerInfo is one saved media server as the settings page sees it.
+// Secrets are reported as "set" flags, never sent to the page.
+type EmbyServerInfo struct {
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	Type          string `json:"type"`
+	Address       string `json:"address"`
+	Username      string `json:"username"`
+	PasswordSet   bool   `json:"password_set"`
+	APIKeySet     bool   `json:"api_key_set"`
+	DeviceName    string `json:"device_name"`
+	SkipTLSVerify bool   `json:"skip_tls_verify"`
+}
+
+// EmbyServerInput is an add/edit form for a saved media server. Empty
+// password/api_key on update keeps the stored value.
+type EmbyServerInput struct {
+	Name          string `json:"name"`
+	Type          string `json:"type"`
+	Address       string `json:"address"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	APIKey        string `json:"api_key"`
+	DeviceName    string `json:"device_name"`
+	SkipTLSVerify bool   `json:"skip_tls_verify"`
+}
+
+// EmbyServersStatus is the saved-server list plus the active selection.
+type EmbyServersStatus struct {
+	Servers  []EmbyServerInfo `json:"servers"`
+	ActiveID int64            `json:"active_id"`
+}
+
 // LocalPlayOptions selects where and how local playback starts.
 type LocalPlayOptions struct {
 	FromStart bool   // ignore saved progress
@@ -125,6 +158,11 @@ type Backend interface {
 	ScrapeSettingsKeySet() bool
 	SaveScrapeSettings(s ScrapeSettings) error
 	BrowseDirs(path string) ([]DirEntry, error)
+	// Saved Emby/Jellyfin servers (SQLite). ActiveID 0 = config default.
+	EmbyServers() (EmbyServersStatus, error)
+	SaveEmbyServer(id int64, in EmbyServerInput) (int64, error)
+	DeleteEmbyServer(id int64) error
+	ActivateEmbyServer(id int64) error
 }
 
 // Server is a running settings page.
@@ -233,6 +271,7 @@ func (h *handler) routes() http.Handler {
 	static, _ := fs.Sub(webFS, "web")
 	mux.Handle("GET /", noCachePage(http.FileServerFS(static)))
 	mux.HandleFunc("GET /api/status", h.status)
+	h.embyRoutes(mux)
 	mux.HandleFunc("GET /api/config", h.getConfig)
 	mux.HandleFunc("PUT /api/config", h.putConfig)
 	mux.HandleFunc("GET /api/config/raw", h.getRaw)

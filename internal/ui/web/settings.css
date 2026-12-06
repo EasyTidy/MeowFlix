@@ -399,3 +399,19 @@ body.nav-side #view-settings .savebar { left: var(--nav-w, 252px); }
 @media (min-width: 1000px) and (max-width: 1320px) {
   body.nav-side #view-settings .settings-back { position: static; transform: none; }
 }
+
+/* Saved Emby/Jellyfin servers */
+#view-settings .server-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+#view-settings .server-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+}
+#view-settings .server-row .meta { flex: 1; min-width: 0; }
+#view-settings .server-row .name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+#view-settings .server-row .addr {
+  margin-top: 2px; font-size: 12px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#view-settings .server-row .actions { display: flex; gap: 8px; flex: none; }
+#view-settings #emby-modal .field { grid-template-columns: 120px minmax(0, 1fr); }

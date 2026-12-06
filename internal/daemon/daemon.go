@@ -101,6 +101,7 @@ type Daemon struct {
 	quitOnce  sync.Once
 	installMu sync.Mutex
 	curApp    atomic.Pointer[app.App]
+	restartCh chan struct{}
 	local     atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
 	imageBase atomic.Value                 // string: TMDB image base for the image proxy
 	libCfg    atomic.Value                 // config.LibraryConfig for the UI
@@ -182,6 +183,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.ctx = ctx
+	d.restartCh = make(chan struct{}, 1)
 	defer d.sink.close()
 
 	update.CleanupOld()
@@ -217,6 +219,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case ack := <-d.reloadCh:
 			d.reload(true)
 			close(ack)
+		case <-d.restartCh:
+			d.restartApp()
 		case <-poll.C:
 			d.pollConfig()
 			if d.applyPending() {
@@ -460,7 +464,25 @@ func (d *Daemon) configureLog(c config.LogConfig) {
 // ---- app lifecycle ------------------------------------------------------------
 
 func (d *Daemon) startApp() {
-	a := app.New(d.cfg, d.log, filepath.Dir(d.opts.ConfigPath))
+	// The YAML server section is the default. A saved server selected in the
+	// settings page overrides its connection fields for this app instance.
+	cfg := *d.cfg
+	if st := d.local.Load(); st != nil {
+		if id, err := st.ActiveEmbyServerID(); err == nil && id > 0 {
+			if srv, err := st.EmbyServerByID(id); err == nil && srv != nil {
+				cfg.Server.Type = config.ServerType(srv.Type)
+				cfg.Server.Address = srv.Address
+				cfg.Server.Username = srv.Username
+				cfg.Server.Password = srv.Password
+				cfg.Server.APIKey = srv.APIKey
+				if srv.DeviceName != "" {
+					cfg.Server.DeviceName = srv.DeviceName
+				}
+				cfg.Server.SkipTLSVerify = srv.SkipTLSVerify
+			}
+		}
+	}
+	a := app.New(&cfg, d.log, filepath.Dir(d.opts.ConfigPath))
 	ctx, cancel := context.WithCancel(d.ctx)
 	r := &appRun{app: a, cancel: cancel, done: make(chan error, 1), started: time.Now()}
 	go func() { r.done <- a.Run(ctx) }()

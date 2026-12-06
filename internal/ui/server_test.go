@@ -68,6 +68,10 @@ func (f *fakeBackend) ScrapeSettings() ScrapeSettings                          {
 func (f *fakeBackend) ScrapeSettingsKeySet() bool                              { return false }
 func (f *fakeBackend) SaveScrapeSettings(ScrapeSettings) error                 { return nil }
 func (f *fakeBackend) BrowseDirs(string) ([]DirEntry, error)                   { return nil, nil }
+func (f *fakeBackend) EmbyServers() (EmbyServersStatus, error)                 { return EmbyServersStatus{}, nil }
+func (f *fakeBackend) SaveEmbyServer(int64, EmbyServerInput) (int64, error)    { return 0, nil }
+func (f *fakeBackend) DeleteEmbyServer(int64) error                            { return nil }
+func (f *fakeBackend) ActivateEmbyServer(int64) error                          { return nil }
 
 var client *http.Client
 

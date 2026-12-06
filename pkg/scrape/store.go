@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -64,6 +65,18 @@ CREATE TABLE IF NOT EXISTS play_history (
 	duration   REAL NOT NULL DEFAULT 0,
 	updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS emby_servers (
+	id              INTEGER PRIMARY KEY AUTOINCREMENT,
+	name            TEXT NOT NULL DEFAULT '',
+	type            TEXT NOT NULL DEFAULT 'emby',
+	address         TEXT NOT NULL DEFAULT '',
+	username        TEXT NOT NULL DEFAULT '',
+	password        TEXT NOT NULL DEFAULT '',
+	api_key         TEXT NOT NULL DEFAULT '',
+	device_name     TEXT NOT NULL DEFAULT '',
+	skip_tls_verify INTEGER NOT NULL DEFAULT 0,
+	created_at      INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS scrape_runs (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
 	library_id  INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
@@ -76,6 +89,117 @@ CREATE TABLE IF NOT EXISTS scrape_runs (
 	message     TEXT NOT NULL DEFAULT ''
 );
 `
+
+// EmbyServer is one saved media-server connection.
+type EmbyServer struct {
+	ID            int64
+	Name          string
+	Type          string
+	Address       string
+	Username      string
+	Password      string
+	APIKey        string
+	DeviceName    string
+	SkipTLSVerify bool
+	CreatedAt     time.Time
+}
+
+// EmbyServers lists saved servers in creation order.
+func (s *Store) EmbyServers() ([]EmbyServer, error) {
+	rows, err := s.db.Query(`SELECT id, name, type, address, username, password, api_key, device_name, skip_tls_verify, created_at
+		FROM emby_servers ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EmbyServer
+	for rows.Next() {
+		var e EmbyServer
+		var skip int
+		var created int64
+		if err := rows.Scan(&e.ID, &e.Name, &e.Type, &e.Address, &e.Username, &e.Password, &e.APIKey,
+			&e.DeviceName, &skip, &created); err != nil {
+			return nil, err
+		}
+		e.SkipTLSVerify = skip != 0
+		e.CreatedAt = time.Unix(created, 0)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// EmbyServerByID returns one saved server, or nil when it does not exist.
+func (s *Store) EmbyServerByID(id int64) (*EmbyServer, error) {
+	var e EmbyServer
+	var skip int
+	var created int64
+	err := s.db.QueryRow(`SELECT id, name, type, address, username, password, api_key, device_name, skip_tls_verify, created_at
+		FROM emby_servers WHERE id = ?`, id).Scan(&e.ID, &e.Name, &e.Type, &e.Address, &e.Username,
+		&e.Password, &e.APIKey, &e.DeviceName, &skip, &created)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.SkipTLSVerify = skip != 0
+	e.CreatedAt = time.Unix(created, 0)
+	return &e, nil
+}
+
+// AddEmbyServer inserts a server and returns its id.
+func (s *Store) AddEmbyServer(e EmbyServer) (int64, error) {
+	res, err := s.db.Exec(`INSERT INTO emby_servers
+		(name, type, address, username, password, api_key, device_name, skip_tls_verify, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?)`,
+		e.Name, e.Type, e.Address, e.Username, e.Password, e.APIKey, e.DeviceName, boolInt(e.SkipTLSVerify), time.Now().Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// UpdateEmbyServer replaces a saved server's fields.
+func (s *Store) UpdateEmbyServer(e EmbyServer) error {
+	_, err := s.db.Exec(`UPDATE emby_servers SET name=?, type=?, address=?, username=?, password=?, api_key=?,
+		device_name=?, skip_tls_verify=? WHERE id=?`,
+		e.Name, e.Type, e.Address, e.Username, e.Password, e.APIKey, e.DeviceName, boolInt(e.SkipTLSVerify), e.ID)
+	return err
+}
+
+// DeleteEmbyServer removes a saved server.
+func (s *Store) DeleteEmbyServer(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM emby_servers WHERE id = ?`, id)
+	return err
+}
+
+// ActiveEmbyServerID is the selected saved server; 0 means the config default.
+func (s *Store) ActiveEmbyServerID() (int64, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = 'emby_active_server'`).Scan(&v)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	id, _ := strconv.ParseInt(v, 10, 64)
+	return id, nil
+}
+
+// SetActiveEmbyServerID selects the active saved server (0 = config default).
+func (s *Store) SetActiveEmbyServerID(id int64) error {
+	_, err := s.db.Exec(`INSERT INTO settings(key, value) VALUES('emby_active_server', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, strconv.FormatInt(id, 10))
+	return err
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
 
 // Store is the SQLite-backed media index.
 type Store struct {

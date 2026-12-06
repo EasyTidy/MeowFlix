@@ -154,6 +154,16 @@
 
   <div id="emby-card" class="tab" hidden>
     <section class="card">
+      <div class="row-actions between">
+        <div class="card-title">
+          <h2>Emby 服务器</h2>
+          <p class="card-sub">可保存多个服务器并选择当前使用的一个；配置文件里的「媒体服务器」作为默认项</p>
+        </div>
+        <button type="button" id="emby-add" class="primary">添加服务器</button>
+      </div>
+      <div id="emby-server-list" class="server-list"></div>
+    </section>
+    <section class="card">
       <h2>Emby 串流插件</h2>
       <p class="muted small">启用后，网页端「Play On」会把播放投到本机。插件停用或连接失败时，本地媒体库仍可扫描、浏览和用本地播放器播放。</p>
       <div class="plugin-state"><span id="emby-state" class="badge">…</span></div>
@@ -273,6 +283,25 @@
       </div>
     </div>
   </section>
+
+  <div id="emby-modal" class="modal" hidden>
+    <div class="modal-box">
+      <h3 id="emby-modal-title">添加服务器</h3>
+      <div class="field"><label for="emby-name">名称</label><input id="emby-name" type="text" placeholder="客厅 Emby"></div>
+      <div class="field"><label for="emby-type">类型</label>
+        <select id="emby-type"><option value="emby">Emby</option><option value="jellyfin">Jellyfin</option></select></div>
+      <div class="field"><label for="emby-address">地址</label><input id="emby-address" type="text" placeholder="http://192.168.1.10:8096"></div>
+      <div class="field"><label for="emby-user">用户名</label><input id="emby-user" type="text" autocomplete="off"></div>
+      <div class="field"><label for="emby-pass">密码</label><input id="emby-pass" type="password" autocomplete="new-password"></div>
+      <div class="field"><label for="emby-key">API Key</label><input id="emby-key" type="password" autocomplete="new-password"></div>
+      <div class="field"><label for="emby-device">设备名</label><input id="emby-device" type="text" placeholder="留空使用配置文件里的设备名"></div>
+      <div class="field"><label for="emby-skip">跳过证书校验</label><input id="emby-skip" type="checkbox"></div>
+      <div class="row-actions end">
+        <button type="button" id="emby-cancel">取消</button>
+        <button type="button" id="emby-save" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
 
   <div id="lib-modal" class="modal" hidden>
     <div class="modal-box">
