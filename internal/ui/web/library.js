@@ -491,11 +491,13 @@ function fixedAmbient(mode) {
 }
 
 function setAmbientColor(color, chrome, light = false) {
-  if (!document.body.classList.contains("local-home")) return;
+  const artHome = document.body.classList.contains("local-home");
+  const detail = document.body.classList.contains("detail-art");
+  if (!artHome && !detail) return;
   document.documentElement.style.setProperty("--ambient", color);
-  // The native caption cannot take an image, so the header starts with this
-  // exact solid colour and fades into the artwork below it. Both sides of the
-  // caption/header boundary are then the same colour.
+  // Detail pages keep the normal themed navigation/titlebar; only the home
+  // paints the caption with the artwork's top colour.
+  if (!artHome) return;
   const cap = chrome || shadeHex(color, 0.5);
   document.documentElement.style.setProperty("--chrome", cap);
   window.meowTheme?.setTitleBar?.(cap, !light);
@@ -978,44 +980,25 @@ async function viewLocalItem(id) {
   const it = doc.item;
   setTitle(it.name);
   playChoice = { path: "", audio: 0 };
-  let mode = doc.ambient === "dark" || doc.ambient === "light" ? doc.ambient : "follow";
-  try {
-    const hs = sessionStorage.getItem("meowflix-home-scheme");
-    if (hs === "light" || hs === "dark") mode = hs;
-  } catch { /* ignore */ }
-  if (window.meowTheme?.isOverridden?.()) {
-    const chosen = window.meowTheme.current();
-    if (chosen === "light" || chosen === "dark") mode = chosen;
-  }
   const backdrop = it.backdrop_url || img(it.backdrop || it.thumb, 1920);
   const poster = it.primary_url || img(it.primary, 400);
   const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
   await Promise.all([preloadImage(backdrop), preloadImage(poster), preloadImage(logo)]);
-  document.body.classList.add("local-home");
-  document.body.classList.toggle("local-home-light", mode === "light");
-  document.body.classList.toggle("no-top-fade", doc.top_fade === false);
-  if (window.meowTheme?.isAuto?.() && !window.meowTheme.isOverridden?.() &&
-      (mode === "light" || mode === "dark") && window.meowTheme.current() !== mode) {
-    window.meowTheme.set(mode);
-  }
-  // Put a theme-coloured ambient in place before the artwork palette is ready,
-  // so the page never flashes the dark default while the detail loads.
-  const fixed = fixedAmbient(mode);
-  if (fixed) {
-    setAmbientColor(fixed.ambient, fixed.chrome, mode === "light");
-  } else if (!document.documentElement.style.getPropertyValue("--ambient")) {
-    const cs = getComputedStyle(document.documentElement);
-    const bg = cs.getPropertyValue("--bg").trim() || "#101014";
-    setAmbientColor(bg, cs.getPropertyValue("--header-bg").trim() || bg, mode === "light");
-  }
+  // Detail pages take the artwork's colour for the page background, but the
+  // navigation keeps the normal themed look (no local-home overrides).
+  clearAmbient();
+  document.body.classList.remove("local-home", "local-home-light", "no-top-fade");
+  document.body.classList.add("detail-art");
+  const cs = getComputedStyle(document.documentElement);
+  const fallbackBg = cs.getPropertyValue("--bg").trim() || "#101014";
+  setAmbientColor(fallbackBg, "", false);
   const nodes = [];
   if (backdrop) {
     // Same full-bleed artwork + gradient fade as the home billboard.
     const pageBg = createPageBg();
     trackHeaderOffset(pageBg.node);
     pageBg.set(backdrop);
-    (fixed ? Promise.resolve(fixed) : computePalette(backdrop)).then((p) =>
-      setAmbientColor(p.ambient, p.chrome, mode === "light"));
+    computePalette(backdrop).then((p) => setAmbientColor(p.ambient, p.chrome, false));
     nodes.push(pageBg.node);
   }
   const heroNode = hero(it, { detail: true });
@@ -1069,14 +1052,12 @@ async function viewItem(id) {
   const poster = it.primary_url || img(it.primary, 400);
   const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
   await Promise.all([preloadImage(backdrop), preloadImage(poster), preloadImage(logo)]);
-  document.body.classList.add("local-home");
-  document.body.classList.remove("local-home-light");
-  document.body.classList.toggle("no-top-fade", doc.top_fade === false);
-  if (!document.documentElement.style.getPropertyValue("--ambient")) {
-    const cs = getComputedStyle(document.documentElement);
-    const bg = cs.getPropertyValue("--bg").trim() || "#101014";
-    setAmbientColor(bg, cs.getPropertyValue("--header-bg").trim() || bg, false);
-  }
+  clearAmbient();
+  document.body.classList.remove("local-home", "local-home-light", "no-top-fade");
+  document.body.classList.add("detail-art");
+  const cs = getComputedStyle(document.documentElement);
+  const fallbackBg = cs.getPropertyValue("--bg").trim() || "#101014";
+  setAmbientColor(fallbackBg, "", false);
   const nodes = [];
   if (backdrop) {
     const pageBg = createPageBg();
@@ -1214,7 +1195,10 @@ async function route() {
   const settings = name === "settings";
   const homeOverlay = source === "local" && name === "home";
   const artPage = name === "item";
-  document.body.classList.toggle("local-home", homeOverlay);
+  if (!artPage) {
+    document.body.classList.toggle("local-home", homeOverlay);
+    document.body.classList.remove("detail-art");
+  }
   document.body.classList.toggle("searching", name === "search");
   if (!homeOverlay && !artPage) {
     document.body.classList.remove("no-top-fade");
