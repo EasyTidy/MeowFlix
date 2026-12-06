@@ -180,8 +180,8 @@ function progressBar(pct) {
 }
 
 // strip builds a horizontally scrolling row with arrow buttons and no
-// visible scrollbar: the arrows page by ~80% of the width, the mouse wheel
-// scrolls it sideways, and they hide at either end (or when nothing overflows).
+// visible scrollbar. Horizontal movement is button-only: the wheel never
+// changes the row's scroll position, so vertical page scrolling stays smooth.
 function strip(...children) {
   const sc = el("div", { class: "scroller" }, ...children);
   const prev = el("button", { type: "button", class: "strip-btn prev", "aria-label": t("向左翻页"), title: t("向左翻页") }, "‹");
@@ -197,13 +197,6 @@ function strip(...children) {
   prev.addEventListener("click", () => sc.scrollBy({ left: -step(), behavior: "smooth" }));
   next.addEventListener("click", () => sc.scrollBy({ left: step(), behavior: "smooth" }));
   sc.addEventListener("scroll", update, { passive: true });
-  sc.addEventListener("wheel", (e) => {
-    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {   // vertical wheel scrolls sideways
-      sc.scrollLeft += e.deltaY;
-      e.preventDefault();
-      update();
-    }
-  }, { passive: false });
   if (window.ResizeObserver) new ResizeObserver(update).observe(sc);
   requestAnimationFrame(update);
   return wrap;
@@ -1104,7 +1097,7 @@ if (typeof window.meowWindow === "function") {
 // near the top-right buttons and hide again a moment after leaving that area.
 const winControls = document.querySelector(".window-controls");
 if (winControls) {
-  let hideControlsTimer;
+  let hideControlsTimer, scrollHoldUntil = 0;
   const nearControls = (x, y) => {
     const r = winControls.getBoundingClientRect();
     return x >= r.left - 260 && x <= r.right + 24 && y >= 0 && y <= r.bottom + 36;
@@ -1118,7 +1111,15 @@ if (winControls) {
     hideControlsTimer = setTimeout(() => document.body.classList.add("controls-hidden"), 1200);
   };
   document.body.classList.add("controls-hidden");
+  const hideForScroll = () => {
+    scrollHoldUntil = Date.now() + 500;
+    clearTimeout(hideControlsTimer);
+    document.body.classList.add("controls-hidden");
+  };
+  window.addEventListener("wheel", hideForScroll, { passive: true });
+  window.addEventListener("scroll", hideForScroll, { passive: true });
   window.addEventListener("mousemove", (e) => {
+    if (Date.now() < scrollHoldUntil) return;
     if (nearControls(e.clientX, e.clientY)) revealControls(); else scheduleHideControls();
   }, { passive: true });
   document.addEventListener("mouseleave", scheduleHideControls);
