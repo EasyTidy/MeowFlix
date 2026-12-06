@@ -969,11 +969,22 @@ async function viewLocalItem(id) {
     const hs = sessionStorage.getItem("meowflix-home-scheme");
     if (hs === "light" || hs === "dark") mode = hs;
   } catch { /* ignore */ }
+  document.body.classList.add("local-home");
   document.body.classList.toggle("local-home-light", mode === "light");
   document.body.classList.toggle("no-top-fade", doc.top_fade === false);
   if (window.meowTheme?.isAuto?.() && (mode === "light" || mode === "dark") &&
       window.meowTheme.current() !== mode) {
     window.meowTheme.set(mode);
+  }
+  // Put a theme-coloured ambient in place before the artwork palette is ready,
+  // so the page never flashes the dark default while the detail loads.
+  const fixed = fixedAmbient(mode);
+  if (fixed) {
+    setAmbientColor(fixed.ambient, fixed.chrome, mode === "light");
+  } else if (!document.documentElement.style.getPropertyValue("--ambient")) {
+    const cs = getComputedStyle(document.documentElement);
+    const bg = cs.getPropertyValue("--bg").trim() || "#101014";
+    setAmbientColor(bg, cs.getPropertyValue("--header-bg").trim() || bg, mode === "light");
   }
   const nodes = [];
   const backdrop = it.backdrop_url || img(it.backdrop || it.thumb, 1920);
@@ -982,7 +993,6 @@ async function viewLocalItem(id) {
     const pageBg = createPageBg();
     trackHeaderOffset(pageBg.node);
     pageBg.set(backdrop);
-    const fixed = fixedAmbient(mode);
     (fixed ? Promise.resolve(fixed) : computePalette(backdrop)).then((p) =>
       setAmbientColor(p.ambient, p.chrome, mode === "light"));
     nodes.push(pageBg.node);
@@ -1035,8 +1045,14 @@ async function viewItem(id) {
   try { doc = await api("GET", "api/library/item/" + encodeURIComponent(id)); } catch (e) { return notConnected(e); }
   const it = doc.item;
   setTitle(it.name);
+  document.body.classList.add("local-home");
   document.body.classList.remove("local-home-light");
   document.body.classList.toggle("no-top-fade", doc.top_fade === false);
+  if (!document.documentElement.style.getPropertyValue("--ambient")) {
+    const cs = getComputedStyle(document.documentElement);
+    const bg = cs.getPropertyValue("--bg").trim() || "#101014";
+    setAmbientColor(bg, cs.getPropertyValue("--header-bg").trim() || bg, false);
+  }
   const nodes = [];
   const backdrop = it.backdrop_url || img(it.backdrop || it.thumb, 1920);
   if (backdrop) {
@@ -1169,9 +1185,9 @@ async function route() {
   const settings = name === "settings";
   const homeOverlay = source === "local" && name === "home";
   const artPage = name === "item";
-  document.body.classList.toggle("local-home", homeOverlay || artPage);
+  document.body.classList.toggle("local-home", homeOverlay);
   document.body.classList.toggle("searching", name === "search");
-  if (!homeOverlay) {
+  if (!homeOverlay && !artPage) {
     document.body.classList.remove("no-top-fade");
     clearAmbient();
     if (homeBgResize) { homeBgResize(); homeBgResize = null; }
