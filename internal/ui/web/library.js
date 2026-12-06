@@ -712,12 +712,16 @@ function searchBack() {
 }
 
 function searchTabs(term, type) {
+  const selected = new Set((type || "movie,series").split(",").filter(Boolean));
   const wrap = el("div", { class: "search-tabs" });
   const add = (value, label) => {
-    const b = el("button", { type: "button", class: "search-tab" + (type === value ? " active" : "") }, label);
+    const b = el("button", { type: "button", class: "search-tab" + (selected.has(value) ? " active" : "") }, label);
     b.addEventListener("click", () => {
+      const next = new Set(selected);
+      if (next.has(value)) next.delete(value); else next.add(value);
+      if (!next.size) next.add(value);
       const p = new URLSearchParams({ q: term });
-      if (value) p.set("type", value);
+      p.set("type", [...next].join(","));
       location.hash = "#/search?" + p;
     });
     wrap.append(b);
@@ -733,8 +737,7 @@ function renderSearch(term, type, content) {
   currentSearchType = type;
   lib.replaceChildren(
     el("div", { class: "search-page" },
-      el("div", { class: "search-head" }, searchBack()),
-      searchTabs(term, type),
+      el("div", { class: "search-head" }, searchBack(), searchTabs(term, type)),
       ...content));
   window.scrollTo(0, 0);
   requestAnimationFrame(() => document.querySelector("#search-input")?.focus());
@@ -742,7 +745,8 @@ function renderSearch(term, type, content) {
 
 async function viewLocalSearch(params) {
   const term = (params.get("q") || "").trim();
-  const type = params.get("type") || "movie";
+  const type = params.get("type") || "movie,series";
+  const types = new Set(type.split(",").filter(Boolean));
   $("#search-input").value = term;
   if (!term) {
     return renderSearch("", type, [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
@@ -753,10 +757,11 @@ async function viewLocalSearch(params) {
     page = await api("GET", "api/local/search?" + new URLSearchParams({ q: term }));
   } catch (e) { return localError(e); }
   let items = page.items || [];
-  if (type === "movie") items = items.filter((it) => it.type === "Movie");
-  else if (type === "series") items = items.filter((it) => it.type === "Series");
-  else if (type === "episode") items = items.filter((it) => it.type === "Episode");
-  else items = []; // the local index does not store cast/crew
+  items = items.filter((it) =>
+    (it.type === "Movie" && types.has("movie")) ||
+    (it.type === "Series" && types.has("series")) ||
+    (it.type === "Episode" && types.has("episode")));
+  // The local index does not store cast/crew, so people contributes nothing.
   if (!items.length) {
     return renderSearch(term, type, [el("div", { class: "lib-msg" }, el("p", {}, t("没有找到「{0}」相关的内容。", term)))]);
   }
@@ -769,8 +774,9 @@ async function viewLocalSearch(params) {
 async function viewSearch(params) {
   if (source === "local") return viewLocalSearch(params);
   const term = (params.get("q") || "").trim();
-  const type = params.get("type") || "movie";
-  const apiType = { movie: "Movie", series: "Series", episode: "Episode", people: "Person" }[type] || "Movie";
+  const type = params.get("type") || "movie,series";
+  const map = { movie: "Movie", series: "Series", episode: "Episode", people: "Person" };
+  const apiType = type.split(",").map((x) => map[x]).filter(Boolean).join(",") || "Movie";
   $("#search-input").value = term;
   if (!term) {
     return renderSearch("", type, [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
@@ -1042,7 +1048,7 @@ searchForm.addEventListener("submit", (ev) => {
   const q = searchInput.value.trim();
   searchForm.classList.remove("open");
   const p = new URLSearchParams({ q });
-  if (document.body.classList.contains("searching")) p.set("type", currentSearchType || "movie");
+  if (document.body.classList.contains("searching")) p.set("type", currentSearchType || "movie,series");
   location.hash = "#/search?" + p;
 });
 

@@ -990,3 +990,10 @@ body.searching .search-toggle { width: 40px; }
 body.searching .search .search-ico { width: 18px; height: 18px; opacity: .6; }
 .search-head { position: relative; height: 40px; margin: 18px 28px 0; }
 .search-head .search-back { position: static; margin: 0; }
+
+/* Search page refinements: borderless field, back + filters on one row. */
+body.searching .search { border: 0; }
+body.searching .search input { outline: 0; }
+.search-head { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin: 18px 28px 0; }
+.search-head .search-tabs { padding: 0; }
+.search-head .search-back { position: static; }
