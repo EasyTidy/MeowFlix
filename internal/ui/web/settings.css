@@ -270,8 +270,12 @@ body.nav-side #view-settings .savebar { left: var(--nav-w, 252px); }
   #view-settings .tabs { grid-template-columns: 1fr; }
 }
 
-/* WinUI-style back button: circular, borderless, hover surface. */
+/* WinUI-style back button: circular, borderless, hover surface. It sits in
+   the margin left of the 980px column so the page title lines up with the
+   hub's "设置" title. */
+#view-settings .settings-head { position: relative; }
 #view-settings .settings-back {
+  position: absolute; left: -42px; top: 50%; transform: translateY(-50%);
   width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
   background: transparent; box-shadow: none; color: var(--text);
   display: grid; place-items: center;
@@ -387,3 +391,11 @@ body.nav-side #view-settings .savebar { left: var(--nav-w, 252px); }
 }
 #view-settings .multi-select .genre-checks label:hover { background: var(--chip); }
 #view-settings .multi-select-empty { padding: 8px; }
+
+/* Not enough margin for the floating back button: fall back to a row. */
+@media (max-width: 1130px) {
+  #view-settings .settings-back { position: static; transform: none; }
+}
+@media (min-width: 1000px) and (max-width: 1320px) {
+  body.nav-side #view-settings .settings-back { position: static; transform: none; }
+}
