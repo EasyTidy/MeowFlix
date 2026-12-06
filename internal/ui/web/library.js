@@ -923,10 +923,23 @@ function setNavCollapsed(collapsed) {
   document.body.classList.toggle("nav-collapsed", collapsed);
   try { localStorage.setItem(NAV_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch { /* ignore */ }
   homeBgSync?.();
+  // Refresh the host's drag-region width after the rail changes size.
+  window.meowTheme?.titleChanged();
 }
-// The hamburger lives in the native caption; the host calls this after a
-// click on the caption icon.
+document.getElementById("nav-toggle")?.addEventListener("click", () => {
+  setNavCollapsed(!document.body.classList.contains("nav-collapsed"));
+});
+// Also exposed for the native caption icon fallback.
 window.meowToggleNav = () => setNavCollapsed(!document.body.classList.contains("nav-collapsed"));
 try {
   if (localStorage.getItem(NAV_COLLAPSE_KEY) === "1") document.body.classList.add("nav-collapsed");
 } catch { /* ignore */ }
+
+// ---- custom window buttons ----------------------------------------------------
+if (typeof window.meowWindow === "function") {
+  document.body.classList.add("app-window");
+  const act = (a) => { try { window.meowWindow(a); } catch { /* ignore */ } };
+  document.getElementById("win-min")?.addEventListener("click", () => act("minimize"));
+  document.getElementById("win-max")?.addEventListener("click", () => act("maximize"));
+  document.getElementById("win-close")?.addEventListener("click", () => act("close"));
+}

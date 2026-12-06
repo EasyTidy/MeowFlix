@@ -36,8 +36,16 @@ var (
 	procDwmSetWindowAttribute = dwmapi.NewProc("DwmSetWindowAttribute")
 	procSendMessage           = user32.NewProc("SendMessageW")
 	procSetWindowLongPtr      = user32.NewProc("SetWindowLongPtrW")
+	procGetWindowLongPtr      = user32.NewProc("GetWindowLongPtrW")
+	procGetWindowRect         = user32.NewProc("GetWindowRect")
+	procSetWindowPos          = user32.NewProc("SetWindowPos")
 	procCallWindowProc        = user32.NewProc("CallWindowProcW")
 	procDefWindowProc         = user32.NewProc("DefWindowProcW")
+	procGetClientRect         = user32.NewProc("GetClientRect")
+	procClientToScreen        = user32.NewProc("ClientToScreen")
+	procGetDpiForWindow       = user32.NewProc("GetDpiForWindow")
+	procIsZoomed              = user32.NewProc("IsZoomed")
+	procPostMessage           = user32.NewProc("PostMessageW")
 	procLoadImage             = user32.NewProc("LoadImageW")
 	procGetSystemMetrics      = user32.NewProc("GetSystemMetrics")
 	procEnumWindows           = user32.NewProc("EnumWindows")
@@ -67,9 +75,42 @@ const (
 	swRestore      = 9
 
 	gwlWndProc       = ^uintptr(3) // GWLP_WNDPROC (-4)
+	gwlStyle         = ^uintptr(15) // GWL_STYLE (-16)
 	wmNCLButtonDown  = 0x00A1
 	htSysMenu        = 3
+
+	wsCaption    = uintptr(0x00C00000)
+	wsThickFrame = uintptr(0x00040000)
+	wsSysMenu    = uintptr(0x00080000)
+	wsMinimize   = uintptr(0x00020000)
+	wsMaximize   = uintptr(0x00010000)
+	swpNoSize    = uintptr(0x0001)
+	swpNoMove    = uintptr(0x0002)
+	swpNoZOrder  = uintptr(0x0004)
+	swpFrame     = uintptr(0x0020)
+
+	wmClose       = 0x0010
+	wmNCHitTest   = 0x0084
+	htClient      = 1
+	htCaption     = 2
+	htLeft        = 10
+	htRight       = 11
+	htTop         = 12
+	htTopLeft     = 13
+	htTopRight    = 14
+	htBottom      = 15
+	htBottomLeft  = 16
+	htBottomRight = 17
+	swMinimize    = 6
+	swMaximize    = 3
 )
+
+type winRect struct {
+	Left, Top, Right, Bottom int32
+}
+type winPoint struct {
+	X, Y int32
+}
 
 // Caption-icon toggle: a side-rail hamburger appears in the native title bar
 // icon spot; clicking it expands/collapses the rail. The web page owns the
@@ -78,6 +119,7 @@ var (
 	captionProc     uintptr
 	captionOldProc  uintptr
 	captionNavOn    atomic.Bool
+	captionNavWidth atomic.Int32
 	captionWebview  webview.WebView
 )
 
@@ -133,6 +175,7 @@ func Run(opts Options) error {
 	}
 	defer w.Destroy()
 	hwnd := windows.HWND(uintptr(w.Window()))
+	makeFrameless(hwnd)
 	installCaptionToggle(hwnd, w)
 	w.SetSize(int(px(900)), int(px(600)), webview.HintMin)
 	// Show it explicitly: go-webview2's ShowWindow call is the process's
@@ -153,11 +196,13 @@ func Run(opts Options) error {
 		Color string `json:"color"`
 		Dark  bool   `json:"dark"`
 		Title string `json:"title"`
-		Icon  string `json:"icon"`
-		Nav   string `json:"nav"`
+		Icon     string `json:"icon"`
+		Nav      string `json:"nav"`
+		NavWidth int    `json:"navWidth"`
 	}) {
 		c.apply(p.Color, p.Dark)
 		c.setNav(p.Nav)
+		captionNavWidth.Store(int32(p.NavWidth))
 		if t := strings.TrimSpace(p.Title); t != "" && len(t) < 200 {
 			w.SetTitle(t)
 		}
@@ -165,6 +210,23 @@ func Run(opts Options) error {
 			c.setIcon(p.Icon)
 		}
 	})
+	// meowWindow("minimize"|"maximize"|"close") drives the custom title bar's
+	// window buttons from the page.
+	_ = w.Bind("meowWindow", func(action string) {
+		switch action {
+		case "minimize":
+			_, _, _ = procShowWindow.Call(uintptr(hwnd), swMinimize)
+		case "maximize":
+			if z, _, _ := procIsZoomed.Call(uintptr(hwnd)); z != 0 {
+				_, _, _ = procShowWindow.Call(uintptr(hwnd), swRestore)
+			} else {
+				_, _, _ = procShowWindow.Call(uintptr(hwnd), swMaximize)
+			}
+		case "close":
+			_, _, _ = procPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
+		}
+	})
+
 	// meowRelogin() gets a fresh login link (after the daemon restarted and
 	// the session cookie expired) and navigates to it. It never returns the
 	// link to the page.
@@ -318,6 +380,9 @@ func (c *chrome) setWindowIcon(which, metric uintptr, data []byte) {
 func installCaptionToggle(hwnd windows.HWND, w webview.WebView) {
 	captionWebview = w
 	captionProc = windows.NewCallback(func(h, msg, wp, lp uintptr) uintptr {
+		if msg == wmNCHitTest {
+			return captionHitTest(h, lp)
+		}
 		if msg == wmNCLButtonDown && wp == htSysMenu && captionNavOn.Load() {
 			if wv := captionWebview; wv != nil {
 				wv.Dispatch(func() { wv.Eval("window.meowToggleNav && window.meowToggleNav()") })
@@ -371,6 +436,77 @@ func hamburgerCaptionICO(dark bool) []byte {
 		}
 	}
 	return icoFromImage(img)
+}
+
+// makeFrameless removes the native caption and keeps a resizable frame. The
+// web page draws its own top row (logo + hamburger) and window buttons.
+func makeFrameless(hwnd windows.HWND) {
+	style, _, _ := procGetWindowLongPtr.Call(uintptr(hwnd), gwlStyle)
+	style &^= wsCaption
+	style |= wsThickFrame | wsSysMenu | wsMinimize | wsMaximize
+	_, _, _ = procSetWindowLongPtr.Call(uintptr(hwnd), gwlStyle, style)
+	_, _, _ = procSetWindowPos.Call(uintptr(hwnd), 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpFrame)
+}
+
+// captionHitTest implements the custom drag/resize regions for the frameless
+// window. Everything else is passed back to the original window procedure.
+func captionHitTest(h uintptr, lp uintptr) uintptr {
+	var wr winRect
+	_, _, _ = procGetWindowRect.Call(h, uintptr(unsafe.Pointer(&wr)))
+	x := int32(int16(lp & 0xffff))
+	y := int32(int16((lp >> 16) & 0xffff))
+	scale := 1.0
+	if dpi, _, _ := procGetDpiForWindow.Call(h); dpi > 0 {
+		scale = float64(dpi) / 96
+	}
+	edge := int32(6 * scale)
+	left, right := x < wr.Left+edge, x >= wr.Right-edge
+	top, bottom := y < wr.Top+edge, y >= wr.Bottom-edge
+	switch {
+	case top && left:
+		return htTopLeft
+	case top && right:
+		return htTopRight
+	case bottom && left:
+		return htBottomLeft
+	case bottom && right:
+		return htBottomRight
+	case top:
+		return htTop
+	case bottom:
+		return htBottom
+	case left:
+		return htLeft
+	case right:
+		return htRight
+	}
+
+	var cr winRect
+	_, _, _ = procGetClientRect.Call(h, uintptr(unsafe.Pointer(&cr)))
+	var origin winPoint
+	_, _, _ = procClientToScreen.Call(h, uintptr(unsafe.Pointer(&origin)))
+	if y < origin.Y+int32(48*scale) {
+		dragRight := int32(220 * scale)
+		if captionNavOn.Load() {
+			w := captionNavWidth.Load()
+			if w <= 0 {
+				w = 252
+			}
+			dragRight = int32(float64(w) * scale)
+		}
+		leftLimit := origin.X + int32(44*scale)
+		rightLimit := origin.X + cr.Right - int32(150*scale)
+		if x >= leftLimit && x < origin.X+dragRight && x < rightLimit {
+			return htCaption
+		}
+	}
+
+	if captionOldProc != 0 {
+		r, _, _ := procCallWindowProc.Call(captionOldProc, h, wmNCHitTest, 0, lp)
+		return r
+	}
+	r, _, _ := procDefWindowProc.Call(h, wmNCHitTest, 0, lp)
+	return r
 }
 
 // singleInstance takes a per-data-dir mutex; first is false when another

@@ -37,9 +37,11 @@
     const t = document.documentElement.dataset.theme || "light";
     const color = titleOverride ? titleOverride.color : TITLE_BAR[t];
     const dark = titleOverride ? titleOverride.dark : t === "dark";
+    const bar = document.querySelector(".top");
     window.meowChrome({
       color, dark, title: document.title, icon,
       nav: document.body?.classList.contains("nav-side") ? "side" : "top",
+      navWidth: Math.round(bar ? bar.getBoundingClientRect().width : 0),
     });
   }
   window.meowTheme = {

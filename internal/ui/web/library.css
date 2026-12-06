@@ -576,3 +576,37 @@ body.nav-side .nowbar { margin-left: var(--nav-w); top: 0; }
 
 .genre-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 4px 0; }
 .genre-checks label { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+
+/* Custom frameless title bar: the page draws the window buttons. */
+.window-controls {
+  display: none; position: fixed; top: 0; right: 0; z-index: 120;
+  height: 44px; align-items: stretch;
+}
+body.app-window .window-controls { display: flex; }
+.window-controls button {
+  width: 46px; height: 44px; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: inherit; cursor: pointer;
+  display: grid; place-items: center;
+}
+.window-controls button:hover { background: rgba(127,127,127,.22); }
+.window-controls #win-close:hover { background: #d13438; color: #fff; }
+.window-controls svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+
+body.app-window:not(.nav-side) .top { padding-right: 156px; }
+body.app-window:not(.nav-side) .window-controls { color: var(--header-text); }
+body.app-window.local-home:not(.nav-side) .window-controls { color: #fff; }
+body.app-window.local-home-light:not(.nav-side) .window-controls { color: #16161a; }
+body.app-window.nav-side .window-controls {
+  color: #fff; background: rgba(0,0,0,.22);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+body.app-window.nav-side.local-home-light .window-controls {
+  color: #16161a; background: rgba(255,255,255,.45);
+}
+body.app-window.nav-side:not(.local-home) .window-controls {
+  color: var(--header-text);
+  background: color-mix(in srgb, var(--header-bg) 72%, transparent);
+}
+@media (min-width: 901px) {
+  body.nav-side.nav-collapsed .side-head .brand { display: none; }
+}
