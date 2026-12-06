@@ -278,17 +278,7 @@ function hero(it, { detail = false } = {}) {
     content = el("div", { class: "hero-body detail-top" },
       el("img", { class: "detail-poster", src: it.primary_url || img(it.primary, 400), alt: "" }), body);
   }
-  const section = el("section", { class: "hero" }, bgNode, content);
-  // Home billboard: the play button plays; any other click opens the detail
-  // page, so the whole artwork works like a poster.
-  if (!detail) {
-    section.classList.add("hero-clickable");
-    section.addEventListener("click", (e) => {
-      if (e.target.closest("button, a, input, select, textarea")) return;
-      location.hash = `#/item/${encodeURIComponent(target)}`;
-    });
-  }
-  return section;
+  return el("section", { class: "hero" }, bgNode, content);
 }
 
 // ---- views ------------------------------------------------------------------
@@ -891,14 +881,19 @@ function roleLabel(role) {
   }
 }
 
+// lastListRoute is the last non-detail page; the detail back button returns
+// there instead of history.back(), which may point at another detail.
+let lastListRoute = "#/home";
+
 // Floating back button over the detail artwork, styled like the settings
 // page's circular back button.
 function detailBack() {
   const b = el("button", { type: "button", class: "detail-back", title: t("返回"), "aria-label": t("返回") });
   b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
   b.addEventListener("click", () => {
-    if (history.length > 1) history.back();
-    else location.hash = "#/home";
+    const target = lastListRoute || "#/home";
+    if (location.hash === target) location.hash = "#/home";
+    else location.replace(target); // replace, so browser Back never re-enters the detail
   });
   return b;
 }
@@ -1193,6 +1188,7 @@ async function route() {
   const params = new URLSearchParams(query || "");
   const parts = path.split("/").filter(Boolean);
   const name = parts[0] || "home";
+  if (name !== "item") lastListRoute = location.hash || "#/home";
   document.querySelectorAll(".mainnav a, .nav-bottom a, #top-settings").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
   const libSettings = name === "settings" && parts[1] === "libraries";
   document.querySelector('.nav-bottom a[data-route="library-settings"]')?.classList.toggle("active", libSettings);
