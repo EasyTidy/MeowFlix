@@ -1272,3 +1272,23 @@ body.nav-side #view-settings .savebar { left: var(--nav-w, 252px); }
   #view-settings { padding: 16px 18px 110px; }
   #view-settings .tabs { grid-template-columns: 1fr; }
 }
+
+/* WinUI-style back button: circular, borderless, hover surface. */
+#view-settings .settings-back {
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; box-shadow: none; color: var(--text);
+  display: grid; place-items: center;
+}
+#view-settings .settings-back:hover { background: var(--chip); }
+#view-settings .settings-back svg { width: 16px; height: 16px; }
+.settings-back[hidden] { display: none; }
+
+/* Advanced YAML page: the editor fills the visible window. */
+#view-settings #yaml { max-width: none; display: flex; flex-direction: column; }
+#view-settings #yaml > p { margin: 0 0 12px; }
+#view-settings #yaml-text {
+  width: 100%; height: calc(100vh - 280px); min-height: 320px;
+  resize: none; border-radius: 8px; padding: 14px 16px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 13px; line-height: 1.6;
+}
