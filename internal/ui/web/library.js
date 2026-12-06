@@ -274,10 +274,82 @@ function localHero(items) {
     h.classList.add("local-hero");
     wrap.replaceChildren(h, dots);
     dots.querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === n));
+    if (typeof applyAmbient === "function") applyAmbient(items[n].backdrop_url);
   };
   items.forEach((_, i) => dots.append(el("i", { class: i === 0 ? "on" : "", onclick: () => show(i) })));
   show(0);
   return wrap;
+}
+
+// ---- ambient colour (Infuse-like) ---------------------------------------------
+
+function hslToHex(h, s, l) {
+  const k = (n) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  const to = (x) => Math.round(255 * x).toString(16).padStart(2, "0");
+  return "#" + to(f(0)) + to(f(8)) + to(f(4));
+}
+
+// computeAmbient samples an artwork image and returns a dark, saturated tint.
+function computeAmbient(url) {
+  return new Promise((resolve) => {
+    if (!url) return resolve("#15161b");
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const n = 24, cv = document.createElement("canvas");
+        cv.width = n; cv.height = n;
+        const ctx = cv.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, n, n);
+        const d = ctx.getImageData(0, 0, n, n).data;
+        let r = 0, g = 0, b = 0, w = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const R = d[i], G = d[i + 1], B = d[i + 2], A = d[i + 3];
+          if (A < 200) continue;
+          const lum = (R * 0.299 + G * 0.587 + B * 0.114) / 255;
+          if (lum < 0.05 || lum > 0.97) continue;
+          const wt = 1 - Math.abs(lum - 0.45); // mid-tones carry the mood
+          r += R * wt; g += G * wt; b += B * wt; w += wt;
+        }
+        if (!w) return resolve("#15161b");
+        r /= w; g /= w; b /= w;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        let h = 0, s = 0;
+        if (max !== min) {
+          const dd = max - min;
+          s = dd / (1 - Math.abs((max + min) / 255 - 1));
+          switch (max) {
+            case r: h = ((g - b) / dd) % 6; break;
+            case g: h = (b - r) / dd + 2; break;
+            default: h = (r - g) / dd + 4;
+          }
+          h *= 60;
+          if (h < 0) h += 360;
+        }
+        resolve(hslToHex(h, Math.min(0.32, Math.max(0.1, s * 0.6)), 0.185));
+      } catch {
+        resolve("#15161b");
+      }
+    };
+    img.onerror = () => resolve("#15161b");
+    img.src = url;
+  });
+}
+
+let ambientSeq = 0;
+async function applyAmbient(url) {
+  const seq = ++ambientSeq;
+  const color = await computeAmbient(url);
+  if (seq !== ambientSeq || !document.body.classList.contains("local-home")) return;
+  document.documentElement.style.setProperty("--ambient", color);
+  window.meowTheme?.setTitleBar?.(color, true);
+}
+
+function clearAmbient() {
+  ambientSeq++;
+  document.documentElement.style.removeProperty("--ambient");
+  window.meowTheme?.setTitleBar?.(null);
 }
 
 async function viewLocalHome() {
@@ -290,7 +362,10 @@ async function viewLocalHome() {
       el("p", {}, el("a", { href: "#/settings" }, t("前往设置检查服务器连接")))]);
   }
   const nodes = [];
-  if (doc.featured?.length) nodes.push(localHero(doc.featured));
+  if (doc.featured?.length) {
+    nodes.push(localHero(doc.featured));
+    applyAmbient(doc.featured[0].backdrop_url);
+  }
 
   const hasGenreRows = rows.some((r) => r.kind === "genre");
   if (hasGenreRows && doc.genres?.length) {
@@ -598,6 +673,9 @@ async function route() {
   document.querySelectorAll(".mainnav a").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
   setTitle({ home: t("主页"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
   const settings = name === "settings";
+  const homeOverlay = source === "local" && name === "home";
+  document.body.classList.toggle("local-home", homeOverlay);
+  if (!homeOverlay) clearAmbient();
   $("#view-settings").hidden = !settings;
   lib.hidden = settings;
   if (settings) return;

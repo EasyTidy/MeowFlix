@@ -111,6 +111,48 @@
 
 /* Rows */
 .row { margin: 26px 0 0; }
+/* Local-library home: ambient colour extracted from the hero artwork. */
+body.local-home { background: var(--ambient, #15161b); }
+body.local-home .library {
+  --bg: var(--ambient, #15161b);
+  --card: color-mix(in srgb, var(--ambient, #15161b), #000 28%);
+  --text: #f2f0ee;
+  --muted: rgba(255,255,255,.62);
+  --border: rgba(255,255,255,.14);
+  --placeholder: color-mix(in srgb, var(--ambient, #15161b), #000 35%);
+  --lib-bg: var(--ambient, #15161b);
+  --lib-card: var(--card);
+  --lib-text: var(--text);
+  --lib-muted: var(--muted);
+  color: var(--text);
+}
+body.local-home .top {
+  background: color-mix(in srgb, var(--ambient, #15161b) 88%, transparent);
+  color: #fff;
+  border-bottom: 0;
+}
+body.local-home .mainnav a { color: rgba(255,255,255,.78); }
+body.local-home .mainnav a:hover { color: #fff; background: rgba(255,255,255,.1); }
+body.local-home .source { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.18); }
+body.local-home .source button { color: rgba(255,255,255,.82); }
+body.local-home .search input {
+  background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.18); color: #fff;
+}
+body.local-home .search input::placeholder { color: rgba(255,255,255,.55); }
+body.local-home .theme-toggle {
+  background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.18); color: #fff;
+}
+body.local-home .hero::after {
+  background:
+    linear-gradient(90deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,.12) 58%, rgba(0,0,0,0) 100%),
+    linear-gradient(0deg, var(--ambient, #15161b) 0%,
+      color-mix(in srgb, var(--ambient, #15161b) 70%, transparent) 32%,
+      rgba(0,0,0,0) 68%);
+}
+body.local-home .hero { margin-bottom: -1px; }
+body.local-home .genres-bar button { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.15); color: #fff; }
+body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(--accent2), var(--accent)); border-color: transparent; }
+
 /* Local-library homepage (Infuse-like design). */
 .hero-slide { position: relative; }
 .hero.local-hero { min-height: 520px; height: min(62vh, 620px); }
