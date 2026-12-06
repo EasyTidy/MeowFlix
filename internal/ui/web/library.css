@@ -112,7 +112,10 @@
 /* Rows */
 .row { margin: 26px 0 0; }
 /* Local-library home: ambient colour extracted from the hero artwork. */
-body.local-home { background: var(--ambient, #15161b); }
+body.local-home {
+  background-color: var(--ambient, #15161b);
+  transition: background-color .6s ease;
+}
 body.local-home .library {
   --bg: var(--ambient, #15161b);
   --card: color-mix(in srgb, var(--ambient, #15161b), #000 28%);
@@ -125,6 +128,8 @@ body.local-home .library {
   --lib-text: var(--text);
   --lib-muted: var(--muted);
   color: var(--text);
+  background-color: var(--ambient, #15161b);
+  transition: background-color .6s ease;
 }
 body.local-home .top {
   background: color-mix(in srgb, var(--ambient, #15161b) 88%, transparent);
@@ -146,9 +151,17 @@ body.local-home .hero::after {
   background:
     linear-gradient(90deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,.12) 58%, rgba(0,0,0,0) 100%),
     linear-gradient(0deg, var(--ambient, #15161b) 0%,
-      color-mix(in srgb, var(--ambient, #15161b) 70%, transparent) 32%,
-      rgba(0,0,0,0) 68%);
+      color-mix(in srgb, var(--ambient, #15161b) 84%, transparent) 22%,
+      color-mix(in srgb, var(--ambient, #15161b) 48%, transparent) 48%,
+      color-mix(in srgb, var(--ambient, #15161b) 18%, transparent) 68%,
+      rgba(0,0,0,0) 82%);
 }
+/* Cross-fading hero slides. */
+.hero-slide > .hero.local-hero.hero-enter {
+  position: absolute; inset: 0; z-index: 2;
+  opacity: 0; transition: opacity .5s ease;
+}
+.hero-slide > .hero.local-hero.hero-in { opacity: 1; }
 body.local-home .hero { margin-bottom: -1px; }
 body.local-home .genres-bar button { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.15); color: #fff; }
 body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(--accent2), var(--accent)); border-color: transparent; }
