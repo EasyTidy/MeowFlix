@@ -53,6 +53,7 @@ type webview struct {
 	autofocus  bool
 	maxsz      w32.Point
 	minsz      w32.Point
+	frameless  bool
 	m          sync.Mutex
 	bindings   map[string]interface{}
 	dispatchq  []func()
@@ -323,8 +324,11 @@ func (w *webview) CreateWithOptions(opts WindowOptions) bool {
 
 	style := uintptr(0x00CF0000) // WS_OVERLAPPEDWINDOW
 	if opts.Frameless {
-		// WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU
-		style = 0x80000000 | 0x00040000 | 0x00020000 | 0x00010000 | 0x00080000
+		// WS_POPUP | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU.
+		// No WS_THICKFRAME: its invisible sizing border would push the page
+		// down by a few pixels. The host implements resize hit tests itself.
+		w.frameless = true
+		style = 0x80000000 | 0x00020000 | 0x00010000 | 0x00080000
 	}
 	w.hwnd, _, _ = w32.User32CreateWindowExW.Call(
 		0,
@@ -412,14 +416,16 @@ func (w *webview) SetTitle(title string) {
 }
 
 func (w *webview) SetSize(width int, height int, hints Hint) {
-	index := w32.GWLStyle
-	style := w32.GetWindowLong(w.hwnd, index)
-	if hints == HintFixed {
-		style &^= (w32.WSThickFrame | w32.WSMaximizeBox)
-	} else {
-		style |= (w32.WSThickFrame | w32.WSMaximizeBox)
+	if !w.frameless {
+		index := w32.GWLStyle
+		style := w32.GetWindowLong(w.hwnd, index)
+		if hints == HintFixed {
+			style &^= (w32.WSThickFrame | w32.WSMaximizeBox)
+		} else {
+			style |= (w32.WSThickFrame | w32.WSMaximizeBox)
+		}
+		w32.SetWindowLong(w.hwnd, index, style)
 	}
-	w32.SetWindowLong(w.hwnd, index, style)
 
 	if hints == HintMax {
 		w.maxsz.X = int32(width)
