@@ -819,10 +819,15 @@ async function route() {
   const params = new URLSearchParams(query || "");
   const parts = path.split("/").filter(Boolean);
   const name = parts[0] || "home";
-  document.querySelectorAll(".mainnav a").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
+  document.querySelectorAll(".mainnav a, .nav-bottom a").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
   const libSettings = name === "settings" && parts[1] === "libraries";
-  document.querySelector('.mainnav a[data-route="library-settings"]')?.classList.toggle("active", libSettings);
-  if (libSettings) document.querySelector('.mainnav a[data-route="settings"]')?.classList.remove("active");
+  document.querySelector('.nav-bottom a[data-route="library-settings"]')?.classList.toggle("active", libSettings);
+  if (libSettings) {
+    document.querySelectorAll('a[data-route="settings"]').forEach((a) => a.classList.remove("active"));
+    if (!document.body.classList.contains("nav-side")) {
+      document.querySelector('.mainnav a[data-route="settings"]')?.classList.add("active");
+    }
+  }
   setTitle({ home: t("主页"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
   const settings = name === "settings";
   const homeOverlay = source === "local" && name === "home";

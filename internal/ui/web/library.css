@@ -405,7 +405,7 @@ body.local-home-light .hero-slide .dots i.on { background: #16161a; }
   fill: none; stroke: currentColor; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round;
 }
-.mainnav .side-only, .nav-section, .side-genres { display: none; }
+.mainnav .side-only, .nav-bottom, .nav-section, .side-genres { display: none; }
 
 /* Search icon is shared by both layouts; the side rail puts the box higher. */
 .search { position: relative; }
@@ -443,9 +443,13 @@ body.nav-side .top > .mainnav {
   order: 4; flex: 1; min-height: 0; overflow-y: auto;
   display: flex; flex-direction: column; gap: 2px; width: 100%;
 }
-body.nav-side .top > #lang-toggle { order: 5; }
-body.nav-side .top > #theme-toggle { order: 6; }
-body.nav-side .top > #state { order: 7; }
+body.nav-side .top > .nav-bottom {
+  order: 5; display: flex; flex-direction: column; gap: 2px; width: 100%;
+  border-top: 1px solid rgba(127,127,127,.2); padding-top: 12px;
+}
+body.nav-side .top > #lang-toggle { order: 6; }
+body.nav-side .top > #theme-toggle { order: 7; }
+body.nav-side .top > #state { order: 8; }
 
 body.nav-side .search input {
   width: 100%; height: 38px; border-radius: 10px;
@@ -478,10 +482,18 @@ body.nav-side .mainnav a.active {
   background: rgba(127,127,127,.16); color: inherit; opacity: 1;
   box-shadow: inset 3px 0 0 var(--accent2);
 }
-body.nav-side .mainnav .side-only {
-  display: flex; margin-top: auto; border-top: 1px solid rgba(127,127,127,.2);
-  border-radius: 0; padding-top: 12px;
+body.nav-side .mainnav .top-settings { display: none; }
+body.nav-side .nav-bottom a {
+  display: flex; align-items: center; gap: 12px;
+  padding: 9px 10px; border-radius: 8px; color: inherit; opacity: .78;
+  text-decoration: none;
 }
+body.nav-side .nav-bottom a:hover { background: rgba(127,127,127,.10); opacity: 1; }
+body.nav-side .nav-bottom a.active {
+  background: rgba(127,127,127,.16); opacity: 1;
+  box-shadow: inset 3px 0 0 var(--accent2);
+}
+body.nav-side .nav-bottom .nav-ico { display: block; }
 body.nav-side .top > #lang-toggle,
 body.nav-side .top > #theme-toggle {
   width: 100%; height: 34px;
@@ -518,9 +530,8 @@ body.nav-side .nowbar { margin-left: 252px; top: 0; }
   body.nav-side .mainnav .nav-ico { display: none; }
   body.nav-side .nav-section,
   body.nav-side .side-genres { display: none; }
-  body.nav-side .mainnav .side-only {
-    display: none; margin-top: 0; border-top: 0; padding-top: 0;
-  }
+  body.nav-side .mainnav .top-settings { display: inline-flex; }
+  body.nav-side .nav-bottom { display: none; }
   body.nav-side .top > #lang-toggle,
   body.nav-side .top > #theme-toggle { width: auto; height: auto; }
   body.nav-side .library,
