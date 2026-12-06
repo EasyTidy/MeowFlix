@@ -103,8 +103,13 @@
       <div class="field"><label for="set-key">TMDB API Key</label>
         <input id="set-key" type="password" autocomplete="off">
         <div class="hint" id="set-key-hint">留空保持不变</div></div>
-      <div class="field"><label for="set-api">API 地址</label><input id="set-api" type="text"></div>
-      <div class="field"><label for="set-img">图片地址</label><input id="set-img" type="text"></div>
+      <div class="field"><label for="set-api">API 地址</label>
+        <input id="set-api" type="text" placeholder="https://api.themoviedb.org/3">
+        <div class="hint">留空使用官方地址；可填兼容 GitHub 加速的镜像</div></div>
+      <div class="field"><label for="set-img">图片地址</label>
+        <input id="set-img" type="text" placeholder="https://image.tmdb.org/t/p">
+        <div class="row-actions" style="justify-content:flex-start">
+        <button type="button" id="set-official" class="small">恢复官方地址</button></div></div>
       <div class="field"><label for="set-lang">语言</label>
         <select id="set-lang">
           <option value="zh-CN">简体中文 (zh-CN)</option>

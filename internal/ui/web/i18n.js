@@ -98,6 +98,8 @@ Object.assign(window.meowLang.EN, {
   "相对配置文件所在目录": "relative to the config file",
   "TMDB API Key": "TMDB API key", "v4 token（eyJ…）或 v3 key；也可先用 TMDB 镜像": "v4 token (eyJ…) or v3 key; a TMDB mirror also works",
   "TMDB API 地址": "TMDB API base", "TMDB 图片地址": "TMDB image base", "TMDB 语言": "TMDB language",
+  "留空使用官方地址；可填兼容 GitHub 加速的镜像": "Empty uses the official address; a mirror is allowed",
+  "恢复官方地址": "Use official addresses",
   "写入 NFO": "Write NFO", "Emby/Jellyfin/Kodi 兼容的 .nfo": "Emby/Jellyfin/Kodi compatible .nfo",
   "下载图片": "Download artwork", "海报、背景图、剧照": "posters, fanart, episode stills", "开始扫描": "Start scan", "取消扫描": "Cancel scan", "空闲": "Idle",
   "目录：{0}": "Folders: {0}", "索引：电影 {0} · 剧集 {1} · 单集 {2}": "Index: {0} movies · {1} shows · {2} episodes",

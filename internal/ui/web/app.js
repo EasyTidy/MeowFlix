@@ -769,6 +769,11 @@ $("#dir-choose").addEventListener("click", () => {
   }
   $("#dir-modal").hidden = true;
 });
+$("#set-official").addEventListener("click", () => {
+  $("#set-api").value = "https://api.themoviedb.org/3";
+  $("#set-img").value = "https://image.tmdb.org/t/p";
+});
+
 $("#lib-settings-save").addEventListener("click", async (ev) => {
   const btn = ev.target;
   btn.disabled = true;
