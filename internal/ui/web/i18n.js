@@ -132,7 +132,7 @@ Object.assign(window.meowLang.EN, {
   "切换明亮 / 暗色": "Switch light / dark", "切换语言": "Switch language",
   "正在本机播放": "Playing on this PC",
   "上一集": "Previous", "暂停 / 继续": "Pause / resume", "停止": "Stop", "下一集": "Next",
-  "版本": "Version", "· 配置文件：": "· Config file:", "运行方式": "Start methods",
+  "版本": "Version", "· 配置文件：": "· Config file:", "运行方式": "Start methods", "后台运行方式": "Background start",
   "更新": "Updates", "尚未检查。": "Not checked yet.", "检查更新": "Check for updates",
   "立即更新": "Update now", "发布页": "Release page", "更新说明": "Release notes",
   "YAML 编辑": "YAML editor", "撤销修改": "Discard changes", "保存并应用": "Save and apply",
@@ -233,28 +233,28 @@ Object.assign(window.meowLang.EN, {
 });
 Object.assign(window.meowLang.EN, {
   // ---- start methods ----
-  "当前以 Windows 服务运行（开机即运行，无需登录；服务模式下没有托盘图标）。":
-    "Running as a Windows service (starts at boot without login; no tray icon in service mode).",
-  "当前以普通进程运行（双击 meowflix.exe / 2-启动.bat 前台运行，或开机自启在后台运行）。开机自启与 Windows 服务二选一。":
-    "Running as a normal process (double-clicked meowflix.exe / 2-启动.bat in the foreground, or autostart in the background). Use autostart or the Windows service, not both.",
+  "当前以 Windows 服务运行（开机即运行，无需登录；为 Emby 串流插件提供后台服务；服务模式下没有托盘图标）。":
+    "Running as a Windows service (starts at boot without login; provides the background service for the Emby streaming plugin; no tray icon in service mode).",
+  "当前以普通进程运行（双击 meowflix.exe 或 2-启动.bat 启动）。以下选项控制 MeowFlix 后台守护进程（Emby 串流插件依赖它运行）；本地资源库和本地播放不依赖 Emby 插件。开机自启与 Windows 服务二选一。":
+    "Running as a normal process (meowflix.exe or 2-启动.bat). These options control the MeowFlix background daemon that the Emby streaming plugin depends on; the local library and local playback do not depend on the Emby plugin. Use autostart or the Windows service, not both.",
   "开机自启": "Autostart", "已开启": "On", "已开启（指向其他位置）": "On (points to another install)", "未开启": "Off",
-  "登录 Windows 后自动在后台运行，不显示控制台窗口。无需管理员权限。":
-    "Runs in the background after you sign in to Windows, without a console window. No admin rights needed.",
+  "登录 Windows 后自动在后台运行守护进程（Emby 插件依赖它提供串流），不显示控制台窗口。无需管理员权限。":
+    "Starts the background daemon (which the Emby plugin uses for streaming) after sign-in, without a console window. No admin rights needed.",
   "开启": "Turn on", "关闭": "Turn off",
   "这条开机自启指向另一处安装：\n": "This autostart entry points to another install:\n", "\n确定移除？": "\nRemove it?",
   "已安装 Windows 服务，二者择一": "The Windows service is installed; use one or the other",
   "Windows 服务": "Windows service", "未安装": "Not installed", "（指向其他位置）": " (points to another install)",
   "正在启动": "Starting", "正在停止": "Stopping",
-  "开机即运行，无需登录；适合常开的电脑。安装/启动/卸载需要管理员权限（会弹出 UAC 确认）。":
-    "Runs at boot without login; good for always-on PCs. Install / start / uninstall need admin rights (UAC prompt).",
+  "开机即运行守护进程（Emby 插件依赖它提供串流），无需登录；适合常开的电脑。安装/启动/卸载需要管理员权限（会弹出 UAC 确认）。":
+    "Starts the background daemon (used by the Emby plugin for streaming) at boot without login; good for always-on PCs. Install / start / uninstall need admin rights (UAC prompt).",
   "安装并启动": "Install and start", "启动": "Start", "卸载": "Uninstall",
   "将弹出管理员权限确认。安装后服务会接替当前进程运行，设置页会自动重新打开。继续？":
     "A UAC prompt will appear. The service then takes over from this process and the settings page reopens. Continue?",
   "将弹出管理员权限确认，服务会接替当前进程运行。继续？": "A UAC prompt will appear and the service takes over from this process. Continue?",
   "停止 Windows 服务？": "Stop the Windows service?", "卸载 Windows 服务？": "Uninstall the Windows service?",
-  "MeowFlix 会随之停止。": " MeowFlix stops with it.",
+  "后台守护进程会随之停止。": " The background daemon stops with it.",
   "桌面快捷方式": "Desktop shortcut", "已创建": "Created", "未创建": "Not created", "创建": "Create", "删除": "Delete",
-  "双击快捷方式打开本页；MeowFlix 未运行时会先启动。": "Double-click it to open this page; MeowFlix starts first if it is not running.",
+  "双击快捷方式打开本页；后台守护进程未运行时会先启动。": "Double-click it to open this page; the background daemon starts first if it is not running.",
   "（服务模式下创建在公共桌面）": " (created on the public desktop in service mode)",
 
   // ---- library ----

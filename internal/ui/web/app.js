@@ -485,8 +485,8 @@ function renderInstall(st) {
   card.hidden = !st.supported;
   if (!st.supported) return;
   $("#install-current").textContent = st.running_as_service
-    ? t("当前以 Windows 服务运行（开机即运行，无需登录；服务模式下没有托盘图标）。")
-    : t("当前以普通进程运行（双击 meowflix.exe / 2-启动.bat 前台运行，或开机自启在后台运行）。开机自启与 Windows 服务二选一。");
+    ? t("当前以 Windows 服务运行（开机即运行，无需登录；为 Emby 串流插件提供后台服务；服务模式下没有托盘图标）。")
+    : t("当前以普通进程运行（双击 meowflix.exe 或 2-启动.bat 启动）。以下选项控制 MeowFlix 后台守护进程（Emby 串流插件依赖它运行）；本地资源库和本地播放不依赖 Emby 插件。开机自启与 Windows 服务二选一。");
 
   const row = (title, state, desc, buttons) => el("div", { class: "install-row" },
     el("div", {}, el("b", {}, title), " ", el("span", { class: "pill" }, state), el("div", { class: "muted small" }, desc)),
@@ -500,7 +500,7 @@ function renderInstall(st) {
   const rows = [];
   rows.push(row(t("开机自启"),
     a.installed ? (a.points_here ? t("已开启") : t("已开启（指向其他位置）")) : t("未开启"),
-    t("登录 Windows 后自动在后台运行，不显示控制台窗口。无需管理员权限。"),
+    t("登录 Windows 后自动在后台运行守护进程（Emby 插件依赖它提供串流），不显示控制台窗口。无需管理员权限。"),
     a.installed
       ? [btn(t("关闭"), "autostart-uninstall", { disabled: st.running_as_service,
           confirm: a.points_here ? "" : t("这条开机自启指向另一处安装：\n") + a.command + t("\n确定移除？") })]
@@ -516,15 +516,15 @@ function renderInstall(st) {
     } else if (!st.running_as_service) {
       svcButtons.push(btn(t("启动"), "service-start", { primary: true, confirm: t("将弹出管理员权限确认，服务会接替当前进程运行。继续？") }));
     }
-    svcButtons.push(btn(t("卸载"), "service-uninstall", { confirm: t("卸载 Windows 服务？") + (st.running_as_service ? t("MeowFlix 会随之停止。") : "") }));
+    svcButtons.push(btn(t("卸载"), "service-uninstall", { confirm: t("卸载 Windows 服务？") + (st.running_as_service ? t("后台守护进程会随之停止。") : "") }));
   }
   rows.push(row(t("Windows 服务"),
     sv.installed ? (SERVICE_STATE[sv.state] || sv.state) + (sv.points_here ? "" : t("（指向其他位置）")) : t("未安装"),
-    t("开机即运行，无需登录；适合常开的电脑。安装/启动/卸载需要管理员权限（会弹出 UAC 确认）。"),
+    t("开机即运行守护进程（Emby 插件依赖它提供串流），无需登录；适合常开的电脑。安装/启动/卸载需要管理员权限（会弹出 UAC 确认）。"),
     svcButtons));
   rows.push(row(t("桌面快捷方式"),
     sc.exists ? t("已创建") : t("未创建"),
-    t("双击快捷方式打开本页；MeowFlix 未运行时会先启动。") + (st.running_as_service ? t("（服务模式下创建在公共桌面）") : ""),
+    t("双击快捷方式打开本页；后台守护进程未运行时会先启动。") + (st.running_as_service ? t("（服务模式下创建在公共桌面）") : ""),
     sc.exists ? [btn(t("删除"), "shortcut-remove")] : [btn(t("创建"), "shortcut-create", { primary: true })]));
   $("#install-rows").replaceChildren(...rows);
 }
