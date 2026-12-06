@@ -45,6 +45,8 @@ var (
 	procGetClientRect         = user32.NewProc("GetClientRect")
 	procClientToScreen        = user32.NewProc("ClientToScreen")
 	procGetDpiForWindow       = user32.NewProc("GetDpiForWindow")
+	procMonitorFromWindow     = user32.NewProc("MonitorFromWindow")
+	procGetMonitorInfo        = user32.NewProc("GetMonitorInfoW")
 	procGetCursorPos          = user32.NewProc("GetCursorPos")
 	procReleaseCapture        = user32.NewProc("ReleaseCapture")
 	procGetAsyncKeyState      = user32.NewProc("GetAsyncKeyState")
@@ -124,6 +126,12 @@ type winRect struct {
 }
 type winPoint struct {
 	X, Y int32
+}
+type monitorInfo struct {
+	CbSize    uint32
+	RcMonitor winRect
+	RcWork    winRect
+	DwFlags   uint32
 }
 
 // Caption-icon toggle: a side-rail hamburger appears in the native title bar
@@ -416,6 +424,19 @@ func installCaptionToggle(hwnd windows.HWND, w webview.WebView) {
 	captionWebview = w
 	captionProc = windows.NewCallback(func(h, msg, wp, lp uintptr) uintptr {
 		if msg == wmNCCalcSize && wp != 0 {
+			// A maximized thick-framed window extends a few pixels past the
+			// screen; returning 0 there would push the top of the page (and
+			// the logo) off-screen. Use the monitor work area instead.
+			if z, _, _ := procIsZoomed.Call(h); z != 0 {
+				if mon, _, _ := procMonitorFromWindow.Call(h, 2); mon != 0 {
+					mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+					if ok, _, _ := procGetMonitorInfo.Call(mon, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+						r := (*winRect)(unsafe.Pointer(lp))
+						r.Left, r.Top, r.Right, r.Bottom = mi.RcWork.Left, mi.RcWork.Top, mi.RcWork.Right, mi.RcWork.Bottom
+						return 0
+					}
+				}
+			}
 			return 0 // client area = whole window
 		}
 		if msg == wmNCHitTest {
