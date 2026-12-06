@@ -98,23 +98,31 @@
 <main id="view-library" class="library"></main>
 
 <main id="view-settings" hidden>
-  <header class="settings-head"><h1>设置</h1></header>
+  <header class="settings-head">
+    <button type="button" id="settings-back" class="settings-back" hidden aria-label="返回">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <h1 id="settings-title">设置</h1>
+  </header>
   <nav class="tabs" aria-label="设置分类">
-    <button type="button" data-tab="general" class="active">
+    <button type="button" data-tab="general">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.2"/></svg>
-      <span>常规</span></button>
+      <span class="tab-label">常规</span><small class="tab-desc">启动、更新与运行方式</small></button>
     <button type="button" data-tab="library">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M9 4.5v15"/></svg>
-      <span>媒体库</span></button>
+      <span class="tab-label">媒体库</span><small class="tab-desc">媒体目录、刮削与首页外观</small></button>
     <button type="button" data-tab="playback">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m10 8.5 5.5 3.5-5.5 3.5z"/></svg>
-      <span>播放</span></button>
+      <span class="tab-label">播放</span><small class="tab-desc">播放器与播放行为</small></button>
     <button type="button" data-tab="emby">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg>
-      <span>Emby 插件</span></button>
+      <span class="tab-label">Emby 插件</span><small class="tab-desc">串流插件连接与状态</small></button>
     <button type="button" data-tab="yaml" class="advanced">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13 5l-2 14"/></svg>
-      <span>高级</span></button>
+      <span class="tab-label">高级</span><small class="tab-desc">直接编辑 YAML 配置</small></button>
+    <button type="button" data-tab="about">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>
+      <span class="tab-label">关于</span><small class="tab-desc">版本、项目与致谢</small></button>
   </nav>
 
   <div id="general-cards" class="tab">
@@ -161,6 +169,33 @@
       <button type="submit" class="primary">保存并应用</button>
     </div>
   </form>
+
+  <section id="about" class="tab" hidden>
+    <div class="card about-hero">
+      <img src="icons/classic.png" alt="" class="about-logo">
+      <div>
+        <h2>MeowFlix</h2>
+        <p class="muted small">本地媒体库 · TMDB 刮削 · Emby 串流插件</p>
+        <p class="muted small" id="about-version"></p>
+      </div>
+    </div>
+    <div class="card">
+      <h2>项目</h2>
+      <div class="field"><label>配置文件</label><div><code id="about-cfg" class="muted"></code></div></div>
+      <div class="row-actions">
+        <a class="about-link" href="https://github.com/EasyTidy/MeowFlix" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="about-link" href="https://github.com/EasyTidy/MeowFlix/releases" target="_blank" rel="noopener noreferrer">发布页</a>
+      </div>
+    </div>
+    <div class="card">
+      <h2>致谢</h2>
+      <p class="muted small">影视元数据与图片由 TMDB 提供；设置窗口使用 Microsoft Edge WebView2；应用由 Go 与开源组件驱动。</p>
+    </div>
+    <div class="card">
+      <h2>许可</h2>
+      <p class="muted small">MeowFlix 以 MIT 许可证发布。TMDB 数据的使用需遵守 TMDB 的使用条款。</p>
+    </div>
+  </section>
 
   <section id="libraries" class="tab" hidden>
     <div class="card">

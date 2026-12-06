@@ -1204,3 +1204,71 @@ body.nav-side.searching .search {
 
 /* Keep the settings save bar clear of the side navigation. */
 body.nav-side #view-settings .savebar { left: var(--nav-w, 252px); }
+
+/* Settings hub: category cards, then a drill-in page with a back button. */
+#view-settings { display: block; padding: 24px 32px 110px; }
+.settings-head {
+  display: flex; align-items: center; gap: 10px;
+  margin: 0 0 20px; padding: 0;
+}
+.settings-head h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -.2px; }
+.settings-back {
+  width: 36px; height: 36px; padding: 0; flex: none;
+  border: 0; border-radius: 50%; background: transparent; color: var(--text);
+  display: grid; place-items: center; cursor: pointer;
+}
+.settings-back:hover { background: var(--chip); }
+.settings-back svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.settings-back[hidden] { display: none; }
+#view-settings .tabs {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px;
+  grid-column: auto; grid-row: auto; position: static;
+  margin: 0; padding: 0;
+}
+#view-settings .tabs[hidden] { display: none; }
+#view-settings .tabs button {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto; column-gap: 14px; row-gap: 4px;
+  align-items: center; width: 100%; height: auto; min-height: 86px;
+  padding: 16px 18px; margin: 0;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--card);
+  color: var(--text); text-align: left; cursor: pointer;
+  transition: background .12s ease, border-color .12s ease, box-shadow .12s ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .03);
+}
+#view-settings .tabs button:hover {
+  background: var(--chip); border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  box-shadow: 0 4px 16px -12px var(--shadow-strong);
+}
+#view-settings .tabs button svg {
+  grid-row: 1 / span 2; width: 24px; height: 24px;
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+  color: var(--accent); opacity: 1;
+}
+#view-settings .tabs button .tab-label { font-size: 15px; font-weight: 600; }
+#view-settings .tabs button .tab-desc { font-size: 12px; font-weight: 400; color: var(--muted); line-height: 1.4; }
+#view-settings .tabs button::after {
+  content: ""; grid-column: 3; grid-row: 1 / span 2;
+  width: 8px; height: 8px; margin-left: 4px;
+  border-right: 1.5px solid var(--muted); border-top: 1.5px solid var(--muted);
+  transform: rotate(45deg); opacity: .6;
+}
+#view-settings .tabs button.active::before { display: none; }
+#view-settings .tab, #view-settings #form { grid-column: auto; max-width: 980px; margin: 0; }
+#view-settings .tab[hidden], #view-settings #form[hidden] { display: none; }
+
+#view-settings .about-hero { display: flex; align-items: center; gap: 18px; padding: 20px 22px; }
+#view-settings .about-hero .about-logo { width: 56px; height: 56px; border-radius: 14px; flex: none; }
+#view-settings .about-hero h2 { font-size: 20px; padding: 0 0 4px; }
+#view-settings .about-hero p { margin: 0 0 4px; }
+#view-settings .about-link {
+  display: inline-flex; align-items: center; height: 32px; padding: 0 14px;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--card);
+  color: var(--text); text-decoration: none; font-size: 14px;
+}
+#view-settings .about-link:hover { background: var(--chip); }
+#view-settings .about-link + .about-link { margin-left: 8px; }
+@media (max-width: 900px) {
+  #view-settings { padding: 16px 18px 110px; }
+  #view-settings .tabs { grid-template-columns: 1fr; }
+}

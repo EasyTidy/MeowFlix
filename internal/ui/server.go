@@ -49,10 +49,10 @@ type Status struct {
 	PendingRestart bool                 `json:"pending_restart"`
 	Notes          []string             `json:"notes,omitempty"`
 	EnvOverrides   []string             `json:"env_overrides,omitempty"`
-	Icon           string               `json:"icon"`      // logo style in use
-	Theme          string               `json:"theme"`     // ui.theme: auto | light | dark
-	Language       string               `json:"language"`  // ui.language: auto | zh | en
-	Nav            string               `json:"nav"`       // ui.nav: top | side
+	Icon           string               `json:"icon"`     // logo style in use
+	Theme          string               `json:"theme"`    // ui.theme: auto | light | dark
+	Language       string               `json:"language"` // ui.language: auto | zh | en
+	Nav            string               `json:"nav"`      // ui.nav: top | side
 	Emby           *EmbyStatus          `json:"emby,omitempty"`
 	Connected      bool                 `json:"connected"` // authenticated with the media server
 	Local          bool                 `json:"local"`     // scraped local library available
@@ -201,10 +201,22 @@ type handler struct {
 	server *Server
 }
 
+// noCachePage makes the WebView revalidate the app shell and assets so a new
+// build is not hidden behind a cached app.js / library.css.
+func noCachePage(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ext := path.Ext(r.URL.Path)
+		if r.URL.Path == "/" || ext == ".html" || ext == ".js" || ext == ".css" || ext == ".webmanifest" {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (h *handler) routes() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFS, "web")
-	mux.Handle("GET /", http.FileServerFS(static))
+	mux.Handle("GET /", noCachePage(http.FileServerFS(static)))
 	mux.HandleFunc("GET /api/status", h.status)
 	mux.HandleFunc("GET /api/config", h.getConfig)
 	mux.HandleFunc("PUT /api/config", h.putConfig)

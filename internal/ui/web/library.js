@@ -977,8 +977,10 @@ async function route() {
   $("#view-settings").hidden = !settings;
   lib.hidden = settings;
   if (settings) {
-    // #/settings/libraries opens the media-library tab directly (side nav).
+    // #/settings/libraries opens the media-library tab directly (side nav);
+    // plain #/settings returns to the category hub.
     if (parts[1]) window.meowSelectSettingsTab?.(parts[1]);
+    else window.meowSettingsHome?.();
     animateRoute(lastRouteName, name);
     lastRouteName = name;
     return;

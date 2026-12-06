@@ -66,7 +66,7 @@ const SECTIONS = [
 
 const $ = (sel) => document.querySelector(sel);
 let loaded = null;   // config as last loaded from the server
-let activeSettingsTab = "general";
+let activeSettingsTab = "";
 let envKeys = [];
 
 function get(obj, path) {
@@ -280,8 +280,11 @@ function renderStatus(s) {
   }
   const ee = $("#emby-error");
   if (ee) { ee.hidden = !e.error; ee.textContent = e.error || ""; }
-  $("#version").textContent = s.version + (s.commit && s.commit !== "none" ? ` (${s.commit})` : "");
+  const ver = s.version + (s.commit && s.commit !== "none" ? ` (${s.commit})` : "");
+  $("#version").textContent = ver;
   $("#cfg-path").textContent = s.config_path;
+  if ($("#about-version")) $("#about-version").textContent = t("版本") + " " + ver;
+  if ($("#about-cfg")) $("#about-cfg").textContent = s.config_path;
   if (s.icon) {
     const src = `icons/${s.icon}.png`;
     if ($("#logo").getAttribute("src") !== src) {
@@ -374,27 +377,52 @@ async function busy(btn, fn) {
 
 // ---- wiring -----------------------------------------------------------------
 
-// showSettingsTab switches the settings page tab. It is also exposed for the
-// side navigation's "媒体库设置" shortcut (#/settings/libraries).
+// The settings page opens on a hub of category cards. Clicking a card
+// switches to that category; the back button returns to the hub.
+const settingsTabs = () => document.querySelector("#view-settings .tabs");
+function hideSettingsContent() {
+  for (const sel of ["#general-cards", "#emby-card", "#form", "#libraries", "#scrape", "#yaml", "#about"]) {
+    const node = $(sel);
+    if (node) node.hidden = true;
+  }
+  document.querySelectorAll("#fields fieldset").forEach((fs) => { fs.hidden = true; });
+}
+function showSettingsHub() {
+  activeSettingsTab = "";
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.remove("active"));
+  const tabs = settingsTabs();
+  if (tabs) tabs.hidden = false;
+  $("#settings-back").hidden = true;
+  $("#settings-title").textContent = t("设置");
+  hideSettingsContent();
+}
+window.meowSettingsHome = showSettingsHub;
+
 async function showSettingsTab(name) {
+  if (!name) { showSettingsHub(); return; }
   if (name === "libraries") name = "library";
   const b = document.querySelector(`.tabs button[data-tab="${name}"]`);
   if (!b) return;
   activeSettingsTab = name;
   document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+  const tabs = settingsTabs();
+  if (tabs) tabs.hidden = true;
+  $("#settings-back").hidden = false;
+  $("#settings-title").textContent = b.querySelector(".tab-label")?.textContent || b.textContent.trim();
   $("#general-cards").hidden = name !== "general";
   $("#emby-card").hidden = name !== "emby";
-  $("#form").hidden = name === "library" || name === "yaml";
+  $("#form").hidden = name === "library" || name === "yaml" || name === "about";
   $("#libraries").hidden = name !== "library";
   $("#scrape").hidden = name !== "library";
   $("#yaml").hidden = name !== "yaml";
+  $("#about").hidden = name !== "about";
   document.querySelectorAll("#fields fieldset").forEach((fs) => { fs.hidden = fs.dataset.tab !== name; });
   if (name === "yaml") await loadYAML();
   else if (name === "library") {
     await loadConfig();
     await loadLibraries();
     await loadScrape();
-  } else await loadConfig();
+  } else if (name !== "about") await loadConfig();
 }
 window.meowSelectSettingsTab = showSettingsTab;
 
@@ -402,6 +430,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   for (const b of document.querySelectorAll(".tabs button")) {
     b.addEventListener("click", () => showSettingsTab(b.dataset.tab));
   }
+  $("#settings-back")?.addEventListener("click", () => {
+    showSettingsHub();
+    if (location.hash.startsWith("#/settings")) location.hash = "#/settings";
+  });
+  showSettingsHub();
 
   $("#form").addEventListener("submit", (ev) => {
     ev.preventDefault();
