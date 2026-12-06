@@ -131,7 +131,7 @@ Object.assign(window.meowLang.EN, {
   "播放器与播放行为": "Player and playback",
   "串流插件连接与状态": "Streaming plugin and status",
   "直接编辑 YAML 配置": "Edit the YAML config",
-  "版本、项目与致谢": "Version, project and credits",
+  "版本、项目与致谢": "Version, project and credits", "未选择": "None selected",
   "关于": "About", "项目": "Project", "配置文件": "Config file", "发布页": "Releases",
   "致谢": "Credits", "许可": "License",
   "本地媒体库 · TMDB 刮削 · Emby 串流插件": "Local library · TMDB scraping · Emby streaming plugin",

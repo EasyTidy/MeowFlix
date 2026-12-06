@@ -220,7 +220,15 @@
       <div class="hint">关闭后首页顶栏使用纯色，不再向下渐变过渡。</div>
       <p class="muted small">类型来自刮削结果；关闭货架不会删除数据。</p>
       <div class="field"><label>侧边栏类型</label>
-        <div id="lib-nav-genres" class="genre-checks"></div>
+        <div id="lib-nav-genres" class="multi-select">
+          <button type="button" id="lib-nav-genres-btn" class="multi-select-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span id="lib-nav-genres-label">未选择</span>
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg>
+          </button>
+          <div id="lib-nav-genres-menu" class="multi-select-menu" role="listbox" aria-multiselectable="true" hidden>
+            <div id="lib-nav-genres-list" class="genre-checks"></div>
+          </div>
+        </div>
         <div class="hint">勾选后显示在侧边栏的类型列表；默认不显示。</div>
       </div>
       <div class="row-actions" style="justify-content:flex-end">

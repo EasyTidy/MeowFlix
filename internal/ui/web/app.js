@@ -771,18 +771,55 @@ async function loadLibAppearance() {
   const topFade = $("#lib-top-fade");
   if (topFade) topFade.checked = lib.top_fade !== false;
 
-  const box = $("#lib-nav-genres");
-  if (!box) return;
+  const box = $("#lib-nav-genres-list");
+  const btn = $("#lib-nav-genres-btn");
+  const menu = $("#lib-nav-genres-menu");
+  const label = $("#lib-nav-genres-label");
+  if (!box || !btn || !menu || !label) return;
   let all = [];
   try { all = (await api("GET", "api/local/genres")).genres || []; } catch { /* keep empty */ }
   const chosen = new Set(lib.nav_genres || []);
+  const updateLabel = () => {
+    const picked = [...box.querySelectorAll("input:checked")].map((x) => x.value);
+    label.textContent = picked.length ? picked.join("、") : t("未选择");
+    btn.title = label.textContent;
+  };
   if (!all.length) {
-    box.replaceChildren(el("span", { class: "muted small" }, t("还没有类型数据，请先扫描媒体库。")));
+    box.replaceChildren(el("div", { class: "muted small multi-select-empty" }, t("还没有类型数据，请先扫描媒体库。")));
+    btn.disabled = true;
+    updateLabel();
     return;
   }
+  btn.disabled = false;
   box.replaceChildren(...all.map((g) => el("label", {},
     el("input", { type: "checkbox", value: g, checked: chosen.has(g) }), g)));
+  updateLabel();
+  box.addEventListener("change", updateLabel);
 }
+
+document.addEventListener("click", (ev) => {
+  const wrap = $("#lib-nav-genres");
+  const menu = $("#lib-nav-genres-menu");
+  const btn = $("#lib-nav-genres-btn");
+  if (!wrap || !menu || !btn) return;
+  if (btn.contains(ev.target)) {
+    const open = menu.hidden;
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+  } else if (!wrap.contains(ev.target)) {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+  }
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  const menu = $("#lib-nav-genres-menu");
+  const btn = $("#lib-nav-genres-btn");
+  if (menu && !menu.hidden) {
+    menu.hidden = true;
+    btn?.setAttribute("aria-expanded", "false");
+  }
+});
 
 function openLibrary(lib) {
   editLibraryID = lib ? lib.id : 0;
@@ -877,7 +914,7 @@ $("#lib-appearance-save").addEventListener("click", async (ev) => {
   try {
     if (!loaded) await loadConfig();
     const cfg = structuredClone(loaded);
-    const navGenres = [...document.querySelectorAll("#lib-nav-genres input:checked")].map((x) => x.value);
+    const navGenres = [...document.querySelectorAll("#lib-nav-genres-list input:checked")].map((x) => x.value);
     cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, top_fade: $("#lib-top-fade").checked, nav_genres: navGenres };
     renderStatus(await api("PUT", "api/config", cfg));
     loaded = cfg;
