@@ -932,3 +932,14 @@ body.app-window.nav-side #view-settings {
 body.app-window.nav-side #view-library { overflow: hidden; }
 body.app-window.nav-side #view-library { padding-top: 0; }
 body.app-window.nav-side #view-settings { padding-top: 16px; }
+
+/* Fixed corner mask: scrolling the content must not remove the rounded
+   junction. The strip's lower-left square is chrome-coloured with a
+   quarter-circle cut so the content shows through in a rounded corner. */
+body.app-window.nav-side .titlebar-strip::before {
+  content: ""; position: absolute; left: 0; top: 100%;
+  width: 10px; height: 10px; pointer-events: none;
+  background: var(--chrome, var(--header-bg));
+  -webkit-mask: radial-gradient(circle at 100% 100%, transparent 9.5px, #000 10px);
+  mask: radial-gradient(circle at 100% 100%, transparent 9.5px, #000 10px);
+}
