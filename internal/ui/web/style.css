@@ -182,6 +182,7 @@ button.small { padding: 2px 8px; font-size: 12px; }
 .tabs { display: flex; gap: 4px; margin: 18px 0 10px; }
 .tabs button { border-radius: 6px 6px 0 0; }
 .tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tabs button.advanced { color: var(--muted); }
 .savebar {
   position: fixed; left: 0; right: 0; bottom: 0;
   display: flex; gap: 8px; justify-content: flex-end; align-items: center;

@@ -74,9 +74,9 @@
 
   <nav class="tabs">
     <button type="button" data-tab="form" class="active">设置</button>
-    <button type="button" data-tab="yaml">YAML 编辑</button>
-    <button type="button" data-tab="scrape">刮削</button>
     <button type="button" data-tab="libraries">媒体库</button>
+    <button type="button" data-tab="scrape">刮削</button>
+    <button type="button" data-tab="yaml" class="advanced">YAML 编辑</button>
   </nav>
 
   <form id="form" class="tab" autocomplete="off">
@@ -203,7 +203,7 @@
   </div>
 
   <section id="yaml" class="tab" hidden>
-    <p class="muted small">直接编辑配置文件原文（保留注释）。保存前会校验，校验不通过不会写入。</p>
+    <p class="muted small">高级用户选项：直接编辑配置文件原文（保留注释）。保存前会校验，校验不通过不会写入。普通设置请使用「设置 / 媒体库 / 刮削」页。</p>
     <textarea id="yaml-text" spellcheck="false"></textarea>
     <div class="savebar">
       <span id="yaml-msg"></span>
