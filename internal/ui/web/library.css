@@ -1001,3 +1001,9 @@ body.searching .search input { outline: 0; }
 .search-head { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin: 18px 28px 0; }
 .search-head .search-tabs { padding: 0; }
 .search-head .search-back { position: static; }
+
+/* In the side rail the search page field must not flex vertically. */
+body.nav-side.searching .search {
+  flex: 0 0 auto; width: 100%; max-width: none; height: 44px;
+  margin: 4px 0 0;
+}
