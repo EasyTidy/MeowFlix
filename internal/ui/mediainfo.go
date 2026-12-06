@@ -149,9 +149,11 @@ func probeAudio(ctx context.Context, path string) ([]mediaAudio, bool) {
 
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "-v", "error", "-select_streams", "a",
+	cmd := exec.CommandContext(ctx, bin, "-v", "error", "-select_streams", "a",
 		"-show_entries", "stream=index,codec_name,channels,channel_layout:stream_tags=language,title:stream_disposition=default",
-		"-of", "json", path).Output()
+		"-of", "json", path)
+	hideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, false
 	}
