@@ -116,6 +116,7 @@ type Daemon struct {
 	scrapeCurrent string
 	scrapeErr     string
 	scrapeCancel  context.CancelFunc
+	logoOnce      sync.Once
 
 	// Owned by the Run goroutine.
 	cfg        *config.Config // last valid config (env applied)
@@ -133,7 +134,10 @@ type Daemon struct {
 
 	mu    sync.Mutex // guards trayT and st
 	trayT tray.Tray
-	st    struct {
+
+	windowJobMu sync.Mutex
+	windowJob   *killJob
+	st          struct {
 		state          string
 		err            i18n.Msg
 		pendingReload  bool
@@ -187,6 +191,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 	defer instance.Remove(d.opts.ConfigPath, os.Getpid())
+	// Create the named kill-on-close job before any settings window is
+	// spawned, so both the daemon and the -settings process can put the
+	// window into the same job.
+	d.windowJobMu.Lock()
+	if d.windowJob == nil {
+		d.windowJob = newKillJob(instance.WindowJobName(d.opts.ConfigPath))
+	}
+	d.windowJobMu.Unlock()
 	d.reload(true)
 	if d.opts.OpenSettings {
 		d.openSettings()
@@ -543,6 +555,12 @@ func (d *Daemon) shutdown() {
 	}
 	d.cancelScrape()
 	d.closeTray()
+	d.windowJobMu.Lock()
+	if d.windowJob != nil {
+		d.windowJob.close()
+		d.windowJob = nil
+	}
+	d.windowJobMu.Unlock()
 	if st := d.local.Swap(nil); st != nil {
 		_ = st.Close()
 	}
@@ -627,6 +645,33 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 	d.imageBase.Store(orDefaultStr(c.TMDB.ImageBase, config.DefaultTMDBImages))
 	d.scrapeCfg.Store(c)
 	d.log.Info("local library ready", slog.String("db", db))
+	if c.TMDB.APIKey != "" {
+		d.logoOnce.Do(func() { go d.backfillLogos(st) })
+	}
+}
+
+// backfillLogos fills title logos for items indexed before logos were stored.
+func (d *Daemon) backfillLogos(st *scrape.Store) {
+	m, err := d.newMatcher()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	n, err := scrape.BackfillLogos(ctx, st, m, 400)
+	if n > 0 {
+		d.log.Info("logo backfill finished", slog.Int("items", n))
+	}
+	if err != nil && ctx.Err() == nil {
+		d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
+	}
+	ny, yerr := scrape.BackfillYears(ctx, st, m, 400)
+	if ny > 0 {
+		d.log.Info("year backfill finished", slog.Int("items", ny))
+	}
+	if yerr != nil && ctx.Err() == nil {
+		d.log.Warn("year backfill stopped", slog.String("err", yerr.Error()))
+	}
 }
 
 func orDefaultStr(v, def string) string {
@@ -655,7 +700,33 @@ func (d *Daemon) LocalPlay(itemID int64) error {
 	if err != nil {
 		return err
 	}
-	paths := scrape.SortedPaths(it.Paths)
+	// A series row points at the folder (and often its cover image). Playing
+	// it must resolve to a concrete episode file, otherwise the player opens
+	// the artwork instead of the video.
+	target := it
+	title := it.Title
+	if it.Kind == scrape.KindSeries {
+		eps, _, err := st.ListItems(scrape.Query{
+			Kind: scrape.KindEpisode, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500,
+		})
+		if err != nil {
+			return err
+		}
+		if len(eps) == 0 {
+			return i18n.Errorf("该剧集没有可用剧集")
+		}
+		target = &eps[0]
+		for i := range eps {
+			if pos, dur, ok := st.Progress(eps[i].ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+				target = &eps[i]
+				break
+			}
+		}
+		if target.Title != "" {
+			title = it.Title + " · " + target.Title
+		}
+	}
+	paths := scrape.SortedPaths(target.Paths)
 	if len(paths) == 0 {
 		return i18n.Errorf("该条目没有可用文件")
 	}
@@ -664,13 +735,13 @@ func (d *Daemon) LocalPlay(itemID int64) error {
 		return app.ErrNotConnected
 	}
 	start := 0.0
-	if pos, dur, ok := st.Progress(itemID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+	if pos, dur, ok := st.Progress(target.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
 		start = pos
 	}
 	last := time.Now()
-	return a.PlayLocal(paths, it.Title, start, func(pos, dur float64) {
+	return a.PlayLocal(paths, title, start, func(pos, dur float64) {
 		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
-			_ = st.SetProgress(itemID, pos, dur)
+			_ = st.SetProgress(target.ID, pos, dur)
 			last = time.Now()
 		}
 	})

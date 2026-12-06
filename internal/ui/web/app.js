@@ -66,7 +66,7 @@ const SECTIONS = [
 
 const $ = (sel) => document.querySelector(sel);
 let loaded = null;   // config as last loaded from the server
-let activeSettingsTab = "general";
+let activeSettingsTab = "";
 let envKeys = [];
 
 function get(obj, path) {
@@ -280,8 +280,11 @@ function renderStatus(s) {
   }
   const ee = $("#emby-error");
   if (ee) { ee.hidden = !e.error; ee.textContent = e.error || ""; }
-  $("#version").textContent = s.version + (s.commit && s.commit !== "none" ? ` (${s.commit})` : "");
+  const ver = s.version + (s.commit && s.commit !== "none" ? ` (${s.commit})` : "");
+  $("#version").textContent = ver;
   $("#cfg-path").textContent = s.config_path;
+  if ($("#about-version")) $("#about-version").textContent = t("版本") + " " + ver;
+  if ($("#about-cfg")) $("#about-cfg").textContent = s.config_path;
   if (s.icon) {
     const src = `icons/${s.icon}.png`;
     if ($("#logo").getAttribute("src") !== src) {
@@ -374,27 +377,52 @@ async function busy(btn, fn) {
 
 // ---- wiring -----------------------------------------------------------------
 
-// showSettingsTab switches the settings page tab. It is also exposed for the
-// side navigation's "媒体库设置" shortcut (#/settings/libraries).
+// The settings page opens on a hub of category cards. Clicking a card
+// switches to that category; the back button returns to the hub.
+const settingsTabs = () => document.querySelector("#view-settings .tabs");
+function hideSettingsContent() {
+  for (const sel of ["#general-cards", "#emby-card", "#form", "#libraries", "#scrape", "#yaml", "#about"]) {
+    const node = $(sel);
+    if (node) node.hidden = true;
+  }
+  document.querySelectorAll("#fields fieldset").forEach((fs) => { fs.hidden = true; });
+}
+function showSettingsHub() {
+  activeSettingsTab = "";
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.remove("active"));
+  const tabs = settingsTabs();
+  if (tabs) tabs.hidden = false;
+  $("#settings-back").hidden = true;
+  $("#settings-title").textContent = t("设置");
+  hideSettingsContent();
+}
+window.meowSettingsHome = showSettingsHub;
+
 async function showSettingsTab(name) {
+  if (!name) { showSettingsHub(); return; }
   if (name === "libraries") name = "library";
   const b = document.querySelector(`.tabs button[data-tab="${name}"]`);
   if (!b) return;
   activeSettingsTab = name;
   document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+  const tabs = settingsTabs();
+  if (tabs) tabs.hidden = true;
+  $("#settings-back").hidden = false;
+  $("#settings-title").textContent = b.querySelector(".tab-label")?.textContent || b.textContent.trim();
   $("#general-cards").hidden = name !== "general";
   $("#emby-card").hidden = name !== "emby";
-  $("#form").hidden = name === "library" || name === "yaml";
+  $("#form").hidden = name === "library" || name === "yaml" || name === "about";
   $("#libraries").hidden = name !== "library";
   $("#scrape").hidden = name !== "library";
   $("#yaml").hidden = name !== "yaml";
+  $("#about").hidden = name !== "about";
   document.querySelectorAll("#fields fieldset").forEach((fs) => { fs.hidden = fs.dataset.tab !== name; });
   if (name === "yaml") await loadYAML();
   else if (name === "library") {
     await loadConfig();
     await loadLibraries();
     await loadScrape();
-  } else await loadConfig();
+  } else if (name !== "about") await loadConfig();
 }
 window.meowSelectSettingsTab = showSettingsTab;
 
@@ -402,6 +430,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   for (const b of document.querySelectorAll(".tabs button")) {
     b.addEventListener("click", () => showSettingsTab(b.dataset.tab));
   }
+  $("#settings-back")?.addEventListener("click", () => {
+    showSettingsHub();
+    if (location.hash.startsWith("#/settings")) location.hash = "#/settings";
+  });
+  showSettingsHub();
 
   $("#form").addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -443,7 +476,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
 
-  $("#theme-toggle").addEventListener("click", () => window.meowTheme.toggle());
+  $("#theme-toggle").addEventListener("click", () => {
+    if (document.body.classList.contains("local-home") && window.meowHomeTheme) {
+      const next = document.body.classList.contains("local-home-light") ? "dark" : "light";
+      window.meowHomeTheme(next);
+      window.meowTheme.set(next);
+    } else {
+      window.meowTheme.toggle();
+    }
+  });
   $("#lang-toggle").addEventListener("click", () => window.meowLang.toggle());
   // In our own window, links that would open a new window go to the
   // default browser instead.
@@ -477,8 +518,8 @@ function renderInstall(st) {
   card.hidden = !st.supported;
   if (!st.supported) return;
   $("#install-current").textContent = st.running_as_service
-    ? t("当前以 Windows 服务运行（开机即运行，无需登录；服务模式下没有托盘图标）。")
-    : t("当前以普通进程运行（双击 meowflix.exe / 2-启动.bat 前台运行，或开机自启在后台运行）。开机自启与 Windows 服务二选一。");
+    ? t("当前以 Windows 服务运行（开机即运行，无需登录；为 Emby 串流插件提供后台服务；服务模式下没有托盘图标）。")
+    : t("当前以普通进程运行（双击 meowflix.exe 或 2-启动.bat 启动）。以下选项控制 MeowFlix 后台守护进程（Emby 串流插件依赖它运行）；本地资源库和本地播放不依赖 Emby 插件。开机自启与 Windows 服务二选一。");
 
   const row = (title, state, desc, buttons) => el("div", { class: "install-row" },
     el("div", {}, el("b", {}, title), " ", el("span", { class: "pill" }, state), el("div", { class: "muted small" }, desc)),
@@ -492,7 +533,7 @@ function renderInstall(st) {
   const rows = [];
   rows.push(row(t("开机自启"),
     a.installed ? (a.points_here ? t("已开启") : t("已开启（指向其他位置）")) : t("未开启"),
-    t("登录 Windows 后自动在后台运行，不显示控制台窗口。无需管理员权限。"),
+    t("登录 Windows 后自动在后台运行守护进程（Emby 插件依赖它提供串流），不显示控制台窗口。无需管理员权限。"),
     a.installed
       ? [btn(t("关闭"), "autostart-uninstall", { disabled: st.running_as_service,
           confirm: a.points_here ? "" : t("这条开机自启指向另一处安装：\n") + a.command + t("\n确定移除？") })]
@@ -508,15 +549,15 @@ function renderInstall(st) {
     } else if (!st.running_as_service) {
       svcButtons.push(btn(t("启动"), "service-start", { primary: true, confirm: t("将弹出管理员权限确认，服务会接替当前进程运行。继续？") }));
     }
-    svcButtons.push(btn(t("卸载"), "service-uninstall", { confirm: t("卸载 Windows 服务？") + (st.running_as_service ? t("MeowFlix 会随之停止。") : "") }));
+    svcButtons.push(btn(t("卸载"), "service-uninstall", { confirm: t("卸载 Windows 服务？") + (st.running_as_service ? t("后台守护进程会随之停止。") : "") }));
   }
   rows.push(row(t("Windows 服务"),
     sv.installed ? (SERVICE_STATE[sv.state] || sv.state) + (sv.points_here ? "" : t("（指向其他位置）")) : t("未安装"),
-    t("开机即运行，无需登录；适合常开的电脑。安装/启动/卸载需要管理员权限（会弹出 UAC 确认）。"),
+    t("开机即运行守护进程（Emby 插件依赖它提供串流），无需登录；适合常开的电脑。安装/启动/卸载需要管理员权限（会弹出 UAC 确认）。"),
     svcButtons));
   rows.push(row(t("桌面快捷方式"),
     sc.exists ? t("已创建") : t("未创建"),
-    t("双击快捷方式打开本页；MeowFlix 未运行时会先启动。") + (st.running_as_service ? t("（服务模式下创建在公共桌面）") : ""),
+    t("双击快捷方式打开本页；后台守护进程未运行时会先启动。") + (st.running_as_service ? t("（服务模式下创建在公共桌面）") : ""),
     sc.exists ? [btn(t("删除"), "shortcut-remove")] : [btn(t("创建"), "shortcut-create", { primary: true })]));
   $("#install-rows").replaceChildren(...rows);
 }
@@ -727,19 +768,58 @@ async function loadLibAppearance() {
   if (ambient) ambient.value = lib.ambient || "follow";
   const genres = $("#lib-genres");
   if (genres) genres.checked = lib.genre_shelves !== false;
+  const topFade = $("#lib-top-fade");
+  if (topFade) topFade.checked = lib.top_fade !== false;
 
-  const box = $("#lib-nav-genres");
-  if (!box) return;
+  const box = $("#lib-nav-genres-list");
+  const btn = $("#lib-nav-genres-btn");
+  const menu = $("#lib-nav-genres-menu");
+  const label = $("#lib-nav-genres-label");
+  if (!box || !btn || !menu || !label) return;
   let all = [];
   try { all = (await api("GET", "api/local/genres")).genres || []; } catch { /* keep empty */ }
   const chosen = new Set(lib.nav_genres || []);
+  const updateLabel = () => {
+    const picked = [...box.querySelectorAll("input:checked")].map((x) => x.value);
+    label.textContent = picked.length ? picked.join("、") : t("未选择");
+    btn.title = label.textContent;
+  };
   if (!all.length) {
-    box.replaceChildren(el("span", { class: "muted small" }, t("还没有类型数据，请先扫描媒体库。")));
+    box.replaceChildren(el("div", { class: "muted small multi-select-empty" }, t("还没有类型数据，请先扫描媒体库。")));
+    btn.disabled = true;
+    updateLabel();
     return;
   }
+  btn.disabled = false;
   box.replaceChildren(...all.map((g) => el("label", {},
     el("input", { type: "checkbox", value: g, checked: chosen.has(g) }), g)));
+  updateLabel();
+  box.addEventListener("change", updateLabel);
 }
+
+document.addEventListener("click", (ev) => {
+  const wrap = $("#lib-nav-genres");
+  const menu = $("#lib-nav-genres-menu");
+  const btn = $("#lib-nav-genres-btn");
+  if (!wrap || !menu || !btn) return;
+  if (btn.contains(ev.target)) {
+    const open = menu.hidden;
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+  } else if (!wrap.contains(ev.target)) {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+  }
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  const menu = $("#lib-nav-genres-menu");
+  const btn = $("#lib-nav-genres-btn");
+  if (menu && !menu.hidden) {
+    menu.hidden = true;
+    btn?.setAttribute("aria-expanded", "false");
+  }
+});
 
 function openLibrary(lib) {
   editLibraryID = lib ? lib.id : 0;
@@ -834,8 +914,8 @@ $("#lib-appearance-save").addEventListener("click", async (ev) => {
   try {
     if (!loaded) await loadConfig();
     const cfg = structuredClone(loaded);
-    const navGenres = [...document.querySelectorAll("#lib-nav-genres input:checked")].map((x) => x.value);
-    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, nav_genres: navGenres };
+    const navGenres = [...document.querySelectorAll("#lib-nav-genres-list input:checked")].map((x) => x.value);
+    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, top_fade: $("#lib-top-fade").checked, nav_genres: navGenres };
     renderStatus(await api("PUT", "api/config", cfg));
     loaded = cfg;
     flash($("#lib-appearance-msg"), t("已保存。"), true);

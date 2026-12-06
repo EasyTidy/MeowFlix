@@ -31,6 +31,10 @@
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg>
       <span>主页</span>
     </a>
+    <a href="#/recent" data-route="recent" title="最近观看">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>最近观看</span>
+    </a>
     <a href="#/movies" data-route="movies" title="电影">
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>
       <span>电影</span>
@@ -40,10 +44,6 @@
       <span>剧集</span>
     </a>
     <div id="side-genres" class="side-genres"></div>
-    <a href="#/settings" data-route="settings" class="top-settings" title="设置">
-      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
-      <span>设置</span>
-    </a>
   </nav>
   <div class="nav-bottom">
     <a href="#/settings/libraries" data-route="library-settings" title="媒体库设置">
@@ -51,16 +51,23 @@
       <span>媒体库设置</span>
     </a>
     <a href="#/settings" data-route="settings" title="设置">
-      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1Z"/></svg>
       <span>设置</span>
     </a>
   </div>
   <form id="search-form" class="search" role="search">
-    <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <button type="button" id="search-toggle" class="search-toggle" aria-label="搜索">
+      <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    </button>
     <input id="search-input" type="search" placeholder="搜索电影、剧集…" autocomplete="off">
   </form>
-  <button type="button" id="lang-toggle" class="theme-toggle lang-toggle" title="切换语言">文/A</button>
+  <button type="button" id="lang-toggle" class="theme-toggle lang-toggle" title="切换语言" aria-label="切换语言">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+  </button>
   <button type="button" id="theme-toggle" class="theme-toggle" title="切换明亮 / 暗色">◐</button>
+  <a href="#/settings" data-route="settings" id="top-settings" class="theme-toggle settings-toggle" title="设置" aria-label="设置">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1Z"/></svg>
+  </a>
 </header>
 
 <div class="titlebar-strip"></div>
@@ -91,12 +98,31 @@
 <main id="view-library" class="library"></main>
 
 <main id="view-settings" hidden>
-  <nav class="tabs">
-    <button type="button" data-tab="general" class="active">常规</button>
-    <button type="button" data-tab="library">媒体库</button>
-    <button type="button" data-tab="playback">播放</button>
-    <button type="button" data-tab="emby">Emby 插件</button>
-    <button type="button" data-tab="yaml" class="advanced">高级</button>
+  <header class="settings-head">
+    <button type="button" id="settings-back" class="settings-back" hidden aria-label="返回">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <h1 id="settings-title">设置</h1>
+  </header>
+  <nav class="tabs" aria-label="设置分类">
+    <button type="button" data-tab="general">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.2"/></svg>
+      <span class="tab-label">常规</span><small class="tab-desc">启动、更新与运行方式</small></button>
+    <button type="button" data-tab="library">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M9 4.5v15"/></svg>
+      <span class="tab-label">媒体库</span><small class="tab-desc">媒体目录、刮削与首页外观</small></button>
+    <button type="button" data-tab="playback">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m10 8.5 5.5 3.5-5.5 3.5z"/></svg>
+      <span class="tab-label">播放</span><small class="tab-desc">播放器与播放行为</small></button>
+    <button type="button" data-tab="emby">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg>
+      <span class="tab-label">Emby 插件</span><small class="tab-desc">串流插件连接与状态</small></button>
+    <button type="button" data-tab="yaml" class="advanced">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13 5l-2 14"/></svg>
+      <span class="tab-label">高级</span><small class="tab-desc">直接编辑 YAML 配置</small></button>
+    <button type="button" data-tab="about">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>
+      <span class="tab-label">关于</span><small class="tab-desc">版本、项目与致谢</small></button>
   </nav>
 
   <div id="general-cards" class="tab">
@@ -107,7 +133,7 @@
     </section>
 
     <section id="install-card" class="card" hidden>
-      <h2>运行方式</h2>
+      <h2>后台运行方式</h2>
       <p class="muted small" id="install-current"></p>
       <div id="install-rows"></div>
       <div id="install-msg"></div>
@@ -144,6 +170,33 @@
     </div>
   </form>
 
+  <section id="about" class="tab" hidden>
+    <div class="card about-hero">
+      <img src="icons/classic.png" alt="" class="about-logo">
+      <div>
+        <h2>MeowFlix</h2>
+        <p class="muted small">本地媒体库 · TMDB 刮削 · Emby 串流插件</p>
+        <p class="muted small" id="about-version"></p>
+      </div>
+    </div>
+    <div class="card">
+      <h2>项目</h2>
+      <div class="field"><label>配置文件</label><div><code id="about-cfg" class="muted"></code></div></div>
+      <div class="row-actions">
+        <a class="about-link" href="https://github.com/EasyTidy/MeowFlix" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="about-link" href="https://github.com/EasyTidy/MeowFlix/releases" target="_blank" rel="noopener noreferrer">发布页</a>
+      </div>
+    </div>
+    <div class="card">
+      <h2>致谢</h2>
+      <p class="muted small">影视元数据与图片由 TMDB 提供；设置窗口使用 Microsoft Edge WebView2；应用由 Go 与开源组件驱动。</p>
+    </div>
+    <div class="card">
+      <h2>许可</h2>
+      <p class="muted small">MeowFlix 以 MIT 许可证发布。TMDB 数据的使用需遵守 TMDB 的使用条款。</p>
+    </div>
+  </section>
+
   <section id="libraries" class="tab" hidden>
     <div class="card">
       <div class="row-actions" style="justify-content:space-between">
@@ -163,9 +216,19 @@
         </select>
         <div class="hint">跟随海报会从封面主色生成渐变；深色 / 浅色使用固定底色。</div></div>
       <div class="field"><label for="lib-genres">类型货架</label><input id="lib-genres" type="checkbox"></div>
+      <div class="field"><label for="lib-top-fade">顶部渐变</label><input id="lib-top-fade" type="checkbox"></div>
+      <div class="hint">关闭后首页顶栏使用纯色，不再向下渐变过渡。</div>
       <p class="muted small">类型来自刮削结果；关闭货架不会删除数据。</p>
       <div class="field"><label>侧边栏类型</label>
-        <div id="lib-nav-genres" class="genre-checks"></div>
+        <div id="lib-nav-genres" class="multi-select">
+          <button type="button" id="lib-nav-genres-btn" class="multi-select-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span id="lib-nav-genres-label">未选择</span>
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg>
+          </button>
+          <div id="lib-nav-genres-menu" class="multi-select-menu" role="listbox" aria-multiselectable="true" hidden>
+            <div id="lib-nav-genres-list" class="genre-checks"></div>
+          </div>
+        </div>
         <div class="hint">勾选后显示在侧边栏的类型列表；默认不显示。</div>
       </div>
       <div class="row-actions" style="justify-content:flex-end">

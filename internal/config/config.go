@@ -50,6 +50,9 @@ type LibraryConfig struct {
 	// NavGenres lists the genre shortcuts shown in the side navigation.
 	// Empty (the default) keeps that section hidden.
 	NavGenres []string `yaml:"nav_genres" json:"nav_genres"`
+	// TopFade fades the local-home header into the artwork. Off uses a solid
+	// header instead.
+	TopFade bool `yaml:"top_fade" json:"top_fade"`
 }
 
 // Validate checks the library section on its own.
@@ -336,7 +339,7 @@ func Default() *Config {
 		Log:      LogConfig{Level: "info", MaskSensitive: true},
 		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto", Nav: "top"},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
-		Library:  LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}},
+		Library:  LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}, TopFade: true},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
 			APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
 		}},

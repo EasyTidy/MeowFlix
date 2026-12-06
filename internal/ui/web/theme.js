@@ -49,6 +49,12 @@
     setConfigured(t) {
       if (t && t !== configured) { configured = t; apply(); }
     },
+    // set switches to an explicit light/dark and remembers it for this window.
+    set(t) {
+      if (t !== "light" && t !== "dark") return;
+      localStorage.setItem(KEY, t);
+      apply();
+    },
     // toggle flips light/dark and remembers it in this browser.
     toggle() {
       const next = effective() === "dark" ? "light" : "dark";
@@ -81,6 +87,8 @@
       return true;
     },
     current: effective,
+    // isAuto reports whether ui.theme is the "follow system" default.
+    isAuto() { return configured === "auto"; },
   };
   // Auto-hiding scrollbars: show while scrolling the page (or a text box),
   // hide again shortly after the last scroll event.

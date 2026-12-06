@@ -1,10 +1,10 @@
 :root {
   /* light (default) */
-  --bg: #f6f5f3;
+  --bg: #f7f7f8;
   --card: #fff;
   --text: #222;
   --muted: #6b6b6b;
-  --border: #e2dfda;
+  --border: #e3e3e7;
   --accent: #f2545b;
   --accent2: #ff8a3d;
   --ok: #2e8b57;
@@ -15,12 +15,12 @@
   --header-muted: rgba(0, 0, 0, .58);
   --chip: rgba(0, 0, 0, .06);
   --chip-hover: rgba(0, 0, 0, .1);
-  --hero-rgb: 246, 245, 243;
+  --hero-rgb: 247, 247, 248;
   --overview: #3d3a37;
   --star: #c98500;
   --shadow: rgba(0, 0, 0, .14);
   --shadow-strong: rgba(0, 0, 0, .25);
-  --placeholder: #e7e4df;
+  --placeholder: #e9e9ec;
   --scroll-thumb: rgba(0, 0, 0, .22);
   --scroll-thumb-hover: rgba(0, 0, 0, .38);
   color-scheme: light;

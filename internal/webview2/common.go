@@ -61,6 +61,10 @@ type WebView interface {
 	// properly, webview will re-encode it for you.
 	Navigate(url string)
 
+	// SetBackgroundColor sets the WebView2 default background colour. Alpha 0
+	// makes the page transparent so a DWM Mica backdrop can show through.
+	SetBackgroundColor(a, r, g, b uint8)
+
 	// SetHtml sets the webview HTML directly.
 	// The origin of the page is `about:blank`.
 	SetHtml(html string)

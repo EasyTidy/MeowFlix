@@ -97,6 +97,21 @@ function epLabel(it) {
   return s + e;
 }
 
+function seasonEpLabel(it) {
+  const season = (it.season_number ?? it.season) || 0;
+  const episode = (it.episode_number ?? it.episode) || 0;
+  return t("第 {0} 季 第 {1} 集", season > 0 ? season : 1, episode > 0 ? episode : 1);
+}
+
+function yearText(it) {
+  const y = Number(it.year) || 0;
+  const e = Number(it.year_end) || 0;
+  if (!y) return "";
+  const ongoing = ["Returning Series", "In Production", "Planned", "Pilot"].includes(it.status);
+  if (ongoing) return `${y}-${t("至今")}`;
+  return e > y ? `${y}-${e}` : String(y);
+}
+
 function toast(text, isErr) {
   const t = el("div", { class: "toast" + (isErr ? " err" : "") }, text);
   document.body.append(t);
@@ -119,7 +134,6 @@ async function play(itemId, fromStart) {
     try {
       await api("POST", "api/local/play", { id: Number(itemId) });
       toast(t("已在本机播放器中开始播放"));
-      setTimeout(() => { if ((location.hash || "#/home").startsWith("#/home")) route(); }, 2000);
     } catch (e) {
       toast(t("播放失败：") + e.message, true);
     }
@@ -157,10 +171,10 @@ function card(it, wide) {
   else if (it.played) art.append(el("span", { class: "badge-corner done" }, "✓"));
   art.append(el("div", { class: "play-overlay" }, "▶"));
 
-  let title = it.name, sub = it.year ? String(it.year) : "";
+  let title = it.name, sub = yearText(it);
   if (it.type === "Episode") {
     title = it.series_name || it.name;
-    sub = [epLabel(it), it.name].filter(Boolean).join(" · ");
+    sub = seasonEpLabel(it);
   }
   const target = it.type === "Episode" ? (it.series_id || it.id) : it.id;
   const a = el("a", { class: "card-item" + (wide ? " wide" : ""), href: `#/item/${encodeURIComponent(target)}`, title: it.name },
@@ -180,8 +194,8 @@ function progressBar(pct) {
 }
 
 // strip builds a horizontally scrolling row with arrow buttons and no
-// visible scrollbar: the arrows page by ~80% of the width, the mouse wheel
-// scrolls it sideways, and they hide at either end (or when nothing overflows).
+// visible scrollbar. Horizontal movement is button-only: the wheel never
+// changes the row's scroll position, so vertical page scrolling stays smooth.
 function strip(...children) {
   const sc = el("div", { class: "scroller" }, ...children);
   const prev = el("button", { type: "button", class: "strip-btn prev", "aria-label": t("向左翻页"), title: t("向左翻页") }, "‹");
@@ -197,13 +211,6 @@ function strip(...children) {
   prev.addEventListener("click", () => sc.scrollBy({ left: -step(), behavior: "smooth" }));
   next.addEventListener("click", () => sc.scrollBy({ left: step(), behavior: "smooth" }));
   sc.addEventListener("scroll", update, { passive: true });
-  sc.addEventListener("wheel", (e) => {
-    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {   // vertical wheel scrolls sideways
-      sc.scrollLeft += e.deltaY;
-      e.preventDefault();
-      update();
-    }
-  }, { passive: false });
   if (window.ResizeObserver) new ResizeObserver(update).observe(sc);
   requestAnimationFrame(update);
   return wrap;
@@ -219,7 +226,8 @@ function hero(it, { detail = false } = {}) {
   const bgNode = el("div", { class: "hero-bg" });
   bg(bgNode, it.backdrop_url || img(it.backdrop || it.thumb, 1920));
   const body = el("div");
-  if (it.logo) body.append(el("img", { class: "hero-logo", src: img(it.logo, 800), alt: it.name }));
+  const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
+  if (logo) body.append(el("img", { class: "hero-logo", src: logo, alt: it.name }));
   else body.append(el("h1", {}, it.type === "Episode" ? (it.series_name || it.name) : it.name));
 
   const meta = el("div", { class: "meta" });
@@ -295,6 +303,31 @@ async function viewHome() {
   }
   if (!nodes.length) return message([el("p", {}, t("媒体库里还没有电影或剧集。"))]);
   lib.replaceChildren(...nodes);
+}
+
+async function viewRecent() {
+  message([el("p", {}, t("正在加载最近观看…"))]);
+  let row;
+  if (source === "local") {
+    let doc;
+    try { doc = await api("GET", "api/local/home"); } catch (e) { return localError(e); }
+    row = (doc.rows || []).find((r) => r.kind === "continue");
+  } else {
+    let doc = homeCache;
+    if (!doc) {
+      try { doc = await api("GET", "api/library/home"); } catch (e) { return notConnected(e); }
+      homeCache = doc;
+    }
+    row = (doc.rows || []).find((r) => r.kind === "resume");
+  }
+  const items = row?.items || [];
+  if (!items.length) return message([el("p", {}, t("还没有最近观看记录。"))]);
+  lib.replaceChildren(
+    el("div", { class: "grid-head" },
+      el("h1", {}, t("最近观看")),
+      el("span", { class: "muted small" }, t("共 {0} 项", items.length))),
+    el("div", { class: "grid" }, ...items.map((it) => card(it, false))));
+  window.scrollTo(0, 0);
 }
 
 const SORTS = [
@@ -425,11 +458,15 @@ function shadeHex(color, factor) {
   return "#" + c.join("");
 }
 
-// Fixed alternatives to the sampled artwork colours (library.ambient).
-const FIXED_AMBIENT = {
-  dark: { ambient: "#15161b", chrome: "#0f1116", light: false },
-  light: { ambient: "#f2f0eb", chrome: "#f5f3ee", light: true },
-};
+// Fixed alternatives use the active app theme colours (the same values the
+// rest of the UI uses) instead of hand-picked tints.
+function fixedAmbient(mode) {
+  if (mode !== "light" && mode !== "dark") return null;
+  const cs = getComputedStyle(document.documentElement);
+  const ambient = cs.getPropertyValue("--bg").trim() || (mode === "dark" ? "#101014" : "#f6f5f3");
+  const chrome = cs.getPropertyValue("--header-bg").trim() || (mode === "dark" ? "#18181d" : "#ffffff");
+  return { ambient, chrome, light: mode === "light" };
+}
 
 function setAmbientColor(color, chrome, light = false) {
   if (!document.body.classList.contains("local-home")) return;
@@ -453,7 +490,7 @@ async function localHero(items, pageBg, mode) {
   // Pre-compute every featured backdrop's colours so switching slides does
   // not wait for a canvas read (which caused a visible colour hop). In the
   // fixed dark/light modes no sampling is needed at all.
-  const fixed = FIXED_AMBIENT[mode] || null;
+  const fixed = fixedAmbient(mode);
   const palettes = fixed
     ? items.map(() => fixed)
     : await Promise.all(items.map((it) => computePalette(it.backdrop_url)));
@@ -499,8 +536,22 @@ async function viewLocalHome() {
   message([el("p", {}, t("正在加载媒体库…"))]);
   let doc;
   try { doc = await api("GET", "api/local/home"); } catch (e) { return localError(e); }
-  const mode = doc.ambient === "dark" || doc.ambient === "light" ? doc.ambient : "follow";
+  let mode = doc.ambient === "dark" || doc.ambient === "light" ? doc.ambient : "follow";
+  // The theme button previews the home in the chosen light/dark scheme for
+  // this window; the library appearance setting remains the default.
+  try {
+    const homeScheme = sessionStorage.getItem("meowflix-home-scheme");
+    if (homeScheme === "light" || homeScheme === "dark") mode = homeScheme;
+  } catch { /* ignore */ }
   document.body.classList.toggle("local-home-light", mode === "light");
+  document.body.classList.toggle("no-top-fade", doc.top_fade === false);
+  // The home's explicit light/dark appearance is the primary look. While the
+  // UI theme follows the system (auto), keep the other pages in that same
+  // scheme instead of letting the system dark mode make them look different.
+  if (window.meowTheme?.isAuto?.() && (mode === "light" || mode === "dark") &&
+      window.meowTheme.current() !== mode) {
+    window.meowTheme.set(mode);
+  }
   renderSideGenres(doc.nav_genres || []);
   const rows = doc.rows || [];
   if (!rows.length) {
@@ -512,9 +563,9 @@ async function viewLocalHome() {
   trackHeaderOffset(pageBg.node);
   if (doc.featured?.length) {
     nodes.push(await localHero(doc.featured, pageBg, mode));
-  } else if (FIXED_AMBIENT[mode]) {
-    const f = FIXED_AMBIENT[mode];
-    setAmbientColor(f.ambient, f.chrome, f.light);
+  } else {
+    const f = fixedAmbient(mode);
+    if (f) setAmbientColor(f.ambient, f.chrome, f.light);
   }
 
   const hasGenreRows = rows.some((r) => r.kind === "genre");
@@ -660,35 +711,102 @@ async function viewGrid(kind, params) {
   await load();
 }
 
+// Dedicated search page: the header search field replaces the nav, a back
+// button and type tabs sit above the results.
+let currentSearchType = "movie";
+
+function searchBack() {
+  const back = el("button", { type: "button", class: "search-back", title: t("返回"), "aria-label": t("返回") });
+  back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
+  back.addEventListener("click", () => {
+    if (history.length > 1) history.back();
+    else location.hash = "#/home";
+  });
+  return back;
+}
+
+function searchTabs(term, type) {
+  const selected = new Set((type || "movie,series").split(",").filter(Boolean));
+  const wrap = el("div", { class: "search-tabs" });
+  const add = (value, label) => {
+    const b = el("button", { type: "button", class: "search-tab" + (selected.has(value) ? " active" : "") }, label);
+    b.addEventListener("click", () => {
+      const next = new Set(selected);
+      if (next.has(value)) next.delete(value); else next.add(value);
+      if (!next.size) next.add(value);
+      const p = new URLSearchParams({ q: term });
+      p.set("type", [...next].join(","));
+      location.hash = "#/search?" + p;
+    });
+    wrap.append(b);
+  };
+  add("movie", t("电影"));
+  add("series", t("剧"));
+  add("episode", t("集"));
+  add("people", t("演职人员"));
+  return wrap;
+}
+
+function renderSearch(term, type, content) {
+  currentSearchType = type;
+  lib.replaceChildren(
+    el("div", { class: "search-page" },
+      el("div", { class: "search-head" }, searchBack(), searchTabs(term, type)),
+      ...content));
+  window.scrollTo(0, 0);
+  requestAnimationFrame(() => document.querySelector("#search-input")?.focus());
+}
+
 async function viewLocalSearch(params) {
   const term = (params.get("q") || "").trim();
+  const type = params.get("type") || "movie,series";
+  const types = new Set(type.split(",").filter(Boolean));
   $("#search-input").value = term;
-  if (!term) return message([el("p", {}, t("输入关键字搜索电影和剧集。"))]);
-  message([el("p", {}, t("搜索中…"))]);
+  if (!term) {
+    return renderSearch("", type, [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
+  }
+  renderSearch(term, type, [el("div", { class: "lib-msg" }, el("p", {}, t("搜索中…")))]);
   let page;
   try {
     page = await api("GET", "api/local/search?" + new URLSearchParams({ q: term }));
   } catch (e) { return localError(e); }
-  if (!page.items.length) return message([el("p", {}, t("没有找到「{0}」相关的内容。", term))]);
-  lib.replaceChildren(
-    el("div", { class: "grid-head" }, el("h1", {}, t("搜索：{0}", term)), el("span", { class: "muted small" }, t("共 {0} 项", page.total))),
-    el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))));
+  let items = page.items || [];
+  items = items.filter((it) =>
+    (it.type === "Movie" && types.has("movie")) ||
+    (it.type === "Series" && types.has("series")) ||
+    (it.type === "Episode" && types.has("episode")));
+  // The local index does not store cast/crew, so people contributes nothing.
+  if (!items.length) {
+    return renderSearch(term, type, [el("div", { class: "lib-msg" }, el("p", {}, t("没有找到「{0}」相关的内容。", term)))]);
+  }
+  renderSearch(term, type, [
+    el("div", { class: "grid-head" }, el("h1", {}, t("搜索：{0}", term)), el("span", { class: "muted small" }, t("共 {0} 项", items.length))),
+    el("div", { class: "grid" }, ...items.map((it) => card(it, false))),
+  ]);
 }
 
 async function viewSearch(params) {
   if (source === "local") return viewLocalSearch(params);
   const term = (params.get("q") || "").trim();
+  const type = params.get("type") || "movie,series";
+  const map = { movie: "Movie", series: "Series", episode: "Episode", people: "Person" };
+  const apiType = type.split(",").map((x) => map[x]).filter(Boolean).join(",") || "Movie";
   $("#search-input").value = term;
-  if (!term) return message([el("p", {}, t("输入关键字搜索电影和剧集。"))]);
-  message([el("p", {}, t("搜索中…"))]);
+  if (!term) {
+    return renderSearch("", type, [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
+  }
+  renderSearch(term, type, [el("div", { class: "lib-msg" }, el("p", {}, t("搜索中…")))]);
   let page;
   try {
-    page = await api("GET", "api/library/items?" + new URLSearchParams({ type: "Movie,Series,Episode", search: term, limit: 60, sort: "SortName" }));
+    page = await api("GET", "api/library/items?" + new URLSearchParams({ type: apiType, search: term, limit: 60, sort: "SortName" }));
   } catch (e) { return notConnected(e); }
-  if (!page.items.length) return message([el("p", {}, t("没有找到「{0}」相关的内容。", term))]);
-  lib.replaceChildren(
+  if (!page.items.length) {
+    return renderSearch(term, type, [el("div", { class: "lib-msg" }, el("p", {}, t("没有找到「{0}」相关的内容。", term)))]);
+  }
+  renderSearch(term, type, [
     el("div", { class: "grid-head" }, el("h1", {}, t("搜索：{0}", term)), el("span", { class: "muted small" }, t("共 {0} 项", page.total))),
-    el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))));
+    el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))),
+  ]);
 }
 
 async function viewLocalItem(id) {
@@ -813,6 +931,23 @@ function setTitle(page) {
 }
 
 let firstRoute = true;
+let lastRouteName = "";
+
+// Trakt-like transition: the incoming page fades and slides in from the
+// direction of the navigation order.
+function animateRoute(prev, name) {
+  const target = name === "settings" ? $("#view-settings") : lib;
+  const order = ["home", "recent", "movies", "tv", "settings"];
+  const pi = order.indexOf(prev), ni = order.indexOf(name);
+  let cls = "view-anim";
+  if (prev && pi >= 0 && ni >= 0 && pi !== ni) {
+    cls = ni > pi ? "view-anim-right" : "view-anim-left";
+  }
+  target.classList.remove("view-anim", "view-anim-left", "view-anim-right");
+  void target.offsetWidth;
+  target.classList.add(cls);
+  setTimeout(() => target.classList.remove(cls), 520);
+}
 
 async function route() {
   const hash = location.hash.slice(1) || "/home";
@@ -820,38 +955,49 @@ async function route() {
   const params = new URLSearchParams(query || "");
   const parts = path.split("/").filter(Boolean);
   const name = parts[0] || "home";
-  document.querySelectorAll(".mainnav a, .nav-bottom a").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
+  document.querySelectorAll(".mainnav a, .nav-bottom a, #top-settings").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
   const libSettings = name === "settings" && parts[1] === "libraries";
   document.querySelector('.nav-bottom a[data-route="library-settings"]')?.classList.toggle("active", libSettings);
   if (libSettings) {
     document.querySelectorAll('a[data-route="settings"]').forEach((a) => a.classList.remove("active"));
     if (!document.body.classList.contains("nav-side")) {
-      document.querySelector('.mainnav a[data-route="settings"]')?.classList.add("active");
+      document.querySelector('#top-settings')?.classList.add("active");
     }
   }
-  setTitle({ home: t("主页"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
+  setTitle({ home: t("主页"), recent: t("最近观看"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
   const settings = name === "settings";
   const homeOverlay = source === "local" && name === "home";
   document.body.classList.toggle("local-home", homeOverlay);
+  document.body.classList.toggle("searching", name === "search");
   if (!homeOverlay) {
+    document.body.classList.remove("no-top-fade");
     clearAmbient();
     if (homeBgResize) { homeBgResize(); homeBgResize = null; }
   }
   $("#view-settings").hidden = !settings;
   lib.hidden = settings;
   if (settings) {
-    // #/settings/libraries opens the media-library tab directly (side nav).
+    // #/settings/libraries opens the media-library tab directly (side nav);
+    // plain #/settings returns to the category hub.
     if (parts[1]) window.meowSelectSettingsTab?.(parts[1]);
+    else window.meowSettingsHome?.();
+    animateRoute(lastRouteName, name);
+    lastRouteName = name;
     return;
   }
+  let viewDone;
   switch (name) {
-    case "movies": return viewGrid("movies", params);
-    case "tv": return viewGrid("tv", params);
-    case "item": return viewItem(decodeURIComponent(parts[1] || ""));
-    case "search": return viewSearch(params);
-    case "genre": return viewGenre(decodeURIComponent(parts[1] || ""));
-    default: return viewHome();
+    case "recent": viewDone = viewRecent(); break;
+    case "movies": viewDone = viewGrid("movies", params); break;
+    case "tv": viewDone = viewGrid("tv", params); break;
+    case "item": viewDone = viewItem(decodeURIComponent(parts[1] || "")); break;
+    case "search": viewDone = viewSearch(params); break;
+    case "genre": viewDone = viewGenre(decodeURIComponent(parts[1] || "")); break;
+    default: viewDone = viewHome();
   }
+  await viewDone;
+  animateRoute(lastRouteName, name);
+  lastRouteName = name;
 }
 
 window.onStatus = (s) => {
@@ -859,6 +1005,8 @@ window.onStatus = (s) => {
   const side = s.nav === "side";
   if (document.body.classList.contains("nav-side") !== side) {
     document.body.classList.toggle("nav-side", side);
+    window.meowSyncControls?.();
+    syncBrandSlot();
     homeBgSync?.();
     // Refresh the native caption icon: side mode shows the hamburger there.
     window.meowTheme?.titleChanged();
@@ -893,10 +1041,31 @@ document.querySelectorAll(".source-switch button").forEach((b) => {
 });
 renderSourceButtons();
 
-$("#search-form").addEventListener("submit", (ev) => {
+const searchForm = $("#search-form");
+const searchInput = $("#search-input");
+$("#search-toggle")?.addEventListener("click", (ev) => {
   ev.preventDefault();
-  const q = $("#search-input").value.trim();
-  location.hash = "#/search?" + new URLSearchParams({ q });
+  location.hash = "#/search";
+});
+document.addEventListener("click", (ev) => {
+  if (document.body.classList.contains("nav-side")) return;
+  if (searchForm.classList.contains("open") && !searchForm.contains(ev.target)) {
+    searchForm.classList.remove("open");
+  }
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && searchForm.classList.contains("open")) {
+    searchForm.classList.remove("open");
+    searchInput.blur();
+  }
+});
+searchForm.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const q = searchInput.value.trim();
+  searchForm.classList.remove("open");
+  const p = new URLSearchParams({ q });
+  if (document.body.classList.contains("searching")) p.set("type", currentSearchType || "movie,series");
+  location.hash = "#/search?" + p;
 });
 
 window.addEventListener("hashchange", route);
@@ -919,6 +1088,19 @@ setInterval(async () => {
 
 // ---- side-rail collapse -------------------------------------------------------
 const NAV_COLLAPSE_KEY = "meowflix-nav-collapsed";
+function syncBrandSlot() {
+  const slot = document.querySelector(".side-head");
+  const brand = slot?.querySelector(".brand");
+  if (!slot || !brand) return;
+  const topApp = document.body.classList.contains("app-window") && !document.body.classList.contains("nav-side");
+  if (!topApp) {
+    slot.style.removeProperty("--brand-slot-width");
+    return;
+  }
+  slot.style.setProperty("--brand-slot-width", Math.ceil(brand.getBoundingClientRect().width) + "px");
+}
+window.addEventListener("resize", syncBrandSlot, { passive: true });
+
 function setNavCollapsed(collapsed) {
   document.body.classList.toggle("nav-collapsed", collapsed);
   try { localStorage.setItem(NAV_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch { /* ignore */ }
@@ -931,6 +1113,14 @@ document.getElementById("nav-toggle")?.addEventListener("click", () => {
 });
 // Also exposed for the native caption icon fallback.
 window.meowToggleNav = () => setNavCollapsed(!document.body.classList.contains("nav-collapsed"));
+
+// meowHomeTheme applies the chosen light/dark scheme to the local home. The
+// theme button uses it so the home and the rest of the UI stay in sync.
+window.meowHomeTheme = (theme) => {
+  if (theme !== "light" && theme !== "dark") return;
+  try { sessionStorage.setItem("meowflix-home-scheme", theme); } catch { /* ignore */ }
+  if (document.body.classList.contains("local-home") && source === "local") route();
+};
 try {
   if (localStorage.getItem(NAV_COLLAPSE_KEY) === "1") document.body.classList.add("nav-collapsed");
 } catch { /* ignore */ }
@@ -938,9 +1128,37 @@ try {
 // The WebView2 child owns all mouse input. Dragging the top strip (the
 // sidebar logo row and the content top) moves the window through the host.
 if (typeof window.meowWindow === "function") {
+  const resizeCursors = {
+    e: "ew-resize", w: "ew-resize", n: "ns-resize", s: "ns-resize",
+    ne: "nesw-resize", sw: "nesw-resize", nw: "nwse-resize", se: "nwse-resize",
+    en: "nesw-resize", ws: "nesw-resize", wn: "nwse-resize", es: "nwse-resize",
+  };
+  const edgeDir = (e) => {
+    const edge = 6;
+    let dir = "";
+    if (e.clientX <= edge) dir += "w";
+    else if (e.clientX >= innerWidth - edge) dir += "e";
+    if (e.clientY <= edge) dir += "n";
+    else if (e.clientY >= innerHeight - edge) dir += "s";
+    return dir;
+  };
+  document.addEventListener("mousemove", (e) => {
+    if (e.target.closest(".window-controls")) { document.body.style.cursor = ""; return; }
+    document.body.style.cursor = resizeCursors[edgeDir(e)] || "";
+  });
+  document.addEventListener("mouseleave", () => { document.body.style.cursor = ""; });
   document.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || e.clientY > 40) return;
+    if (e.button !== 0) return;
     if (e.target.closest("button, input, select, textarea, .window-controls, .tabs")) return;
+    const dir = edgeDir(e);
+    if (dir) {
+      e.preventDefault();
+      try { window.meowWindow("resize:" + dir); } catch { /* ignore */ }
+      return;
+    }
+    const dragLimit = document.body.classList.contains("nav-side")
+      ? 40 : (document.querySelector(".top")?.offsetHeight || 64);
+    if (e.clientY > dragLimit) return;
     if (e.target.closest("a:not(.brand)")) return;
     e.preventDefault();
     try { window.meowWindow("drag"); } catch { /* ignore */ }
@@ -950,8 +1168,81 @@ if (typeof window.meowWindow === "function") {
 // ---- custom window buttons ----------------------------------------------------
 if (typeof window.meowWindow === "function") {
   document.body.classList.add("app-window");
+  syncBrandSlot();
   const act = (a) => { try { window.meowWindow(a); } catch { /* ignore */ } };
+  const MAX_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg>';
+  const RESTORE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="3.5" width="6.5" height="6.5" rx="1"/><path d="M4.5 3.5V2H11v6.5H9"/></svg>';
+  const maxBtn = document.getElementById("win-max");
+  window.meowWindowState = (max) => {
+    if (!maxBtn) return;
+    maxBtn.innerHTML = max ? RESTORE_ICON : MAX_ICON;
+    maxBtn.title = max ? t("还原") : t("最大化");
+  };
+  let hoverTimer, snapCloseTimer, snapOpen = false;
+  const dismissSnapSoon = (ms) => {
+    clearTimeout(snapCloseTimer);
+    if (!snapOpen) return;
+    snapCloseTimer = setTimeout(() => { act("snapClose"); snapOpen = false; }, ms);
+  };
+  maxBtn?.addEventListener("mouseenter", () => {
+    clearTimeout(hoverTimer);
+    clearTimeout(snapCloseTimer);
+    hoverTimer = setTimeout(() => { snapOpen = true; act("snap"); }, 700);
+  });
+  maxBtn?.addEventListener("mouseleave", () => {
+    clearTimeout(hoverTimer);
+    // Keep it open briefly for choosing a zone, then dismiss the system flyout.
+    dismissSnapSoon(2000);
+  });
+  maxBtn?.addEventListener("click", () => {
+    clearTimeout(hoverTimer);
+    clearTimeout(snapCloseTimer);
+    act("maximize");
+    if (snapOpen) { act("snapClose"); snapOpen = false; }
+  });
   document.getElementById("win-min")?.addEventListener("click", () => act("minimize"));
-  document.getElementById("win-max")?.addEventListener("click", () => act("maximize"));
   document.getElementById("win-close")?.addEventListener("click", () => act("close"));
 }
+
+// Window controls are hidden by default; they appear when the pointer moves
+// near the top-right buttons and hide again a moment after leaving that area.
+const winControls = document.querySelector(".window-controls");
+if (winControls) {
+  let hideControlsTimer, scrollHoldUntil = 0;
+  // The side rail keeps its window buttons visible all the time.
+  const sideMode = () => document.body.classList.contains("nav-side");
+  const nearControls = (x, y) => {
+    const r = winControls.getBoundingClientRect();
+    return x >= r.left - 260 && x <= r.right + 24 && y >= 0 && y <= r.bottom + 36;
+  };
+  const revealControls = () => {
+    document.body.classList.remove("controls-hidden");
+    clearTimeout(hideControlsTimer);
+  };
+  const scheduleHideControls = () => {
+    if (sideMode()) return;
+    clearTimeout(hideControlsTimer);
+    hideControlsTimer = setTimeout(() => document.body.classList.add("controls-hidden"), 1200);
+  };
+  if (!sideMode()) document.body.classList.add("controls-hidden");
+  const hideForScroll = () => {
+    if (sideMode()) return;
+    scrollHoldUntil = Date.now() + 500;
+    clearTimeout(hideControlsTimer);
+    document.body.classList.add("controls-hidden");
+  };
+  window.addEventListener("wheel", hideForScroll, { passive: true });
+  window.addEventListener("scroll", hideForScroll, { passive: true });
+  window.addEventListener("mousemove", (e) => {
+    if (sideMode()) { revealControls(); return; }
+    if (Date.now() < scrollHoldUntil) return;
+    if (nearControls(e.clientX, e.clientY)) revealControls(); else scheduleHideControls();
+  }, { passive: true });
+  document.addEventListener("mouseleave", scheduleHideControls);
+  winControls.addEventListener("mouseenter", revealControls);
+  winControls.addEventListener("mouseleave", scheduleHideControls);
+  window.meowSyncControls = () => {
+    if (sideMode()) revealControls(); else scheduleHideControls();
+  };
+}
+syncBrandSlot();

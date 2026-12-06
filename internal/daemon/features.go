@@ -180,10 +180,18 @@ func (d *Daemon) openSettings() {
 		d.log.Warn("settings page is not available (disabled by ui.enabled, or failed to start)")
 		return
 	}
-	// Our own window process (WebView2); it asks us for a login link.
-	if exe, err := os.Executable(); err == nil && d.opts.Mode == ModeConsole &&
-		instance.SpawnWindow(exe, d.opts.ConfigPath) == nil {
-		return
+	// Our own window process (WebView2); it asks us for a login link. The
+	// child is put into a kill-on-close job so the tray Quit also closes it.
+	if exe, err := os.Executable(); err == nil && d.opts.Mode == ModeConsole {
+		if pid, err := instance.SpawnWindow(exe, d.opts.ConfigPath); err == nil {
+			d.windowJobMu.Lock()
+			if d.windowJob == nil {
+				d.windowJob = newKillJob(instance.WindowJobName(d.opts.ConfigPath))
+			}
+			d.windowJob.assign(pid)
+			d.windowJobMu.Unlock()
+			return
+		}
 	}
 	if err := ui.OpenApp(srv.LoginURL()); err != nil {
 		d.log.Error("open settings page", slog.String("err", err.Error()))

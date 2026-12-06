@@ -152,8 +152,10 @@ func OpenSettings(ctx context.Context, cfgPath string) error {
 		_, err := LoginLink(ctx, cfgPath) // explains why there is no page
 		return err
 	}
-	if exe, err := os.Executable(); err == nil && SpawnWindow(exe, cfgPath) == nil {
-		return nil
+	if exe, err := os.Executable(); err == nil {
+		if _, err := SpawnWindow(exe, cfgPath); err == nil {
+			return nil
+		}
 	}
 	link, err := LoginLink(ctx, cfgPath)
 	if err != nil {

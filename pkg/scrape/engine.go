@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -189,9 +190,16 @@ func matchSeries(ctx context.Context, m Matcher, it *Item) error {
 	if d, err := m.TV(ctx, best.ID); err == nil {
 		it.Title = orDefault(d.Name, it.Title)
 		it.Overview = d.Overview
-		it.Poster, it.Backdrop = d.PosterPath, d.Backdrop
+		it.Poster, it.Backdrop, it.Logo = d.PosterPath, d.Backdrop, d.Logo
 		it.Rating = d.Rating
 		it.Genres = genreNames(d.Genres)
+		if y := yearFromDate(d.FirstAir); y > 0 {
+			it.Year = y
+		}
+		if y := yearFromDate(d.LastAir); y > 0 {
+			it.EndYear = y
+		}
+		it.Status = d.Status
 	} else {
 		applySearchHit(it, *best)
 	}
@@ -251,10 +259,13 @@ func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
 func applyMovieDetail(it *Item, d *MovieDetail) {
 	it.Title = orDefault(d.Title, it.Title)
 	it.Overview = d.Overview
-	it.Poster, it.Backdrop = d.PosterPath, d.Backdrop
+	it.Poster, it.Backdrop, it.Logo = d.PosterPath, d.Backdrop, d.Logo
 	it.Rating = d.Rating
 	it.Runtime = d.Runtime
 	it.Genres = genreNames(d.Genres)
+	if y := yearFromDate(d.Release); y > 0 {
+		it.Year = y
+	}
 }
 
 func applySearchHit(it *Item, r SearchResult) {
@@ -262,6 +273,24 @@ func applySearchHit(it *Item, r SearchResult) {
 	it.Overview = r.Overview
 	it.Poster, it.Backdrop = r.PosterPath, r.BackdropPath
 	it.Rating = r.VoteAverage
+	if y := r.Year(); y > 0 && it.Year == 0 {
+		it.Year = y
+	}
+}
+
+// YearOf extracts the four-digit year from a TMDB date string.
+func YearOf(s string) int { return yearFromDate(s) }
+
+// yearFromDate extracts the four-digit year from a TMDB date string.
+func yearFromDate(s string) int {
+	if len(s) < 4 {
+		return 0
+	}
+	y, err := strconv.Atoi(s[:4])
+	if err != nil {
+		return 0
+	}
+	return y
 }
 
 // searchBest tries the title and its simplified variants and keeps the best
@@ -445,4 +474,85 @@ func SortedPaths(paths []string) []string {
 	out := append([]string(nil), paths...)
 	sort.Slice(out, func(i, j int) bool { return qualityRank(out[i]) > qualityRank(out[j]) })
 	return out
+}
+
+// BackfillLogos fetches title logos for matched movies and series that were
+// stored without one (for example when a detail request failed during a
+// scan). It is safe to call repeatedly; only rows with an empty logo are read.
+func BackfillLogos(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingLogo(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		var logo string
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				logo = d.Logo
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				logo = d.Logo
+			}
+		}
+		if logo != "" {
+			if err := st.SetItemLogo(it.ID, logo); err == nil {
+				done++
+			}
+		}
+	}
+	return done, nil
+}
+
+// BackfillYears fills missing first/last air years for matched movies and
+// series (for indexes created before the end_year column existed).
+func BackfillYears(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingYears(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		year, end, status := it.Year, it.EndYear, it.Status
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				if y := yearFromDate(d.Release); y > 0 {
+					year = y
+				}
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				if y := yearFromDate(d.FirstAir); y > 0 {
+					year = y
+				}
+				if y := yearFromDate(d.LastAir); y > 0 {
+					end = y
+				}
+				if d.Status != "" {
+					status = d.Status
+				}
+			}
+		}
+		if year != it.Year || end != it.EndYear || status != it.Status {
+			if err := st.SetItemYears(it.ID, year, end, status); err == nil {
+				done++
+			}
+		}
+	}
+	return done, nil
 }

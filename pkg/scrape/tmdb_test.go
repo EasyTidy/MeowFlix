@@ -88,3 +88,20 @@ func TestTMDBNeedsKey(t *testing.T) {
 		t.Fatal("missing key must be an error")
 	}
 }
+
+func TestPickLogo(t *testing.T) {
+	logos := []Image{
+		{FilePath: "/en.png", ISO6391: "en", VoteAverage: 5},
+		{FilePath: "/zh.png", ISO6391: "zh", VoteAverage: 2},
+		{FilePath: "/none.png", VoteAverage: 9},
+	}
+	if got := pickLogo(logos, "zh-CN"); got != "/zh.png" {
+		t.Fatalf("zh pick = %q", got)
+	}
+	if got := pickLogo(logos, "fr-FR"); got != "/en.png" {
+		t.Fatalf("fallback pick = %q", got)
+	}
+	if got := pickLogo(nil, "zh-CN"); got != "" {
+		t.Fatalf("empty pick = %q", got)
+	}
+}

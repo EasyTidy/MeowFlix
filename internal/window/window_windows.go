@@ -45,9 +45,12 @@ var (
 	procGetClientRect         = user32.NewProc("GetClientRect")
 	procClientToScreen        = user32.NewProc("ClientToScreen")
 	procGetDpiForWindow       = user32.NewProc("GetDpiForWindow")
+	procMonitorFromWindow     = user32.NewProc("MonitorFromWindow")
+	procGetMonitorInfo        = user32.NewProc("GetMonitorInfoW")
 	procGetCursorPos          = user32.NewProc("GetCursorPos")
 	procReleaseCapture        = user32.NewProc("ReleaseCapture")
 	procGetAsyncKeyState      = user32.NewProc("GetAsyncKeyState")
+	procKeybdEvent            = user32.NewProc("keybd_event")
 	procIsZoomed              = user32.NewProc("IsZoomed")
 	procPostMessage           = user32.NewProc("PostMessageW")
 	procLoadImage             = user32.NewProc("LoadImageW")
@@ -64,10 +67,15 @@ var (
 )
 
 const (
-	dwmwaUseImmersiveDarkMode = 20 // Windows 10 20H1+
-	dwmwaBorderColor          = 34 // Windows 11
-	dwmwaCaptionColor         = 35 // Windows 11
-	dwmwaTextColor            = 36 // Windows 11
+	dwmwaUseImmersiveDarkMode   = 20 // Windows 10 20H1+
+	dwmwaBorderColor            = 34 // Windows 11
+	dwmwaCaptionColor           = 35 // Windows 11
+	dwmwaTextColor              = 36 // Windows 11
+	dwmwaWindowCornerPreference = 33 // Windows 11
+	dwmwaSystemBackdropType     = 38 // Windows 11 22H2+
+	dwmwaColorNone              = 0xFFFFFFFE
+	dwmsbtMainWindow            = 2 // DWMSBT_MAINWINDOW (Mica)
+	dwmcpRound                  = 2 // DWMWCP_ROUND
 
 	wmSetIcon      = 0x0080
 	iconSmall      = 0
@@ -94,8 +102,14 @@ const (
 	swpNoActivate = uintptr(0x0010)
 	swpFrame      = uintptr(0x0020)
 	vkLButton     = 0x01
+	vkEscape      = 0x1B
+	vkLWin        = 0x5B
+	vkZ           = 0x5A
+	keyEventUp    = 0x0002
 
 	wmClose       = 0x0010
+	wmSize        = 0x0005
+	wmNCCalcSize  = 0x0083
 	wmNCHitTest   = 0x0084
 	htClient      = 1
 	htCaption     = 2
@@ -117,6 +131,12 @@ type winRect struct {
 type winPoint struct {
 	X, Y int32
 }
+type monitorInfo struct {
+	CbSize    uint32
+	RcMonitor winRect
+	RcWork    winRect
+	DwFlags   uint32
+}
 
 // Caption-icon toggle: a side-rail hamburger appears in the native title bar
 // icon spot; clicking it expands/collapses the rail. The web page owns the
@@ -129,6 +149,7 @@ var (
 	captionWebview  webview.WebView
 	dragMu          sync.Mutex
 	dragging        bool
+	lastMax         atomic.Bool
 )
 
 // Available reports whether the WebView2 runtime is installed.
@@ -183,9 +204,19 @@ func Run(opts Options) error {
 		return ErrUnavailable
 	}
 	defer w.Destroy()
+	if opts.Close != nil {
+		hwnd := windows.HWND(uintptr(w.Window()))
+		go func() {
+			<-opts.Close
+			_, _, _ = procPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
+			w.Terminate()
+		}()
+	}
 	hwnd := windows.HWND(uintptr(w.Window()))
-	makeFrameless(hwnd)
 	installCaptionToggle(hwnd, w)
+	// Re-run NC calculation after installing the subclass: WM_NCCALCSIZE
+	// removes the thick frame's invisible border from the client area.
+	_, _, _ = procSetWindowPos.Call(uintptr(hwnd), 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpFrame)
 	w.SetSize(int(px(900)), int(px(600)), webview.HintMin)
 	// Show it explicitly: go-webview2's ShowWindow call is the process's
 	// first one and can be overridden by a SW_HIDE start-up flag from the
@@ -231,10 +262,28 @@ func Run(opts Options) error {
 			} else {
 				_, _, _ = procShowWindow.Call(uintptr(hwnd), swMaximize)
 			}
+			notifyWindowState(hwnd)
 		case "close":
 			_, _, _ = procPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
 		case "drag":
 			startWindowDrag(hwnd)
+		case "snapClose":
+			// Dismiss the native Snap Layouts flyout.
+			_, _, _ = procKeybdEvent.Call(vkEscape, 0, 0, 0)
+			_, _, _ = procKeybdEvent.Call(vkEscape, 0, keyEventUp, 0)
+		case "snap":
+			// Win+Z is the system Snap Layouts shortcut; custom caption
+			// buttons cannot show the native hover flyout directly.
+			_, _, _ = procKeybdEvent.Call(vkLWin, 0, 0, 0)
+			_, _, _ = procKeybdEvent.Call(vkZ, 0, 0, 0)
+			_, _, _ = procKeybdEvent.Call(vkZ, 0, keyEventUp, 0)
+			_, _, _ = procKeybdEvent.Call(vkLWin, 0, keyEventUp, 0)
+		default:
+			if strings.HasPrefix(action, "resize:") {
+				startWindowResize(hwnd, strings.TrimPrefix(action, "resize:"))
+			} else if strings.HasPrefix(action, "snap:") {
+				snapWindow(hwnd, strings.TrimPrefix(action, "snap:"))
+			}
 		}
 	})
 
@@ -288,10 +337,13 @@ func (c *chrome) apply(color string, dark bool) {
 		text = 0x00FFFFFF
 	}
 	setAttr(c.hwnd, dwmwaTextColor, text)
+	setAttr(c.hwnd, dwmwaWindowCornerPreference, dwmcpRound)
 	if rgb, ok := parseColor(color); ok {
 		setAttr(c.hwnd, dwmwaCaptionColor, rgb)
-		setAttr(c.hwnd, dwmwaBorderColor, rgb)
 	}
+	// No 1px DWM frame: in the light theme the border colour is a white line
+	// around the whole window. Corners and the drop shadow stay intact.
+	setAttr(c.hwnd, dwmwaBorderColor, dwmwaColorNone)
 	c.setCaptionIcon()
 }
 
@@ -391,6 +443,22 @@ func (c *chrome) setWindowIcon(which, metric uintptr, data []byte) {
 func installCaptionToggle(hwnd windows.HWND, w webview.WebView) {
 	captionWebview = w
 	captionProc = windows.NewCallback(func(h, msg, wp, lp uintptr) uintptr {
+		if msg == wmNCCalcSize && wp != 0 {
+			// A maximized thick-framed window extends a few pixels past the
+			// screen; returning 0 there would push the top of the page (and
+			// the logo) off-screen. Use the monitor work area instead.
+			if z, _, _ := procIsZoomed.Call(h); z != 0 {
+				if mon, _, _ := procMonitorFromWindow.Call(h, 2); mon != 0 {
+					mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+					if ok, _, _ := procGetMonitorInfo.Call(mon, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+						r := (*winRect)(unsafe.Pointer(lp))
+						r.Left, r.Top, r.Right, r.Bottom = mi.RcWork.Left, mi.RcWork.Top, mi.RcWork.Right, mi.RcWork.Bottom
+						return 0
+					}
+				}
+			}
+			return 0 // client area = whole window
+		}
 		if msg == wmNCHitTest {
 			return captionHitTest(h, lp)
 		}
@@ -399,6 +467,9 @@ func installCaptionToggle(hwnd windows.HWND, w webview.WebView) {
 				wv.Dispatch(func() { wv.Eval("window.meowToggleNav && window.meowToggleNav()") })
 			}
 			return 0
+		}
+		if msg == wmSize {
+			defer notifyWindowState(windows.HWND(h))
 		}
 		if captionOldProc != 0 {
 			r, _, _ := procCallWindowProc.Call(captionOldProc, h, msg, wp, lp)
@@ -449,6 +520,73 @@ func hamburgerCaptionICO(dark bool) []byte {
 	return icoFromImage(img)
 }
 
+// snapWindow moves the window to a zone of the monitor work area.
+func snapWindow(hwnd windows.HWND, zone string) {
+	if z, _, _ := procIsZoomed.Call(uintptr(hwnd)); z != 0 {
+		_, _, _ = procShowWindow.Call(uintptr(hwnd), swRestore)
+	}
+	var mi monitorInfo
+	mi.CbSize = uint32(unsafe.Sizeof(mi))
+	mon, _, _ := procMonitorFromWindow.Call(uintptr(hwnd), 2)
+	if mon == 0 {
+		return
+	}
+	if ok, _, _ := procGetMonitorInfo.Call(mon, uintptr(unsafe.Pointer(&mi))); ok == 0 {
+		return
+	}
+	wl, wt := mi.RcWork.Left, mi.RcWork.Top
+	ww, wh := mi.RcWork.Right-mi.RcWork.Left, mi.RcWork.Bottom-mi.RcWork.Top
+	x, y, w, h := wl, wt, ww, wh
+	switch zone {
+	case "left":
+		w = ww / 2
+	case "right":
+		x, w = wl+ww/2, ww-ww/2
+	case "top":
+		h = wh / 2
+	case "bottom":
+		y, h = wt+wh/2, wh-wh/2
+	case "tl":
+		w, h = ww/2, wh/2
+	case "tr":
+		x, w, h = wl+ww/2, ww-ww/2, wh/2
+	case "bl":
+		y, w, h = wt+wh/2, ww/2, wh-wh/2
+	case "br":
+		x, y, w, h = wl+ww/2, wt+wh/2, ww-ww/2, wh-wh/2
+	case "l3":
+		w = ww / 3
+	case "c3":
+		x, w = wl+ww/3, ww/3
+	case "r3":
+		x, w = wl+2*ww/3, ww-2*ww/3
+	default:
+		return
+	}
+	_, _, _ = procSetWindowPos.Call(uintptr(hwnd), 0, uintptr(x), uintptr(y),
+		uintptr(w), uintptr(h), swpNoZOrder|swpNoActivate)
+	notifyWindowState(hwnd)
+}
+
+// notifyWindowState pushes the maximize/restore state to the page so the
+// custom caption button can swap its glyph.
+func notifyWindowState(hwnd windows.HWND) {
+	wv := captionWebview
+	if wv == nil {
+		return
+	}
+	z, _, _ := procIsZoomed.Call(uintptr(hwnd))
+	max := z != 0
+	if lastMax.Swap(max) == max {
+		return
+	}
+	js := "window.meowWindowState && window.meowWindowState(false)"
+	if max {
+		js = "window.meowWindowState && window.meowWindowState(true)"
+	}
+	wv.Dispatch(func() { wv.Eval(js) })
+}
+
 // startWindowDrag moves the window by polling the cursor while the left
 // mouse button is down. The WebView2 child owns the mouse capture, so the
 // standard HTCAPTION move loop does not work here.
@@ -460,6 +598,12 @@ func startWindowDrag(hwnd windows.HWND) {
 	}
 	dragging = true
 	dragMu.Unlock()
+
+	// A maximized window must be restored before a caption drag can move it,
+	// otherwise SetWindowPos only moves the hidden normal rect.
+	if z, _, _ := procIsZoomed.Call(uintptr(hwnd)); z != 0 {
+		_, _, _ = procShowWindow.Call(uintptr(hwnd), swRestore)
+	}
 
 	var start, cur winPoint
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&start)))
@@ -482,6 +626,83 @@ func startWindowDrag(hwnd windows.HWND) {
 			y := wr.Top + (cur.Y - start.Y)
 			_, _, _ = procSetWindowPos.Call(uintptr(hwnd), 0, uintptr(x), uintptr(y),
 				0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
+			time.Sleep(8 * time.Millisecond)
+		}
+	}()
+}
+
+// startWindowResize resizes the frameless window from a page edge. The
+// direction is a combination of n/s/e/w (e.g. "se").
+func startWindowResize(hwnd windows.HWND, dir string) {
+	if dir == "" {
+		return
+	}
+	dragMu.Lock()
+	if dragging {
+		dragMu.Unlock()
+		return
+	}
+	dragging = true
+	dragMu.Unlock()
+
+	// A maximized window must be restored before a caption drag can move it,
+	// otherwise SetWindowPos only moves the hidden normal rect.
+	if z, _, _ := procIsZoomed.Call(uintptr(hwnd)); z != 0 {
+		_, _, _ = procShowWindow.Call(uintptr(hwnd), swRestore)
+	}
+
+	var start, cur winPoint
+	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&start)))
+	var wr winRect
+	_, _, _ = procGetWindowRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&wr)))
+	dpi, _, _ := procGetDpiForWindow.Call(uintptr(hwnd))
+	scale := 1.0
+	if dpi > 0 {
+		scale = float64(dpi) / 96
+	}
+	minW := int32(640 * scale)
+	minH := int32(480 * scale)
+
+	go func() {
+		defer func() {
+			dragMu.Lock()
+			dragging = false
+			dragMu.Unlock()
+		}()
+		for {
+			b, _, _ := procGetAsyncKeyState.Call(vkLButton)
+			if int16(b) >= 0 {
+				return
+			}
+			_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&cur)))
+			dx, dy := cur.X-start.X, cur.Y-start.Y
+			l, t, r, btm := wr.Left, wr.Top, wr.Right, wr.Bottom
+			if strings.Contains(dir, "w") {
+				l = wr.Left + dx
+				if r-l < minW {
+					l = r - minW
+				}
+			}
+			if strings.Contains(dir, "e") {
+				r = wr.Right + dx
+				if r-l < minW {
+					r = l + minW
+				}
+			}
+			if strings.Contains(dir, "n") {
+				t = wr.Top + dy
+				if btm-t < minH {
+					t = btm - minH
+				}
+			}
+			if strings.Contains(dir, "s") {
+				btm = wr.Bottom + dy
+				if btm-t < minH {
+					btm = t + minH
+				}
+			}
+			_, _, _ = procSetWindowPos.Call(uintptr(hwnd), 0, uintptr(l), uintptr(t),
+				uintptr(r-l), uintptr(btm-t), swpNoZOrder|swpNoActivate)
 			time.Sleep(8 * time.Millisecond)
 		}
 	}()

@@ -27,4 +27,6 @@ type Options struct {
 	Relogin func() (string, error)
 	// OpenExternal opens a URL in the default browser (optional).
 	OpenExternal func(url string)
+	// Close, when closed, terminates the window (used when the daemon exits).
+	Close <-chan struct{}
 }

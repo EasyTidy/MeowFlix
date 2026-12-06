@@ -118,18 +118,34 @@ Object.assign(window.meowLang.EN, {
     "One genre per line, e.g. Action, Drama; leave empty to pick the most common ones",
   "类型：{0}": "Genre: {0}", "全部": "All",
   "继续观看": "Continue watching", "最近添加": "Recently added", "高分推荐": "Top rated",
+  "最近观看": "Recently watched", "正在加载最近观看…": "Loading recently watched…",
+  "还没有最近观看记录。": "Nothing watched recently.",
   "本地刮削库为空，请先在命令行运行 meowflix scrape。": "The local library is empty. Run meowflix scrape first.",
   "本地库播放将在下一步开放": "Playing from the local library comes in the next step",
   "该条目没有可用文件": "This item has no playable file",
   "本地刮削库未启用或不可用": "The local library is disabled or unavailable",
   "无效的图片参数": "Invalid image parameters", "图片获取失败": "Image fetch failed",
   "无效的条目 ID": "Invalid item id", "第 {0} 季": "Season {0}",
+  "启动、更新与运行方式": "Startup, updates and run mode",
+  "媒体目录、刮削与首页外观": "Folders, scraping and home appearance",
+  "播放器与播放行为": "Player and playback",
+  "串流插件连接与状态": "Streaming plugin and status",
+  "直接编辑 YAML 配置": "Edit the YAML config",
+  "版本、项目与致谢": "Version, project and credits", "未选择": "None selected",
+  "关于": "About", "项目": "Project", "配置文件": "Config file", "发布页": "Releases",
+  "致谢": "Credits", "许可": "License",
+  "本地媒体库 · TMDB 刮削 · Emby 串流插件": "Local library · TMDB scraping · Emby streaming plugin",
+  "影视元数据与图片由 TMDB 提供；设置窗口使用 Microsoft Edge WebView2；应用由 Go 与开源组件驱动。":
+    "Metadata and artwork are provided by TMDB; the settings window uses Microsoft Edge WebView2; the app is powered by Go and open-source components.",
+  "MeowFlix 以 MIT 许可证发布。TMDB 数据的使用需遵守 TMDB 的使用条款。":
+    "MeowFlix is released under the MIT License. TMDB data is subject to TMDB's terms of use.",
+  "第 {0} 季 第 {1} 集": "Season {0} Episode {1}", "至今": "Present",
   "主页": "Home", "电影": "Movies", "剧集": "TV Shows", "设置": "Settings", "搜索": "Search",
   "搜索电影、剧集…": "Search movies, shows…",
   "切换明亮 / 暗色": "Switch light / dark", "切换语言": "Switch language",
   "正在本机播放": "Playing on this PC",
   "上一集": "Previous", "暂停 / 继续": "Pause / resume", "停止": "Stop", "下一集": "Next",
-  "版本": "Version", "· 配置文件：": "· Config file:", "运行方式": "Start methods",
+  "版本": "Version", "· 配置文件：": "· Config file:", "运行方式": "Start methods", "后台运行方式": "Background start",
   "更新": "Updates", "尚未检查。": "Not checked yet.", "检查更新": "Check for updates",
   "立即更新": "Update now", "发布页": "Release page", "更新说明": "Release notes",
   "YAML 编辑": "YAML editor", "撤销修改": "Discard changes", "保存并应用": "Save and apply",
@@ -190,13 +206,15 @@ Object.assign(window.meowLang.EN, {
   "右上角 ◐ 按钮可在本窗口临时切换": "The ◐ button at the top right switches it for this window",
   "首页背景": "Home background", "跟随海报": "Follow artwork", "深色": "Dark", "浅色": "Light",
   "本地媒体库首页封面渐变的颜色；跟随海报会使用封面主色": "Gradient colour on the local library home; Follow artwork samples the poster",
+  "最小化": "Minimize", "最大化": "Maximize", "关闭": "Close", "还原": "Restore",
   "常规": "General", "播放": "Playback", "Emby 插件": "Emby plugin", "高级": "Advanced",
   "启用 Emby 串流插件": "Enable Emby casting plugin",
   "关闭后不连接 Emby；本地媒体库和本地播放器照常使用": "When off, MeowFlix does not connect to Emby; the local library and local player keep working",
   "Emby 串流插件": "Emby casting plugin",
   "启用后，网页端「Play On」会把播放投到本机。插件停用或连接失败时，本地媒体库仍可扫描、浏览和用本地播放器播放。": "When enabled, Play On in the web client casts playback to this PC. If the plugin is off or cannot connect, the local library still scans, browses and plays in the local player.",
   "未启用": "Disabled", "启动中": "Starting", "连接中": "Connecting", "已连接": "Connected", "连接失败": "Connection failed",
-  "首页外观": "Home appearance", "类型货架": "Genre shelves",
+  "首页外观": "Home appearance", "类型货架": "Genre shelves", "顶部渐变": "Top gradient",
+  "关闭后首页顶栏使用纯色，不再向下渐变过渡。": "Uses a solid header colour instead of fading into the artwork.",
   "侧边栏类型": "Sidebar genres",
   "勾选后显示在侧边栏的类型列表；默认不显示。": "Selected genres appear in the side rail; none are shown by default",
   "还没有类型数据，请先扫描媒体库。": "No genres yet; scan the library first",
@@ -228,28 +246,28 @@ Object.assign(window.meowLang.EN, {
 });
 Object.assign(window.meowLang.EN, {
   // ---- start methods ----
-  "当前以 Windows 服务运行（开机即运行，无需登录；服务模式下没有托盘图标）。":
-    "Running as a Windows service (starts at boot without login; no tray icon in service mode).",
-  "当前以普通进程运行（双击 meowflix.exe / 2-启动.bat 前台运行，或开机自启在后台运行）。开机自启与 Windows 服务二选一。":
-    "Running as a normal process (double-clicked meowflix.exe / 2-启动.bat in the foreground, or autostart in the background). Use autostart or the Windows service, not both.",
+  "当前以 Windows 服务运行（开机即运行，无需登录；为 Emby 串流插件提供后台服务；服务模式下没有托盘图标）。":
+    "Running as a Windows service (starts at boot without login; provides the background service for the Emby streaming plugin; no tray icon in service mode).",
+  "当前以普通进程运行（双击 meowflix.exe 或 2-启动.bat 启动）。以下选项控制 MeowFlix 后台守护进程（Emby 串流插件依赖它运行）；本地资源库和本地播放不依赖 Emby 插件。开机自启与 Windows 服务二选一。":
+    "Running as a normal process (meowflix.exe or 2-启动.bat). These options control the MeowFlix background daemon that the Emby streaming plugin depends on; the local library and local playback do not depend on the Emby plugin. Use autostart or the Windows service, not both.",
   "开机自启": "Autostart", "已开启": "On", "已开启（指向其他位置）": "On (points to another install)", "未开启": "Off",
-  "登录 Windows 后自动在后台运行，不显示控制台窗口。无需管理员权限。":
-    "Runs in the background after you sign in to Windows, without a console window. No admin rights needed.",
+  "登录 Windows 后自动在后台运行守护进程（Emby 插件依赖它提供串流），不显示控制台窗口。无需管理员权限。":
+    "Starts the background daemon (which the Emby plugin uses for streaming) after sign-in, without a console window. No admin rights needed.",
   "开启": "Turn on", "关闭": "Turn off",
   "这条开机自启指向另一处安装：\n": "This autostart entry points to another install:\n", "\n确定移除？": "\nRemove it?",
   "已安装 Windows 服务，二者择一": "The Windows service is installed; use one or the other",
   "Windows 服务": "Windows service", "未安装": "Not installed", "（指向其他位置）": " (points to another install)",
   "正在启动": "Starting", "正在停止": "Stopping",
-  "开机即运行，无需登录；适合常开的电脑。安装/启动/卸载需要管理员权限（会弹出 UAC 确认）。":
-    "Runs at boot without login; good for always-on PCs. Install / start / uninstall need admin rights (UAC prompt).",
+  "开机即运行守护进程（Emby 插件依赖它提供串流），无需登录；适合常开的电脑。安装/启动/卸载需要管理员权限（会弹出 UAC 确认）。":
+    "Starts the background daemon (used by the Emby plugin for streaming) at boot without login; good for always-on PCs. Install / start / uninstall need admin rights (UAC prompt).",
   "安装并启动": "Install and start", "启动": "Start", "卸载": "Uninstall",
   "将弹出管理员权限确认。安装后服务会接替当前进程运行，设置页会自动重新打开。继续？":
     "A UAC prompt will appear. The service then takes over from this process and the settings page reopens. Continue?",
   "将弹出管理员权限确认，服务会接替当前进程运行。继续？": "A UAC prompt will appear and the service takes over from this process. Continue?",
   "停止 Windows 服务？": "Stop the Windows service?", "卸载 Windows 服务？": "Uninstall the Windows service?",
-  "MeowFlix 会随之停止。": " MeowFlix stops with it.",
+  "后台守护进程会随之停止。": " The background daemon stops with it.",
   "桌面快捷方式": "Desktop shortcut", "已创建": "Created", "未创建": "Not created", "创建": "Create", "删除": "Delete",
-  "双击快捷方式打开本页；MeowFlix 未运行时会先启动。": "Double-click it to open this page; MeowFlix starts first if it is not running.",
+  "双击快捷方式打开本页；后台守护进程未运行时会先启动。": "Double-click it to open this page; the background daemon starts first if it is not running.",
   "（服务模式下创建在公共桌面）": " (created on the public desktop in service mode)",
 
   // ---- library ----
@@ -260,6 +278,7 @@ Object.assign(window.meowLang.EN, {
   "最新添加": "Recently added", "最新上映": "Newest releases", "名称": "Name", "评分最高": "Top rated", "年份": "Year",
   "共 {0} 部": "{0} titles", "共 {0} 项": "{0} items", "加载更多": "Load more",
   "输入关键字搜索电影和剧集。": "Type a keyword to search movies and shows.", "搜索中…": "Searching…",
+  "聚合搜索": "All results", "返回": "Back", "剧": "Shows", "集": "Episodes", "演职人员": "People",
   "没有找到「{0}」相关的内容。": "Nothing found for \"{0}\".", "搜索：{0}": "Search: {0}",
   "▶ 播放": "▶ Play", "▶ 继续播放（{0}）": "▶ Resume ({0})", "从头播放": "Play from start", "详情": "Details",
   "{0} 小时 {1} 分钟": "{0} h {1} min", "{0} 分钟": "{0} min", "已完结": "Ended", "连载中": "Continuing",

@@ -44,6 +44,7 @@ type browser interface {
 	Eval(script string)
 	NotifyParentWindowPositionChanged() error
 	Focus()
+	SetBackgroundColor(a, r, g, b uint8)
 }
 
 type webview struct {
@@ -53,6 +54,7 @@ type webview struct {
 	autofocus  bool
 	maxsz      w32.Point
 	minsz      w32.Point
+	frameless  bool
 	m          sync.Mutex
 	bindings   map[string]interface{}
 	dispatchq  []func()
@@ -126,6 +128,10 @@ func NewWithOptions(options WebViewOptions) WebView {
 	// disable developer tools
 	err = settings.PutAreDevToolsEnabled(options.Debug)
 	if err != nil {
+		log.Fatal(err)
+	}
+	// hide the browser's link-hover status bar (the local 127.0.0.1 URL)
+	if err := settings.PutIsStatusBarEnabled(false); err != nil {
 		log.Fatal(err)
 	}
 
@@ -323,7 +329,11 @@ func (w *webview) CreateWithOptions(opts WindowOptions) bool {
 
 	style := uintptr(0x00CF0000) // WS_OVERLAPPEDWINDOW
 	if opts.Frameless {
-		// WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU
+		// WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU.
+		// WS_THICKFRAME keeps the native DWM frame (rounded corners/shadow);
+		// WM_NCCALCSIZE in the host removes its client inset so the page still
+		// fills the window. Edge resizing is done by the host's polling loop.
+		w.frameless = true
 		style = 0x80000000 | 0x00040000 | 0x00020000 | 0x00010000 | 0x00080000
 	}
 	w.hwnd, _, _ = w32.User32CreateWindowExW.Call(
@@ -403,6 +413,12 @@ func (w *webview) SetHtml(html string) {
 	w.browser.NavigateToString(html)
 }
 
+func (w *webview) SetBackgroundColor(a, r, g, b uint8) {
+	if w.browser != nil {
+		w.browser.SetBackgroundColor(a, r, g, b)
+	}
+}
+
 func (w *webview) SetTitle(title string) {
 	_title, err := windows.UTF16FromString(title)
 	if err != nil {
@@ -412,14 +428,16 @@ func (w *webview) SetTitle(title string) {
 }
 
 func (w *webview) SetSize(width int, height int, hints Hint) {
-	index := w32.GWLStyle
-	style := w32.GetWindowLong(w.hwnd, index)
-	if hints == HintFixed {
-		style &^= (w32.WSThickFrame | w32.WSMaximizeBox)
-	} else {
-		style |= (w32.WSThickFrame | w32.WSMaximizeBox)
+	if !w.frameless {
+		index := w32.GWLStyle
+		style := w32.GetWindowLong(w.hwnd, index)
+		if hints == HintFixed {
+			style &^= (w32.WSThickFrame | w32.WSMaximizeBox)
+		} else {
+			style |= (w32.WSThickFrame | w32.WSMaximizeBox)
+		}
+		w32.SetWindowLong(w.hwnd, index, style)
 	}
-	w32.SetWindowLong(w.hwnd, index, style)
 
 	if hints == HintMax {
 		w.maxsz.X = int32(width)
