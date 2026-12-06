@@ -1121,3 +1121,19 @@ body.detail-art .hero-bg { display: none; }
 body.detail-art .hero::after { background: none; }
 body.detail-art .library > *:not(.page-bg-wrap) { position: relative; z-index: 1; }
 body.detail-art .hero { min-height: 560px; height: min(62vh, 620px); margin-bottom: -1px; }
+
+/* Detail pages: the artwork only sits behind the hero, then the page settles
+   into one solid colour so list rows never sit on a moving gradient. */
+body.detail-art .page-bg-wrap {
+  height: calc(min(62vh, 620px) + var(--top-offset, 0px) + 140px);
+}
+body.detail-art .episode { background: transparent; }
+body.detail-art .episode:hover { outline: none; background: rgba(255, 255, 255, .06); }
+
+/* Fade the whole artwork layer (image + scrim) out at its bottom edge, so
+   neither the artwork nor its left-hand darkening ends in a visible seam
+   above the list. The fade starts at the hero's bottom edge. */
+body.detail-art .page-bg-wrap {
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 84%, transparent 100%);
+}
