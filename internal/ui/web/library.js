@@ -697,35 +697,69 @@ async function viewGrid(kind, params) {
   await load();
 }
 
+// A dedicated search page: large search field at the top, results below.
+function searchPage(term) {
+  const form = el("form", { class: "search-hero", role: "search" });
+  const btn = el("button", { type: "submit", class: "search-hero-btn", "aria-label": t("搜索") });
+  btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+  const input = el("input", {
+    type: "search", class: "search-hero-input", placeholder: t("搜索电影、剧集…"),
+    autocomplete: "off", value: term,
+  });
+  form.append(btn, input);
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const q = input.value.trim();
+    location.hash = "#/search?" + new URLSearchParams({ q });
+  });
+  return form;
+}
+
+function renderSearch(term, content) {
+  lib.replaceChildren(el("div", { class: "search-page" }, searchPage(term), ...content));
+  window.scrollTo(0, 0);
+  requestAnimationFrame(() => document.querySelector(".search-hero-input")?.focus());
+}
+
 async function viewLocalSearch(params) {
   const term = (params.get("q") || "").trim();
   $("#search-input").value = term;
-  if (!term) return message([el("p", {}, t("输入关键字搜索电影和剧集。"))]);
-  message([el("p", {}, t("搜索中…"))]);
+  if (!term) {
+    return renderSearch("", [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
+  }
+  renderSearch(term, [el("div", { class: "lib-msg" }, el("p", {}, t("搜索中…")))]);
   let page;
   try {
     page = await api("GET", "api/local/search?" + new URLSearchParams({ q: term }));
   } catch (e) { return localError(e); }
-  if (!page.items.length) return message([el("p", {}, t("没有找到「{0}」相关的内容。", term))]);
-  lib.replaceChildren(
+  if (!page.items.length) {
+    return renderSearch(term, [el("div", { class: "lib-msg" }, el("p", {}, t("没有找到「{0}」相关的内容。", term)))]);
+  }
+  renderSearch(term, [
     el("div", { class: "grid-head" }, el("h1", {}, t("搜索：{0}", term)), el("span", { class: "muted small" }, t("共 {0} 项", page.total))),
-    el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))));
+    el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))),
+  ]);
 }
 
 async function viewSearch(params) {
   if (source === "local") return viewLocalSearch(params);
   const term = (params.get("q") || "").trim();
   $("#search-input").value = term;
-  if (!term) return message([el("p", {}, t("输入关键字搜索电影和剧集。"))]);
-  message([el("p", {}, t("搜索中…"))]);
+  if (!term) {
+    return renderSearch("", [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
+  }
+  renderSearch(term, [el("div", { class: "lib-msg" }, el("p", {}, t("搜索中…")))]);
   let page;
   try {
     page = await api("GET", "api/library/items?" + new URLSearchParams({ type: "Movie,Series,Episode", search: term, limit: 60, sort: "SortName" }));
   } catch (e) { return notConnected(e); }
-  if (!page.items.length) return message([el("p", {}, t("没有找到「{0}」相关的内容。", term))]);
-  lib.replaceChildren(
+  if (!page.items.length) {
+    return renderSearch(term, [el("div", { class: "lib-msg" }, el("p", {}, t("没有找到「{0}」相关的内容。", term)))]);
+  }
+  renderSearch(term, [
     el("div", { class: "grid-head" }, el("h1", {}, t("搜索：{0}", term)), el("span", { class: "muted small" }, t("共 {0} 项", page.total))),
-    el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))));
+    el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))),
+  ]);
 }
 
 async function viewLocalItem(id) {
@@ -961,13 +995,7 @@ const searchForm = $("#search-form");
 const searchInput = $("#search-input");
 $("#search-toggle")?.addEventListener("click", (ev) => {
   ev.preventDefault();
-  const topNav = !document.body.classList.contains("nav-side");
-  if (topNav && !searchForm.classList.contains("open")) {
-    searchForm.classList.add("open");
-    requestAnimationFrame(() => searchInput.focus());
-  } else {
-    searchInput.focus();
-  }
+  location.hash = "#/search";
 });
 document.addEventListener("click", (ev) => {
   if (document.body.classList.contains("nav-side")) return;
