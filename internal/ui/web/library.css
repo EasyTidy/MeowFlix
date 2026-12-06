@@ -1353,3 +1353,14 @@ body.nav-side #view-settings .savebar { left: var(--nav-w, 252px); }
     justify-self: start !important; width: 100% !important; align-self: start !important;
   }
 }
+
+/* Let titles/descriptions use the full left column instead of shrinking to
+   the Chinese min-content width; keep actions on the right. */
+#view-settings .field > label,
+#view-settings .field .hint,
+#view-settings .field .env {
+  width: 100% !important;
+  justify-self: stretch !important;
+  text-align: left !important;
+}
+#view-settings .card > .row-actions { justify-content: flex-end !important; }
