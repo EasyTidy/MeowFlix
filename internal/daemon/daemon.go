@@ -676,7 +676,33 @@ func (d *Daemon) LocalPlay(itemID int64) error {
 	if err != nil {
 		return err
 	}
-	paths := scrape.SortedPaths(it.Paths)
+	// A series row points at the folder (and often its cover image). Playing
+	// it must resolve to a concrete episode file, otherwise the player opens
+	// the artwork instead of the video.
+	target := it
+	title := it.Title
+	if it.Kind == scrape.KindSeries {
+		eps, _, err := st.ListItems(scrape.Query{
+			Kind: scrape.KindEpisode, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500,
+		})
+		if err != nil {
+			return err
+		}
+		if len(eps) == 0 {
+			return i18n.Errorf("该剧集没有可用剧集")
+		}
+		target = &eps[0]
+		for i := range eps {
+			if pos, dur, ok := st.Progress(eps[i].ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+				target = &eps[i]
+				break
+			}
+		}
+		if target.Title != "" {
+			title = it.Title + " · " + target.Title
+		}
+	}
+	paths := scrape.SortedPaths(target.Paths)
 	if len(paths) == 0 {
 		return i18n.Errorf("该条目没有可用文件")
 	}
@@ -685,13 +711,13 @@ func (d *Daemon) LocalPlay(itemID int64) error {
 		return app.ErrNotConnected
 	}
 	start := 0.0
-	if pos, dur, ok := st.Progress(itemID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+	if pos, dur, ok := st.Progress(target.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
 		start = pos
 	}
 	last := time.Now()
-	return a.PlayLocal(paths, it.Title, start, func(pos, dur float64) {
+	return a.PlayLocal(paths, title, start, func(pos, dur float64) {
 		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
-			_ = st.SetProgress(itemID, pos, dur)
+			_ = st.SetProgress(target.ID, pos, dur)
 			last = time.Now()
 		}
 	})
