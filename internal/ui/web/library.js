@@ -857,6 +857,18 @@ async function viewSearch(params) {
   ]);
 }
 
+// Floating back button over the detail artwork, styled like the settings
+// page's circular back button.
+function detailBack() {
+  const b = el("button", { type: "button", class: "detail-back", title: t("返回"), "aria-label": t("返回") });
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
+  b.addEventListener("click", () => {
+    if (history.length > 1) history.back();
+    else location.hash = "#/home";
+  });
+  return b;
+}
+
 async function viewLocalItem(id) {
   message([el("p", {}, t("正在加载…"))]);
   let doc;
@@ -886,7 +898,9 @@ async function viewLocalItem(id) {
       setAmbientColor(p.ambient, p.chrome, mode === "light"));
     nodes.push(pageBg.node);
   }
-  nodes.push(hero(it, { detail: true }));
+  const heroNode = hero(it, { detail: true });
+  heroNode.append(detailBack());
+  nodes.push(heroNode);
   const episodes = (doc.episodes || []).map((e) => ({
     ...e,
     season_number: e.season,
@@ -930,7 +944,9 @@ async function viewItem(id) {
     computePalette(backdrop).then((p) => setAmbientColor(p.ambient, p.chrome, false));
     nodes.push(pageBg.node);
   }
-  nodes.push(hero(it, { detail: true }));
+  const heroNode = hero(it, { detail: true });
+  heroNode.append(detailBack());
+  nodes.push(heroNode);
 
   if (doc.seasons?.length || doc.episodes?.length) {
     const seasonBar = el("div", { class: "seasons" });

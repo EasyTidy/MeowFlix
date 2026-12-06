@@ -1046,3 +1046,22 @@ body.nav-side.searching .search {
 
 /* Home billboard: clicking anywhere except the action buttons opens detail. */
 .hero.hero-clickable { cursor: pointer; }
+
+/* Detail page: floating circular back button over the artwork (same idea as
+   the settings page's back button, with a glass surface for contrast). */
+.detail-back {
+  position: absolute; top: 18px; left: 24px; z-index: 3;
+  width: 36px; height: 36px; padding: 0;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%;
+  background: rgba(20, 20, 24, .38); color: #fff;
+  backdrop-filter: blur(10px) saturate(1.2);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  cursor: pointer;
+  transition: background .15s ease, transform .15s ease;
+}
+.detail-back:hover { background: rgba(20, 20, 24, .62); }
+.detail-back svg {
+  width: 18px; height: 18px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
