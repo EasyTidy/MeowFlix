@@ -925,7 +925,8 @@ async function attachMediaOptions(heroNode, itemId) {
     audioSel.replaceChildren(...(list || []).map((a) => el("option", { value: String(a.id) }, audioLabel(a))));
     const def = (list || []).find((a) => a.default) || (list || [])[0];
     if (def) audioSel.value = String(def.id);
-    audioField.hidden = !(list || []).length;
+    // A single track offers nothing to switch, so keep the row clean.
+    audioField.hidden = (list || []).length < 2;
     playChoice.audio = 0;
   };
   const versions = data.versions || [];
