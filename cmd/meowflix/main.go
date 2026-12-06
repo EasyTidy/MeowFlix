@@ -139,11 +139,27 @@ func runWindow(cfgPath string) error {
 		}
 		return err
 	}
+	// Self-close when the daemon goes away (tray Quit, update, crash).
+	closeCh := make(chan struct{})
+	if rec, err := instance.Read(cfgPath); err == nil && rec.PID > 0 {
+		pid := rec.PID
+		go func() {
+			tick := time.NewTicker(2 * time.Second)
+			defer tick.Stop()
+			for range tick.C {
+				if !instance.Alive(pid) {
+					close(closeCh)
+					return
+				}
+			}
+		}()
+	}
 	err = window.Run(window.Options{
 		URL:          link,
 		Icon:         tray.Icon,
 		Relogin:      login,
 		OpenExternal: func(u string) { _ = ui.Open(u) },
+		Close:        closeCh,
 	})
 	if errors.Is(err, window.ErrUnavailable) {
 		return ui.OpenApp(link) // no WebView2 runtime: browser app window

@@ -191,7 +191,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 	defer instance.Remove(d.opts.ConfigPath, os.Getpid())
-	d.reload(true)
 	// Create the named kill-on-close job before any settings window is
 	// spawned, so both the daemon and the -settings process can put the
 	// window into the same job.
@@ -200,6 +199,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.windowJob = newKillJob(instance.WindowJobName(d.opts.ConfigPath))
 	}
 	d.windowJobMu.Unlock()
+	d.reload(true)
 	if d.opts.OpenSettings {
 		d.openSettings()
 	}

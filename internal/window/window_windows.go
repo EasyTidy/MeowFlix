@@ -204,6 +204,14 @@ func Run(opts Options) error {
 		return ErrUnavailable
 	}
 	defer w.Destroy()
+	if opts.Close != nil {
+		hwnd := windows.HWND(uintptr(w.Window()))
+		go func() {
+			<-opts.Close
+			_, _, _ = procPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
+			w.Terminate()
+		}()
+	}
 	hwnd := windows.HWND(uintptr(w.Window()))
 	installCaptionToggle(hwnd, w)
 	// Re-run NC calculation after installing the subclass: WM_NCCALCSIZE
