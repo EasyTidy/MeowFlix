@@ -446,6 +446,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         await loadConfig();
         window.meowTheme?.clearOverride();
         window.meowLang.clearOverride();
+        try { sessionStorage.removeItem("meowflix-home-scheme"); } catch { /* ignore */ }
         flash($("#save-msg"), t("已保存。"), true);
       } catch (e) {
         flash($("#save-msg"), t("保存失败：") + e.message, false);
@@ -477,13 +478,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   $("#theme-toggle").addEventListener("click", () => {
-    if (document.body.classList.contains("local-home") && window.meowHomeTheme) {
-      const next = document.body.classList.contains("local-home-light") ? "dark" : "light";
-      window.meowHomeTheme(next);
-      window.meowTheme.set(next);
-    } else {
-      window.meowTheme.toggle();
-    }
+    const next = window.meowTheme?.current?.() === "dark" ? "light" : "dark";
+    // Persist the choice and keep the artwork pages in the same scheme.
+    window.meowTheme?.set(next);
+    window.meowHomeTheme?.(next);
   });
   $("#lang-toggle").addEventListener("click", () => window.meowLang.toggle());
   // In our own window, links that would open a new window go to the

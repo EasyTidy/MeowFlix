@@ -590,13 +590,17 @@ async function viewLocalHome() {
     const homeScheme = sessionStorage.getItem("meowflix-home-scheme");
     if (homeScheme === "light" || homeScheme === "dark") mode = homeScheme;
   } catch { /* ignore */ }
+  if (window.meowTheme?.isOverridden?.()) {
+    const chosen = window.meowTheme.current();
+    if (chosen === "light" || chosen === "dark") mode = chosen;
+  }
   document.body.classList.toggle("local-home-light", mode === "light");
   document.body.classList.toggle("no-top-fade", doc.top_fade === false);
   // The home's explicit light/dark appearance is the primary look. While the
   // UI theme follows the system (auto), keep the other pages in that same
   // scheme instead of letting the system dark mode make them look different.
-  if (window.meowTheme?.isAuto?.() && (mode === "light" || mode === "dark") &&
-      window.meowTheme.current() !== mode) {
+  if (window.meowTheme?.isAuto?.() && !window.meowTheme.isOverridden?.() &&
+      (mode === "light" || mode === "dark") && window.meowTheme.current() !== mode) {
     window.meowTheme.set(mode);
   }
   renderSideGenres(doc.nav_genres || []);
@@ -979,6 +983,10 @@ async function viewLocalItem(id) {
     const hs = sessionStorage.getItem("meowflix-home-scheme");
     if (hs === "light" || hs === "dark") mode = hs;
   } catch { /* ignore */ }
+  if (window.meowTheme?.isOverridden?.()) {
+    const chosen = window.meowTheme.current();
+    if (chosen === "light" || chosen === "dark") mode = chosen;
+  }
   const backdrop = it.backdrop_url || img(it.backdrop || it.thumb, 1920);
   const poster = it.primary_url || img(it.primary, 400);
   const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
@@ -986,8 +994,8 @@ async function viewLocalItem(id) {
   document.body.classList.add("local-home");
   document.body.classList.toggle("local-home-light", mode === "light");
   document.body.classList.toggle("no-top-fade", doc.top_fade === false);
-  if (window.meowTheme?.isAuto?.() && (mode === "light" || mode === "dark") &&
-      window.meowTheme.current() !== mode) {
+  if (window.meowTheme?.isAuto?.() && !window.meowTheme.isOverridden?.() &&
+      (mode === "light" || mode === "dark") && window.meowTheme.current() !== mode) {
     window.meowTheme.set(mode);
   }
   // Put a theme-coloured ambient in place before the artwork palette is ready,
