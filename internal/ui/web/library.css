@@ -779,8 +779,8 @@ body.nav-side #top-settings { display: none; }
 
 /* No header background when the user turns off the local-home top fade:
    the artwork shows straight through the top bar. */
-body.local-home.no-top-fade .top,
-body.local-home.no-top-fade .top.scrolled {
+body.local-home.no-top-fade:not(.nav-side) .top,
+body.local-home.no-top-fade:not(.nav-side) .top.scrolled {
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -813,13 +813,13 @@ body:not(.nav-side) .top .search.open input { height: 34px; padding-left: 36px; 
 /* Transparent top bar over artwork: dark frosted controls with white text
    for readable labels on bright backdrops. Same 3px inner padding for the
    source and navigation capsules. */
-body.local-home.no-top-fade .top {
+body.local-home.no-top-fade:not(.nav-side) .top {
   color: #fff;
 }
-body.local-home.no-top-fade .top .source-switch,
-body.local-home.no-top-fade .top .mainnav,
-body.local-home.no-top-fade .top .search,
-body.local-home.no-top-fade .top .theme-toggle {
+body.local-home.no-top-fade:not(.nav-side) .top .source-switch,
+body.local-home.no-top-fade:not(.nav-side) .top .mainnav,
+body.local-home.no-top-fade:not(.nav-side) .top .search,
+body.local-home.no-top-fade:not(.nav-side) .top .theme-toggle {
   background: rgba(10, 14, 18, .38);
   border: 1px solid rgba(255, 255, 255, .16);
   color: #fff;
@@ -828,28 +828,28 @@ body.local-home.no-top-fade .top .theme-toggle {
   backdrop-filter: blur(18px) saturate(1.4);
   -webkit-backdrop-filter: blur(18px) saturate(1.4);
 }
-body.local-home.no-top-fade .top .source-switch { padding: 3px; }
-body.local-home.no-top-fade .top .mainnav { padding: 3px; }
-body.local-home.no-top-fade .top .source-switch button,
-body.local-home.no-top-fade .top .mainnav a {
+body.local-home.no-top-fade:not(.nav-side) .top .source-switch { padding: 3px; }
+body.local-home.no-top-fade:not(.nav-side) .top .mainnav { padding: 3px; }
+body.local-home.no-top-fade:not(.nav-side) .top .source-switch button,
+body.local-home.no-top-fade:not(.nav-side) .top .mainnav a {
   color: rgba(255, 255, 255, .80);
   text-shadow: inherit;
 }
-body.local-home.no-top-fade .top .source-switch button:hover,
-body.local-home.no-top-fade .top .mainnav a:hover {
+body.local-home.no-top-fade:not(.nav-side) .top .source-switch button:hover,
+body.local-home.no-top-fade:not(.nav-side) .top .mainnav a:hover {
   background: rgba(255, 255, 255, .10);
   color: #fff;
 }
-body.local-home.no-top-fade .top .source-switch button.active,
-body.local-home.no-top-fade .top .mainnav a.active {
+body.local-home.no-top-fade:not(.nav-side) .top .source-switch button.active,
+body.local-home.no-top-fade:not(.nav-side) .top .mainnav a.active {
   background: rgba(255, 255, 255, .18);
   color: #fff;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28);
 }
-body.local-home.no-top-fade .top .theme-toggle { color: #fff; }
-body.local-home.no-top-fade .top .search-ico { color: #fff; opacity: .85; }
-body.local-home.no-top-fade .top .search input { color: #fff; }
-body.local-home.no-top-fade .top .search input::placeholder { color: rgba(255, 255, 255, .65); }
+body.local-home.no-top-fade:not(.nav-side) .top .theme-toggle { color: #fff; }
+body.local-home.no-top-fade:not(.nav-side) .top .search-ico { color: #fff; opacity: .85; }
+body.local-home.no-top-fade:not(.nav-side) .top .search input { color: #fff; }
+body.local-home.no-top-fade:not(.nav-side) .top .search input::placeholder { color: rgba(255, 255, 255, .65); }
 body.app-window.local-home-light.no-top-fade:not(.nav-side) .window-controls { color: #fff; }
 
 /* The brand logo is pinned to the window corner in the app's top layout,
@@ -866,7 +866,7 @@ body.app-window:not(.nav-side) .side-head .brand {
 /* With the top fade off the bar stays fully transparent at rest; once the
    page is scrolled it gets a glass backing so artwork and title logos do not
    slide through the fixed brand / controls. */
-body.local-home.no-top-fade .top.scrolled {
+body.local-home.no-top-fade:not(.nav-side) .top.scrolled {
   background: rgba(10, 14, 18, .55);
   backdrop-filter: blur(18px) saturate(1.3);
   -webkit-backdrop-filter: blur(18px) saturate(1.3);
