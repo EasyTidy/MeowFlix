@@ -97,6 +97,19 @@ function epLabel(it) {
   return s + e;
 }
 
+function seasonEpLabel(it) {
+  const season = (it.season_number ?? it.season) || 0;
+  const episode = (it.episode_number ?? it.episode) || 0;
+  return t("第 {0} 季 第 {1} 集", season > 0 ? season : 1, episode > 0 ? episode : 1);
+}
+
+function yearText(it) {
+  const y = Number(it.year) || 0;
+  const e = Number(it.year_end) || 0;
+  if (!y) return "";
+  return e > y ? `${y}-${e}` : String(y);
+}
+
 function toast(text, isErr) {
   const t = el("div", { class: "toast" + (isErr ? " err" : "") }, text);
   document.body.append(t);
@@ -156,10 +169,10 @@ function card(it, wide) {
   else if (it.played) art.append(el("span", { class: "badge-corner done" }, "✓"));
   art.append(el("div", { class: "play-overlay" }, "▶"));
 
-  let title = it.name, sub = it.year ? String(it.year) : "";
+  let title = it.name, sub = yearText(it);
   if (it.type === "Episode") {
     title = it.series_name || it.name;
-    sub = [epLabel(it), it.name].filter(Boolean).join(" · ");
+    sub = seasonEpLabel(it);
   }
   const target = it.type === "Episode" ? (it.series_id || it.id) : it.id;
   const a = el("a", { class: "card-item" + (wide ? " wide" : ""), href: `#/item/${encodeURIComponent(target)}`, title: it.name },

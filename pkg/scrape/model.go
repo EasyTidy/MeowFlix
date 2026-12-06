@@ -46,6 +46,7 @@ type Item struct {
 	Kind      Kind       `json:"kind"`
 	Title     string     `json:"title"`
 	Year      int        `json:"year,omitempty"`
+	EndYear   int        `json:"end_year,omitempty"`
 	Season    int        `json:"season,omitempty"`
 	Episode   int        `json:"episode,omitempty"`
 	SeriesKey string     `json:"series_key,omitempty"`

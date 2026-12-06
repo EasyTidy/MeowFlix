@@ -665,6 +665,13 @@ func (d *Daemon) backfillLogos(st *scrape.Store) {
 	if err != nil && ctx.Err() == nil {
 		d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
 	}
+	ny, yerr := scrape.BackfillYears(ctx, st, m, 400)
+	if ny > 0 {
+		d.log.Info("year backfill finished", slog.Int("items", ny))
+	}
+	if yerr != nil && ctx.Err() == nil {
+		d.log.Warn("year backfill stopped", slog.String("err", yerr.Error()))
+	}
 }
 
 func orDefaultStr(v, def string) string {

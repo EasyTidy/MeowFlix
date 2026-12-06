@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -192,6 +193,12 @@ func matchSeries(ctx context.Context, m Matcher, it *Item) error {
 		it.Poster, it.Backdrop, it.Logo = d.PosterPath, d.Backdrop, d.Logo
 		it.Rating = d.Rating
 		it.Genres = genreNames(d.Genres)
+		if y := yearFromDate(d.FirstAir); y > 0 {
+			it.Year = y
+		}
+		if y := yearFromDate(d.LastAir); y > 0 {
+			it.EndYear = y
+		}
 	} else {
 		applySearchHit(it, *best)
 	}
@@ -255,6 +262,9 @@ func applyMovieDetail(it *Item, d *MovieDetail) {
 	it.Rating = d.Rating
 	it.Runtime = d.Runtime
 	it.Genres = genreNames(d.Genres)
+	if y := yearFromDate(d.Release); y > 0 {
+		it.Year = y
+	}
 }
 
 func applySearchHit(it *Item, r SearchResult) {
@@ -262,6 +272,24 @@ func applySearchHit(it *Item, r SearchResult) {
 	it.Overview = r.Overview
 	it.Poster, it.Backdrop = r.PosterPath, r.BackdropPath
 	it.Rating = r.VoteAverage
+	if y := r.Year(); y > 0 && it.Year == 0 {
+		it.Year = y
+	}
+}
+
+// YearOf extracts the four-digit year from a TMDB date string.
+func YearOf(s string) int { return yearFromDate(s) }
+
+// yearFromDate extracts the four-digit year from a TMDB date string.
+func yearFromDate(s string) int {
+	if len(s) < 4 {
+		return 0
+	}
+	y, err := strconv.Atoi(s[:4])
+	if err != nil {
+		return 0
+	}
+	return y
 }
 
 // searchBest tries the title and its simplified variants and keeps the best
@@ -476,6 +504,48 @@ func BackfillLogos(ctx context.Context, st *Store, m Matcher, limit int) (int, e
 		}
 		if logo != "" {
 			if err := st.SetItemLogo(it.ID, logo); err == nil {
+				done++
+			}
+		}
+	}
+	return done, nil
+}
+
+// BackfillYears fills missing first/last air years for matched movies and
+// series (for indexes created before the end_year column existed).
+func BackfillYears(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingYears(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		year, end := it.Year, it.EndYear
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				if y := yearFromDate(d.Release); y > 0 {
+					year = y
+				}
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				if y := yearFromDate(d.FirstAir); y > 0 {
+					year = y
+				}
+				if y := yearFromDate(d.LastAir); y > 0 {
+					end = y
+				}
+			}
+		}
+		if year != it.Year || end != it.EndYear {
+			if err := st.SetItemYears(it.ID, year, end); err == nil {
 				done++
 			}
 		}

@@ -37,6 +37,7 @@ type localItem struct {
 	Name         string   `json:"name"`
 	Overview     string   `json:"overview,omitempty"`
 	Year         int      `json:"year,omitempty"`
+	YearEnd      int      `json:"year_end,omitempty"`
 	Rating       float64  `json:"rating,omitempty"`
 	Season       int      `json:"season,omitempty"`
 	Episode      int      `json:"episode,omitempty"`
@@ -88,7 +89,7 @@ func cleanDisplayName(s string) string {
 // toLocalItem converts a stored item, adding image proxy URLs.
 func (h *handler) toLocalItem(it scrape.Item) localItem {
 	d := localItem{
-		ID: it.ID, Name: cleanDisplayName(it.Title), Overview: it.Overview, Year: it.Year,
+		ID: it.ID, Name: cleanDisplayName(it.Title), Overview: it.Overview, Year: it.Year, YearEnd: it.EndYear,
 		Rating: it.Rating, Season: it.Season, Episode: it.Episode,
 		SeriesKey: it.SeriesKey, TMDBID: it.TMDBID, MatchState: string(it.State),
 		Genres:       it.Genres,

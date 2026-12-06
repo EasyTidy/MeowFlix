@@ -14,7 +14,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 4
+const schemaVersion = 5
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS items (
 	kind        TEXT NOT NULL,
 	title       TEXT NOT NULL,
 	year        INTEGER NOT NULL DEFAULT 0,
+	end_year    INTEGER NOT NULL DEFAULT 0,
 	season      INTEGER NOT NULL DEFAULT 0,
 	episode     INTEGER NOT NULL DEFAULT 0,
 	series_key  TEXT NOT NULL DEFAULT '',
@@ -125,6 +126,11 @@ func Open(path string) (*Store, error) {
 		!strings.Contains(err.Error(), "duplicate column") {
 		db.Close()
 		return nil, fmt.Errorf("scrape: migrate logo: %w", err)
+	}
+	if _, err := db.Exec(`ALTER TABLE items ADD COLUMN end_year INTEGER NOT NULL DEFAULT 0`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		db.Close()
+		return nil, fmt.Errorf("scrape: migrate end_year: %w", err)
 	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
 		db.Close()
@@ -292,9 +298,9 @@ func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
 		return err
 	}
 	stmt, err := tx.Prepare(`INSERT INTO items
-		(library_id, key, kind, title, year, season, episode, series_key, paths,
+		(library_id, key, kind, title, year, end_year, season, episode, series_key, paths,
 		 tmdb_id, overview, poster, backdrop, logo, rating, runtime, genres, match_state, match_score, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -305,7 +311,7 @@ func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
 		it.UpdatedAt = time.Unix(now, 0)
 		paths, _ := json.Marshal(it.Paths)
 		genres, _ := json.Marshal(it.Genres)
-		if _, err := stmt.Exec(libraryID, it.Key, string(it.Kind), it.Title, it.Year, it.Season, it.Episode,
+		if _, err := stmt.Exec(libraryID, it.Key, string(it.Kind), it.Title, it.Year, it.EndYear, it.Season, it.Episode,
 			it.SeriesKey, string(paths), it.TMDBID, it.Overview, it.Poster, it.Backdrop, it.Logo,
 			it.Rating, it.Runtime, string(genres), string(it.State), it.Score, now); err != nil {
 			return fmt.Errorf("scrape: insert item %q: %w", it.Key, err)
@@ -368,7 +374,7 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 		limit = 500
 	}
 	args = append(args, limit, max(q.Start, 0))
-	rows, err := s.db.Query(`SELECT id, library_id, key, kind, title, year, season, episode, series_key,
+	rows, err := s.db.Query(`SELECT id, library_id, key, kind, title, year, end_year, season, episode, series_key,
 		paths, tmdb_id, overview, poster, backdrop, logo, rating, runtime, genres, match_state, match_score, updated_at
 		FROM items WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
@@ -399,7 +405,7 @@ func (s *Store) GetItem(id int64) (*Item, error) {
 	return &it, nil
 }
 
-const itemColumns = `SELECT id, library_id, key, kind, title, year, season, episode, series_key,
+const itemColumns = `SELECT id, library_id, key, kind, title, year, end_year, season, episode, series_key,
 	paths, tmdb_id, overview, poster, backdrop, logo, rating, runtime, genres, match_state, match_score, updated_at FROM items`
 
 type rowScanner interface{ Scan(...any) error }
@@ -408,7 +414,7 @@ func scanItem(r rowScanner) (Item, error) {
 	var it Item
 	var kind, state, paths, genres string
 	var updated int64
-	err := r.Scan(&it.ID, &it.LibraryID, &it.Key, &kind, &it.Title, &it.Year, &it.Season, &it.Episode,
+	err := r.Scan(&it.ID, &it.LibraryID, &it.Key, &kind, &it.Title, &it.Year, &it.EndYear, &it.Season, &it.Episode,
 		&it.SeriesKey, &paths, &it.TMDBID, &it.Overview, &it.Poster, &it.Backdrop, &it.Logo,
 		&it.Rating, &it.Runtime, &genres, &state, &it.Score, &updated)
 	if err != nil {
@@ -529,7 +535,7 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 	if limit <= 0 {
 		limit = 12
 	}
-	q := `SELECT e.id, e.library_id, e.key, e.kind, e.title, e.year, e.season, e.episode, e.series_key,
+	q := `SELECT e.id, e.library_id, e.key, e.kind, e.title, e.year, e.end_year, e.season, e.episode, e.series_key,
 		e.paths, e.tmdb_id, e.overview, e.poster, e.backdrop, e.logo, e.rating, e.runtime, e.genres,
 		e.match_state, e.match_score, e.updated_at,
 		h.position, h.duration,
@@ -556,7 +562,7 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 		var c ContinueItem
 		var kind, state, paths, genres string
 		var updated int64
-		err := rows.Scan(&c.ID, &c.LibraryID, &c.Key, &kind, &c.Title, &c.Year, &c.Season, &c.Episode,
+		err := rows.Scan(&c.ID, &c.LibraryID, &c.Key, &kind, &c.Title, &c.Year, &c.EndYear, &c.Season, &c.Episode,
 			&c.SeriesKey, &paths, &c.TMDBID, &c.Overview, &c.Poster, &c.Backdrop, &c.Logo,
 			&c.Rating, &c.Runtime, &genres, &state, &c.Score, &updated,
 			&c.Position, &c.Duration,
@@ -609,6 +615,37 @@ func (s *Store) SetItemLogo(id int64, logo string) error {
 	return err
 }
 
+// ItemsMissingYears lists matched movies/series whose year range is incomplete.
+func (s *Store) ItemsMissingYears(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.Query(itemColumns+` WHERE tmdb_id > 0
+		AND kind IN ('movie','series')
+		AND (year = 0 OR (kind = 'series' AND end_year = 0))
+		ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// SetItemYears updates the first/end years of one item.
+func (s *Store) SetItemYears(id int64, year, endYear int) error {
+	_, err := s.db.Exec(`UPDATE items SET year=?, end_year=?, updated_at=? WHERE id=?`,
+		year, endYear, time.Now().Unix(), id)
+	return err
+}
+
 // ClearProgress forgets local playback progress for an item.
 func (s *Store) ClearProgress(itemID int64) error {
 	_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID)
@@ -618,6 +655,8 @@ func (s *Store) ClearProgress(itemID int64) error {
 // MatchUpdate writes the metadata of a manual/automatic match.
 type MatchUpdate struct {
 	Title    string
+	Year     int
+	EndYear  int
 	Overview string
 	Poster   string
 	Backdrop string
@@ -633,9 +672,9 @@ type MatchUpdate struct {
 // UpdateMatch replaces an item's metadata after a match.
 func (s *Store) UpdateMatch(id int64, u MatchUpdate) error {
 	genres, _ := json.Marshal(u.Genres)
-	_, err := s.db.Exec(`UPDATE items SET title=?, overview=?, poster=?, backdrop=?, logo=?, rating=?,
+	_, err := s.db.Exec(`UPDATE items SET title=?, year=?, end_year=?, overview=?, poster=?, backdrop=?, logo=?, rating=?,
 		runtime=?, genres=?, tmdb_id=?, match_state=?, match_score=?, updated_at=? WHERE id=?`,
-		u.Title, u.Overview, u.Poster, u.Backdrop, u.Logo, u.Rating, u.Runtime, string(genres),
+		u.Title, u.Year, u.EndYear, u.Overview, u.Poster, u.Backdrop, u.Logo, u.Rating, u.Runtime, string(genres),
 		u.TMDBID, string(u.State), u.Score, time.Now().Unix(), id)
 	return err
 }

@@ -159,6 +159,7 @@ type TVDetail struct {
 	Logo       string  `json:"-"`
 	Rating     float64 `json:"vote_average"`
 	FirstAir   string  `json:"first_air_date"`
+	LastAir    string  `json:"last_air_date"`
 	Genres     []Genre `json:"genres"`
 	Images     Images  `json:"images"`
 }
