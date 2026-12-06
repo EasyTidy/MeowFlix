@@ -615,7 +615,7 @@ body.app-window.nav-side:not(.local-home) .window-controls {
 .titlebar-strip { display: none; }
 body.app-window.nav-side .titlebar-strip {
   display: block; position: fixed; top: 0; left: 0; right: 0; height: 40px;
-  z-index: 25; pointer-events: none;
+  z-index: 25; pointer-events: auto;
   background: var(--header-bg);
 }
 body.app-window.nav-side.local-home .titlebar-strip { background: var(--chrome, #15161b); }

@@ -591,6 +591,12 @@ func startWindowDrag(hwnd windows.HWND) {
 	dragging = true
 	dragMu.Unlock()
 
+	// A maximized window must be restored before a caption drag can move it,
+	// otherwise SetWindowPos only moves the hidden normal rect.
+	if z, _, _ := procIsZoomed.Call(uintptr(hwnd)); z != 0 {
+		_, _, _ = procShowWindow.Call(uintptr(hwnd), swRestore)
+	}
+
 	var start, cur winPoint
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&start)))
 	var wr winRect
@@ -630,6 +636,12 @@ func startWindowResize(hwnd windows.HWND, dir string) {
 	}
 	dragging = true
 	dragMu.Unlock()
+
+	// A maximized window must be restored before a caption drag can move it,
+	// otherwise SetWindowPos only moves the hidden normal rect.
+	if z, _, _ := procIsZoomed.Call(uintptr(hwnd)); z != 0 {
+		_, _, _ = procShowWindow.Call(uintptr(hwnd), swRestore)
+	}
 
 	var start, cur winPoint
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&start)))
