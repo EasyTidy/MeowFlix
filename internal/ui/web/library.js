@@ -899,9 +899,34 @@ document.querySelectorAll(".source-switch button").forEach((b) => {
 });
 renderSourceButtons();
 
-$("#search-form").addEventListener("submit", (ev) => {
+const searchForm = $("#search-form");
+const searchInput = $("#search-input");
+$("#search-toggle")?.addEventListener("click", (ev) => {
   ev.preventDefault();
-  const q = $("#search-input").value.trim();
+  const topNav = !document.body.classList.contains("nav-side");
+  if (topNav && !searchForm.classList.contains("open")) {
+    searchForm.classList.add("open");
+    requestAnimationFrame(() => searchInput.focus());
+  } else {
+    searchInput.focus();
+  }
+});
+document.addEventListener("click", (ev) => {
+  if (document.body.classList.contains("nav-side")) return;
+  if (searchForm.classList.contains("open") && !searchForm.contains(ev.target)) {
+    searchForm.classList.remove("open");
+  }
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && searchForm.classList.contains("open")) {
+    searchForm.classList.remove("open");
+    searchInput.blur();
+  }
+});
+searchForm.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const q = searchInput.value.trim();
+  searchForm.classList.remove("open");
   location.hash = "#/search?" + new URLSearchParams({ q });
 });
 

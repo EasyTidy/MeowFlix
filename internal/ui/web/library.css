@@ -658,3 +658,28 @@ body.app-window:not(.nav-side) .mainnav .nav-ico { display: block; width: 18px; 
 body.app-window:not(.nav-side) .mainnav a { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; }
 body.app-window:not(.nav-side) .window-controls { height: 48px; }
 body.app-window:not(.nav-side) .window-controls button { height: 48px; width: 48px; }
+
+/* Top navigation: collapsed search that expands on click. */
+.search-toggle {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 40px;
+  padding: 0; border: 0; background: transparent; color: inherit;
+  cursor: pointer; z-index: 2; display: grid; place-items: center;
+}
+.search-toggle .search-ico {
+  position: static; left: auto; top: auto; transform: none;
+  width: 17px; height: 17px; opacity: .62;
+}
+.search-toggle:hover .search-ico { opacity: 1; }
+body:not(.nav-side) .search {
+  width: 40px; height: 40px; border-radius: 99px; overflow: hidden;
+  background: var(--chip); border: 1px solid var(--border);
+  transition: width .28s ease, background .2s ease;
+}
+body:not(.nav-side) .search.open { width: 280px; }
+body:not(.nav-side) .search input {
+  width: 0; opacity: 0; padding: 0; border: 0; background: transparent;
+  transition: width .28s ease, opacity .18s ease, padding .28s ease;
+}
+body:not(.nav-side) .search.open input {
+  width: 100%; opacity: 1; padding: 0 14px 0 38px; height: 38px;
+}
