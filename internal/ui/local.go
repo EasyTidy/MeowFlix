@@ -83,11 +83,15 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/search", h.localSearch)
 	mux.HandleFunc("GET /api/local/genres", h.localGenres)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
+	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
 	mux.HandleFunc("POST /api/local/stop", h.localStop)
 }
 
-var errLocalDisabled = i18n.Errorf("本地刮削库未启用或不可用")
+var (
+	errLocalDisabled = i18n.Errorf("本地刮削库未启用或不可用")
+	errInvalidID     = i18n.Errorf("无效的条目 ID")
+)
 
 // Release tags that leak from file names into episode titles.
 var releaseSuffix = regexp.MustCompile(`(?i)\s+(?:AC3|EAC3|DTS(?:-HD)?|DDP?(?:\s*[0-9.]+)?|AAC|FLAC|TRUEHD|x264|x265|H\.?264|H\.?265|HEVC|AVC|AV1|10bit|8bit|WEB[-.]?DL|BluRay|BDRip|BRRip|HDTV|4K|UHD|2160p|1080p|720p|480p)(?:[^A-Za-z0-9].*)?$`)
@@ -438,14 +442,16 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID        int64 `json:"id"`
-		FromStart bool  `json:"from_start"`
+		ID        int64  `json:"id"`
+		FromStart bool   `json:"from_start"`
+		Path      string `json:"path"`
+		Audio     int    `json:"audio"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		writeErr(w, r, http.StatusBadRequest, errInvalidID)
 		return
 	}
-	if err := h.b.LocalPlay(req.ID, req.FromStart); err != nil {
+	if err := h.b.LocalPlay(req.ID, LocalPlayOptions{FromStart: req.FromStart, Path: req.Path, Audio: req.Audio}); err != nil {
 		writeErr(w, r, http.StatusServiceUnavailable, err)
 		return
 	}

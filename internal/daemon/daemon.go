@@ -698,7 +698,7 @@ func (d *Daemon) LocalLibrary() ui.LocalLibrary {
 
 // LocalPlay implements ui.Backend: play a local-library item on this PC and
 // record its progress in SQLite.
-func (d *Daemon) LocalPlay(itemID int64, fromStart bool) error {
+func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	st := d.local.Load()
 	if st == nil {
 		return i18n.Errorf("本地刮削库未启用或不可用")
@@ -734,18 +734,27 @@ func (d *Daemon) LocalPlay(itemID int64, fromStart bool) error {
 	if len(paths) == 0 {
 		return i18n.Errorf("该条目没有可用文件")
 	}
+	// A version picked on the detail page must be one of this item's files.
+	if opts.Path != "" {
+		for _, p := range target.Paths {
+			if p == opts.Path {
+				paths = []string{opts.Path}
+				break
+			}
+		}
+	}
 	a := d.curApp.Load()
 	if a == nil {
 		return app.ErrNotConnected
 	}
 	start := 0.0
-	if !fromStart {
+	if !opts.FromStart {
 		if pos, dur, ok := st.Progress(target.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
 			start = pos
 		}
 	}
 	last := time.Now()
-	return a.PlayLocal(paths, title, start, func(pos, dur float64) {
+	return a.PlayLocal(paths, title, start, opts.Audio, func(pos, dur float64) {
 		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
 			_ = st.SetProgress(target.ID, pos, dur)
 			last = time.Now()

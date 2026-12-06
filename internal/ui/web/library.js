@@ -129,10 +129,19 @@ function notConnected(err) {
     el("p", {}, el("a", { href: "#/settings" }, t("前往设置检查服务器连接")))]);
 }
 
-async function play(itemId, fromStart) {
+// playChoice is the file version / audio track picked on the detail page;
+// it applies to the detail hero's play buttons only.
+let playChoice = { path: "", audio: 0 };
+
+async function play(itemId, fromStart, useChoice) {
   if (source === "local") {
     try {
-      await api("POST", "api/local/play", { id: Number(itemId), from_start: !!fromStart });
+      const body = { id: Number(itemId), from_start: !!fromStart };
+      if (useChoice && playChoice.path) {
+        body.path = playChoice.path;
+        body.audio = playChoice.audio;
+      }
+      await api("POST", "api/local/play", body);
       toast(t("已在本机播放器中开始播放"));
     } catch (e) {
       toast(t("播放失败：") + e.message, true);
@@ -234,7 +243,7 @@ function row(title, items, wide, moreHref) {
 function hero(it, { detail = false } = {}) {
   const bgNode = el("div", { class: "hero-bg" });
   bg(bgNode, it.backdrop_url || img(it.backdrop || it.thumb, 1920));
-  const body = el("div");
+  const body = el("div", { class: "hero-copy" });
   const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
   if (logo) body.append(el("img", { class: "hero-logo", src: logo, alt: it.name }));
   else body.append(el("h1", {}, it.type === "Episode" ? (it.series_name || it.name) : it.name));
@@ -256,9 +265,9 @@ function hero(it, { detail = false } = {}) {
     (!it.duration || it.position < it.duration * 0.95);
   const resumable = (it.position_ticks > 0 && !it.played) || localResume;
   const resumeSec = it.position_ticks > 0 ? it.position_ticks / 1e7 : (it.position || 0);
-  actions.append(el("button", { type: "button", class: "btn-play", onclick: () => play(it.id) },
+  actions.append(el("button", { type: "button", class: "btn-play", onclick: () => play(it.id, false, detail) },
     resumable ? t("▶ 继续播放（{0}）", fmtClock(resumeSec)) : t("▶ 播放")));
-  if (resumable) actions.append(el("button", { type: "button", class: "btn-ghost", onclick: () => play(it.id, true) }, t("从头播放")));
+  if (resumable) actions.append(el("button", { type: "button", class: "btn-ghost", onclick: () => play(it.id, true, detail) }, t("从头播放")));
   const target = it.type === "Episode" ? (it.series_id || it.id) : it.id;
   if (!detail) {
     actions.append(el("a", { class: "btn-ghost", href: `#/item/${encodeURIComponent(target)}` }, t("详情")));
@@ -880,12 +889,80 @@ function detailBack() {
   return b;
 }
 
+// audioLabel formats one probed audio stream ("English TRUEHD 7.1").
+const AUDIO_LANG = {
+  eng: "English", chi: "中文", zho: "中文", cmn: "中文", jpn: "日本語", kor: "한국어",
+  fre: "Français", fra: "Français", ger: "Deutsch", deu: "Deutsch", spa: "Español",
+  rus: "Русский", ita: "Italiano", por: "Português", hin: "हिन्दी", tha: "ไทย", ara: "العربية",
+};
+function audioLabel(a) {
+  const bits = [];
+  const name = a.title || AUDIO_LANG[a.language] || (a.language ? a.language.toUpperCase() : "");
+  if (name) bits.push(name);
+  if (a.codec) bits.push(a.codec.toUpperCase());
+  const ch = { 1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1" }[a.channels] ||
+    (a.channel_layout === "stereo" ? "2.0" : a.channel_layout === "mono" ? "1.0" : "");
+  if (ch) bits.push(ch);
+  let s = bits.join(" ");
+  if (a.default) s += " " + t("（默认）");
+  return s || t("音轨 {0}", a.id);
+}
+
+// attachMediaOptions adds the 版本 / 音频 selectors to the detail hero. The
+// list is probed with ffprobe; when it is unavailable the row simply stays
+// hidden, and playing falls back to the player's own defaults.
+async function attachMediaOptions(heroNode, itemId) {
+  const body = heroNode.querySelector(".hero-copy");
+  if (!body) return;
+  let data;
+  try { data = await api("GET", "api/local/media/" + encodeURIComponent(itemId)); } catch { return; }
+  if (!data || (!(data.versions || []).length && !(data.audio || []).length)) return;
+  const row = el("div", { class: "media-opts" });
+  const audioField = el("label", { class: "media-field" }, t("音频"));
+  const audioSel = el("select");
+  audioField.append(audioSel);
+  const fillAudio = (list) => {
+    audioSel.replaceChildren(...(list || []).map((a) => el("option", { value: String(a.id) }, audioLabel(a))));
+    const def = (list || []).find((a) => a.default) || (list || [])[0];
+    if (def) audioSel.value = String(def.id);
+    audioField.hidden = !(list || []).length;
+    playChoice.audio = 0;
+  };
+  const versions = data.versions || [];
+  let versionSel = null;
+  if (versions.length > 1) {
+    const field = el("label", { class: "media-field" }, t("版本"));
+    versionSel = el("select", {}, ...versions.map((v, i) => el("option", { value: String(i) }, v.name)));
+    field.append(versionSel);
+    row.append(field);
+  }
+  fillAudio(data.audio || []);
+  playChoice.path = data.file || "";
+  row.append(audioField);
+  audioSel.onchange = () => { playChoice.audio = Number(audioSel.value) || 0; };
+  if (versionSel) {
+    versionSel.onchange = async () => {
+      const v = versions[Number(versionSel.value)] || versions[0];
+      if (!v) return;
+      playChoice.path = v.path;
+      try {
+        const next = await api("GET", "api/local/media/" + encodeURIComponent(itemId) + "?path=" + encodeURIComponent(v.path));
+        fillAudio(next.audio || []);
+        if (next.file) playChoice.path = next.file;
+      } catch { /* keep the previous probe */ }
+    };
+  }
+  if (audioField.hidden && !versionSel) return;
+  body.append(row);
+}
+
 async function viewLocalItem(id) {
   message([el("p", {}, t("正在加载…"))]);
   let doc;
   try { doc = await api("GET", "api/local/item/" + encodeURIComponent(id)); } catch (e) { return localError(e); }
   const it = doc.item;
   setTitle(it.name);
+  playChoice = { path: "", audio: 0 };
   let mode = doc.ambient === "dark" || doc.ambient === "light" ? doc.ambient : "follow";
   try {
     const hs = sessionStorage.getItem("meowflix-home-scheme");
@@ -912,6 +989,7 @@ async function viewLocalItem(id) {
   const heroNode = hero(it, { detail: true });
   heroNode.append(detailBack());
   nodes.push(heroNode);
+  attachMediaOptions(heroNode, it.id);
   const episodes = (doc.episodes || []).map((e) => ({
     ...e,
     season_number: e.season,

@@ -73,6 +73,13 @@ type EmbyStatus struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// LocalPlayOptions selects where and how local playback starts.
+type LocalPlayOptions struct {
+	FromStart bool   // ignore saved progress
+	Path      string // chosen file version (must belong to the item)
+	Audio     int    // 1-based audio track ordinal, 0 = player default
+}
+
 // Backend is what the page controls; the daemon implements it.
 type Backend interface {
 	// Status reports the daemon state with messages in lang (zh | en).
@@ -101,7 +108,7 @@ type Backend interface {
 	// LocalSettings controls the local library homepage layout.
 	LocalSettings() config.LibraryConfig
 	// LocalPlay plays a local-library item; LocalStop stops it.
-	LocalPlay(itemID int64, fromStart bool) error
+	LocalPlay(itemID int64, opts LocalPlayOptions) error
 	LocalStop() error
 	// Scraping management.
 	ScrapeStatus() ScrapeStatus

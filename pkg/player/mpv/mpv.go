@@ -77,6 +77,9 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 	if req.SubIndex > 0 {
 		args = append(args, "--sid="+strconv.Itoa(req.SubIndex))
 	}
+	if req.AudioIndex > 0 {
+		args = append(args, "--aid="+strconv.Itoa(req.AudioIndex))
+	}
 	args = append(args, p.extraArgs...)
 	args = append(args, "--", req.MediaPath)
 	for _, q := range req.Playlist {
