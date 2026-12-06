@@ -72,7 +72,8 @@ const (
 	dwmwaCaptionColor           = 35 // Windows 11
 	dwmwaTextColor              = 36 // Windows 11
 	dwmwaWindowCornerPreference = 33 // Windows 11
-	dwmcpRound                  = 2  // DWMWCP_ROUND
+	dwmwaColorNone              = 0xFFFFFFFE
+	dwmcpRound                  = 2 // DWMWCP_ROUND
 
 	wmSetIcon      = 0x0080
 	iconSmall      = 0
@@ -324,8 +325,10 @@ func (c *chrome) apply(color string, dark bool) {
 	setAttr(c.hwnd, dwmwaWindowCornerPreference, dwmcpRound)
 	if rgb, ok := parseColor(color); ok {
 		setAttr(c.hwnd, dwmwaCaptionColor, rgb)
-		setAttr(c.hwnd, dwmwaBorderColor, rgb)
 	}
+	// No 1px DWM frame: in the light theme the border colour is a white line
+	// around the whole window. Corners and the drop shadow stay intact.
+	setAttr(c.hwnd, dwmwaBorderColor, dwmwaColorNone)
 	c.setCaptionIcon()
 }
 
