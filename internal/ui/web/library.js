@@ -354,10 +354,22 @@ function computeAmbient(url) {
   });
 }
 
+// shadeHex darkens a #rrggbb colour by factor (0..1).
+function shadeHex(color, factor) {
+  const m = /^#([0-9a-f]{6})$/i.exec(color);
+  if (!m) return color;
+  const n = parseInt(m[1], 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+    .map((v) => Math.round(v * factor).toString(16).padStart(2, "0"));
+  return "#" + c.join("");
+}
+
 function setAmbientColor(color) {
   if (!document.body.classList.contains("local-home")) return;
   document.documentElement.style.setProperty("--ambient", color);
-  window.meowTheme?.setTitleBar?.(color, true);
+  // The native caption sits directly above the darkened header scrim; use a
+  // deeper tint of the same ambient so the two do not read as separate bands.
+  window.meowTheme?.setTitleBar?.(shadeHex(color, 0.5), true);
 }
 
 function clearAmbient() {
