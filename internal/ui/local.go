@@ -146,6 +146,17 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 			d := h.toLocalItem(c.Item)
 			d.SeriesID = c.SeriesID
 			d.SeriesName = c.SeriesTitle
+			// Episodes often have no still of their own; use the series art so
+			// the continue/recent cards never fall back to a blank text card.
+			if d.PrimaryURL == "" {
+				d.PrimaryURL = h.localImageURL(c.SeriesPoster, "w342")
+			}
+			if d.BackdropURL == "" {
+				d.BackdropURL = h.localImageURL(c.SeriesBackdrop, "w780")
+			}
+			if d.ThumbURL == "" {
+				d.ThumbURL = h.localImageURL(c.SeriesBackdrop, "w500")
+			}
 			d.Position, d.Duration = c.Position, c.Duration
 			if c.Duration > 0 {
 				d.Progress = c.Position / c.Duration * 100

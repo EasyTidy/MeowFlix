@@ -119,7 +119,6 @@ async function play(itemId, fromStart) {
     try {
       await api("POST", "api/local/play", { id: Number(itemId) });
       toast(t("已在本机播放器中开始播放"));
-      setTimeout(() => { if ((location.hash || "#/home").startsWith("#/home")) route(); }, 2000);
     } catch (e) {
       toast(t("播放失败：") + e.message, true);
     }
