@@ -598,9 +598,6 @@ async function route() {
   document.querySelectorAll(".mainnav a").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
   setTitle({ home: t("主页"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
   const settings = name === "settings";
-  const homeOverlay = source === "local" && name === "home";
-  document.body.classList.toggle("local-home", homeOverlay);
-  syncHeader();
   $("#view-settings").hidden = !settings;
   lib.hidden = settings;
   if (settings) return;
@@ -642,22 +639,11 @@ $("#search-form").addEventListener("submit", (ev) => {
 });
 
 window.addEventListener("hashchange", route);
-// Header transition: the local-library home shows a transparent bar over the
-// artwork at the top and the normal glass bar once scrolled.
+// Soft header transition: a blur is always on; the shadow fades in on scroll.
 const topBar = document.querySelector(".top");
-function syncTitleBar() {
-  if (!window.meowTheme?.setTitleBar) return;
-  const home = document.body.classList.contains("local-home");
-  const scrolled = topBar?.classList.contains("scrolled");
-  if (home && !scrolled) window.meowTheme.setTitleBar("#18181d", true);
-  else window.meowTheme.setTitleBar(null);
-}
-function syncHeader() {
-  if (!topBar) return;
-  const overlay = document.body.classList.contains("local-home");
-  topBar.classList.toggle("scrolled", window.scrollY > (overlay ? 40 : 8));
-  syncTitleBar();
-}
+const syncHeader = () => {
+  if (topBar) topBar.classList.toggle("scrolled", window.scrollY > 8);
+};
 window.addEventListener("scroll", syncHeader, { passive: true });
 syncHeader();
 
