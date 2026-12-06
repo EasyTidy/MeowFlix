@@ -268,6 +268,26 @@ function localError(e) {
 
 // ---- ambient colour (Infuse-like) ---------------------------------------------
 
+// createPageBg manages two stacked artwork layers so changes cross-fade.
+function createPageBg() {
+  const a = el("div", { class: "page-bg" });
+  const b = el("div", { class: "page-bg" });
+  const fade = el("div", { class: "page-bg-fade" });
+  const wrap = el("div", { class: "page-bg-wrap" }, a, b, fade);
+  let front = a, back = b;
+  return {
+    node: wrap,
+    set(url) {
+      if (!url) return;
+      back.style.backgroundImage = `url("${url}")`;
+      back.classList.add("on");
+      front.classList.remove("on");
+      [front, back] = [back, front];
+    },
+  };
+}
+
+
 function hslToHex(h, s, l) {
   const k = (n) => (n + h / 30) % 12;
   const a = s * Math.min(l, 1 - l);
@@ -333,7 +353,7 @@ function clearAmbient() {
   window.meowTheme?.setTitleBar?.(null);
 }
 
-async function localHero(items) {
+async function localHero(items, pageBg) {
   // Pre-compute the ambient colour of every featured backdrop so switching
   // slides does not wait for a canvas read (which caused a visible colour hop).
   const colors = await Promise.all(items.map((it) => computeAmbient(it.backdrop_url)));
@@ -362,6 +382,7 @@ async function localHero(items) {
       }, 520);
     }
     current = n;
+    pageBg?.set(items[n].backdrop_url);
     setAmbientColor(colors[n]);
     dots.querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === n));
   };
@@ -384,8 +405,9 @@ async function viewLocalHome() {
       el("p", {}, el("a", { href: "#/settings" }, t("前往设置检查服务器连接")))]);
   }
   const nodes = [];
+  const pageBg = createPageBg();
   if (doc.featured?.length) {
-    nodes.push(await localHero(doc.featured));
+    nodes.push(await localHero(doc.featured, pageBg));
   }
 
   const hasGenreRows = rows.some((r) => r.kind === "genre");
@@ -406,7 +428,7 @@ async function viewLocalHome() {
     const more = r.kind === "genre" ? `#/genre/${encodeURIComponent(r.genre || r.title)}` : null;
     nodes.push(row(r.title, r.items, wide, more));
   }
-  lib.replaceChildren(...nodes);
+  lib.replaceChildren(pageBg.node, ...nodes);
   window.scrollTo(0, 0);
 }
 

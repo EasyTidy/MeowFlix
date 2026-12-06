@@ -147,15 +147,34 @@ body.local-home .search input::placeholder { color: rgba(255,255,255,.55); }
 body.local-home .theme-toggle {
   background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.18); color: #fff;
 }
-body.local-home .hero::after {
-  background:
-    linear-gradient(90deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,.12) 58%, rgba(0,0,0,0) 100%),
-    linear-gradient(0deg, var(--ambient, #15161b) 0%,
-      color-mix(in srgb, var(--ambient, #15161b) 84%, transparent) 22%,
-      color-mix(in srgb, var(--ambient, #15161b) 48%, transparent) 48%,
-      color-mix(in srgb, var(--ambient, #15161b) 18%, transparent) 68%,
-      rgba(0,0,0,0) 82%);
+/* The artwork is a page-level background that runs behind the hero and the
+   first shelves, then a gradient fades it into the ambient colour. */
+body.local-home .hero-bg { display: none; }
+body.local-home .hero::after { background: none; }
+body.local-home .library { position: relative; }
+.page-bg-wrap {
+  position: absolute; top: 0; left: 0; right: 0;
+  height: max(680px, 100vh);
+  z-index: 0; pointer-events: none; overflow: hidden;
 }
+.page-bg {
+  position: absolute; inset: 0;
+  background-size: cover; background-position: center 22%;
+  opacity: 0; transition: opacity .6s ease;
+}
+.page-bg.on { opacity: 1; }
+.page-bg-fade {
+  position: absolute; inset: 0;
+  background:
+    linear-gradient(90deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,.12) 55%, rgba(0,0,0,0) 100%),
+    linear-gradient(180deg, rgba(0,0,0,0) 0%,
+      color-mix(in srgb, var(--ambient, #15161b) 14%, transparent) 38%,
+      color-mix(in srgb, var(--ambient, #15161b) 55%, transparent) 62%,
+      color-mix(in srgb, var(--ambient, #15161b) 88%, transparent) 82%,
+      var(--ambient, #15161b) 100%);
+}
+body.local-home .library > *:not(.page-bg-wrap) { position: relative; z-index: 1; }
+body.local-home .hero { min-height: 560px; }
 /* Cross-fading hero slides. */
 .hero-slide > .hero.local-hero.hero-enter {
   position: absolute; inset: 0; z-index: 2;
