@@ -891,6 +891,7 @@ window.onStatus = (s) => {
   const side = s.nav === "side";
   if (document.body.classList.contains("nav-side") !== side) {
     document.body.classList.toggle("nav-side", side);
+    syncBrandSlot();
     homeBgSync?.();
     // Refresh the native caption icon: side mode shows the hamburger there.
     window.meowTheme?.titleChanged();
@@ -976,6 +977,19 @@ setInterval(async () => {
 
 // ---- side-rail collapse -------------------------------------------------------
 const NAV_COLLAPSE_KEY = "meowflix-nav-collapsed";
+function syncBrandSlot() {
+  const slot = document.querySelector(".side-head");
+  const brand = slot?.querySelector(".brand");
+  if (!slot || !brand) return;
+  const topApp = document.body.classList.contains("app-window") && !document.body.classList.contains("nav-side");
+  if (!topApp) {
+    slot.style.removeProperty("--brand-slot-width");
+    return;
+  }
+  slot.style.setProperty("--brand-slot-width", Math.ceil(brand.getBoundingClientRect().width) + "px");
+}
+window.addEventListener("resize", syncBrandSlot, { passive: true });
+
 function setNavCollapsed(collapsed) {
   document.body.classList.toggle("nav-collapsed", collapsed);
   try { localStorage.setItem(NAV_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch { /* ignore */ }
@@ -1043,6 +1057,7 @@ if (typeof window.meowWindow === "function") {
 // ---- custom window buttons ----------------------------------------------------
 if (typeof window.meowWindow === "function") {
   document.body.classList.add("app-window");
+  syncBrandSlot();
   const act = (a) => { try { window.meowWindow(a); } catch { /* ignore */ } };
   const MAX_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg>';
   const RESTORE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="3.5" width="6.5" height="6.5" rx="1"/><path d="M4.5 3.5V2H11v6.5H9"/></svg>';
@@ -1076,3 +1091,4 @@ if (document.querySelector(".window-controls")) {
     window.addEventListener(evt, wakeControls, { passive: true }));
   wakeControls();
 }
+syncBrandSlot();

@@ -851,3 +851,14 @@ body.local-home.no-top-fade .top .search-ico { color: #fff; opacity: .85; }
 body.local-home.no-top-fade .top .search input { color: #fff; }
 body.local-home.no-top-fade .top .search input::placeholder { color: rgba(255, 255, 255, .65); }
 body.app-window.local-home-light.no-top-fade:not(.nav-side) .window-controls { color: #fff; }
+
+/* The brand logo is pinned to the window corner in the app's top layout,
+   independent of the scrolling header. The side-head keeps its footprint so
+   the source switch and navigation stay in place. */
+body.app-window:not(.nav-side) .side-head {
+  display: block; flex: none; height: 34px;
+  width: var(--brand-slot-width, 170px);
+}
+body.app-window:not(.nav-side) .side-head .brand {
+  position: fixed; top: 15px; left: 28px; z-index: 130; height: 34px;
+}
