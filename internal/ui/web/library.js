@@ -860,6 +860,7 @@ async function viewLocalItem(id) {
     if (hs === "light" || hs === "dark") mode = hs;
   } catch { /* ignore */ }
   document.body.classList.toggle("local-home-light", mode === "light");
+  document.body.classList.toggle("no-top-fade", doc.top_fade === false);
   if (window.meowTheme?.isAuto?.() && (mode === "light" || mode === "dark") &&
       window.meowTheme.current() !== mode) {
     window.meowTheme.set(mode);
@@ -910,6 +911,7 @@ async function viewItem(id) {
   const it = doc.item;
   setTitle(it.name);
   document.body.classList.remove("local-home-light");
+  document.body.classList.toggle("no-top-fade", doc.top_fade === false);
   const nodes = [];
   const backdrop = it.backdrop_url || img(it.backdrop || it.thumb, 1920);
   if (backdrop) {

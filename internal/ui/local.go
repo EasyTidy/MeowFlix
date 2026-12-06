@@ -369,11 +369,12 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 			d.Position, d.Duration = pos, dur
 		}
 	}
-	ambient := h.b.LocalSettings().Ambient
+	settings := h.b.LocalSettings()
+	ambient := settings.Ambient
 	if ambient == "" {
 		ambient = "follow"
 	}
-	doc := map[string]any{"item": d, "ambient": ambient}
+	doc := map[string]any{"item": d, "ambient": ambient, "top_fade": settings.TopFade}
 	if it.Kind == scrape.KindSeries {
 		eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500})
 		if err != nil {
