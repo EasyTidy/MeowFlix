@@ -130,6 +130,10 @@ func NewWithOptions(options WebViewOptions) WebView {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// hide the browser's link-hover status bar (the local 127.0.0.1 URL)
+	if err := settings.PutIsStatusBarEnabled(false); err != nil {
+		log.Fatal(err)
+	}
 
 	return w
 }
