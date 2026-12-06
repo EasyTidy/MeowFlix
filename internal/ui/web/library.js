@@ -23,6 +23,9 @@ function setSource(next) {
   source = next;
   sourceChosen = true;
   localStorage.setItem("meowflix-source", next);
+  // Genres belong to the local library; the local home repopulates the rail.
+  const genres = document.getElementById("side-genres");
+  if (genres) genres.replaceChildren();
   renderSourceButtons();
   route();
 }
@@ -41,6 +44,32 @@ function img(ref, w, h) {
 function bg(node, url) {
   if (url) node.style.backgroundImage = `url("${url}")`;
   return node;
+}
+
+// sideIcon builds the line icon used by the side navigation.
+function sideIcon(paths) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "nav-ico");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of paths) {
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+// renderSideGenres fills the side rail with the real genres of the local
+// library (the reference layout uses category links for the same purpose).
+function renderSideGenres(genres) {
+  const box = document.getElementById("side-genres");
+  if (!box) return;
+  const list = (genres || []).slice(0, 10);
+  box.replaceChildren(...list.map((g) =>
+    el("a", { href: `#/genre/${encodeURIComponent(g)}` },
+      sideIcon(["M20.6 13.4 12 22l-9-9V4h9z", "M7.5 7.5h.01"]),
+      el("span", {}, g))));
 }
 
 function ticksToMin(t) { return Math.round(t / 600000000); }
@@ -471,6 +500,7 @@ async function viewLocalHome() {
   try { doc = await api("GET", "api/local/home"); } catch (e) { return localError(e); }
   const mode = doc.ambient === "dark" || doc.ambient === "light" ? doc.ambient : "follow";
   document.body.classList.toggle("local-home-light", mode === "light");
+  renderSideGenres(doc.genres);
   const rows = doc.rows || [];
   if (!rows.length) {
     return message([el("p", {}, t("本地刮削库为空，请先在命令行运行 meowflix scrape。")),
@@ -790,6 +820,9 @@ async function route() {
   const parts = path.split("/").filter(Boolean);
   const name = parts[0] || "home";
   document.querySelectorAll(".mainnav a").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
+  const libSettings = name === "settings" && parts[1] === "libraries";
+  document.querySelector('.mainnav a[data-route="library-settings"]')?.classList.toggle("active", libSettings);
+  if (libSettings) document.querySelector('.mainnav a[data-route="settings"]')?.classList.remove("active");
   setTitle({ home: t("主页"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
   const settings = name === "settings";
   const homeOverlay = source === "local" && name === "home";
