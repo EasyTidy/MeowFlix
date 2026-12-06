@@ -358,6 +358,9 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
 		return
 	}
+	// First use of the detail page's track selector: fetch the pinned ffprobe
+	// in the background when it is not installed yet.
+	go EnsureFFprobe(h.log)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))

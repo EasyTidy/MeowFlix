@@ -131,7 +131,7 @@ func fileLabel(path string) string {
 }
 
 func probeAudio(ctx context.Context, path string) ([]mediaAudio, bool) {
-	bin, err := exec.LookPath("ffprobe")
+	bin, err := findFFprobe()
 	if err != nil {
 		return nil, false
 	}
