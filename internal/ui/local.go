@@ -77,7 +77,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 var errLocalDisabled = i18n.Errorf("本地刮削库未启用或不可用")
 
 // Release tags that leak from file names into episode titles.
-var releaseSuffix = regexp.MustCompile(`(?i)\s+(?:AC3|EAC3|DTS(?:-HD)?|DDP?(?:\s*[0-9.]+)?|AAC|FLAC|TRUEHD|x264|x265|H\.?264|H\.?265|HEVC|AVC|AV1|10bit|8bit|WEB[-.]?DL|BluRay|BDRip|BRRip|HDTV|4K|UHD|2160p|1080p|720p|480p).*$`)
+var releaseSuffix = regexp.MustCompile(`(?i)\s+(?:AC3|EAC3|DTS(?:-HD)?|DDP?(?:\s*[0-9.]+)?|AAC|FLAC|TRUEHD|x264|x265|H\.?264|H\.?265|HEVC|AVC|AV1|10bit|8bit|WEB[-.]?DL|BluRay|BDRip|BRRip|HDTV|4K|UHD|2160p|1080p|720p|480p)(?:[^A-Za-z0-9].*)?$`)
 
 // cleanDisplayName strips audio-codec / release-group suffixes from a title.
 func cleanDisplayName(s string) string {
