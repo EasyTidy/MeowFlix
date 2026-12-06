@@ -308,10 +308,14 @@ function hslToHex(h, s, l) {
   return "#" + to(f(0)) + to(f(8)) + to(f(4));
 }
 
-// computeAmbient samples an artwork image and returns a dark, muted tint.
-function computeAmbient(url) {
+// computePalette samples an artwork image and returns two colours:
+//   ambient — a dark, muted tint for the page background;
+//   chrome  — the top edge of the image darkened by the header scrim, used
+//             for the native title bar so it matches the header above the art.
+function computePalette(url) {
+  const fallback = { ambient: "#15161b", chrome: "#15161b" };
   return new Promise((resolve) => {
-    if (!url) return resolve("#15161b");
+    if (!url) return resolve(fallback);
     const img = new Image();
     img.onload = () => {
       try {
@@ -320,6 +324,21 @@ function computeAmbient(url) {
         const ctx = cv.getContext("2d", { willReadFrequently: true });
         ctx.drawImage(img, 0, 0, n, n);
         const d = ctx.getImageData(0, 0, n, n).data;
+
+        // Average the top ~8% across the centre half: that is what sits under
+        // the header's top scrim. Multiply by 1 - 0.55 to mirror the scrim.
+        let tr = 0, tg = 0, tb = 0, tw = 0;
+        for (let y = 0; y < 2; y++) {
+          for (let x = Math.floor(n / 4); x < Math.ceil(n * 3 / 4); x++) {
+            const i = (y * n + x) * 4;
+            tr += d[i]; tg += d[i + 1]; tb += d[i + 2]; tw++;
+          }
+        }
+        const chrome = tw
+          ? "#" + [tr, tg, tb].map((v) =>
+              Math.round(v / tw * 0.45).toString(16).padStart(2, "0")).join("")
+          : fallback.chrome;
+
         let r = 0, g = 0, b = 0, w = 0;
         for (let i = 0; i < d.length; i += 4) {
           const R = d[i], G = d[i + 1], B = d[i + 2], A = d[i + 3];
@@ -329,7 +348,7 @@ function computeAmbient(url) {
           const wt = 1 - Math.abs(lum - 0.45);
           r += R * wt; g += G * wt; b += B * wt; w += wt;
         }
-        if (!w) return resolve("#15161b");
+        if (!w) return resolve({ ambient: fallback.ambient, chrome });
         r /= w; g /= w; b /= w;
         const max = Math.max(r, g, b), min = Math.min(r, g, b);
         let h = 0, sat = 0;
@@ -344,12 +363,15 @@ function computeAmbient(url) {
           h *= 60;
           if (h < 0) h += 360;
         }
-        resolve(hslToHex(h, Math.min(0.32, Math.max(0.1, sat * 0.6)), 0.185));
+        resolve({
+          ambient: hslToHex(h, Math.min(0.32, Math.max(0.1, sat * 0.6)), 0.185),
+          chrome,
+        });
       } catch {
-        resolve("#15161b");
+        resolve(fallback);
       }
     };
-    img.onerror = () => resolve("#15161b");
+    img.onerror = () => resolve(fallback);
     img.src = url;
   });
 }
@@ -364,12 +386,13 @@ function shadeHex(color, factor) {
   return "#" + c.join("");
 }
 
-function setAmbientColor(color) {
+function setAmbientColor(color, chrome) {
   if (!document.body.classList.contains("local-home")) return;
   document.documentElement.style.setProperty("--ambient", color);
-  // The native caption sits directly above the darkened header scrim; use a
-  // deeper tint of the same ambient so the two do not read as separate bands.
-  window.meowTheme?.setTitleBar?.(shadeHex(color, 0.5), true);
+  // The native caption sits directly above the darkened header scrim; use the
+  // artwork's own top edge (darkened like the scrim) so the two do not read as
+  // separate bands. Fall back to a darkened ambient if sampling failed.
+  window.meowTheme?.setTitleBar?.(chrome || shadeHex(color, 0.5), true);
 }
 
 function clearAmbient() {
@@ -378,9 +401,9 @@ function clearAmbient() {
 }
 
 async function localHero(items, pageBg) {
-  // Pre-compute the ambient colour of every featured backdrop so switching
-  // slides does not wait for a canvas read (which caused a visible colour hop).
-  const colors = await Promise.all(items.map((it) => computeAmbient(it.backdrop_url)));
+  // Pre-compute every featured backdrop's colours so switching slides does
+  // not wait for a canvas read (which caused a visible colour hop).
+  const palettes = await Promise.all(items.map((it) => computePalette(it.backdrop_url)));
   const wrap = el("section", { class: "hero-slide" });
   const dots = el("div", { class: "dots" });
   let current = -1;
@@ -407,7 +430,7 @@ async function localHero(items, pageBg) {
     }
     current = n;
     pageBg?.set(items[n].backdrop_url);
-    setAmbientColor(colors[n]);
+    setAmbientColor(palettes[n].ambient, palettes[n].chrome);
     dots.querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === n));
   };
 
