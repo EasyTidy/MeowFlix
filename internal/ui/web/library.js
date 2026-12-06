@@ -938,15 +938,29 @@ try {
 // The WebView2 child owns all mouse input. Dragging the top strip (the
 // sidebar logo row and the content top) moves the window through the host.
 if (typeof window.meowWindow === "function") {
-  document.addEventListener("mousedown", (e) => {
-    if (e.button !== 0) return;
-    if (e.target.closest("button, input, select, textarea, .window-controls, .tabs")) return;
+  const resizeCursors = {
+    e: "ew-resize", w: "ew-resize", n: "ns-resize", s: "ns-resize",
+    ne: "nesw-resize", sw: "nesw-resize", nw: "nwse-resize", se: "nwse-resize",
+    en: "nesw-resize", ws: "nesw-resize", wn: "nwse-resize", es: "nwse-resize",
+  };
+  const edgeDir = (e) => {
     const edge = 6;
     let dir = "";
     if (e.clientX <= edge) dir += "w";
     else if (e.clientX >= innerWidth - edge) dir += "e";
     if (e.clientY <= edge) dir += "n";
     else if (e.clientY >= innerHeight - edge) dir += "s";
+    return dir;
+  };
+  document.addEventListener("mousemove", (e) => {
+    if (e.target.closest(".window-controls")) { document.body.style.cursor = ""; return; }
+    document.body.style.cursor = resizeCursors[edgeDir(e)] || "";
+  });
+  document.addEventListener("mouseleave", () => { document.body.style.cursor = ""; });
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest("button, input, select, textarea, .window-controls, .tabs")) return;
+    const dir = edgeDir(e);
     if (dir) {
       e.preventDefault();
       try { window.meowWindow("resize:" + dir); } catch { /* ignore */ }

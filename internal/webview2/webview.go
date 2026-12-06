@@ -324,11 +324,12 @@ func (w *webview) CreateWithOptions(opts WindowOptions) bool {
 
 	style := uintptr(0x00CF0000) // WS_OVERLAPPEDWINDOW
 	if opts.Frameless {
-		// WS_POPUP | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU.
-		// No WS_THICKFRAME: its invisible border insets the page. Edge resizing
-		// is implemented by the host with the page's edge mousedown.
+		// WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU.
+		// WS_THICKFRAME keeps the native DWM frame (rounded corners/shadow);
+		// WM_NCCALCSIZE in the host removes its client inset so the page still
+		// fills the window. Edge resizing is done by the host's polling loop.
 		w.frameless = true
-		style = 0x80000000 | 0x00020000 | 0x00010000 | 0x00080000
+		style = 0x80000000 | 0x00040000 | 0x00020000 | 0x00010000 | 0x00080000
 	}
 	w.hwnd, _, _ = w32.User32CreateWindowExW.Call(
 		0,

@@ -64,10 +64,12 @@ var (
 )
 
 const (
-	dwmwaUseImmersiveDarkMode = 20 // Windows 10 20H1+
-	dwmwaBorderColor          = 34 // Windows 11
-	dwmwaCaptionColor         = 35 // Windows 11
-	dwmwaTextColor            = 36 // Windows 11
+	dwmwaUseImmersiveDarkMode   = 20 // Windows 10 20H1+
+	dwmwaBorderColor            = 34 // Windows 11
+	dwmwaCaptionColor           = 35 // Windows 11
+	dwmwaTextColor              = 36 // Windows 11
+	dwmwaWindowCornerPreference = 33 // Windows 11
+	dwmcpRound                  = 2  // DWMWCP_ROUND
 
 	wmSetIcon      = 0x0080
 	iconSmall      = 0
@@ -295,6 +297,7 @@ func (c *chrome) apply(color string, dark bool) {
 		text = 0x00FFFFFF
 	}
 	setAttr(c.hwnd, dwmwaTextColor, text)
+	setAttr(c.hwnd, dwmwaWindowCornerPreference, dwmcpRound)
 	if rgb, ok := parseColor(color); ok {
 		setAttr(c.hwnd, dwmwaCaptionColor, rgb)
 		setAttr(c.hwnd, dwmwaBorderColor, rgb)
