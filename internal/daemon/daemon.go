@@ -134,7 +134,10 @@ type Daemon struct {
 
 	mu    sync.Mutex // guards trayT and st
 	trayT tray.Tray
-	st    struct {
+
+	windowJobMu sync.Mutex
+	windowJob   *killJob
+	st          struct {
 		state          string
 		err            i18n.Msg
 		pendingReload  bool
@@ -544,6 +547,12 @@ func (d *Daemon) shutdown() {
 	}
 	d.cancelScrape()
 	d.closeTray()
+	d.windowJobMu.Lock()
+	if d.windowJob != nil {
+		d.windowJob.close()
+		d.windowJob = nil
+	}
+	d.windowJobMu.Unlock()
 	if st := d.local.Swap(nil); st != nil {
 		_ = st.Close()
 	}
