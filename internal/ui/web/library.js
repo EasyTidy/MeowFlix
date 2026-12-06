@@ -1074,28 +1074,55 @@ if (typeof window.meowWindow === "function") {
     maxBtn.innerHTML = max ? RESTORE_ICON : MAX_ICON;
     maxBtn.title = max ? t("还原") : t("最大化");
   };
-  let hoverTimer;
+  let hoverTimer, snapCloseTimer, snapOpen = false;
+  const dismissSnapSoon = (ms) => {
+    clearTimeout(snapCloseTimer);
+    if (!snapOpen) return;
+    snapCloseTimer = setTimeout(() => { act("snapClose"); snapOpen = false; }, ms);
+  };
   maxBtn?.addEventListener("mouseenter", () => {
     clearTimeout(hoverTimer);
-    hoverTimer = setTimeout(() => act("snap"), 700);
+    clearTimeout(snapCloseTimer);
+    hoverTimer = setTimeout(() => { snapOpen = true; act("snap"); }, 700);
   });
-  maxBtn?.addEventListener("mouseleave", () => clearTimeout(hoverTimer));
-  maxBtn?.addEventListener("click", () => { clearTimeout(hoverTimer); act("maximize"); });
+  maxBtn?.addEventListener("mouseleave", () => {
+    clearTimeout(hoverTimer);
+    // Keep it open briefly for choosing a zone, then dismiss the system flyout.
+    dismissSnapSoon(2000);
+  });
+  maxBtn?.addEventListener("click", () => {
+    clearTimeout(hoverTimer);
+    clearTimeout(snapCloseTimer);
+    act("maximize");
+    if (snapOpen) { act("snapClose"); snapOpen = false; }
+  });
   document.getElementById("win-min")?.addEventListener("click", () => act("minimize"));
   document.getElementById("win-close")?.addEventListener("click", () => act("close"));
 }
 
-// Auto-hide the native window buttons while the mouse is idle; moving the
-// mouse (or using the keyboard) brings them back.
-if (document.querySelector(".window-controls")) {
-  let winIdle;
-  const wakeControls = () => {
-    document.body.classList.remove("win-idle");
-    clearTimeout(winIdle);
-    winIdle = setTimeout(() => document.body.classList.add("win-idle"), 3000);
+// Window controls are hidden by default; they appear when the pointer moves
+// near the top-right buttons and hide again a moment after leaving that area.
+const winControls = document.querySelector(".window-controls");
+if (winControls) {
+  let hideControlsTimer;
+  const nearControls = (x, y) => {
+    const r = winControls.getBoundingClientRect();
+    return x >= r.left - 260 && x <= r.right + 24 && y >= 0 && y <= r.bottom + 36;
   };
-  ["mousemove", "mousedown", "wheel", "keydown", "touchstart"].forEach((evt) =>
-    window.addEventListener(evt, wakeControls, { passive: true }));
-  wakeControls();
+  const revealControls = () => {
+    document.body.classList.remove("controls-hidden");
+    clearTimeout(hideControlsTimer);
+  };
+  const scheduleHideControls = () => {
+    clearTimeout(hideControlsTimer);
+    hideControlsTimer = setTimeout(() => document.body.classList.add("controls-hidden"), 1200);
+  };
+  document.body.classList.add("controls-hidden");
+  window.addEventListener("mousemove", (e) => {
+    if (nearControls(e.clientX, e.clientY)) revealControls(); else scheduleHideControls();
+  }, { passive: true });
+  document.addEventListener("mouseleave", scheduleHideControls);
+  winControls.addEventListener("mouseenter", revealControls);
+  winControls.addEventListener("mouseleave", scheduleHideControls);
 }
 syncBrandSlot();

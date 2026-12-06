@@ -787,9 +787,9 @@ body.local-home.no-top-fade .top.scrolled {
   box-shadow: none;
 }
 
-/* Window buttons fade out while the mouse is idle. */
+/* Window buttons show near the top-right corner and hide after leaving. */
 body.app-window .window-controls { transition: opacity .3s ease; }
-body.app-window.win-idle .window-controls { opacity: 0; pointer-events: none; }
+body.app-window.controls-hidden .window-controls { opacity: 0; pointer-events: none; }
 
 /* One consistent 36px control height across the top bar. */
 body:not(.nav-side) .top .source-switch,

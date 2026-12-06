@@ -102,6 +102,7 @@ const (
 	swpNoActivate = uintptr(0x0010)
 	swpFrame      = uintptr(0x0020)
 	vkLButton     = 0x01
+	vkEscape      = 0x1B
 	vkLWin        = 0x5B
 	vkZ           = 0x5A
 	keyEventUp    = 0x0002
@@ -258,6 +259,10 @@ func Run(opts Options) error {
 			_, _, _ = procPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
 		case "drag":
 			startWindowDrag(hwnd)
+		case "snapClose":
+			// Dismiss the native Snap Layouts flyout.
+			_, _, _ = procKeybdEvent.Call(vkEscape, 0, 0, 0)
+			_, _, _ = procKeybdEvent.Call(vkEscape, 0, keyEventUp, 0)
 		case "snap":
 			// Win+Z is the system Snap Layouts shortcut; custom caption
 			// buttons cannot show the native hover flyout directly.
