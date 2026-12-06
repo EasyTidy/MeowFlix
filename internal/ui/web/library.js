@@ -192,7 +192,7 @@ function card(it, wide) {
 // opens the detail page.
 function playBadge() {
   const b = el("div", { class: "play-overlay", title: t("播放"), "aria-label": t("播放") });
-  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4.5v15l13-7.5z"/></svg>';
   return b;
 }
 
