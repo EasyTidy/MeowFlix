@@ -60,9 +60,17 @@ type Item struct {
 	Rating    float64    `json:"rating,omitempty"`
 	Runtime   int        `json:"runtime,omitempty"` // minutes
 	Genres    []string   `json:"genres,omitempty"`
+	People    []Person   `json:"people,omitempty"`
 	State     MatchState `json:"match_state"`
 	Score     float64    `json:"match_score,omitempty"`
 	UpdatedAt time.Time  `json:"updated_at,omitempty"`
+}
+
+// Person is one cast or key crew member stored with an item.
+type Person struct {
+	Name    string `json:"name"`
+	Role    string `json:"role,omitempty"`    // cast character or crew job
+	Profile string `json:"profile,omitempty"` // TMDB profile path
 }
 
 // Query filters ListItems.

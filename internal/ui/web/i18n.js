@@ -285,7 +285,8 @@ Object.assign(window.meowLang.EN, {
   "▶ 播放": "▶ Play", "▶ 继续播放（{0}）": "▶ Resume ({0})", "从头播放": "Play from start", "详情": "Details",
   "{0} 小时 {1} 分钟": "{0} h {1} min", "{0} 分钟": "{0} min", "已完结": "Ended", "连载中": "Continuing",
   " · {0} 集未看": " · {0} unwatched", "✓ 已看": "✓ Watched", "看到 ": "At ",
-  "演职人员": "Cast", "出品：": "Studios: ", "播放": "Play",
+  "演职人员": "Cast", "导演": "Director", "编剧": "Writer", "创作者": "Creator", "故事": "Story",
+  "出品：": "Studios: ", "播放": "Play",
   "已在本机播放器中开始播放": "Started playing in the local player", "播放失败：": "Playback failed: ",
   "第 {0}/{1} 项 · ": "Item {0}/{1} · ",
 });

@@ -35,30 +35,38 @@ type LocalLibrary interface {
 // localItem is the JSON shape the library page already understands, with
 // ready-made image URLs so the front end does not need to know the source.
 type localItem struct {
-	ID           int64    `json:"id"`
-	Type         string   `json:"type"` // Movie | Series | Episode
-	Name         string   `json:"name"`
-	Overview     string   `json:"overview,omitempty"`
-	Year         int      `json:"year,omitempty"`
-	YearEnd      int      `json:"year_end,omitempty"`
-	Status       string   `json:"status,omitempty"`
-	Rating       float64  `json:"rating,omitempty"`
-	Season       int      `json:"season,omitempty"`
-	Episode      int      `json:"episode,omitempty"`
-	SeriesKey    string   `json:"series_key,omitempty"`
-	TMDBID       int64    `json:"tmdb_id,omitempty"`
-	RuntimeTicks int64    `json:"runtime_ticks,omitempty"`
-	MatchState   string   `json:"match_state,omitempty"`
-	Genres       []string `json:"genres,omitempty"`
-	SeriesID     int64    `json:"series_id,omitempty"`
-	SeriesName   string   `json:"series_name,omitempty"`
-	Position     float64  `json:"position,omitempty"`
-	Duration     float64  `json:"duration,omitempty"`
-	Progress     float64  `json:"played_percentage,omitempty"`
-	PrimaryURL   string   `json:"primary_url,omitempty"`
-	BackdropURL  string   `json:"backdrop_url,omitempty"`
-	ThumbURL     string   `json:"thumb_url,omitempty"`
-	LogoURL      string   `json:"logo_url,omitempty"`
+	ID           int64         `json:"id"`
+	Type         string        `json:"type"` // Movie | Series | Episode
+	Name         string        `json:"name"`
+	Overview     string        `json:"overview,omitempty"`
+	Year         int           `json:"year,omitempty"`
+	YearEnd      int           `json:"year_end,omitempty"`
+	Status       string        `json:"status,omitempty"`
+	Rating       float64       `json:"rating,omitempty"`
+	Season       int           `json:"season,omitempty"`
+	Episode      int           `json:"episode,omitempty"`
+	SeriesKey    string        `json:"series_key,omitempty"`
+	TMDBID       int64         `json:"tmdb_id,omitempty"`
+	RuntimeTicks int64         `json:"runtime_ticks,omitempty"`
+	MatchState   string        `json:"match_state,omitempty"`
+	Genres       []string      `json:"genres,omitempty"`
+	SeriesID     int64         `json:"series_id,omitempty"`
+	SeriesName   string        `json:"series_name,omitempty"`
+	Position     float64       `json:"position,omitempty"`
+	Duration     float64       `json:"duration,omitempty"`
+	Progress     float64       `json:"played_percentage,omitempty"`
+	PrimaryURL   string        `json:"primary_url,omitempty"`
+	BackdropURL  string        `json:"backdrop_url,omitempty"`
+	ThumbURL     string        `json:"thumb_url,omitempty"`
+	LogoURL      string        `json:"logo_url,omitempty"`
+	People       []localPerson `json:"people,omitempty"`
+}
+
+// localPerson is one cast/crew member shown on the detail page only.
+type localPerson struct {
+	Name       string `json:"name"`
+	Role       string `json:"role,omitempty"`
+	ProfileURL string `json:"profile_url,omitempty"`
 }
 
 type localRow struct {
@@ -373,6 +381,12 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	ambient := settings.Ambient
 	if ambient == "" {
 		ambient = "follow"
+	}
+	if (it.Kind == scrape.KindMovie || it.Kind == scrape.KindSeries) && len(it.People) > 0 {
+		d.People = make([]localPerson, 0, len(it.People))
+		for _, p := range it.People {
+			d.People = append(d.People, localPerson{Name: p.Name, Role: p.Role, ProfileURL: h.localImageURL(p.Profile, "w185")})
+		}
 	}
 	doc := map[string]any{"item": d, "ambient": ambient, "top_fade": settings.TopFade}
 	if it.Kind == scrape.KindSeries {

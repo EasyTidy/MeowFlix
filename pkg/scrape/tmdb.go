@@ -129,6 +129,22 @@ type Image struct {
 	Height      int     `json:"height"`
 }
 
+// CreditPerson is one cast or crew member in a credits response.
+type CreditPerson struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Character   string `json:"character"`
+	Job         string `json:"job"`
+	ProfilePath string `json:"profile_path"`
+	Order       int    `json:"order"`
+}
+
+// Credits is the appended credits block of a detail response.
+type Credits struct {
+	Cast []CreditPerson `json:"cast"`
+	Crew []CreditPerson `json:"crew"`
+}
+
 // Images is the appended images block of a detail response.
 type Images struct {
 	Logos []Image `json:"logos"`
@@ -147,6 +163,7 @@ type MovieDetail struct {
 	Release    string  `json:"release_date"`
 	Genres     []Genre `json:"genres"`
 	Images     Images  `json:"images"`
+	Credits    Credits `json:"credits"`
 }
 
 // TVDetail is the subset of /tv/{id} we store.
@@ -163,6 +180,7 @@ type TVDetail struct {
 	Status     string  `json:"status"`
 	Genres     []Genre `json:"genres"`
 	Images     Images  `json:"images"`
+	Credits    Credits `json:"credits"`
 }
 
 // EpisodeInfo is one episode of a season.
@@ -252,7 +270,7 @@ func (t *TMDB) langOnly() url.Values { return url.Values{"language": {t.language
 // detailQuery asks for the title logos along with the details.
 func (t *TMDB) detailQuery() url.Values {
 	q := t.langOnly()
-	q.Set("append_to_response", "images")
+	q.Set("append_to_response", "images,credits")
 	lang := strings.ToLower(t.language)
 	if i := strings.IndexAny(lang, "-_"); i > 0 {
 		lang = lang[:i]

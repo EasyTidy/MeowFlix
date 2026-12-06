@@ -857,6 +857,17 @@ async function viewSearch(params) {
   ]);
 }
 
+// roleLabel localizes the crew jobs stored from TMDB credits.
+function roleLabel(role) {
+  switch (role) {
+    case "Director": return t("导演");
+    case "Writer": case "Screenplay": return t("编剧");
+    case "Creator": return t("创作者");
+    case "Story": return t("故事");
+    default: return role || "";
+  }
+}
+
 // Floating back button over the detail artwork, styled like the settings
 // page's circular back button.
 function detailBack() {
@@ -921,6 +932,18 @@ async function viewLocalItem(id) {
     });
     show(seasons[0]);
     nodes.push(el("section", { class: "row" }, el("h2", {}, t("剧集")), bar, list));
+  }
+  const people = it.people || [];
+  if (people.length) {
+    const cards = people.map((p) => {
+      const art = el("div", { class: "art" });
+      if (p.profile_url) bg(art, p.profile_url);
+      else art.append(el("div", { class: "fallback" }, p.name.slice(0, 1)));
+      return el("div", { class: "card-item" }, art,
+        el("div", { class: "title" }, p.name),
+        el("div", { class: "sub" }, roleLabel(p.role) || " "));
+    });
+    nodes.push(el("section", { class: "row people" }, el("h2", {}, t("演职人员")), strip(...cards)));
   }
   lib.replaceChildren(...nodes);
   window.scrollTo(0, 0);
