@@ -300,10 +300,15 @@ scrape:
 - 命令行先行（设置页入口和共享 DLL 随后提供）：
 
 ```bash
-meowflix scrape -config meowflix.yaml            # 扫描配置里的 roots
-meowflix scrape -root "Z:\电影" -json            # 指定目录，输出 JSON
-meowflix scrape -root "Z:\电影" -no-match        # 只建索引，不访问 TMDB
+meowflix scrape -config meowflix.yaml                      # 扫描 SQLite 里所有启用的媒体库
+meowflix scrape -config meowflix.yaml "Z:\电影" "Z:\剧集"  # 直接传入目录（可多个）
+meowflix scrape -config meowflix.yaml -library 2            # 按媒体库 ID 扫描
+meowflix scrape -config meowflix.yaml -root "Z:\电影" -json # 指定目录并输出 JSON
+meowflix scrape -config meowflix.yaml -no-match             # 只建索引，不访问 TMDB
 ```
+
+命令行会优先使用 SQLite 里的刮削设置（TMDB Key/镜像/语言、NFO/图片开关），
+并用数据库中的媒体库目录；传入的目录会顺带登记成媒体库，之后可以在设置页管理。
 
 国内访问 TMDB 不稳定时，把 `tmdb.api_base` / `image_base` 换成可用的镜像。
 

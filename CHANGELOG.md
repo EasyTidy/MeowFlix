@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 命令行刮削目录
+
+#### Added
+- `meowflix scrape` 支持把目录作为位置参数直接传入（可多个），新增 `-library <id>`
+  按媒体库扫描；不带目录时扫描 SQLite 中所有启用的媒体库。
+- CLI 现在优先读取 SQLite 中的刮削设置（TMDB Key/镜像/语言、NFO/图片开关），
+  传入的目录会自动登记为媒体库。
+
 ### 媒体库设置入库与可视化管理
 
 #### Added

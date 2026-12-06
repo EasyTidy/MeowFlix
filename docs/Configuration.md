@@ -330,10 +330,16 @@ matching uses title similarity plus year; low-confidence hits are marked
 Command line for now (the settings page entry and the shared DLL follow):
 
 ```bash
-meowflix scrape -config meowflix.yaml
-meowflix scrape -root "Z:\Movies" -json
-meowflix scrape -root "Z:\Movies" -no-match
+meowflix scrape -config meowflix.yaml                     # every enabled library in SQLite
+meowflix scrape -config meowflix.yaml "Z:\Movies" "Z:\TV" # folders as arguments
+meowflix scrape -config meowflix.yaml -library 2           # one library by id
+meowflix scrape -config meowflix.yaml -root "Z:\Movies" -json
+meowflix scrape -config meowflix.yaml -no-match            # index only
 ```
+
+The CLI uses the scraper settings stored in SQLite (TMDB key/mirror/language, NFO/artwork
+toggles) and the libraries from the database. Folders passed as arguments are registered
+as libraries automatically, so they can be managed on the settings page afterwards.
 
 If TMDB is slow or blocked, point `tmdb.api_base` / `image_base` at a mirror.
 
