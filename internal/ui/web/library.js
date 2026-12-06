@@ -819,6 +819,23 @@ function setTitle(page) {
 }
 
 let firstRoute = true;
+let lastRouteName = "";
+
+// Trakt-like transition: the incoming page fades and slides in from the
+// direction of the navigation order.
+function animateRoute(prev, name) {
+  const target = name === "settings" ? $("#view-settings") : lib;
+  const order = ["home", "movies", "tv", "settings"];
+  const pi = order.indexOf(prev), ni = order.indexOf(name);
+  let cls = "view-anim";
+  if (prev && pi >= 0 && ni >= 0 && pi !== ni) {
+    cls = ni > pi ? "view-anim-right" : "view-anim-left";
+  }
+  target.classList.remove("view-anim", "view-anim-left", "view-anim-right");
+  void target.offsetWidth;
+  target.classList.add(cls);
+  setTimeout(() => target.classList.remove(cls), 520);
+}
 
 async function route() {
   const hash = location.hash.slice(1) || "/home";
@@ -848,16 +865,22 @@ async function route() {
   if (settings) {
     // #/settings/libraries opens the media-library tab directly (side nav).
     if (parts[1]) window.meowSelectSettingsTab?.(parts[1]);
+    animateRoute(lastRouteName, name);
+    lastRouteName = name;
     return;
   }
+  let viewDone;
   switch (name) {
-    case "movies": return viewGrid("movies", params);
-    case "tv": return viewGrid("tv", params);
-    case "item": return viewItem(decodeURIComponent(parts[1] || ""));
-    case "search": return viewSearch(params);
-    case "genre": return viewGenre(decodeURIComponent(parts[1] || ""));
-    default: return viewHome();
+    case "movies": viewDone = viewGrid("movies", params); break;
+    case "tv": viewDone = viewGrid("tv", params); break;
+    case "item": viewDone = viewItem(decodeURIComponent(parts[1] || "")); break;
+    case "search": viewDone = viewSearch(params); break;
+    case "genre": viewDone = viewGenre(decodeURIComponent(parts[1] || "")); break;
+    default: viewDone = viewHome();
   }
+  await viewDone;
+  animateRoute(lastRouteName, name);
+  lastRouteName = name;
 }
 
 window.onStatus = (s) => {
@@ -963,13 +986,12 @@ document.getElementById("nav-toggle")?.addEventListener("click", () => {
 // Also exposed for the native caption icon fallback.
 window.meowToggleNav = () => setNavCollapsed(!document.body.classList.contains("nav-collapsed"));
 
-// meowHomeToggle flips the local home scheme from its current state. The
-// configured library.ambient remains the default until the user toggles.
-window.meowHomeToggle = () => {
-  if (!document.body.classList.contains("local-home") || source !== "local") return;
-  const next = document.body.classList.contains("local-home-light") ? "dark" : "light";
-  try { sessionStorage.setItem("meowflix-home-scheme", next); } catch { /* ignore */ }
-  route();
+// meowHomeTheme applies the chosen light/dark scheme to the local home. The
+// theme button uses it so the home and the rest of the UI stay in sync.
+window.meowHomeTheme = (theme) => {
+  if (theme !== "light" && theme !== "dark") return;
+  try { sessionStorage.setItem("meowflix-home-scheme", theme); } catch { /* ignore */ }
+  if (document.body.classList.contains("local-home") && source === "local") route();
 };
 try {
   if (localStorage.getItem(NAV_COLLAPSE_KEY) === "1") document.body.classList.add("nav-collapsed");

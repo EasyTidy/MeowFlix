@@ -49,6 +49,12 @@
     setConfigured(t) {
       if (t && t !== configured) { configured = t; apply(); }
     },
+    // set switches to an explicit light/dark and remembers it for this window.
+    set(t) {
+      if (t !== "light" && t !== "dark") return;
+      localStorage.setItem(KEY, t);
+      apply();
+    },
     // toggle flips light/dark and remembers it in this browser.
     toggle() {
       const next = effective() === "dark" ? "light" : "dark";

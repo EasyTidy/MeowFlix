@@ -444,10 +444,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   $("#theme-toggle").addEventListener("click", () => {
-    if (document.body.classList.contains("local-home") && window.meowHomeToggle) {
-      window.meowHomeToggle();
+    if (document.body.classList.contains("local-home") && window.meowHomeTheme) {
+      const next = document.body.classList.contains("local-home-light") ? "dark" : "light";
+      window.meowHomeTheme(next);
+      window.meowTheme.set(next);
+    } else {
+      window.meowTheme.toggle();
     }
-    window.meowTheme.toggle();
   });
   $("#lang-toggle").addEventListener("click", () => window.meowLang.toggle());
   // In our own window, links that would open a new window go to the

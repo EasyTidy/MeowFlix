@@ -659,27 +659,58 @@ body.app-window:not(.nav-side) .mainnav a { display: inline-flex; align-items: c
 body.app-window:not(.nav-side) .window-controls { height: 48px; }
 body.app-window:not(.nav-side) .window-controls button { height: 48px; width: 48px; }
 
-/* Top navigation: collapsed search that expands on click. */
+/* Top navigation: a small frosted search that expands on click. */
 .search-toggle {
-  position: absolute; left: 0; top: 0; bottom: 0; width: 40px;
+  position: absolute; left: 0; top: 0; bottom: 0; width: 34px;
   padding: 0; border: 0; background: transparent; color: inherit;
   cursor: pointer; z-index: 2; display: grid; place-items: center;
 }
 .search-toggle .search-ico {
   position: static; left: auto; top: auto; transform: none;
-  width: 17px; height: 17px; opacity: .62;
+  width: 16px; height: 16px; opacity: .68;
 }
 .search-toggle:hover .search-ico { opacity: 1; }
 body:not(.nav-side) .search {
-  width: 40px; height: 40px; border-radius: 99px; overflow: hidden;
-  background: var(--chip); border: 1px solid var(--border);
-  transition: width .28s ease, background .2s ease;
+  width: 34px; height: 34px; border-radius: 99px; overflow: hidden;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  backdrop-filter: blur(16px) saturate(1.5);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow: 0 2px 8px rgba(0,0,0,.08), inset 0 1px 0 rgba(255,255,255,.25);
+  transition: width .3s cubic-bezier(.22,.61,.36,1), background .25s ease, border-color .25s ease;
 }
-body:not(.nav-side) .search.open { width: 280px; }
+body:not(.nav-side) .search.open {
+  width: 280px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
 body:not(.nav-side) .search input {
   width: 0; opacity: 0; padding: 0; border: 0; background: transparent;
-  transition: width .28s ease, opacity .18s ease, padding .28s ease;
+  color: inherit;
+  transition: width .3s cubic-bezier(.22,.61,.36,1), opacity .18s ease, padding .3s ease;
 }
+body:not(.nav-side) .search input::placeholder { color: inherit; opacity: .5; }
 body:not(.nav-side) .search.open input {
-  width: 100%; opacity: 1; padding: 0 14px 0 38px; height: 38px;
+  width: 100%; opacity: 1; padding: 0 14px 0 34px; height: 32px;
+}
+
+/* Trakt-like view transition. */
+#view-library.view-anim, #view-settings.view-anim { animation: view-fade .3s ease both; }
+#view-library.view-anim-right, #view-settings.view-anim-right { animation: view-slide-right .34s cubic-bezier(.22,.61,.36,1) both; }
+#view-library.view-anim-left, #view-settings.view-anim-left { animation: view-slide-left .34s cubic-bezier(.22,.61,.36,1) both; }
+@keyframes view-fade {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes view-slide-right {
+  from { opacity: 0; transform: translateX(22px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes view-slide-left {
+  from { opacity: 0; transform: translateX(-22px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #view-library.view-anim, #view-settings.view-anim,
+  #view-library.view-anim-right, #view-settings.view-anim-right,
+  #view-library.view-anim-left, #view-settings.view-anim-left { animation: none; }
 }
