@@ -985,6 +985,8 @@ body.searching .search {
 }
 body.searching .search input {
   width: 100%; opacity: 1; padding: 0 16px 0 40px; height: 100%;
+  border: 0; border-radius: 0; background: transparent; outline: 0;
+  box-shadow: none;
 }
 body.searching .search-toggle { width: 40px; }
 body.searching .search .search-ico { width: 18px; height: 18px; opacity: .6; }
@@ -993,7 +995,7 @@ body.searching .search .search-ico { width: 18px; height: 18px; opacity: .6; }
 
 /* Search page refinements: borderless field, back + filters on one row. */
 body.searching .search {
-  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
   box-sizing: border-box;
   box-shadow: 0 6px 18px -14px var(--shadow-strong), inset 0 1px 0 color-mix(in srgb, #fff 40%, transparent);
 }
