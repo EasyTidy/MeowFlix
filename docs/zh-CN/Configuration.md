@@ -205,6 +205,17 @@ ui:
 设置页只监听本机，并拒绝来自其他网站的请求（校验 Host / Origin），
 局域网内其他设备无法访问。
 
+### `library` — 资源库首页布局
+
+```yaml
+library:
+  genre_shelves: true      # 显示「按类型」胶囊和类型货架
+  genre_rows: []           # 指定类型；留空自动选最常见的，如 [动作, 剧情]
+```
+
+类型来自刮削时写入 SQLite 的 TMDB genres；关闭货架不会删除数据，重新打开无需重扫。
+设置页「资源库」分区可以开关和填写指定类型，保存后即时生效。
+
 ### `tray` — 系统托盘图标
 
 ```yaml
@@ -269,6 +280,8 @@ scrape:
     api_base: https://api.themoviedb.org/3
     image_base: https://image.tmdb.org/t/p
     language: zh-CN
+  write_nfo: true            # 写 Emby/Jellyfin/Kodi 兼容的 .nfo
+  download_images: true      # 下载 poster / fanart / 剧照
   roots:
     - path: Z:\电影         # 本地磁盘或已挂载的网盘路径
       kind: auto             # auto | movies | tv

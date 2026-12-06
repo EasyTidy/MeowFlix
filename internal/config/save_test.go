@@ -128,3 +128,12 @@ func TestValidateUITheme(t *testing.T) {
 		t.Error("unknown theme should be rejected")
 	}
 }
+
+func TestValidateLibraryGenres(t *testing.T) {
+	if err := (LibraryConfig{GenreRows: []string{"动作", "剧情"}}).Validate(); err != nil {
+		t.Errorf("valid genres: %v", err)
+	}
+	if err := (LibraryConfig{GenreRows: []string{""}}).Validate(); err == nil {
+		t.Error("empty genre should be rejected")
+	}
+}

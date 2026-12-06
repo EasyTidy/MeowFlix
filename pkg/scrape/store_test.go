@@ -23,7 +23,7 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 
 	items := []*Item{
-		{Key: "m:1", Kind: KindMovie, Title: "Inception", Year: 2010, Paths: []string{"/a.mkv", "/b.mkv"}, State: MatchAuto, TMDBID: 27205, Rating: 8.4},
+		{Key: "m:1", Kind: KindMovie, Title: "Inception", Year: 2010, Paths: []string{"/a.mkv", "/b.mkv"}, State: MatchAuto, TMDBID: 27205, Rating: 8.4, Genres: []string{"Drama", "Action"}},
 		{Key: "s:1", Kind: KindSeries, Title: "九门", SeriesKey: "s:1", Paths: []string{"/tv"}},
 		{Key: "e:1", Kind: KindEpisode, Title: "第一集", Season: 1, Episode: 1, SeriesKey: "s:1", Paths: []string{"/tv/e1.mkv"}},
 	}
@@ -64,6 +64,15 @@ func TestStoreRoundTrip(t *testing.T) {
 		t.Fatalf("after rescan total = %d, want 1", total)
 	}
 
+	genres, err := st.Genres(lib.ID)
+	if err != nil || len(genres) != 2 {
+		t.Fatalf("genres = %v %v", genres, err)
+	}
+	byGenre, total, _ := st.ListItems(Query{Genre: "Action"})
+	if total != 1 || len(byGenre) != 1 || byGenre[0].Title != "Inception" {
+		t.Fatalf("genre filter = %+v total=%d", byGenre, total)
+	}
+
 	if err := st.DeleteLibrary(lib.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -94,5 +103,42 @@ func TestStoreRuns(t *testing.T) {
 	}
 	if status != "done" || total != 10 {
 		t.Fatalf("run = %s/%d", status, total)
+	}
+}
+
+func TestProgressContinue(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/tv", "tv")
+	items := []*Item{
+		{Key: "s:show", Kind: KindSeries, Title: "Show", SeriesKey: "s:show", Paths: []string{"/tv/show"}},
+		{Key: "e:s:show:1:2", Kind: KindEpisode, Title: "第二集", Season: 1, Episode: 2, SeriesKey: "s:show", Paths: []string{"/tv/show/e2.mkv"}},
+	}
+	if err := st.ReplaceItems(lib.ID, items); err != nil {
+		t.Fatal(err)
+	}
+	ep, _, _ := st.ListItems(Query{Kind: KindEpisode})
+	if len(ep) != 1 {
+		t.Fatal("episode missing")
+	}
+	if err := st.SetProgress(ep[0].ID, 120, 2400); err != nil {
+		t.Fatal(err)
+	}
+	cont, err := st.Continue(lib.ID, 5)
+	if err != nil || len(cont) != 1 {
+		t.Fatalf("continue = %+v %v", cont, err)
+	}
+	if cont[0].SeriesTitle != "Show" || cont[0].Position != 120 || cont[0].Duration != 2400 {
+		t.Fatalf("continue item = %+v", cont[0])
+	}
+	// Finished playback drops out of continue watching.
+	if err := st.SetProgress(ep[0].ID, 2380, 2400); err != nil {
+		t.Fatal(err)
+	}
+	if cont, _ := st.Continue(lib.ID, 5); len(cont) != 0 {
+		t.Fatalf("finished episode still listed: %+v", cont)
 	}
 }

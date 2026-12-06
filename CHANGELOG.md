@@ -4,6 +4,37 @@
 
 ## [Unreleased]
 
+### NFO/图片落盘与共享库刮削 API
+
+#### Added
+- 刮削匹配后写入 Emby/Jellyfin/Kodi 兼容的 `.nfo`：电影 `<影片>.nfo`（或 `movie.nfo`）、
+  剧集 `tvshow.nfo`、单集 `<集>.nfo`；同时下载 `-poster.jpg` / `-fanart.jpg` /
+  `-thumb.jpg`，可配置 `scrape.write_nfo` 与 `scrape.download_images`。
+- C 共享库新增刮削接口：`MeowflixScrapeStart/Cancel/Status/List/Search/Match`，
+  扫描进度通过事件回调（`type: "scrape"`）推送；手动匹配会同步写 NFO/图片。
+- `docs/ffi/EVENTS.md` 补充事件与接口说明。
+
+### 刮削设置页
+
+#### Added
+- 设置页新增「刮削」标签：显示媒体目录、索引统计、TMDB 配置与上次扫描结果；
+  一键开始/取消扫描，实时显示阶段、进度、匹配/失败数量。
+- 匹配管理：按状态（未匹配/自动/手动/失败/全部）列出电影与剧集；每条可手动匹配，
+  搜索 TMDB（电影/剧集）并应用，剧集匹配会同步更新其所有单集。
+- 接口：`/api/scrape/{status,scan,cancel,items,search,match}`。
+
+### 资源库首页改版与本地播放
+
+#### Added
+- 资源库首页按设计稿重做：全屏主图轮播、类型胶囊、类型货架、继续观看、最近添加、高分推荐；
+  深色电影感遮罩在明亮主题下同样适用。
+- 刮削写入 TMDB genres（`items.genres`），新增 `library.genre_shelves` / `library.genre_rows`
+  配置与设置页「资源库」分区，类型货架可关闭或指定类型。
+- 本地播放：资源库条目直接用本机播放器播放（不依赖 Emby），进度写入 SQLite
+  `play_history`，「继续观看」据此生成；与 Emby 的进度分开保存。
+- 页面滚动条改为悬浮指示条（滚动出现、可拖动、不占布局），主图可铺满窗口；
+  刮削库封面经 TMDB 图片代理显示。
+
 ### 刮削（第一阶段：索引与 TMDB 匹配）
 
 #### Added

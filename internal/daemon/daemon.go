@@ -103,6 +103,19 @@ type Daemon struct {
 	curApp    atomic.Pointer[app.App]
 	local     atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
 	imageBase atomic.Value                 // string: TMDB image base for the image proxy
+	libCfg    atomic.Value                 // config.LibraryConfig for the UI
+	scrapeCfg atomic.Value                 // config.ScrapeConfig for the scraper UI
+
+	scrapeMu      sync.Mutex
+	scrapeRunning bool
+	scrapePhase   string
+	scrapeTotal   int
+	scrapeDone    int
+	scrapeMatched int
+	scrapeFailed  int
+	scrapeCurrent string
+	scrapeErr     string
+	scrapeCancel  context.CancelFunc
 
 	// Owned by the Run goroutine.
 	cfg        *config.Config // last valid config (env applied)
@@ -405,6 +418,9 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	if old == nil || !reflect.DeepEqual(old.Scrape, cfg.Scrape) {
 		d.configureScrape(cfg.Scrape)
 	}
+	if old == nil || !reflect.DeepEqual(old.Library, cfg.Library) {
+		d.libCfg.Store(cfg.Library)
+	}
 }
 
 func (d *Daemon) configureLog(c config.LogConfig) {
@@ -524,6 +540,7 @@ func (d *Daemon) shutdown() {
 		d.uiSrv.Close()
 		d.setUIServer(nil)
 	}
+	d.cancelScrape()
 	d.closeTray()
 	if st := d.local.Swap(nil); st != nil {
 		_ = st.Close()
@@ -578,6 +595,7 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 		base = config.DefaultTMDBImages
 	}
 	d.imageBase.Store(base)
+	d.scrapeCfg.Store(c)
 	d.setNote("scrape", i18n.Msg{})
 	if !c.Enabled {
 		return
@@ -605,6 +623,54 @@ func (d *Daemon) LocalLibrary() ui.LocalLibrary {
 		return st
 	}
 	return nil
+}
+
+// LocalPlay implements ui.Backend: play a local-library item on this PC and
+// record its progress in SQLite.
+func (d *Daemon) LocalPlay(itemID int64) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf("本地刮削库未启用或不可用")
+	}
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return err
+	}
+	paths := scrape.SortedPaths(it.Paths)
+	if len(paths) == 0 {
+		return i18n.Errorf("该条目没有可用文件")
+	}
+	a := d.curApp.Load()
+	if a == nil {
+		return app.ErrNotConnected
+	}
+	start := 0.0
+	if pos, dur, ok := st.Progress(itemID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+		start = pos
+	}
+	last := time.Now()
+	return a.PlayLocal(paths, it.Title, start, func(pos, dur float64) {
+		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
+			_ = st.SetProgress(itemID, pos, dur)
+			last = time.Now()
+		}
+	})
+}
+
+// LocalStop implements ui.Backend.
+func (d *Daemon) LocalStop() error {
+	if a := d.curApp.Load(); a != nil {
+		a.StopLocal()
+	}
+	return nil
+}
+
+// LocalSettings implements ui.Backend.
+func (d *Daemon) LocalSettings() config.LibraryConfig {
+	if v, ok := d.libCfg.Load().(config.LibraryConfig); ok {
+		return v
+	}
+	return config.LibraryConfig{GenreShelves: true}
 }
 
 // LocalImageBase implements ui.Backend.

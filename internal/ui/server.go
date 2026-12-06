@@ -85,6 +85,17 @@ type Backend interface {
 	LocalLibrary() LocalLibrary
 	// LocalImageBase is the TMDB image base used by the image proxy.
 	LocalImageBase() string
+	// LocalSettings controls the local library homepage layout.
+	LocalSettings() config.LibraryConfig
+	// LocalPlay plays a local-library item; LocalStop stops it.
+	LocalPlay(itemID int64) error
+	LocalStop() error
+	// Scraping management.
+	ScrapeStatus() ScrapeStatus
+	ScrapeStart(root string) error
+	ScrapeCancel()
+	ScrapeSearch(ctx context.Context, query, kind string) ([]ScrapeHit, error)
+	ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error
 }
 
 // Server is a running settings page.
@@ -184,6 +195,7 @@ func (h *handler) routes() http.Handler {
 	mux.HandleFunc("POST /api/update/install", h.installUpdate)
 	h.libraryRoutes(mux)
 	h.localRoutes(mux)
+	h.scrapeRoutes(mux)
 	mux.HandleFunc("GET /login", h.login)
 	mux.HandleFunc("POST /api/launch", h.launch)
 	return h.guard(h.requireSession(mux))

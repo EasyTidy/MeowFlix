@@ -37,6 +37,23 @@ type Config struct {
 	Tray     TrayConfig     `yaml:"tray" json:"tray"`
 	Update   UpdateConfig   `yaml:"update" json:"update"`
 	Scrape   ScrapeConfig   `yaml:"scrape" json:"scrape"`
+	Library  LibraryConfig  `yaml:"library" json:"library"`
+}
+
+// LibraryConfig controls how the local library homepage is laid out.
+type LibraryConfig struct {
+	GenreShelves bool     `yaml:"genre_shelves" json:"genre_shelves"`
+	GenreRows    []string `yaml:"genre_rows" json:"genre_rows"` // empty = pick the most common genres
+}
+
+// Validate checks the library section on its own.
+func (l LibraryConfig) Validate() error {
+	for i, g := range l.GenreRows {
+		if strings.TrimSpace(g) == "" {
+			return fmt.Errorf("library.genre_rows[%d] is empty", i)
+		}
+	}
+	return nil
 }
 
 // ScrapeConfig configures the local media index (SQLite) and TMDB matching.
@@ -45,6 +62,10 @@ type ScrapeConfig struct {
 	DB      string       `yaml:"db" json:"db"` // SQLite file; relative to the config file
 	TMDB    TMDBConfig   `yaml:"tmdb" json:"tmdb"`
 	Roots   []ScrapeRoot `yaml:"roots" json:"roots"`
+	// WriteNFO / DownloadImages write Emby/Jellyfin/Kodi sidecars next to the
+	// media files after matching.
+	WriteNFO       bool `yaml:"write_nfo" json:"write_nfo"`
+	DownloadImages bool `yaml:"download_images" json:"download_images"`
 }
 
 // TMDBConfig points the scraper at TMDB or a compatible mirror.
@@ -295,7 +316,8 @@ func Default() *Config {
 		Log:      LogConfig{Level: "info", MaskSensitive: true},
 		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto"},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
-		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, TMDB: TMDBConfig{
+		Library:  LibraryConfig{GenreShelves: true},
+		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
 			APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
 		}},
 		Update: UpdateConfig{
@@ -387,6 +409,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Scrape.Validate(); err != nil {
+		return err
+	}
+	if err := c.Library.Validate(); err != nil {
 		return err
 	}
 	return c.Update.Validate()

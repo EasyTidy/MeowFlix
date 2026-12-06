@@ -92,12 +92,19 @@ scrape:
     api_base: https://api.themoviedb.org/3
     image_base: https://image.tmdb.org/t/p
     language: zh-CN
+  write_nfo: true                          # 匹配后写 Emby/Jellyfin/Kodi 兼容的 .nfo
+  download_images: true                    # 下载 poster/fanart/剧照到影片旁边
   roots: []                               # 例：
   # roots:
   #   - path: Z:\电影
   #     kind: auto                          # auto | movies | tv
   #   - path: Z:\剧集
   #     kind: tv
+
+# 资源库首页布局
+library:
+  genre_shelves: true                     # 显示「按类型」胶囊和类型货架
+  genre_rows: []                          # 指定类型；留空自动选最常见的，如 [动作, 剧情]
 
 # 系统托盘图标（仅 Windows；以服务方式运行时不显示）。
 # 菜单：打开设置 / 检查更新 / 重新加载配置 / 打开日志 / 退出。

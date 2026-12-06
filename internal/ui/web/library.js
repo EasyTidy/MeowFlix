@@ -60,8 +60,10 @@ function fmtClock(sec) {
 
 function epLabel(it) {
   if (it.type !== "Episode") return "";
-  const s = it.season_number ? `S${it.season_number}` : "";
-  const e = it.episode_number ? `E${it.episode_number}` : "";
+  const season = it.season_number ?? it.season;
+  const episode = it.episode_number ?? it.episode;
+  const s = season ? `S${season}` : "";
+  const e = episode ? `E${episode}` : "";
   return s + e;
 }
 
@@ -84,7 +86,13 @@ function notConnected(err) {
 
 async function play(itemId, fromStart) {
   if (source === "local") {
-    toast(t("本地库播放将在下一步开放"));
+    try {
+      await api("POST", "api/local/play", { id: Number(itemId) });
+      toast(t("已在本机播放器中开始播放"));
+      setTimeout(() => { if ((location.hash || "#/home").startsWith("#/home")) route(); }, 2000);
+    } catch (e) {
+      toast(t("播放失败：") + e.message, true);
+    }
     return;
   }
   if (playLock) return;
@@ -107,7 +115,7 @@ function card(it, wide) {
   const art = el("div", { class: "art" });
   let url;
   if (wide) {
-    url = it.thumb_url || it.backdrop_url ||
+    url = it.thumb_url || it.backdrop_url || it.primary_url ||
       img(it.type === "Episode" ? it.primary : (it.thumb || it.backdrop || it.primary), 560);
   } else {
     url = it.primary_url || img(it.primary, 300);
@@ -258,6 +266,20 @@ function localError(e) {
     el("p", {}, el("a", { href: "#/settings" }, t("前往设置检查服务器连接")))]);
 }
 
+function localHero(items) {
+  const wrap = el("section", { class: "hero-slide" });
+  const dots = el("div", { class: "dots" });
+  const show = (n) => {
+    const h = hero(items[n]);
+    h.classList.add("local-hero");
+    wrap.replaceChildren(h, dots);
+    dots.querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === n));
+  };
+  items.forEach((_, i) => dots.append(el("i", { class: i === 0 ? "on" : "", onclick: () => show(i) })));
+  show(0);
+  return wrap;
+}
+
 async function viewLocalHome() {
   message([el("p", {}, t("正在加载媒体库…"))]);
   let doc;
@@ -267,7 +289,47 @@ async function viewLocalHome() {
     return message([el("p", {}, t("本地刮削库为空，请先在命令行运行 meowflix scrape。")),
       el("p", {}, el("a", { href: "#/settings" }, t("前往设置检查服务器连接")))]);
   }
-  lib.replaceChildren(...rows.map((r, i) => row(r.title, r.items, false, i === 0 ? "#/movies" : "#/tv")));
+  const nodes = [];
+  if (doc.featured?.length) nodes.push(localHero(doc.featured));
+
+  const hasGenreRows = rows.some((r) => r.kind === "genre");
+  if (hasGenreRows && doc.genres?.length) {
+    const chips = el("div", { class: "genres-bar" });
+    chips.append(el("button", { type: "button", class: "on" }, t("全部")));
+    for (const g of doc.genres.slice(0, 8)) {
+      chips.append(el("button", {
+        type: "button",
+        onclick: () => { location.hash = `#/genre/${encodeURIComponent(g)}`; },
+      }, g));
+    }
+    nodes.push(chips);
+  }
+
+  for (const r of rows) {
+    const wide = r.kind === "continue";
+    const more = r.kind === "genre" ? `#/genre/${encodeURIComponent(r.genre || r.title)}` : null;
+    nodes.push(row(r.title, r.items, wide, more));
+  }
+  lib.replaceChildren(...nodes);
+  window.scrollTo(0, 0);
+}
+
+async function viewGenre(name) {
+  message([el("p", {}, t("正在加载…"))]);
+  const items = [];
+  for (const kind of ["movie", "series"]) {
+    try {
+      const page = await api("GET", "api/local/items?" + new URLSearchParams({ kind, genre: name, limit: 200, sort: "rating" }));
+      items.push(...page.items);
+    } catch (e) { return localError(e); }
+  }
+  if (!items.length) return message([el("p", {}, t("没有找到「{0}」相关的内容。", name))]);
+  lib.replaceChildren(
+    el("div", { class: "grid-head" },
+      el("h1", {}, t("类型：{0}", name)),
+      el("span", { class: "muted small" }, t("共 {0} 部", items.length))),
+    el("div", { class: "grid" }, ...items.map((it) => card(it, false))));
+  window.scrollTo(0, 0);
 }
 
 async function viewLocalGrid(kind, params) {
@@ -534,7 +596,7 @@ async function route() {
   const parts = path.split("/").filter(Boolean);
   const name = parts[0] || "home";
   document.querySelectorAll(".mainnav a").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
-  setTitle({ home: t("主页"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索") }[name] || "");
+  setTitle({ home: t("主页"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
   const settings = name === "settings";
   $("#view-settings").hidden = !settings;
   lib.hidden = settings;
@@ -544,6 +606,7 @@ async function route() {
     case "tv": return viewGrid("tv", params);
     case "item": return viewItem(decodeURIComponent(parts[1] || ""));
     case "search": return viewSearch(params);
+    case "genre": return viewGenre(decodeURIComponent(parts[1] || ""));
     default: return viewHome();
   }
 }
@@ -576,6 +639,14 @@ $("#search-form").addEventListener("submit", (ev) => {
 });
 
 window.addEventListener("hashchange", route);
+// Soft header transition: a blur is always on; the shadow fades in on scroll.
+const topBar = document.querySelector(".top");
+const syncHeader = () => {
+  if (topBar) topBar.classList.toggle("scrolled", window.scrollY > 8);
+};
+window.addEventListener("scroll", syncHeader, { passive: true });
+syncHeader();
+
 // If the first status request fails, still show something.
 setTimeout(() => { if (firstRoute) { firstRoute = false; route(); } }, 4000);
 // Poll faster while something plays so the progress bar moves.

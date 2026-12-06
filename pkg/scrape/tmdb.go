@@ -98,6 +98,12 @@ func (r SearchResult) displayTitle() string {
 	return r.Name
 }
 
+// DisplayTitle is the movie or TV title of a hit (exported for hosts).
+func (r SearchResult) DisplayTitle() string { return r.displayTitle() }
+
+// Year is the release / first-air year of a hit.
+func (r SearchResult) Year() int { return r.year() }
+
 func (r SearchResult) year() int {
 	d := orDefault(r.ReleaseDate, r.FirstAirDate)
 	if len(d) >= 4 {
@@ -106,6 +112,11 @@ func (r SearchResult) year() int {
 		}
 	}
 	return 0
+}
+
+// Genre is one TMDB genre.
+type Genre struct {
+	Name string `json:"name"`
 }
 
 // MovieDetail is the subset of /movie/{id} we store.
@@ -118,6 +129,7 @@ type MovieDetail struct {
 	Runtime    int     `json:"runtime"`
 	Rating     float64 `json:"vote_average"`
 	Release    string  `json:"release_date"`
+	Genres     []Genre `json:"genres"`
 }
 
 // TVDetail is the subset of /tv/{id} we store.
@@ -129,6 +141,7 @@ type TVDetail struct {
 	Backdrop   string  `json:"backdrop_path"`
 	Rating     float64 `json:"vote_average"`
 	FirstAir   string  `json:"first_air_date"`
+	Genres     []Genre `json:"genres"`
 }
 
 // EpisodeInfo is one episode of a season.
@@ -296,6 +309,20 @@ func (t *TMDB) wait(ctx context.Context) error {
 	t.last = time.Now()
 	t.mu.Unlock()
 	return nil
+}
+
+// genreNames flattens TMDB genre objects.
+// GenreNames flattens TMDB genre objects (exported for hosts).
+func GenreNames(genres []Genre) []string { return genreNames(genres) }
+
+func genreNames(genres []Genre) []string {
+	out := make([]string, 0, len(genres))
+	for _, g := range genres {
+		if g.Name != "" {
+			out = append(out, g.Name)
+		}
+	}
+	return out
 }
 
 func orDefault(s, def string) string {
