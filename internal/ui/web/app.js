@@ -677,7 +677,12 @@ async function loadLibSettings() {
   $("#set-key-hint").textContent = s.key_set ? t("已配置，留空保持不变") : t("未配置");
   $("#set-api").value = s.tmdb_api || "";
   $("#set-img").value = s.tmdb_image || "";
-  $("#set-lang").value = s.tmdb_language || "";
+  const langSel = $("#set-lang");
+  const lang = s.tmdb_language || "zh-CN";
+  if (![...langSel.options].some((o) => o.value === lang)) {
+    langSel.append(el("option", { value: lang }, lang));
+  }
+  langSel.value = lang;
   $("#set-nfo").checked = !!s.write_nfo;
   $("#set-images").checked = !!s.download_images;
 }
