@@ -116,6 +116,7 @@ type Daemon struct {
 	scrapeCurrent string
 	scrapeErr     string
 	scrapeCancel  context.CancelFunc
+	logoOnce      sync.Once
 
 	// Owned by the Run goroutine.
 	cfg        *config.Config // last valid config (env applied)
@@ -627,6 +628,26 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 	d.imageBase.Store(orDefaultStr(c.TMDB.ImageBase, config.DefaultTMDBImages))
 	d.scrapeCfg.Store(c)
 	d.log.Info("local library ready", slog.String("db", db))
+	if c.TMDB.APIKey != "" {
+		d.logoOnce.Do(func() { go d.backfillLogos(st) })
+	}
+}
+
+// backfillLogos fills title logos for items indexed before logos were stored.
+func (d *Daemon) backfillLogos(st *scrape.Store) {
+	m, err := d.newMatcher()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	n, err := scrape.BackfillLogos(ctx, st, m, 400)
+	if n > 0 {
+		d.log.Info("logo backfill finished", slog.Int("items", n))
+	}
+	if err != nil && ctx.Err() == nil {
+		d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
+	}
 }
 
 func orDefaultStr(v, def string) string {

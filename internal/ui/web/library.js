@@ -508,6 +508,7 @@ async function viewLocalHome() {
     if (homeScheme === "light" || homeScheme === "dark") mode = homeScheme;
   } catch { /* ignore */ }
   document.body.classList.toggle("local-home-light", mode === "light");
+  document.body.classList.toggle("no-top-fade", doc.top_fade === false);
   renderSideGenres(doc.nav_genres || []);
   const rows = doc.rows || [];
   if (!rows.length) {
@@ -844,13 +845,13 @@ async function route() {
   const params = new URLSearchParams(query || "");
   const parts = path.split("/").filter(Boolean);
   const name = parts[0] || "home";
-  document.querySelectorAll(".mainnav a, .nav-bottom a").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
+  document.querySelectorAll(".mainnav a, .nav-bottom a, #top-settings").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
   const libSettings = name === "settings" && parts[1] === "libraries";
   document.querySelector('.nav-bottom a[data-route="library-settings"]')?.classList.toggle("active", libSettings);
   if (libSettings) {
     document.querySelectorAll('a[data-route="settings"]').forEach((a) => a.classList.remove("active"));
     if (!document.body.classList.contains("nav-side")) {
-      document.querySelector('.mainnav a[data-route="settings"]')?.classList.add("active");
+      document.querySelector('#top-settings')?.classList.add("active");
     }
   }
   setTitle({ home: t("主页"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
@@ -858,6 +859,7 @@ async function route() {
   const homeOverlay = source === "local" && name === "home";
   document.body.classList.toggle("local-home", homeOverlay);
   if (!homeOverlay) {
+    document.body.classList.remove("no-top-fade");
     clearAmbient();
     if (homeBgResize) { homeBgResize(); homeBgResize = null; }
   }
@@ -1059,4 +1061,18 @@ if (typeof window.meowWindow === "function") {
   maxBtn?.addEventListener("click", () => { clearTimeout(hoverTimer); act("maximize"); });
   document.getElementById("win-min")?.addEventListener("click", () => act("minimize"));
   document.getElementById("win-close")?.addEventListener("click", () => act("close"));
+}
+
+// Auto-hide the native window buttons while the mouse is idle; moving the
+// mouse (or using the keyboard) brings them back.
+if (document.querySelector(".window-controls")) {
+  let winIdle;
+  const wakeControls = () => {
+    document.body.classList.remove("win-idle");
+    clearTimeout(winIdle);
+    winIdle = setTimeout(() => document.body.classList.add("win-idle"), 3000);
+  };
+  ["mousemove", "mousedown", "wheel", "keydown", "touchstart"].forEach((evt) =>
+    window.addEventListener(evt, wakeControls, { passive: true }));
+  wakeControls();
 }

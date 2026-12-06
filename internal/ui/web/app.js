@@ -735,6 +735,8 @@ async function loadLibAppearance() {
   if (ambient) ambient.value = lib.ambient || "follow";
   const genres = $("#lib-genres");
   if (genres) genres.checked = lib.genre_shelves !== false;
+  const topFade = $("#lib-top-fade");
+  if (topFade) topFade.checked = lib.top_fade !== false;
 
   const box = $("#lib-nav-genres");
   if (!box) return;
@@ -843,7 +845,7 @@ $("#lib-appearance-save").addEventListener("click", async (ev) => {
     if (!loaded) await loadConfig();
     const cfg = structuredClone(loaded);
     const navGenres = [...document.querySelectorAll("#lib-nav-genres input:checked")].map((x) => x.value);
-    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, nav_genres: navGenres };
+    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, top_fade: $("#lib-top-fade").checked, nav_genres: navGenres };
     renderStatus(await api("PUT", "api/config", cfg));
     loaded = cfg;
     flash($("#lib-appearance-msg"), t("已保存。"), true);

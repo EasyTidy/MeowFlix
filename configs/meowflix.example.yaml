@@ -109,6 +109,7 @@ library:
   genre_rows: []                          # 指定类型；留空自动选最常见的，如 [动作, 剧情]
   ambient: follow                         # 首页封面渐变底色：follow 跟随海报主色 | dark 深色 | light 浅色
   nav_genres: []                          # 侧边栏类型快捷入口；留空不显示，如 [剧情, 动作]
+  top_fade: true                          # 顶部渐变：true 顶栏向海报渐变过渡 | false 纯色顶栏
 
 # 系统托盘图标（仅 Windows；以服务方式运行时不显示）。
 # 菜单：打开设置 / 检查更新 / 重新加载配置 / 打开日志 / 退出。

@@ -40,10 +40,6 @@
       <span>剧集</span>
     </a>
     <div id="side-genres" class="side-genres"></div>
-    <a href="#/settings" data-route="settings" class="top-settings" title="设置">
-      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
-      <span>设置</span>
-    </a>
   </nav>
   <div class="nav-bottom">
     <a href="#/settings/libraries" data-route="library-settings" title="媒体库设置">
@@ -51,7 +47,7 @@
       <span>媒体库设置</span>
     </a>
     <a href="#/settings" data-route="settings" title="设置">
-      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1Z"/></svg>
       <span>设置</span>
     </a>
   </div>
@@ -63,6 +59,9 @@
   </form>
   <button type="button" id="lang-toggle" class="theme-toggle lang-toggle" title="切换语言">文/A</button>
   <button type="button" id="theme-toggle" class="theme-toggle" title="切换明亮 / 暗色">◐</button>
+  <a href="#/settings" data-route="settings" id="top-settings" class="theme-toggle settings-toggle" title="设置" aria-label="设置">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1Z"/></svg>
+  </a>
 </header>
 
 <div class="titlebar-strip"></div>
@@ -165,6 +164,8 @@
         </select>
         <div class="hint">跟随海报会从封面主色生成渐变；深色 / 浅色使用固定底色。</div></div>
       <div class="field"><label for="lib-genres">类型货架</label><input id="lib-genres" type="checkbox"></div>
+      <div class="field"><label for="lib-top-fade">顶部渐变</label><input id="lib-top-fade" type="checkbox"></div>
+      <div class="hint">关闭后首页顶栏使用纯色，不再向下渐变过渡。</div>
       <p class="muted small">类型来自刮削结果；关闭货架不会删除数据。</p>
       <div class="field"><label>侧边栏类型</label>
         <div id="lib-nav-genres" class="genre-checks"></div>

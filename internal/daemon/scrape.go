@@ -133,6 +133,13 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 			break
 		}
 	}
+	if ctx.Err() == nil && lastErr == nil {
+		if n, err := scrape.BackfillLogos(ctx, st, matcher, 500); n > 0 {
+			d.log.Info("logo backfill finished", slog.Int("items", n))
+		} else if err != nil && ctx.Err() == nil {
+			d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
+		}
+	}
 	d.scrapeMu.Lock()
 	d.scrapeRunning = false
 	d.scrapePhase = ""

@@ -581,6 +581,34 @@ func (s *Store) Progress(itemID int64) (position, duration float64, ok bool) {
 	return position, duration, err == nil
 }
 
+// ItemsMissingLogo lists matched movies/series that still need a title logo.
+func (s *Store) ItemsMissingLogo(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.Query(itemColumns+` WHERE logo = '' AND tmdb_id > 0
+		AND kind IN ('movie','series') ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// SetItemLogo updates only the title logo path of one item.
+func (s *Store) SetItemLogo(id int64, logo string) error {
+	_, err := s.db.Exec(`UPDATE items SET logo=?, updated_at=? WHERE id=?`, logo, time.Now().Unix(), id)
+	return err
+}
+
 // ClearProgress forgets local playback progress for an item.
 func (s *Store) ClearProgress(itemID int64) error {
 	_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID)

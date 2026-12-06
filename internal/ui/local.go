@@ -214,7 +214,7 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"featured": featured, "genres": genres, "rows": rows, "ambient": ambient,
-		"nav_genres": settings.NavGenres,
+		"nav_genres": settings.NavGenres, "top_fade": settings.TopFade,
 	})
 }
 

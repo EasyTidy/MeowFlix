@@ -736,3 +736,55 @@ body.app-window:not(.nav-side) .top .mainnav a.active {
   color: inherit;
   box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 32%, transparent), 0 2px 8px rgba(0,0,0,.08);
 }
+
+/* Top-layout glass controls: source switch, language/theme and settings
+   share the same translucent capsule treatment as the navigation. */
+body:not(.nav-side) .top .source-switch {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+}
+body:not(.nav-side) .top .source-switch button {
+  color: color-mix(in srgb, currentColor 74%, transparent);
+  text-shadow: none;
+}
+body:not(.nav-side) .top .source-switch button.active {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  color: inherit;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent);
+}
+body:not(.nav-side) .top .theme-toggle {
+  border: 0;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 25%, transparent);
+  color: inherit; text-shadow: none;
+}
+body:not(.nav-side) .top .theme-toggle:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+body:not(.nav-side) .top #top-settings {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border-radius: 99px; text-decoration: none;
+}
+body:not(.nav-side) .top #top-settings svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor;
+  stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+body:not(.nav-side) .top #top-settings.active {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent);
+}
+body.nav-side #top-settings { display: none; }
+
+/* Solid header when the user turns off the local-home top fade. */
+body.local-home.no-top-fade .top,
+body.local-home.no-top-fade .top.scrolled {
+  background: var(--chrome, #101820);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Window buttons fade out while the mouse is idle. */
+body.app-window .window-controls { transition: opacity .3s ease; }
+body.app-window.win-idle .window-controls { opacity: 0; pointer-events: none; }

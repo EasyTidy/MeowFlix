@@ -446,3 +446,39 @@ func SortedPaths(paths []string) []string {
 	sort.Slice(out, func(i, j int) bool { return qualityRank(out[i]) > qualityRank(out[j]) })
 	return out
 }
+
+// BackfillLogos fetches title logos for matched movies and series that were
+// stored without one (for example when a detail request failed during a
+// scan). It is safe to call repeatedly; only rows with an empty logo are read.
+func BackfillLogos(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingLogo(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		var logo string
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				logo = d.Logo
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				logo = d.Logo
+			}
+		}
+		if logo != "" {
+			if err := st.SetItemLogo(it.ID, logo); err == nil {
+				done++
+			}
+		}
+	}
+	return done, nil
+}
