@@ -270,6 +270,11 @@ function renderStatus(s) {
     badge.className = "badge " + s.state;
     badge.textContent = (STATE_TEXT[s.state] || s.state) + (s.playing ? t(" · 播放中") : "");
   }
+  const navpos = $("#navpos-toggle");
+  if (navpos && s.nav) {
+    navpos.title = s.nav === "side" ? t("切换到顶部导航") : t("切换到侧边导航");
+    navpos.setAttribute("aria-label", navpos.title);
+  }
   const e = s.emby || {};
   const es = $("#emby-state");
   if (es) {
@@ -426,6 +431,22 @@ async function showSettingsTab(name) {
   if (name === "emby") await loadEmbyServers();
 }
 window.meowSelectSettingsTab = showSettingsTab;
+
+// Toggle between the side rail and the top bar. The settings page keeps the
+// same option (ui.nav); both write the config file.
+async function toggleNavPosition() {
+  try {
+    const doc = await api("GET", "api/config");
+    const cfg = doc.config;
+    const next = cfg.ui?.nav === "side" ? "top" : "side";
+    cfg.ui = Object.assign({}, cfg.ui, { nav: next });
+    const s = await api("PUT", "api/config", cfg);
+    renderStatus(s);
+    say(t(next === "side" ? "已切换到侧边导航" : "已切换到顶部导航"));
+  } catch (e) {
+    say(t("切换失败：") + e.message, true);
+  }
+}
 
 // ---- saved Emby/Jellyfin servers -------------------------------------------
 let embyServers = { servers: [], active_id: 0 };
@@ -695,6 +716,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("#emby-cancel")?.addEventListener("click", closeEmbyModal);
   $("#emby-save")?.addEventListener("click", saveEmby);
   $("#emby-modal")?.addEventListener("click", (ev) => { if (ev.target.id === "emby-modal") closeEmbyModal(); });
+  $("#navpos-toggle")?.addEventListener("click", toggleNavPosition);
   $("#theme-toggle").addEventListener("click", () => {
     const next = window.meowTheme?.current?.() === "dark" ? "light" : "dark";
     // Persist the choice and keep the artwork pages in the same scheme.
