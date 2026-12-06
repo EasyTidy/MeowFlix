@@ -929,7 +929,7 @@ body.app-window.nav-side #view-settings { position: relative; }
 body.app-window.nav-side #view-library::before,
 body.app-window.nav-side #view-settings::before {
   content: ""; position: absolute; top: 40px; left: 0;
-  width: 16px; height: 16px; z-index: 3; pointer-events: none;
+  width: 8px; height: 8px; z-index: 3; pointer-events: none;
   background: var(--chrome, var(--header-bg));
-  border-bottom-right-radius: 16px;
+  border-bottom-right-radius: 8px;
 }
