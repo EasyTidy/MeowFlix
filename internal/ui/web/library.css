@@ -276,10 +276,22 @@ body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(-
 }
 .badge-corner.done { background: rgba(46,139,87,.95); }
 .play-overlay {
-  position: absolute; inset: 0; display: grid; place-items: center; opacity: 0; transition: opacity .15s;
-  background: rgba(0,0,0,.35); font-size: 34px; color: #fff;
+  position: absolute; left: 50%; top: 50%; z-index: 2;
+  width: 54px; height: 54px; margin: -27px 0 0 -27px;
+  display: grid; place-items: center;
+  border-radius: 50%; background: rgba(64, 64, 70, .74); color: #fff;
+  box-shadow: 0 8px 22px -10px rgba(0, 0, 0, .65);
+  opacity: 0; pointer-events: none; transform: scale(.9);
+  transition: opacity .15s ease, background-color .15s ease, transform .15s ease;
 }
-.card-item:hover .play-overlay { opacity: 1; }
+.play-overlay svg { width: 22px; height: 22px; margin-left: 2px; fill: currentColor; }
+/* Hovering the card shows the gray badge; hovering the badge turns it accent. */
+.card-item:hover .play-overlay,
+.card-item:focus-visible .play-overlay,
+.episode:hover .play-overlay {
+  opacity: 1; pointer-events: auto; transform: scale(1);
+}
+.play-overlay:hover { background: var(--accent); }
 
 /* Grid pages */
 .grid-head { display: flex; align-items: center; gap: 12px; padding: 22px 28px 14px; flex-wrap: wrap; }

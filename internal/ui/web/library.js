@@ -169,7 +169,7 @@ function card(it, wide) {
   if (it.played_percentage > 0 && !it.played) art.append(progressBar(it.played_percentage));
   if (it.type === "Series" && it.unplayed_count > 0) art.append(el("span", { class: "badge-corner" }, String(it.unplayed_count)));
   else if (it.played) art.append(el("span", { class: "badge-corner done" }, "✓"));
-  art.append(el("div", { class: "play-overlay" }, "▶"));
+  art.append(playBadge());
 
   let title = it.name, sub = yearText(it);
   if (it.type === "Episode") {
@@ -185,6 +185,15 @@ function card(it, wide) {
     play(it.id);
   });
   return a;
+}
+
+// Circular play badge shown over artwork: gray by default, accent when the
+// pointer is on the badge itself. Only this badge plays; the rest of a card
+// opens the detail page.
+function playBadge() {
+  const b = el("div", { class: "play-overlay", title: t("播放"), "aria-label": t("播放") });
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+  return b;
 }
 
 function progressBar(pct) {
@@ -962,7 +971,7 @@ function episodeRow(ep) {
   const art = el("div", { class: "art" });
   bg(art, ep.primary_url || img(ep.primary, 440));
   if (ep.played_percentage > 0 && !ep.played) art.append(progressBar(ep.played_percentage));
-  art.append(el("div", { class: "play-overlay" }, "▶"));
+  art.append(playBadge());
   const side = el("div", { class: "side" });
   if (ep.runtime_ticks) side.append(el("div", {}, fmtRuntime(ep.runtime_ticks)));
   if (ep.played) side.append(el("div", { class: "check" }, t("✓ 已看")));
