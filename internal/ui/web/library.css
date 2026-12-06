@@ -975,3 +975,18 @@ body.searching .mainnav { display: none; }
 }
 .search-tab:hover { color: var(--lib-text); background: var(--chip); }
 .search-tab.active { background: var(--chip-hover); border-color: transparent; color: var(--lib-text); }
+
+/* Search page: the header search field takes the place of the hidden nav. */
+body.searching .search {
+  flex: 1 1 auto; width: min(620px, 100%); max-width: 620px; height: 44px;
+  margin: 0 12px; border: 1px solid var(--border); border-radius: 99px;
+  background: var(--card); overflow: hidden;
+  box-shadow: 0 6px 18px -16px var(--shadow-strong);
+}
+body.searching .search input {
+  width: 100%; opacity: 1; padding: 0 16px 0 40px; height: 100%;
+}
+body.searching .search-toggle { width: 40px; }
+body.searching .search .search-ico { width: 18px; height: 18px; opacity: .6; }
+.search-head { position: relative; height: 40px; margin: 18px 28px 0; }
+.search-head .search-back { position: static; margin: 0; }

@@ -697,31 +697,18 @@ async function viewGrid(kind, params) {
   await load();
 }
 
-// A dedicated search page: back button, centered search field, type tabs.
-function searchTop(term, type) {
+// Dedicated search page: the header search field replaces the nav, a back
+// button and type tabs sit above the results.
+let currentSearchType = "movie";
+
+function searchBack() {
   const back = el("button", { type: "button", class: "search-back", title: t("返回"), "aria-label": t("返回") });
   back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
   back.addEventListener("click", () => {
     if (history.length > 1) history.back();
     else location.hash = "#/home";
   });
-
-  const form = el("form", { class: "search-hero", role: "search" });
-  const btn = el("button", { type: "submit", class: "search-hero-btn", "aria-label": t("搜索") });
-  btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
-  const input = el("input", {
-    type: "search", class: "search-hero-input", placeholder: t("搜索电影、剧集…"),
-    autocomplete: "off", value: term,
-  });
-  form.append(btn, input);
-  form.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const q = input.value.trim();
-    const p = new URLSearchParams({ q });
-    if (type) p.set("type", type);
-    location.hash = "#/search?" + p;
-  });
-  return el("div", { class: "search-top" }, back, form);
+  return back;
 }
 
 function searchTabs(term, type) {
@@ -735,22 +722,27 @@ function searchTabs(term, type) {
     });
     wrap.append(b);
   };
-  add("", t("聚合搜索"));
   add("movie", t("电影"));
-  add("tv", t("剧集"));
+  add("series", t("剧"));
+  add("episode", t("集"));
+  add("people", t("演职人员"));
   return wrap;
 }
 
 function renderSearch(term, type, content) {
+  currentSearchType = type;
   lib.replaceChildren(
-    el("div", { class: "search-page" }, searchTop(term, type), searchTabs(term, type), ...content));
+    el("div", { class: "search-page" },
+      el("div", { class: "search-head" }, searchBack()),
+      searchTabs(term, type),
+      ...content));
   window.scrollTo(0, 0);
-  requestAnimationFrame(() => document.querySelector(".search-hero-input")?.focus());
+  requestAnimationFrame(() => document.querySelector("#search-input")?.focus());
 }
 
 async function viewLocalSearch(params) {
   const term = (params.get("q") || "").trim();
-  const type = params.get("type") || "";
+  const type = params.get("type") || "movie";
   $("#search-input").value = term;
   if (!term) {
     return renderSearch("", type, [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
@@ -762,7 +754,9 @@ async function viewLocalSearch(params) {
   } catch (e) { return localError(e); }
   let items = page.items || [];
   if (type === "movie") items = items.filter((it) => it.type === "Movie");
-  else if (type === "tv") items = items.filter((it) => it.type === "Series");
+  else if (type === "series") items = items.filter((it) => it.type === "Series");
+  else if (type === "episode") items = items.filter((it) => it.type === "Episode");
+  else items = []; // the local index does not store cast/crew
   if (!items.length) {
     return renderSearch(term, type, [el("div", { class: "lib-msg" }, el("p", {}, t("没有找到「{0}」相关的内容。", term)))]);
   }
@@ -775,8 +769,8 @@ async function viewLocalSearch(params) {
 async function viewSearch(params) {
   if (source === "local") return viewLocalSearch(params);
   const term = (params.get("q") || "").trim();
-  const type = params.get("type") || "";
-  const apiType = type === "movie" ? "Movie" : type === "tv" ? "Series" : "Movie,Series,Episode";
+  const type = params.get("type") || "movie";
+  const apiType = { movie: "Movie", series: "Series", episode: "Episode", people: "Person" }[type] || "Movie";
   $("#search-input").value = term;
   if (!term) {
     return renderSearch("", type, [el("div", { class: "lib-msg" }, el("p", {}, t("输入关键字搜索电影和剧集。")))]);
@@ -1047,7 +1041,9 @@ searchForm.addEventListener("submit", (ev) => {
   ev.preventDefault();
   const q = searchInput.value.trim();
   searchForm.classList.remove("open");
-  location.hash = "#/search?" + new URLSearchParams({ q });
+  const p = new URLSearchParams({ q });
+  if (document.body.classList.contains("searching")) p.set("type", currentSearchType || "movie");
+  location.hash = "#/search?" + p;
 });
 
 window.addEventListener("hashchange", route);

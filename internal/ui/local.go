@@ -334,7 +334,7 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out []localItem
-	for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries} {
+	for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries, scrape.KindEpisode} {
 		items, _, err := st.ListItems(scrape.Query{Kind: kind, Search: term, Limit: 30, Sort: scrape.SortTitle})
 		if err != nil {
 			writeErr(w, r, http.StatusInternalServerError, err)

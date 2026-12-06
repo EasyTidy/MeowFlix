@@ -264,7 +264,7 @@ Object.assign(window.meowLang.EN, {
   "最新添加": "Recently added", "最新上映": "Newest releases", "名称": "Name", "评分最高": "Top rated", "年份": "Year",
   "共 {0} 部": "{0} titles", "共 {0} 项": "{0} items", "加载更多": "Load more",
   "输入关键字搜索电影和剧集。": "Type a keyword to search movies and shows.", "搜索中…": "Searching…",
-  "聚合搜索": "All results", "返回": "Back",
+  "聚合搜索": "All results", "返回": "Back", "剧": "Shows", "集": "Episodes", "演职人员": "People",
   "没有找到「{0}」相关的内容。": "Nothing found for \"{0}\".", "搜索：{0}": "Search: {0}",
   "▶ 播放": "▶ Play", "▶ 继续播放（{0}）": "▶ Resume ({0})", "从头播放": "Play from start", "详情": "Details",
   "{0} 小时 {1} 分钟": "{0} h {1} min", "{0} 分钟": "{0} min", "已完结": "Ended", "连载中": "Continuing",
