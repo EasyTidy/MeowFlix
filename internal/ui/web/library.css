@@ -921,13 +921,9 @@ body.app-window.nav-side #theme-toggle:hover { background: rgba(127,127,127,.22)
 body.nav-side.nav-collapsed #lang-toggle,
 body.nav-side.nav-collapsed #theme-toggle { display: grid; }
 
-/* The junction between the title strip, side rail and content is rounded. */
+/* The chrome side of the junction is rounded: the title strip's lower-left
+   corner curves while the content keeps its square top-left corner. */
 body.app-window.nav-side .titlebar-strip {
   left: var(--nav-w);
   border-bottom-left-radius: 12px;
 }
-body.app-window.nav-side #view-library,
-body.app-window.nav-side #view-settings {
-  border-top-left-radius: 12px;
-}
-body.app-window.nav-side #view-library { overflow: hidden; }
