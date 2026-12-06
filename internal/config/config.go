@@ -44,6 +44,9 @@ type Config struct {
 type LibraryConfig struct {
 	GenreShelves bool     `yaml:"genre_shelves" json:"genre_shelves"`
 	GenreRows    []string `yaml:"genre_rows" json:"genre_rows"` // empty = pick the most common genres
+	// Ambient selects the colour the home artwork fades into:
+	// follow (sample the artwork), dark, or light.
+	Ambient string `yaml:"ambient" json:"ambient"`
 }
 
 // Validate checks the library section on its own.
@@ -52,6 +55,11 @@ func (l LibraryConfig) Validate() error {
 		if strings.TrimSpace(g) == "" {
 			return fmt.Errorf("library.genre_rows[%d] is empty", i)
 		}
+	}
+	switch l.Ambient {
+	case "", "follow", "dark", "light":
+	default:
+		return fmt.Errorf("library.ambient must be follow, dark or light")
 	}
 	return nil
 }
@@ -316,7 +324,7 @@ func Default() *Config {
 		Log:      LogConfig{Level: "info", MaskSensitive: true},
 		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto"},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
-		Library:  LibraryConfig{GenreShelves: true},
+		Library:  LibraryConfig{GenreShelves: true, Ambient: "follow"},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
 			APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
 		}},

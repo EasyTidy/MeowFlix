@@ -386,7 +386,13 @@ function shadeHex(color, factor) {
   return "#" + c.join("");
 }
 
-function setAmbientColor(color, chrome) {
+// Fixed alternatives to the sampled artwork colours (library.ambient).
+const FIXED_AMBIENT = {
+  dark: { ambient: "#15161b", chrome: "#0f1116", light: false },
+  light: { ambient: "#f2f0eb", chrome: "#f5f3ee", light: true },
+};
+
+function setAmbientColor(color, chrome, light = false) {
   if (!document.body.classList.contains("local-home")) return;
   document.documentElement.style.setProperty("--ambient", color);
   // The native caption cannot take an image, so the header starts with this
@@ -394,19 +400,24 @@ function setAmbientColor(color, chrome) {
   // caption/header boundary are then the same colour.
   const cap = chrome || shadeHex(color, 0.5);
   document.documentElement.style.setProperty("--chrome", cap);
-  window.meowTheme?.setTitleBar?.(cap, true);
+  window.meowTheme?.setTitleBar?.(cap, !light);
 }
 
 function clearAmbient() {
   document.documentElement.style.removeProperty("--ambient");
   document.documentElement.style.removeProperty("--chrome");
+  document.body.classList.remove("local-home-light");
   window.meowTheme?.setTitleBar?.(null);
 }
 
-async function localHero(items, pageBg) {
+async function localHero(items, pageBg, mode) {
   // Pre-compute every featured backdrop's colours so switching slides does
-  // not wait for a canvas read (which caused a visible colour hop).
-  const palettes = await Promise.all(items.map((it) => computePalette(it.backdrop_url)));
+  // not wait for a canvas read (which caused a visible colour hop). In the
+  // fixed dark/light modes no sampling is needed at all.
+  const fixed = FIXED_AMBIENT[mode] || null;
+  const palettes = fixed
+    ? items.map(() => fixed)
+    : await Promise.all(items.map((it) => computePalette(it.backdrop_url)));
   const wrap = el("section", { class: "hero-slide" });
   const dots = el("div", { class: "dots" });
   let current = -1;
@@ -433,7 +444,7 @@ async function localHero(items, pageBg) {
     }
     current = n;
     pageBg?.set(items[n].backdrop_url);
-    setAmbientColor(palettes[n].ambient, palettes[n].chrome);
+    setAmbientColor(palettes[n].ambient, palettes[n].chrome, palettes[n].light);
     dots.querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === n));
   };
 
@@ -449,6 +460,8 @@ async function viewLocalHome() {
   message([el("p", {}, t("正在加载媒体库…"))]);
   let doc;
   try { doc = await api("GET", "api/local/home"); } catch (e) { return localError(e); }
+  const mode = doc.ambient === "dark" || doc.ambient === "light" ? doc.ambient : "follow";
+  document.body.classList.toggle("local-home-light", mode === "light");
   const rows = doc.rows || [];
   if (!rows.length) {
     return message([el("p", {}, t("本地刮削库为空，请先在命令行运行 meowflix scrape。")),
@@ -458,7 +471,10 @@ async function viewLocalHome() {
   const pageBg = createPageBg();
   trackHeaderOffset(pageBg.node);
   if (doc.featured?.length) {
-    nodes.push(await localHero(doc.featured, pageBg));
+    nodes.push(await localHero(doc.featured, pageBg, mode));
+  } else if (FIXED_AMBIENT[mode]) {
+    const f = FIXED_AMBIENT[mode];
+    setAmbientColor(f.ambient, f.chrome, f.light);
   }
 
   const hasGenreRows = rows.some((r) => r.kind === "genre");

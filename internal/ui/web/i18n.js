@@ -188,6 +188,8 @@ Object.assign(window.meowLang.EN, {
   "越靠前越优先，每行一个": "Higher lines win. One per line",
   "界面风格": "Theme", "跟随系统": "Follow system", "明亮": "Light", "暗色": "Dark",
   "右上角 ◐ 按钮可在本窗口临时切换": "The ◐ button at the top right switches it for this window",
+  "首页背景": "Home background", "跟随海报": "Follow artwork", "深色": "Dark", "浅色": "Light",
+  "本地媒体库首页封面渐变的颜色；跟随海报会使用封面主色": "Gradient colour on the local library home; Follow artwork samples the poster",
   "界面语言": "Language", "中文": "中文 (Chinese)", "右上角 文/A 按钮可在本窗口临时切换": "The 文/A button at the top right switches it for this window",
   "显示托盘图标": "Show tray icon", "仅 Windows。以服务方式运行时不显示": "Windows only. Not shown when running as a service",
   "图标样式": "Icon style", "托盘图标和本页图标，保存后立即切换": "Tray and page icon; switches as soon as you save",

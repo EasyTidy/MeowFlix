@@ -211,10 +211,12 @@ ui:
 library:
   genre_shelves: true      # 显示「按类型」胶囊和类型货架
   genre_rows: []           # 指定类型；留空自动选最常见的，如 [动作, 剧情]
+  ambient: follow          # 首页渐变底色：follow 跟随海报主色 | dark 深色 | light 浅色
 ```
 
 类型来自刮削时写入 SQLite 的 TMDB genres；关闭货架不会删除数据，重新打开无需重扫。
-设置页「资源库」分区可以开关和填写指定类型，保存后即时生效。
+`ambient` 控制首页封面渐变到哪种底色：`follow` 跟随海报主色，`dark` / `light` 固定使用
+深色或浅色方案。设置页「设置 → 首页背景」可以直接选择。
 
 **媒体库与刮削参数保存在 SQLite（类似 tinyMediaManager）**：设置页「媒体库」页可以
 添加/编辑/删除媒体库目录、选择类型与启用状态，并配置 TMDB Key/镜像/语言、NFO 与图片开关。

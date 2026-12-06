@@ -204,8 +204,12 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, localRow{Kind: "top", Title: i18n.T(lang, "高分推荐"), Items: items[:min(18, len(items))]})
 	}
 
+	ambient := settings.Ambient
+	if ambient == "" {
+		ambient = "follow"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"featured": featured, "genres": genres, "rows": rows,
+		"featured": featured, "genres": genres, "rows": rows, "ambient": ambient,
 	})
 }
 
