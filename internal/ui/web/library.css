@@ -992,7 +992,11 @@ body.searching .search .search-ico { width: 18px; height: 18px; opacity: .6; }
 .search-head .search-back { position: static; margin: 0; }
 
 /* Search page refinements: borderless field, back + filters on one row. */
-body.searching .search { border: 0; }
+body.searching .search {
+  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  box-sizing: border-box;
+  box-shadow: 0 6px 18px -14px var(--shadow-strong), inset 0 1px 0 color-mix(in srgb, #fff 40%, transparent);
+}
 body.searching .search input { outline: 0; }
 .search-head { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin: 18px 28px 0; }
 .search-head .search-tabs { padding: 0; }
