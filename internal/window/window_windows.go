@@ -96,6 +96,7 @@ const (
 	vkLButton     = 0x01
 
 	wmClose       = 0x0010
+	wmNCCalcSize  = 0x0083
 	wmNCHitTest   = 0x0084
 	htClient      = 1
 	htCaption     = 2
@@ -184,8 +185,10 @@ func Run(opts Options) error {
 	}
 	defer w.Destroy()
 	hwnd := windows.HWND(uintptr(w.Window()))
-	makeFrameless(hwnd)
 	installCaptionToggle(hwnd, w)
+	// Re-run NC calculation after installing the subclass: WM_NCCALCSIZE
+	// removes the thick frame's invisible border from the client area.
+	_, _, _ = procSetWindowPos.Call(uintptr(hwnd), 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpFrame)
 	w.SetSize(int(px(900)), int(px(600)), webview.HintMin)
 	// Show it explicitly: go-webview2's ShowWindow call is the process's
 	// first one and can be overridden by a SW_HIDE start-up flag from the
@@ -235,6 +238,10 @@ func Run(opts Options) error {
 			_, _, _ = procPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
 		case "drag":
 			startWindowDrag(hwnd)
+		default:
+			if strings.HasPrefix(action, "resize:") {
+				startWindowResize(hwnd, strings.TrimPrefix(action, "resize:"))
+			}
 		}
 	})
 
@@ -391,6 +398,9 @@ func (c *chrome) setWindowIcon(which, metric uintptr, data []byte) {
 func installCaptionToggle(hwnd windows.HWND, w webview.WebView) {
 	captionWebview = w
 	captionProc = windows.NewCallback(func(h, msg, wp, lp uintptr) uintptr {
+		if msg == wmNCCalcSize && wp != 0 {
+			return 0 // client area = whole window
+		}
 		if msg == wmNCHitTest {
 			return captionHitTest(h, lp)
 		}
@@ -482,6 +492,77 @@ func startWindowDrag(hwnd windows.HWND) {
 			y := wr.Top + (cur.Y - start.Y)
 			_, _, _ = procSetWindowPos.Call(uintptr(hwnd), 0, uintptr(x), uintptr(y),
 				0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
+			time.Sleep(8 * time.Millisecond)
+		}
+	}()
+}
+
+// startWindowResize resizes the frameless window from a page edge. The
+// direction is a combination of n/s/e/w (e.g. "se").
+func startWindowResize(hwnd windows.HWND, dir string) {
+	if dir == "" {
+		return
+	}
+	dragMu.Lock()
+	if dragging {
+		dragMu.Unlock()
+		return
+	}
+	dragging = true
+	dragMu.Unlock()
+
+	var start, cur winPoint
+	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&start)))
+	var wr winRect
+	_, _, _ = procGetWindowRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&wr)))
+	dpi, _, _ := procGetDpiForWindow.Call(uintptr(hwnd))
+	scale := 1.0
+	if dpi > 0 {
+		scale = float64(dpi) / 96
+	}
+	minW := int32(640 * scale)
+	minH := int32(480 * scale)
+
+	go func() {
+		defer func() {
+			dragMu.Lock()
+			dragging = false
+			dragMu.Unlock()
+		}()
+		for {
+			b, _, _ := procGetAsyncKeyState.Call(vkLButton)
+			if int16(b) >= 0 {
+				return
+			}
+			_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&cur)))
+			dx, dy := cur.X-start.X, cur.Y-start.Y
+			l, t, r, btm := wr.Left, wr.Top, wr.Right, wr.Bottom
+			if strings.Contains(dir, "w") {
+				l = wr.Left + dx
+				if r-l < minW {
+					l = r - minW
+				}
+			}
+			if strings.Contains(dir, "e") {
+				r = wr.Right + dx
+				if r-l < minW {
+					r = l + minW
+				}
+			}
+			if strings.Contains(dir, "n") {
+				t = wr.Top + dy
+				if btm-t < minH {
+					t = btm - minH
+				}
+			}
+			if strings.Contains(dir, "s") {
+				btm = wr.Bottom + dy
+				if btm-t < minH {
+					btm = t + minH
+				}
+			}
+			_, _, _ = procSetWindowPos.Call(uintptr(hwnd), 0, uintptr(l), uintptr(t),
+				uintptr(r-l), uintptr(btm-t), swpNoZOrder|swpNoActivate)
 			time.Sleep(8 * time.Millisecond)
 		}
 	}()

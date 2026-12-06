@@ -939,8 +939,20 @@ try {
 // sidebar logo row and the content top) moves the window through the host.
 if (typeof window.meowWindow === "function") {
   document.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || e.clientY > 40) return;
+    if (e.button !== 0) return;
     if (e.target.closest("button, input, select, textarea, .window-controls, .tabs")) return;
+    const edge = 6;
+    let dir = "";
+    if (e.clientX <= edge) dir += "w";
+    else if (e.clientX >= innerWidth - edge) dir += "e";
+    if (e.clientY <= edge) dir += "n";
+    else if (e.clientY >= innerHeight - edge) dir += "s";
+    if (dir) {
+      e.preventDefault();
+      try { window.meowWindow("resize:" + dir); } catch { /* ignore */ }
+      return;
+    }
+    if (e.clientY > 32) return;
     if (e.target.closest("a:not(.brand)")) return;
     e.preventDefault();
     try { window.meowWindow("drag"); } catch { /* ignore */ }
