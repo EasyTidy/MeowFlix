@@ -1021,3 +1021,6 @@ body.nav-side.searching .search {
 /* Carousel: fade the outgoing title out immediately to avoid double titles. */
 .hero-slide > .hero.local-hero.hero-enter { transition: opacity .26s ease; }
 .hero-slide > .hero.local-hero.hero-leave { opacity: 0; transition: opacity .12s ease; pointer-events: none; }
+
+/* Home billboard: clicking anywhere except the action buttons opens detail. */
+.hero.hero-clickable { cursor: pointer; }

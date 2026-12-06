@@ -356,7 +356,20 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusNotFound, err)
 		return
 	}
-	doc := map[string]any{"item": h.toLocalItem(*it)}
+	// The detail hero mirrors the home billboard: a movie uses its own
+	// progress, a series uses the most recently watched unfinished episode.
+	d := h.toLocalItem(*it)
+	switch it.Kind {
+	case scrape.KindMovie:
+		if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+			d.Position, d.Duration = pos, dur
+		}
+	case scrape.KindSeries:
+		if _, pos, dur, ok, err := st.ResumeEpisode(it.Key); err == nil && ok {
+			d.Position, d.Duration = pos, dur
+		}
+	}
+	doc := map[string]any{"item": d}
 	if it.Kind == scrape.KindSeries {
 		eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500})
 		if err != nil {
@@ -365,7 +378,14 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 		}
 		out := make([]localItem, 0, len(eps))
 		for _, ep := range eps {
-			out = append(out, h.toLocalItem(ep))
+			e := h.toLocalItem(ep)
+			if pos, dur, ok := st.Progress(ep.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+				e.Position, e.Duration = pos, dur
+				if dur > 0 {
+					e.Progress = pos / dur * 100
+				}
+			}
+			out = append(out, e)
 		}
 		doc["episodes"] = out
 	}

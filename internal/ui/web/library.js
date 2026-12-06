@@ -250,8 +250,8 @@ function hero(it, { detail = false } = {}) {
   actions.append(el("button", { type: "button", class: "btn-play", onclick: () => play(it.id) },
     resumable ? t("▶ 继续播放（{0}）", fmtClock(resumeSec)) : t("▶ 播放")));
   if (resumable) actions.append(el("button", { type: "button", class: "btn-ghost", onclick: () => play(it.id, true) }, t("从头播放")));
+  const target = it.type === "Episode" ? (it.series_id || it.id) : it.id;
   if (!detail) {
-    const target = it.type === "Episode" ? (it.series_id || it.id) : it.id;
     actions.append(el("a", { class: "btn-ghost", href: `#/item/${encodeURIComponent(target)}` }, t("详情")));
   }
   body.append(actions);
@@ -260,7 +260,17 @@ function hero(it, { detail = false } = {}) {
     content = el("div", { class: "hero-body detail-top" },
       el("img", { class: "detail-poster", src: it.primary_url || img(it.primary, 400), alt: "" }), body);
   }
-  return el("section", { class: "hero" }, bgNode, content);
+  const section = el("section", { class: "hero" }, bgNode, content);
+  // Home billboard: the play button plays; any other click opens the detail
+  // page, so the whole artwork works like a poster.
+  if (!detail) {
+    section.classList.add("hero-clickable");
+    section.addEventListener("click", (e) => {
+      if (e.target.closest("button, a, input, select, textarea")) return;
+      location.hash = `#/item/${encodeURIComponent(target)}`;
+    });
+  }
+  return section;
 }
 
 // ---- views ------------------------------------------------------------------
@@ -923,6 +933,7 @@ function episodeRow(ep) {
   if (ep.runtime_ticks) side.append(el("div", {}, fmtRuntime(ep.runtime_ticks)));
   if (ep.played) side.append(el("div", { class: "check" }, t("✓ 已看")));
   else if (ep.position_ticks > 0) side.append(el("div", {}, t("看到 ") + fmtClock(ep.position_ticks / 1e7)));
+  else if (ep.position > 0) side.append(el("div", {}, t("看到 ") + fmtClock(ep.position)));
   const row = el("div", { class: "episode", role: "button", tabindex: "0", title: t("播放") },
     art,
     el("div", {}, el("h3", {}, `${ep.episode_number ? ep.episode_number + ". " : ""}${ep.name}`), el("p", {}, ep.overview || "")),
