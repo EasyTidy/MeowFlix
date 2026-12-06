@@ -579,6 +579,15 @@ func (d *Daemon) setUIServer(srv *ui.Server) {
 	d.setStatus(func() { d.st.ui = srv })
 }
 
+// embyStatus returns the optional casting plugin state for the settings page.
+func embyStatus(a *app.App) *ui.EmbyStatus {
+	if a == nil {
+		return &ui.EmbyStatus{Enabled: true, State: "starting"}
+	}
+	enabled, state, msg := a.PluginStatus()
+	return &ui.EmbyStatus{Enabled: enabled, State: state, Error: msg}
+}
+
 func nowPlaying(a *app.App) *playback.NowPlaying {
 	if a == nil {
 		return nil
@@ -787,6 +796,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 		Icon:           d.iconStyle(),
 		Theme:          d.st.theme,
 		Nav:            d.st.nav,
+		Emby:           embyStatus(d.curApp.Load()),
 		Connected:      a != nil && a.Library() != nil,
 		Local:          d.local.Load() != nil,
 		LocalItems:     localItems,

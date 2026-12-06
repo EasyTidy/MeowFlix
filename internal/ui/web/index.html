@@ -56,7 +56,6 @@
   </form>
   <button type="button" id="lang-toggle" class="theme-toggle lang-toggle" title="切换语言">文/A</button>
   <button type="button" id="theme-toggle" class="theme-toggle" title="切换明亮 / 暗色">◐</button>
-  <span id="state" class="badge">…</span>
 </header>
 
 <div id="nowbar" class="nowbar" hidden>
@@ -73,36 +72,48 @@
 <main id="view-library" class="library"></main>
 
 <main id="view-settings" hidden>
-  <section id="status-card" class="card">
-    <div id="status-msg"></div>
-    <ul id="status-notes" class="notes"></ul>
-    <div class="muted small"><span>版本</span> <span id="version"></span> <span>· 配置文件：</span><code id="cfg-path"></code></div>
-  </section>
-
-  <section id="install-card" class="card" hidden>
-    <h2>运行方式</h2>
-    <p class="muted small" id="install-current"></p>
-    <div id="install-rows"></div>
-    <div id="install-msg"></div>
-  </section>
-
-  <section id="update-card" class="card">
-    <h2>更新</h2>
-    <div id="update-info" class="muted">尚未检查。</div>
-    <div class="row-actions">
-      <button type="button" id="btn-check">检查更新</button>
-      <button type="button" id="btn-install" class="primary" hidden>立即更新</button>
-      <a id="release-link" href="#" target="_blank" rel="noopener noreferrer" hidden>发布页</a>
-    </div>
-    <details id="release-notes" hidden><summary>更新说明</summary><pre></pre></details>
-  </section>
-
   <nav class="tabs">
-    <button type="button" data-tab="form" class="active">设置</button>
-    <button type="button" data-tab="libraries">媒体库</button>
-    <button type="button" data-tab="scrape">刮削</button>
-    <button type="button" data-tab="yaml" class="advanced">YAML 编辑</button>
+    <button type="button" data-tab="general" class="active">常规</button>
+    <button type="button" data-tab="library">媒体库</button>
+    <button type="button" data-tab="playback">播放</button>
+    <button type="button" data-tab="emby">Emby 插件</button>
+    <button type="button" data-tab="yaml" class="advanced">高级</button>
   </nav>
+
+  <div id="general-cards" class="tab">
+    <section id="status-card" class="card">
+      <div id="status-msg"></div>
+      <ul id="status-notes" class="notes"></ul>
+      <div class="muted small"><span>版本</span> <span id="version"></span> <span>· 配置文件：</span><code id="cfg-path"></code></div>
+    </section>
+
+    <section id="install-card" class="card" hidden>
+      <h2>运行方式</h2>
+      <p class="muted small" id="install-current"></p>
+      <div id="install-rows"></div>
+      <div id="install-msg"></div>
+    </section>
+
+    <section id="update-card" class="card">
+      <h2>更新</h2>
+      <div id="update-info" class="muted">尚未检查。</div>
+      <div class="row-actions">
+        <button type="button" id="btn-check">检查更新</button>
+        <button type="button" id="btn-install" class="primary" hidden>立即更新</button>
+        <a id="release-link" href="#" target="_blank" rel="noopener noreferrer" hidden>发布页</a>
+      </div>
+      <details id="release-notes" hidden><summary>更新说明</summary><pre></pre></details>
+    </section>
+  </div>
+
+  <div id="emby-card" class="tab" hidden>
+    <section class="card">
+      <h2>Emby 串流插件</h2>
+      <p class="muted small">启用后，网页端「Play On」会把播放投到本机。插件停用或连接失败时，本地媒体库仍可扫描、浏览和用本地播放器播放。</p>
+      <div class="plugin-state"><span id="emby-state" class="badge">…</span></div>
+      <p id="emby-error" class="err small"></p>
+    </section>
+  </div>
 
   <form id="form" class="tab" autocomplete="off">
     <div id="parse-error" class="alert" hidden></div>
@@ -122,6 +133,22 @@
       </div>
       <p class="muted small">媒体库目录与刮削设置保存在 SQLite 中（类似 tinyMediaManager）。</p>
       <div id="lib-list" class="lib-list"></div>
+    </div>
+    <div class="card">
+      <h2>首页外观</h2>
+      <div class="field"><label for="lib-ambient">首页背景</label>
+        <select id="lib-ambient">
+          <option value="follow">跟随海报</option>
+          <option value="dark">深色</option>
+          <option value="light">浅色</option>
+        </select>
+        <div class="hint">跟随海报会从封面主色生成渐变；深色 / 浅色使用固定底色。</div></div>
+      <div class="field"><label for="lib-genres">类型货架</label><input id="lib-genres" type="checkbox"></div>
+      <p class="muted small">类型来自刮削结果；关闭货架不会删除数据。</p>
+      <div class="row-actions" style="justify-content:flex-end">
+        <span id="lib-appearance-msg"></span>
+        <button type="button" id="lib-appearance-save" class="primary">保存外观</button>
+      </div>
     </div>
     <div class="card">
       <h2>刮削设置</h2>
@@ -233,7 +260,7 @@
   </div>
 
   <section id="yaml" class="tab" hidden>
-    <p class="muted small">高级用户选项：直接编辑配置文件原文（保留注释）。保存前会校验，校验不通过不会写入。普通设置请使用「设置 / 媒体库 / 刮削」页。</p>
+    <p class="muted small">高级用户选项：直接编辑配置文件原文（保留注释）。保存前会校验，校验不通过不会写入。普通设置请使用「常规 / 媒体库 / 播放 / Emby 插件」页。</p>
     <textarea id="yaml-text" spellcheck="false"></textarea>
     <div class="savebar">
       <span id="yaml-msg"></span>

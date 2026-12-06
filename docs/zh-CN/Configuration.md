@@ -41,6 +41,7 @@ server:
 
 ```yaml
 server:
+  enabled: true                           # Emby 串流插件；关闭后本地媒体库仍可正常使用
   type: emby                              # emby | jellyfin
   address: https://emby.example.com       # 必填 — 必须以 http:// 或 https:// 开头
   username: alice

@@ -5,6 +5,7 @@
 #   MEOWFLIX_SERVER_ADDRESS / MEOWFLIX_USERNAME / MEOWFLIX_PASSWORD / MEOWFLIX_API_KEY
 
 server:
+  enabled: true                           # Emby 串流插件开关；关闭后本地媒体库与本地播放照常使用
   type: emby                              # emby | jellyfin | plex
   address: https://emby.example.com       # 必填，含 http(s):// 前缀
   username: alice                         # 用户名+密码 或 api_key 二选一

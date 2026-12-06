@@ -43,6 +43,7 @@ server:
 
 ```yaml
 server:
+  enabled: true                           # Emby casting plugin; local library works when false
   type: emby                              # emby | jellyfin
   address: https://emby.example.com       # Required — must start with http:// or https://
   username: alice

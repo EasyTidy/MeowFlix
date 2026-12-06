@@ -201,6 +201,9 @@ type OpenlistConfig struct {
 
 // ServerConfig describes how to reach and authenticate against the media server.
 type ServerConfig struct {
+	// Enabled turns the Emby/Jellyfin casting plugin on. The local library
+	// and local playback work regardless of this switch.
+	Enabled    bool       `yaml:"enabled" json:"enabled"`
 	Type       ServerType `yaml:"type" json:"type"`
 	Address    string     `yaml:"address" json:"address"`
 	Username   string     `yaml:"username" json:"username"`
@@ -321,6 +324,7 @@ func Default() *Config {
 	}
 	return &Config{
 		Server: ServerConfig{
+			Enabled:    true,
 			Type:       ServerEmby,
 			DeviceName: "MeowFlix (" + host + ")",
 		},
@@ -379,19 +383,21 @@ func (c *Config) applyEnvOverrides() {
 
 // Validate checks required fields and internal consistency.
 func (c *Config) Validate() error {
-	switch c.Server.Type {
-	case ServerEmby, ServerJellyfin, ServerPlex:
-	default:
-		return fmt.Errorf("server.type must be emby|jellyfin|plex, got %q", c.Server.Type)
-	}
-	if strings.TrimSpace(c.Server.Address) == "" {
-		return fmt.Errorf("server.address is required")
-	}
-	if !strings.HasPrefix(c.Server.Address, "http://") && !strings.HasPrefix(c.Server.Address, "https://") {
-		return fmt.Errorf("server.address must start with http:// or https://")
-	}
-	if c.Server.APIKey == "" && (c.Server.Username == "" || c.Server.Password == "") {
-		return fmt.Errorf("provide server.api_key, or both server.username and server.password")
+	if c.Server.Enabled {
+		switch c.Server.Type {
+		case ServerEmby, ServerJellyfin, ServerPlex:
+		default:
+			return fmt.Errorf("server.type must be emby|jellyfin|plex, got %q", c.Server.Type)
+		}
+		if strings.TrimSpace(c.Server.Address) == "" {
+			return fmt.Errorf("server.address is required")
+		}
+		if !strings.HasPrefix(c.Server.Address, "http://") && !strings.HasPrefix(c.Server.Address, "https://") {
+			return fmt.Errorf("server.address must start with http:// or https://")
+		}
+		if c.Server.APIKey == "" && (c.Server.Username == "" || c.Server.Password == "") {
+			return fmt.Errorf("provide server.api_key, or both server.username and server.password")
+		}
 	}
 	if c.Players.Default == "" {
 		return fmt.Errorf("players.default is required")

@@ -20,6 +20,7 @@ function renderSourceButtons() {
 
 function setSource(next) {
   if (next === source) return;
+  if (next === "emby" && lastStatus?.emby?.enabled === false) return;
   source = next;
   sourceChosen = true;
   localStorage.setItem("meowflix-source", next);
@@ -860,16 +861,27 @@ window.onStatus = (s) => {
     document.body.classList.toggle("nav-side", side);
     homeBgSync?.();
   }
+  // The Emby source only exists while the plugin is on. The local library is
+  // the primary experience and must work when the plugin is disabled.
+  const embyOn = !(s.emby && s.emby.enabled === false);
+  const sw = document.querySelector(".source-switch");
+  if (sw) sw.hidden = !embyOn;
+  if (!embyOn) {
+    source = "local";
+    sourceChosen = true;
+    renderSourceButtons();
+  }
   renderNow(s.now_playing);
   if (!sourceChosen) {
     source = s.local && s.local_items > 0 ? "local" : "emby";
     sourceChosen = true;
     renderSourceButtons();
   }
-  // Land on the settings page when there is nothing to browse yet.
+  // Land on the settings page only when there is nothing local to browse.
   if (firstRoute) {
     firstRoute = false;
-    if (!location.hash && (s.state === "config_error" || !s.connected)) location.hash = "#/settings";
+    const localReady = s.local && s.local_items > 0;
+    if (!location.hash && (s.state === "config_error" || (!s.connected && !localReady))) location.hash = "#/settings";
     else route();
   }
 };

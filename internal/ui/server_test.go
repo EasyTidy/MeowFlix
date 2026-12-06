@@ -139,7 +139,7 @@ func TestPutConfig(t *testing.T) {
 	s, b := startTest(t)
 	hdr := map[string]string{"Content-Type": "application/json"}
 
-	code, body := do(t, "PUT", s.URL()+"api/config", `{"server":{"type":"emby","address":"ftp://x"}}`, hdr)
+	code, body := do(t, "PUT", s.URL()+"api/config", `{"server":{"enabled":true,"type":"emby","address":"ftp://x"}}`, hdr)
 	if code != 422 || !strings.Contains(body, "server.address") {
 		t.Fatalf("invalid config: %d %s", code, body)
 	}
@@ -147,7 +147,7 @@ func TestPutConfig(t *testing.T) {
 		t.Fatal("invalid config must not be written")
 	}
 
-	valid := `{"server":{"type":"emby","address":"http://emby:8096","api_key":"k"},"players":{"default":"mpv"},
+	valid := `{"server":{"enabled":true,"type":"emby","address":"http://emby:8096","api_key":"k"},"players":{"default":"mpv"},
 		"ui":{"enabled":true,"listen":"127.0.0.1:18096"},"update":{"enabled":true,"interval_hours":24}}`
 	if code, body = do(t, "PUT", s.URL()+"api/config", valid, hdr); code != 200 {
 		t.Fatalf("valid config: %d %s", code, body)
