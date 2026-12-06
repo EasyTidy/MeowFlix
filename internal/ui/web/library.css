@@ -673,7 +673,7 @@ body.app-window:not(.nav-side) .window-controls button { height: 48px; width: 48
 body:not(.nav-side) .search {
   width: 34px; height: 34px; border-radius: 99px; overflow: hidden;
   background: color-mix(in srgb, currentColor 9%, transparent);
-  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border: 0;
   backdrop-filter: blur(16px) saturate(1.5);
   -webkit-backdrop-filter: blur(16px) saturate(1.5);
   box-shadow: 0 2px 8px rgba(0,0,0,.08), inset 0 1px 0 rgba(255,255,255,.25);
