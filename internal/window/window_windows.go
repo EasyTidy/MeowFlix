@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	webview "github.com/EasyTidy/MeowFlix/internal/webview2"
@@ -44,6 +45,9 @@ var (
 	procGetClientRect         = user32.NewProc("GetClientRect")
 	procClientToScreen        = user32.NewProc("ClientToScreen")
 	procGetDpiForWindow       = user32.NewProc("GetDpiForWindow")
+	procGetCursorPos          = user32.NewProc("GetCursorPos")
+	procReleaseCapture        = user32.NewProc("ReleaseCapture")
+	procGetAsyncKeyState      = user32.NewProc("GetAsyncKeyState")
 	procIsZoomed              = user32.NewProc("IsZoomed")
 	procPostMessage           = user32.NewProc("PostMessageW")
 	procLoadImage             = user32.NewProc("LoadImageW")
@@ -79,15 +83,17 @@ const (
 	wmNCLButtonDown = 0x00A1
 	htSysMenu       = 3
 
-	wsCaption    = uintptr(0x00C00000)
-	wsThickFrame = uintptr(0x00040000)
-	wsSysMenu    = uintptr(0x00080000)
-	wsMinimize   = uintptr(0x00020000)
-	wsMaximize   = uintptr(0x00010000)
-	swpNoSize    = uintptr(0x0001)
-	swpNoMove    = uintptr(0x0002)
-	swpNoZOrder  = uintptr(0x0004)
-	swpFrame     = uintptr(0x0020)
+	wsCaption     = uintptr(0x00C00000)
+	wsThickFrame  = uintptr(0x00040000)
+	wsSysMenu     = uintptr(0x00080000)
+	wsMinimize    = uintptr(0x00020000)
+	wsMaximize    = uintptr(0x00010000)
+	swpNoSize     = uintptr(0x0001)
+	swpNoMove     = uintptr(0x0002)
+	swpNoZOrder   = uintptr(0x0004)
+	swpNoActivate = uintptr(0x0010)
+	swpFrame      = uintptr(0x0020)
+	vkLButton     = 0x01
 
 	wmClose       = 0x0010
 	wmNCHitTest   = 0x0084
@@ -121,6 +127,8 @@ var (
 	captionNavOn    atomic.Bool
 	captionNavWidth atomic.Int32
 	captionWebview  webview.WebView
+	dragMu          sync.Mutex
+	dragging        bool
 )
 
 // Available reports whether the WebView2 runtime is installed.
@@ -225,6 +233,8 @@ func Run(opts Options) error {
 			}
 		case "close":
 			_, _, _ = procPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
+		case "drag":
+			startWindowDrag(hwnd)
 		}
 	})
 
@@ -437,6 +447,44 @@ func hamburgerCaptionICO(dark bool) []byte {
 		}
 	}
 	return icoFromImage(img)
+}
+
+// startWindowDrag moves the window by polling the cursor while the left
+// mouse button is down. The WebView2 child owns the mouse capture, so the
+// standard HTCAPTION move loop does not work here.
+func startWindowDrag(hwnd windows.HWND) {
+	dragMu.Lock()
+	if dragging {
+		dragMu.Unlock()
+		return
+	}
+	dragging = true
+	dragMu.Unlock()
+
+	var start, cur winPoint
+	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&start)))
+	var wr winRect
+	_, _, _ = procGetWindowRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&wr)))
+
+	go func() {
+		defer func() {
+			dragMu.Lock()
+			dragging = false
+			dragMu.Unlock()
+		}()
+		for {
+			b, _, _ := procGetAsyncKeyState.Call(vkLButton)
+			if int16(b) >= 0 {
+				return
+			}
+			_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&cur)))
+			x := wr.Left + (cur.X - start.X)
+			y := wr.Top + (cur.Y - start.Y)
+			_, _, _ = procSetWindowPos.Call(uintptr(hwnd), 0, uintptr(x), uintptr(y),
+				0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
+			time.Sleep(8 * time.Millisecond)
+		}
+	}()
 }
 
 // makeFrameless removes the native caption and keeps a resizable frame. The
