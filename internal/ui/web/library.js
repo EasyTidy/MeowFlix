@@ -935,6 +935,18 @@ try {
   if (localStorage.getItem(NAV_COLLAPSE_KEY) === "1") document.body.classList.add("nav-collapsed");
 } catch { /* ignore */ }
 
+// The WebView2 child owns all mouse input. Dragging the top strip (the
+// sidebar logo row and the content top) moves the window through the host.
+if (typeof window.meowWindow === "function") {
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || e.clientY > 40) return;
+    if (e.target.closest("button, input, select, textarea, .window-controls, .tabs")) return;
+    if (e.target.closest("a:not(.brand)")) return;
+    e.preventDefault();
+    try { window.meowWindow("drag"); } catch { /* ignore */ }
+  }, true);
+}
+
 // ---- custom window buttons ----------------------------------------------------
 if (typeof window.meowWindow === "function") {
   document.body.classList.add("app-window");
