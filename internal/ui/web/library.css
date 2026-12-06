@@ -149,8 +149,10 @@ body.local-home .top {
   border-bottom: 0;
 }
 body.local-home .top.scrolled {
-  /* Keep the same colour as the native caption while scrolled too. */
+  /* Keep the same colour as the native caption while scrolled too. The base
+     .top.scrolled inset line (--border) is light; drop it here. */
   background: color-mix(in srgb, var(--chrome, #101820) 96%, transparent);
+  box-shadow: 0 10px 28px -16px rgba(0,0,0,.45);
 }
 body.local-home .brand span { filter: drop-shadow(0 1px 2px rgba(0,0,0,.55)); }
 body.local-home .mainnav a { color: rgba(255,255,255,.82); text-shadow: 0 1px 2px rgba(0,0,0,.5); }
