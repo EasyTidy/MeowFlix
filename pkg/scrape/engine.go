@@ -200,6 +200,7 @@ func matchSeries(ctx context.Context, m Matcher, it *Item) error {
 			it.EndYear = y
 		}
 		it.Status = d.Status
+		it.People = PeopleFromCredits(d.Credits)
 	} else {
 		applySearchHit(it, *best)
 	}
@@ -266,6 +267,36 @@ func applyMovieDetail(it *Item, d *MovieDetail) {
 	if y := yearFromDate(d.Release); y > 0 {
 		it.Year = y
 	}
+	it.People = PeopleFromCredits(d.Credits)
+}
+
+// PeopleFromCredits keeps the top-billed cast plus key crew (director,
+// writer/creator), dropping duplicates and empty names. It is exported so
+// manual matches can reuse the same rules.
+func PeopleFromCredits(c Credits) []Person {
+	var out []Person
+	seen := map[string]bool{}
+	add := func(name, role, profile string) {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] || len(out) >= 24 {
+			return
+		}
+		seen[name] = true
+		out = append(out, Person{Name: name, Role: strings.TrimSpace(role), Profile: profile})
+	}
+	for _, p := range c.Cast {
+		if len(out) >= 20 {
+			break
+		}
+		add(p.Name, p.Character, p.ProfilePath)
+	}
+	for _, p := range c.Crew {
+		switch p.Job {
+		case "Director", "Writer", "Screenplay", "Creator", "Story":
+			add(p.Name, p.Job, p.ProfilePath)
+		}
+	}
+	return out
 }
 
 func applySearchHit(it *Item, r SearchResult) {
@@ -276,6 +307,41 @@ func applySearchHit(it *Item, r SearchResult) {
 	if y := r.Year(); y > 0 && it.Year == 0 {
 		it.Year = y
 	}
+}
+
+// BackfillPeople fills cast/crew for matched movies and series that were
+// indexed before credits were stored.
+func BackfillPeople(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingPeople(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		var people []Person
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				people = PeopleFromCredits(d.Credits)
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				people = PeopleFromCredits(d.Credits)
+			}
+		}
+		if len(people) > 0 {
+			if err := st.SetItemPeople(it.ID, people); err == nil {
+				done++
+			}
+		}
+	}
+	return done, nil
 }
 
 // YearOf extracts the four-digit year from a TMDB date string.

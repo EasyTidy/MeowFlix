@@ -158,6 +158,9 @@ func (h *handler) libItems(w http.ResponseWriter, r *http.Request) {
 type itemDoc struct {
 	Item    *mediaserver.LibraryItem  `json:"item"`
 	Seasons []mediaserver.LibraryItem `json:"seasons,omitempty"`
+	// TopFade mirrors library.top_fade so the Emby detail page's header
+	// follows the same setting as the local home.
+	TopFade bool `json:"top_fade"`
 	// Episodes of the season to show first (series: the one in progress).
 	Episodes []mediaserver.LibraryItem `json:"episodes,omitempty"`
 	SeasonID string                    `json:"season_id,omitempty"`
@@ -174,7 +177,7 @@ func (h *handler) libItem(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadGateway, err)
 		return
 	}
-	doc := itemDoc{Item: item}
+	doc := itemDoc{Item: item, TopFade: h.b.LocalSettings().TopFade}
 	switch item.Type {
 	case "Series":
 		if doc.Seasons, err = lib.Seasons(r.Context(), item.ID); err == nil && len(doc.Seasons) > 0 {

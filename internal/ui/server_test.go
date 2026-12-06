@@ -49,11 +49,11 @@ func (f *fakeBackend) LocalImageBase() string {
 func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 	return config.LibraryConfig{GenreShelves: true}
 }
-func (f *fakeBackend) LocalPlay(int64) error      { return nil }
-func (f *fakeBackend) LocalStop() error           { return nil }
-func (f *fakeBackend) ScrapeStatus() ScrapeStatus { return ScrapeStatus{} }
-func (f *fakeBackend) ScrapeStart(string) error   { return nil }
-func (f *fakeBackend) ScrapeCancel()              {}
+func (f *fakeBackend) LocalPlay(int64, LocalPlayOptions) error { return nil }
+func (f *fakeBackend) LocalStop() error                        { return nil }
+func (f *fakeBackend) ScrapeStatus() ScrapeStatus              { return ScrapeStatus{} }
+func (f *fakeBackend) ScrapeStart(string) error                { return nil }
+func (f *fakeBackend) ScrapeCancel()                           {}
 func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit, error) {
 	return nil, nil
 }
@@ -68,6 +68,12 @@ func (f *fakeBackend) ScrapeSettings() ScrapeSettings                          {
 func (f *fakeBackend) ScrapeSettingsKeySet() bool                              { return false }
 func (f *fakeBackend) SaveScrapeSettings(ScrapeSettings) error                 { return nil }
 func (f *fakeBackend) BrowseDirs(string) ([]DirEntry, error)                   { return nil, nil }
+func (f *fakeBackend) EmbyServers() (EmbyServersStatus, error)                 { return EmbyServersStatus{}, nil }
+func (f *fakeBackend) SaveEmbyServer(int64, EmbyServerInput) (int64, error)    { return 0, nil }
+func (f *fakeBackend) DeleteEmbyServer(int64) error                            { return nil }
+func (f *fakeBackend) ActivateEmbyServer(int64) error                          { return nil }
+func (f *fakeBackend) SetCurrentEmbyServer(int64) error                        { return nil }
+func (f *fakeBackend) EmbyServerImage(int64) ([]byte, string, error)           { return nil, "", nil }
 
 var client *http.Client
 

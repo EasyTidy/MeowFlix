@@ -2,7 +2,7 @@
 
 // Field schema. type: text | password | number | bool | select | lines | maps | bypath | exe
 const SECTIONS = [
-  { title: t("媒体服务器"), tab: "emby", fields: [
+  { title: t("默认服务器（配置文件）"), tab: "emby", fields: [
     { path: "server.enabled", label: t("启用 Emby 串流插件"), type: "bool", hint: t("关闭后不连接 Emby；本地媒体库和本地播放器照常使用") },
     { path: "server.type", label: t("类型"), type: "select", options: ["emby", "jellyfin"] },
     { path: "server.address", label: t("服务器地址"), type: "text", hint: t("必须以 http:// 或 https:// 开头") },
@@ -270,6 +270,11 @@ function renderStatus(s) {
     badge.className = "badge " + s.state;
     badge.textContent = (STATE_TEXT[s.state] || s.state) + (s.playing ? t(" · 播放中") : "");
   }
+  const navpos = $("#navpos-toggle");
+  if (navpos && s.nav) {
+    navpos.title = s.nav === "side" ? t("切换到顶部导航") : t("切换到侧边导航");
+    navpos.setAttribute("aria-label", navpos.title);
+  }
   const e = s.emby || {};
   const es = $("#emby-state");
   if (es) {
@@ -423,8 +428,219 @@ async function showSettingsTab(name) {
     await loadLibraries();
     await loadScrape();
   } else if (name !== "about") await loadConfig();
+  if (name === "emby") await loadEmbyServers();
 }
 window.meowSelectSettingsTab = showSettingsTab;
+
+// Toggle between the side rail and the top bar. The settings page keeps the
+// same option (ui.nav); both write the config file.
+async function toggleNavPosition() {
+  try {
+    const doc = await api("GET", "api/config");
+    const cfg = doc.config;
+    const next = cfg.ui?.nav === "side" ? "top" : "side";
+    cfg.ui = Object.assign({}, cfg.ui, { nav: next });
+    const s = await api("PUT", "api/config", cfg);
+    renderStatus(s);
+    say(t(next === "side" ? "已切换到侧边导航" : "已切换到顶部导航"));
+  } catch (e) {
+    say(t("切换失败：") + e.message, true);
+  }
+}
+
+// ---- saved Emby/Jellyfin servers -------------------------------------------
+let embyServers = { servers: [], active_id: 0 };
+let editingEmby = 0;
+
+function say(msg, bad) {
+  if (typeof window.toast === "function") window.toast(msg, bad);
+}
+
+async function loadEmbyServers() {
+  try {
+    embyServers = await api("GET", "api/emby/servers");
+  } catch {
+    embyServers = { servers: [], active_id: 0 };
+  }
+  renderEmbyServers();
+}
+
+function renderEmbyServers() {
+  const box = $("#emby-server-list");
+  if (!box) return;
+  const activeID = Number(embyServers.active_id || 0);
+  const rows = [];
+  const defaultAddr = loaded?.server?.address || "";
+  rows.push(el("div", { class: "server-row" },
+    el("div", { class: "meta" },
+      el("div", { class: "name" }, t("默认（配置文件）"),
+        activeID === 0 ? el("span", { class: "pill" }, t("默认")) : ""),
+      el("div", { class: "addr" }, defaultAddr || t("尚未配置服务器地址"))),
+    el("div", { class: "actions" },
+      activeID === 0 ? "" : el("button", { type: "button", class: "small", onclick: () => activateEmby(0) }, t("设为默认")))));
+  for (const s of embyServers.servers || []) {
+    rows.push(el("div", { class: "server-row" },
+      el("div", { class: "meta" },
+        el("div", { class: "name" }, s.name || s.address,
+          s.id === activeID ? el("span", { class: "pill" }, t("默认")) : ""),
+        el("div", { class: "addr" }, s.address + (s.username ? " · " + s.username : ""))),
+      el("div", { class: "actions" },
+        s.id === activeID ? "" : el("button", { type: "button", class: "small", onclick: () => activateEmby(s.id) }, t("设为默认")),
+        el("button", { type: "button", class: "small", onclick: () => openEmbyModal(s.id) }, t("编辑")),
+        el("button", { type: "button", class: "small", onclick: () => deleteEmby(s.id) }, t("删除")))));
+  }
+  box.replaceChildren(...rows);
+  renderServerSwitchers();
+}
+
+// ---- server switcher (side rail + top bar) ---------------------------------
+function embySourceActive() {
+  const b = document.querySelector(".source-switch button.active");
+  return (b?.dataset.source || localStorage.getItem("meowflix-source") || "") === "emby";
+}
+
+function configCurrentID() {
+  const list = embyServers.servers || [];
+  const cur = Number(embyServers.current_id || 0);
+  if (cur > 0) return cur;
+  const addr = embyServers.config_address || "";
+  if (!addr) return 0;
+  const hit = list.find((s) => s.address === addr);
+  return hit ? hit.id : 0;
+}
+
+function serverAvatar(s) {
+  const box = el("span", { class: "srv-avatar" });
+  const name = (s?.name || s?.address || "?").trim();
+  if (s?.id) {
+    const img = el("img", { src: "api/emby/server/" + s.id + "/image", alt: "" });
+    img.addEventListener("error", () => {
+      img.remove();
+      box.textContent = name.slice(0, 1).toUpperCase();
+    });
+    box.append(img);
+  } else {
+    box.textContent = name.slice(0, 1).toUpperCase();
+  }
+  return box;
+}
+
+function renderServerSwitchers() {
+  const side = $("#side-servers");
+  const sideList = $("#side-server-list");
+  const picker = $("#server-picker");
+  const menu = $("#server-picker-menu");
+  const chipName = $("#server-picker-name");
+  const chipAvatar = $("#server-picker-avatar");
+  if (!side || !sideList || !picker || !menu || !chipName || !chipAvatar) return;
+  const list = embyServers.servers || [];
+  const show = embySourceActive() && list.length >= 2;
+  const current = configCurrentID();
+  const makeRow = (s) => el("button", {
+    type: "button", role: "menuitem",
+    class: "server-nav-item" + (s.id === current ? " current" : ""),
+    onclick: () => switchEmbyServer(s.id),
+  }, serverAvatar(s), el("span", { class: "srv-name" }, s.name || s.address));
+  sideList.replaceChildren(...list.map(makeRow));
+  menu.replaceChildren(...list.map(makeRow));
+  side.classList.toggle("show", show);
+  picker.classList.toggle("show", show);
+  if (!show) menu.hidden = true;
+  const cur = list.find((s) => s.id === current);
+  const label = cur ? (cur.name || cur.address) : (embyServers.config_address || t("配置文件"));
+  chipName.textContent = label;
+  const av = serverAvatar(cur || { name: label });
+  chipAvatar.replaceChildren(...av.childNodes);
+  chipAvatar.className = av.className;
+}
+
+window.meowRefreshServers = () => { loadEmbyServers(); };
+
+async function switchEmbyServer(id) {
+  const menu = $("#server-picker-menu");
+  if (menu) menu.hidden = true;
+  try {
+    await api("POST", "api/emby/servers/current", { id });
+    embyServers.current_id = id;
+    renderEmbyServers();
+    say(t("正在切换服务器…"));
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 800));
+      try {
+        const s = await api("GET", "api/status");
+        if (s?.emby?.state === "connected") break;
+      } catch { /* keep waiting */ }
+    }
+    await loadEmbyServers();
+    if (typeof window.route === "function") window.route();
+  } catch (e) {
+    say(t("切换失败：") + e.message, true);
+  }
+}
+
+function openEmbyModal(id) {
+  editingEmby = id;
+  const s = (embyServers.servers || []).find((x) => x.id === id);
+  $("#emby-modal-title").textContent = id ? t("编辑服务器") : t("添加服务器");
+  $("#emby-name").value = s?.name || "";
+  $("#emby-type").value = s?.type || "emby";
+  $("#emby-address").value = s?.address || "";
+  $("#emby-user").value = s?.username || "";
+  $("#emby-pass").value = "";
+  $("#emby-pass").placeholder = s?.password_set ? t("已设置，留空保持不变") : "";
+  $("#emby-key").value = "";
+  $("#emby-key").placeholder = s?.api_key_set ? t("已设置，留空保持不变") : t("可选");
+  $("#emby-device").value = s?.device_name || "";
+  $("#emby-skip").checked = !!s?.skip_tls_verify;
+  $("#emby-modal").hidden = false;
+  $("#emby-address").focus();
+}
+
+function closeEmbyModal() { $("#emby-modal").hidden = true; }
+
+async function saveEmby() {
+  const input = {
+    name: $("#emby-name").value.trim(), type: $("#emby-type").value,
+    address: $("#emby-address").value.trim(), username: $("#emby-user").value.trim(),
+    password: $("#emby-pass").value, api_key: $("#emby-key").value,
+    device_name: $("#emby-device").value.trim(), skip_tls_verify: $("#emby-skip").checked,
+  };
+  if (!input.address) { say(t("请填写服务器地址"), true); return; }
+  try {
+    if (editingEmby) await api("PUT", "api/emby/servers/" + editingEmby, input);
+    else await api("POST", "api/emby/servers", input);
+    closeEmbyModal();
+    await loadConfig();
+    await loadEmbyServers();
+    say(t("已保存"));
+  } catch (e) {
+    say(t("保存失败：") + e.message, true);
+  }
+}
+
+async function deleteEmby(id) {
+  if (!confirm(t("删除这个服务器？"))) return;
+  try {
+    await api("DELETE", "api/emby/servers/" + id);
+    await loadConfig();
+    await loadEmbyServers();
+    say(t("已删除"));
+  } catch (e) {
+    say(t("操作失败：") + e.message, true);
+  }
+}
+
+async function activateEmby(id) {
+  try {
+    await api("POST", "api/emby/servers/activate", { id });
+    say(t("正在切换服务器…"));
+    await loadConfig();
+    await loadEmbyServers();
+    setTimeout(refreshStatus, 1500);
+  } catch (e) {
+    say(t("切换失败：") + e.message, true);
+  }
+}
 
 document.addEventListener("DOMContentLoaded", async () => {
   for (const b of document.querySelectorAll(".tabs button")) {
@@ -446,6 +662,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         await loadConfig();
         window.meowTheme?.clearOverride();
         window.meowLang.clearOverride();
+        try { sessionStorage.removeItem("meowflix-home-scheme"); } catch { /* ignore */ }
         flash($("#save-msg"), t("已保存。"), true);
       } catch (e) {
         flash($("#save-msg"), t("保存失败：") + e.message, false);
@@ -476,14 +693,35 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
 
-  $("#theme-toggle").addEventListener("click", () => {
-    if (document.body.classList.contains("local-home") && window.meowHomeTheme) {
-      const next = document.body.classList.contains("local-home-light") ? "dark" : "light";
-      window.meowHomeTheme(next);
-      window.meowTheme.set(next);
-    } else {
-      window.meowTheme.toggle();
+  $("#server-picker-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const m = $("#server-picker-menu");
+    if (!m) return;
+    m.hidden = !m.hidden;
+    $("#server-picker-btn")?.setAttribute("aria-expanded", String(!m.hidden));
+  });
+  document.addEventListener("click", (ev) => {
+    if (ev.target.closest?.("#server-picker")) return;
+    const m = $("#server-picker-menu");
+    if (m) m.hidden = true;
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      const m = $("#server-picker-menu");
+      if (m) m.hidden = true;
     }
+  });
+  loadEmbyServers();
+  $("#emby-add")?.addEventListener("click", () => openEmbyModal(0));
+  $("#emby-cancel")?.addEventListener("click", closeEmbyModal);
+  $("#emby-save")?.addEventListener("click", saveEmby);
+  $("#emby-modal")?.addEventListener("click", (ev) => { if (ev.target.id === "emby-modal") closeEmbyModal(); });
+  $("#navpos-toggle")?.addEventListener("click", toggleNavPosition);
+  $("#theme-toggle").addEventListener("click", () => {
+    const next = window.meowTheme?.current?.() === "dark" ? "light" : "dark";
+    // Persist the choice and keep the artwork pages in the same scheme.
+    window.meowTheme?.set(next);
+    window.meowHomeTheme?.(next);
   });
   $("#lang-toggle").addEventListener("click", () => window.meowLang.toggle());
   // In our own window, links that would open a new window go to the

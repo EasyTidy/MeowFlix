@@ -29,6 +29,7 @@ function setSource(next) {
   if (genres) genres.replaceChildren();
   renderSourceButtons();
   route();
+  window.meowRefreshServers?.();
 }
 
 // ---- helpers ----------------------------------------------------------------
@@ -129,10 +130,19 @@ function notConnected(err) {
     el("p", {}, el("a", { href: "#/settings" }, t("前往设置检查服务器连接")))]);
 }
 
-async function play(itemId, fromStart) {
+// playChoice is the file version / audio track picked on the detail page;
+// it applies to the detail hero's play buttons only.
+let playChoice = { path: "", audio: 0 };
+
+async function play(itemId, fromStart, useChoice) {
   if (source === "local") {
     try {
-      await api("POST", "api/local/play", { id: Number(itemId) });
+      const body = { id: Number(itemId), from_start: !!fromStart };
+      if (useChoice && playChoice.path) {
+        body.path = playChoice.path;
+        body.audio = playChoice.audio;
+      }
+      await api("POST", "api/local/play", body);
       toast(t("已在本机播放器中开始播放"));
     } catch (e) {
       toast(t("播放失败：") + e.message, true);
@@ -169,7 +179,7 @@ function card(it, wide) {
   if (it.played_percentage > 0 && !it.played) art.append(progressBar(it.played_percentage));
   if (it.type === "Series" && it.unplayed_count > 0) art.append(el("span", { class: "badge-corner" }, String(it.unplayed_count)));
   else if (it.played) art.append(el("span", { class: "badge-corner done" }, "✓"));
-  art.append(el("div", { class: "play-overlay" }, "▶"));
+  art.append(playBadge());
 
   let title = it.name, sub = yearText(it);
   if (it.type === "Episode") {
@@ -185,6 +195,15 @@ function card(it, wide) {
     play(it.id);
   });
   return a;
+}
+
+// Circular play badge shown over artwork: gray by default, accent when the
+// pointer is on the badge itself. Only this badge plays; the rest of a card
+// opens the detail page.
+function playBadge() {
+  const b = el("div", { class: "play-overlay", title: t("播放"), "aria-label": t("播放") });
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4.5v15l13-7.5z"/></svg>';
+  return b;
 }
 
 function progressBar(pct) {
@@ -225,7 +244,7 @@ function row(title, items, wide, moreHref) {
 function hero(it, { detail = false } = {}) {
   const bgNode = el("div", { class: "hero-bg" });
   bg(bgNode, it.backdrop_url || img(it.backdrop || it.thumb, 1920));
-  const body = el("div");
+  const body = el("div", { class: "hero-copy" });
   const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
   if (logo) body.append(el("img", { class: "hero-logo", src: logo, alt: it.name }));
   else body.append(el("h1", {}, it.type === "Episode" ? (it.series_name || it.name) : it.name));
@@ -242,12 +261,16 @@ function hero(it, { detail = false } = {}) {
   if (it.overview) body.append(el("p", { class: "overview" }, it.overview));
 
   const actions = el("div", { class: "actions" });
-  const resumable = it.position_ticks > 0 && !it.played;
-  actions.append(el("button", { type: "button", class: "btn-play", onclick: () => play(it.id) },
-    resumable ? t("▶ 继续播放（{0}）", fmtClock(it.position_ticks / 1e7)) : t("▶ 播放")));
-  if (resumable) actions.append(el("button", { type: "button", class: "btn-ghost", onclick: () => play(it.id, true) }, t("从头播放")));
+  // Emby reports position in ticks; local items report seconds plus duration.
+  const localResume = (it.position || 0) > 0 &&
+    (!it.duration || it.position < it.duration * 0.95);
+  const resumable = (it.position_ticks > 0 && !it.played) || localResume;
+  const resumeSec = it.position_ticks > 0 ? it.position_ticks / 1e7 : (it.position || 0);
+  actions.append(el("button", { type: "button", class: "btn-play", onclick: () => play(it.id, false, detail) },
+    resumable ? t("▶ 继续播放（{0}）", fmtClock(resumeSec)) : t("▶ 播放")));
+  if (resumable) actions.append(el("button", { type: "button", class: "btn-ghost", onclick: () => play(it.id, true, detail) }, t("从头播放")));
+  const target = it.type === "Episode" ? (it.series_id || it.id) : it.id;
   if (!detail) {
-    const target = it.type === "Episode" ? (it.series_id || it.id) : it.id;
     actions.append(el("a", { class: "btn-ghost", href: `#/item/${encodeURIComponent(target)}` }, t("详情")));
   }
   body.append(actions);
@@ -469,11 +492,13 @@ function fixedAmbient(mode) {
 }
 
 function setAmbientColor(color, chrome, light = false) {
-  if (!document.body.classList.contains("local-home")) return;
+  const artHome = document.body.classList.contains("local-home");
+  const detail = document.body.classList.contains("detail-art");
+  if (!artHome && !detail) return;
   document.documentElement.style.setProperty("--ambient", color);
-  // The native caption cannot take an image, so the header starts with this
-  // exact solid colour and fades into the artwork below it. Both sides of the
-  // caption/header boundary are then the same colour.
+  // Detail pages keep the normal themed navigation/titlebar; only the home
+  // paints the caption with the artwork's top colour.
+  if (!artHome) return;
   const cap = chrome || shadeHex(color, 0.5);
   document.documentElement.style.setProperty("--chrome", cap);
   window.meowTheme?.setTitleBar?.(cap, !light);
@@ -498,6 +523,13 @@ async function localHero(items, pageBg, mode) {
   const dots = el("div", { class: "dots" });
   let current = -1;
   let swapping = false;
+  // Warm the title logos and backdrops so switching slides does not pop in
+  // the clearlogo a frame late.
+  for (const it of items) {
+    for (const u of [it.logo_url, it.backdrop_url]) {
+      if (u) { const im = new Image(); im.src = u; }
+    }
+  }
 
   const apply = (n, initial) => {
     if (n === current) return;
@@ -507,16 +539,18 @@ async function localHero(items, pageBg, mode) {
     if (initial) {
       wrap.append(fresh, dots);
     } else {
-      // The new slide fades in over the old one, then replaces it.
+      // The new slide fades in over the old one; the old text is hidden at
+      // once so two titles never overlap, then the old node is removed.
       fresh.classList.add("hero-enter");
       wrap.insertBefore(fresh, dots);
+      old?.classList.add("hero-leave");
       requestAnimationFrame(() => fresh.classList.add("hero-in"));
       swapping = true;
       setTimeout(() => {
         old?.remove();
         fresh.classList.remove("hero-enter", "hero-in");
         swapping = false;
-      }, 520);
+      }, 320);
     }
     current = n;
     pageBg?.set(items[n].backdrop_url);
@@ -524,11 +558,27 @@ async function localHero(items, pageBg, mode) {
     dots.querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === n));
   };
 
+  // Auto-advance through the billboard; hovering pauses it, and a detached
+  // hero (after leaving the home) stops it.
+  let autoTimer = 0;
+  const stopAuto = () => { if (autoTimer) { clearInterval(autoTimer); autoTimer = 0; } };
+  const startAuto = () => {
+    stopAuto();
+    if (items.length < 2) return;
+    autoTimer = setInterval(() => {
+      if (!wrap.isConnected) { stopAuto(); return; }
+      if (document.hidden || swapping) return;
+      apply((current + 1) % items.length, false);
+    }, 7000);
+  };
   items.forEach((_, i) => dots.append(el("i", {
     class: i === 0 ? "on" : "",
-    onclick: () => { if (!swapping) apply(i, false); },
+    onclick: () => { if (!swapping) { apply(i, false); startAuto(); } },
   })));
+  wrap.addEventListener("mouseenter", stopAuto);
+  wrap.addEventListener("mouseleave", startAuto);
   apply(0, true);
+  startAuto();
   return wrap;
 }
 
@@ -543,13 +593,17 @@ async function viewLocalHome() {
     const homeScheme = sessionStorage.getItem("meowflix-home-scheme");
     if (homeScheme === "light" || homeScheme === "dark") mode = homeScheme;
   } catch { /* ignore */ }
+  if (window.meowTheme?.isOverridden?.()) {
+    const chosen = window.meowTheme.current();
+    if (chosen === "light" || chosen === "dark") mode = chosen;
+  }
   document.body.classList.toggle("local-home-light", mode === "light");
   document.body.classList.toggle("no-top-fade", doc.top_fade === false);
   // The home's explicit light/dark appearance is the primary look. While the
   // UI theme follows the system (auto), keep the other pages in that same
   // scheme instead of letting the system dark mode make them look different.
-  if (window.meowTheme?.isAuto?.() && (mode === "light" || mode === "dark") &&
-      window.meowTheme.current() !== mode) {
+  if (window.meowTheme?.isAuto?.() && !window.meowTheme.isOverridden?.() &&
+      (mode === "light" || mode === "dark") && window.meowTheme.current() !== mode) {
     window.meowTheme.set(mode);
   }
   renderSideGenres(doc.nav_genres || []);
@@ -809,13 +863,149 @@ async function viewSearch(params) {
   ]);
 }
 
+// preloadImage resolves when the image is decoded (or after a short timeout),
+// so artwork does not pop in a frame after the page is revealed.
+function preloadImage(url, timeout = 700) {
+  return new Promise((resolve) => {
+    if (!url) return resolve();
+    const im = new Image();
+    const done = () => resolve();
+    const t = setTimeout(done, timeout);
+    im.onload = () => { clearTimeout(t); done(); };
+    im.onerror = () => { clearTimeout(t); done(); };
+    im.src = url;
+  });
+}
+
+// roleLabel localizes the crew jobs stored from TMDB credits.
+function roleLabel(role) {
+  switch (role) {
+    case "Director": return t("导演");
+    case "Writer": case "Screenplay": return t("编剧");
+    case "Creator": return t("创作者");
+    case "Story": return t("故事");
+    default: return role || "";
+  }
+}
+
+// lastListRoute is the last non-detail page; the detail back button returns
+// there instead of history.back(), which may point at another detail.
+let lastListRoute = "#/home";
+
+// Floating back button over the detail artwork, styled like the settings
+// page's circular back button.
+function detailBack(parent) {
+  const b = el("button", { type: "button", class: "detail-back", title: t("返回"), "aria-label": t("返回") });
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
+  b.addEventListener("click", () => {
+    const target = parent || lastListRoute || "#/home";
+    if (location.hash === target) location.hash = "#/home";
+    else location.replace(target); // replace, so browser Back never re-enters the detail
+  });
+  return b;
+}
+
+// audioLabel formats one probed audio stream ("English TRUEHD 7.1").
+const AUDIO_LANG = {
+  eng: "English", chi: "中文", zho: "中文", cmn: "中文", jpn: "日本語", kor: "한국어",
+  fre: "Français", fra: "Français", ger: "Deutsch", deu: "Deutsch", spa: "Español",
+  rus: "Русский", ita: "Italiano", por: "Português", hin: "हिन्दी", tha: "ไทย", ara: "العربية",
+};
+function audioLabel(a) {
+  const bits = [];
+  const name = a.title || AUDIO_LANG[a.language] || (a.language ? a.language.toUpperCase() : "");
+  if (name) bits.push(name);
+  if (a.codec) bits.push(a.codec.toUpperCase());
+  const ch = { 1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1" }[a.channels] ||
+    (a.channel_layout === "stereo" ? "2.0" : a.channel_layout === "mono" ? "1.0" : "");
+  if (ch) bits.push(ch);
+  let s = bits.join(" ");
+  if (a.default) s += " " + t("（默认）");
+  return s || t("音轨 {0}", a.id);
+}
+
+// attachMediaOptions adds the 版本 / 音频 selectors to the detail hero. The
+// list is probed with ffprobe; when it is unavailable the row simply stays
+// hidden, and playing falls back to the player's own defaults.
+async function attachMediaOptions(heroNode, itemId) {
+  const body = heroNode.querySelector(".hero-copy");
+  if (!body) return;
+  let data;
+  try { data = await api("GET", "api/local/media/" + encodeURIComponent(itemId)); } catch { return; }
+  if (!data || (!(data.versions || []).length && !(data.audio || []).length)) return;
+  const row = el("div", { class: "media-opts" });
+  const audioField = el("label", { class: "media-field" }, t("音频"));
+  const audioSel = el("select");
+  audioField.append(audioSel);
+  const fillAudio = (list) => {
+    audioSel.replaceChildren(...(list || []).map((a) => el("option", { value: String(a.id) }, audioLabel(a))));
+    const def = (list || []).find((a) => a.default) || (list || [])[0];
+    if (def) audioSel.value = String(def.id);
+    // A single track offers nothing to switch, so keep the row clean.
+    audioField.hidden = (list || []).length < 2;
+    playChoice.audio = 0;
+  };
+  const versions = data.versions || [];
+  let versionSel = null;
+  if (versions.length > 1) {
+    const field = el("label", { class: "media-field" }, t("版本"));
+    versionSel = el("select", {}, ...versions.map((v, i) => el("option", { value: String(i) }, v.name)));
+    field.append(versionSel);
+    row.append(field);
+  }
+  fillAudio(data.audio || []);
+  playChoice.path = data.file || "";
+  row.append(audioField);
+  audioSel.onchange = () => { playChoice.audio = Number(audioSel.value) || 0; };
+  if (versionSel) {
+    versionSel.onchange = async () => {
+      const v = versions[Number(versionSel.value)] || versions[0];
+      if (!v) return;
+      playChoice.path = v.path;
+      try {
+        const next = await api("GET", "api/local/media/" + encodeURIComponent(itemId) + "?path=" + encodeURIComponent(v.path));
+        fillAudio(next.audio || []);
+        if (next.file) playChoice.path = next.file;
+      } catch { /* keep the previous probe */ }
+    };
+  }
+  if (audioField.hidden && !versionSel) return;
+  body.append(row);
+}
+
 async function viewLocalItem(id) {
-  message([el("p", {}, t("正在加载…"))]);
+  // Keep the previous page on screen until the detail is ready; a blank
+  // loading page between two artwork pages reads as a dark flash.
   let doc;
   try { doc = await api("GET", "api/local/item/" + encodeURIComponent(id)); } catch (e) { return localError(e); }
   const it = doc.item;
   setTitle(it.name);
-  const nodes = [hero(it, { detail: true })];
+  playChoice = { path: "", audio: 0 };
+  const backdrop = it.backdrop_url || img(it.backdrop || it.thumb, 1920);
+  const poster = it.primary_url || img(it.primary, 400);
+  const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
+  await Promise.all([preloadImage(backdrop), preloadImage(poster), preloadImage(logo)]);
+  // Detail pages take the artwork's colour for the page background, but the
+  // navigation keeps the normal themed look (no local-home overrides).
+  clearAmbient();
+  document.body.classList.remove("local-home", "local-home-light", "no-top-fade");
+  document.body.classList.add("detail-art");
+  const cs = getComputedStyle(document.documentElement);
+  const fallbackBg = cs.getPropertyValue("--bg").trim() || "#101014";
+  setAmbientColor(fallbackBg, "", false);
+  const nodes = [];
+  if (backdrop) {
+    // Same full-bleed artwork + gradient fade as the home billboard.
+    const pageBg = createPageBg();
+    trackHeaderOffset(pageBg.node);
+    pageBg.set(backdrop);
+    computePalette(backdrop).then((p) => setAmbientColor(p.ambient, p.chrome, false));
+    nodes.push(pageBg.node);
+  }
+  const heroNode = hero(it, { detail: true });
+  heroNode.append(detailBack(it.type === "Episode" && it.series_id ? `#/item/${it.series_id}` : ""));
+  nodes.push(heroNode);
+  attachMediaOptions(heroNode, it.id);
   const episodes = (doc.episodes || []).map((e) => ({
     ...e,
     season_number: e.season,
@@ -837,18 +1027,49 @@ async function viewLocalItem(id) {
     show(seasons[0]);
     nodes.push(el("section", { class: "row" }, el("h2", {}, t("剧集")), bar, list));
   }
+  const people = it.people || [];
+  if (people.length) {
+    const cards = people.map((p) => {
+      const art = el("div", { class: "art" });
+      if (p.profile_url) bg(art, p.profile_url);
+      else art.append(el("div", { class: "fallback" }, p.name.slice(0, 1)));
+      return el("div", { class: "card-item" }, art,
+        el("div", { class: "title" }, p.name),
+        el("div", { class: "sub" }, roleLabel(p.role) || " "));
+    });
+    nodes.push(el("section", { class: "row people" }, el("h2", {}, t("演职人员")), strip(...cards)));
+  }
   lib.replaceChildren(...nodes);
   window.scrollTo(0, 0);
 }
 
 async function viewItem(id) {
   if (source === "local") return viewLocalItem(id);
-  message([el("p", {}, t("正在加载…"))]);
   let doc;
   try { doc = await api("GET", "api/library/item/" + encodeURIComponent(id)); } catch (e) { return notConnected(e); }
   const it = doc.item;
   setTitle(it.name);
-  const nodes = [hero(it, { detail: true })];
+  const backdrop = it.backdrop_url || img(it.backdrop || it.thumb, 1920);
+  const poster = it.primary_url || img(it.primary, 400);
+  const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
+  await Promise.all([preloadImage(backdrop), preloadImage(poster), preloadImage(logo)]);
+  clearAmbient();
+  document.body.classList.remove("local-home", "local-home-light", "no-top-fade");
+  document.body.classList.add("detail-art");
+  const cs = getComputedStyle(document.documentElement);
+  const fallbackBg = cs.getPropertyValue("--bg").trim() || "#101014";
+  setAmbientColor(fallbackBg, "", false);
+  const nodes = [];
+  if (backdrop) {
+    const pageBg = createPageBg();
+    trackHeaderOffset(pageBg.node);
+    pageBg.set(backdrop);
+    computePalette(backdrop).then((p) => setAmbientColor(p.ambient, p.chrome, false));
+    nodes.push(pageBg.node);
+  }
+  const heroNode = hero(it, { detail: true });
+  heroNode.append(detailBack(it.type === "Episode" && it.series_id ? `#/item/${it.series_id}` : ""));
+  nodes.push(heroNode);
 
   if (doc.seasons?.length || doc.episodes?.length) {
     const seasonBar = el("div", { class: "seasons" });
@@ -889,17 +1110,22 @@ function episodeRow(ep) {
   const art = el("div", { class: "art" });
   bg(art, ep.primary_url || img(ep.primary, 440));
   if (ep.played_percentage > 0 && !ep.played) art.append(progressBar(ep.played_percentage));
-  art.append(el("div", { class: "play-overlay" }, "▶"));
+  art.append(playBadge());
   const side = el("div", { class: "side" });
   if (ep.runtime_ticks) side.append(el("div", {}, fmtRuntime(ep.runtime_ticks)));
   if (ep.played) side.append(el("div", { class: "check" }, t("✓ 已看")));
   else if (ep.position_ticks > 0) side.append(el("div", {}, t("看到 ") + fmtClock(ep.position_ticks / 1e7)));
-  const row = el("div", { class: "episode", role: "button", tabindex: "0", title: t("播放") },
+  else if (ep.position > 0) side.append(el("div", {}, t("看到 ") + fmtClock(ep.position)));
+  const row = el("a", { class: "episode", href: `#/item/${encodeURIComponent(ep.id)}`, title: ep.name },
     art,
     el("div", {}, el("h3", {}, `${ep.episode_number ? ep.episode_number + ". " : ""}${ep.name}`), el("p", {}, ep.overview || "")),
     side);
-  row.onclick = () => play(ep.id);
-  row.onkeydown = (e) => { if (e.key === "Enter") play(ep.id); };
+  // The circular badge plays this episode; the rest of the row opens its detail.
+  art.querySelector(".play-overlay").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    play(ep.id);
+  });
   return row;
 }
 
@@ -936,6 +1162,7 @@ let lastRouteName = "";
 // Trakt-like transition: the incoming page fades and slides in from the
 // direction of the navigation order.
 function animateRoute(prev, name) {
+  if (name === "item") return; // detail pages appear together with their artwork
   const target = name === "settings" ? $("#view-settings") : lib;
   const order = ["home", "recent", "movies", "tv", "settings"];
   const pi = order.indexOf(prev), ni = order.indexOf(name);
@@ -955,6 +1182,7 @@ async function route() {
   const params = new URLSearchParams(query || "");
   const parts = path.split("/").filter(Boolean);
   const name = parts[0] || "home";
+  if (name !== "item") lastListRoute = location.hash || "#/home";
   document.querySelectorAll(".mainnav a, .nav-bottom a, #top-settings").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
   const libSettings = name === "settings" && parts[1] === "libraries";
   document.querySelector('.nav-bottom a[data-route="library-settings"]')?.classList.toggle("active", libSettings);
@@ -967,9 +1195,13 @@ async function route() {
   setTitle({ home: t("主页"), recent: t("最近观看"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
   const settings = name === "settings";
   const homeOverlay = source === "local" && name === "home";
-  document.body.classList.toggle("local-home", homeOverlay);
+  const artPage = name === "item";
+  if (!artPage) {
+    document.body.classList.toggle("local-home", homeOverlay);
+    document.body.classList.remove("detail-art");
+  }
   document.body.classList.toggle("searching", name === "search");
-  if (!homeOverlay) {
+  if (!homeOverlay && !artPage) {
     document.body.classList.remove("no-top-fade");
     clearAmbient();
     if (homeBgResize) { homeBgResize(); homeBgResize = null; }

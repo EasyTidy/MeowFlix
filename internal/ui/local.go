@@ -27,35 +27,47 @@ type LocalLibrary interface {
 	Counts(int64) (map[scrape.Kind]int, error)
 	Genres(libraryID int64) ([]string, error)
 	Continue(libraryID int64, limit int) ([]scrape.ContinueItem, error)
+	RandomFeatured(limit int) ([]scrape.Item, error)
+	Progress(itemID int64) (position, duration float64, ok bool)
+	ResumeEpisode(seriesKey string) (scrape.Item, float64, float64, bool, error)
+	ItemByKey(kind scrape.Kind, key string) (*scrape.Item, error)
 }
 
 // localItem is the JSON shape the library page already understands, with
 // ready-made image URLs so the front end does not need to know the source.
 type localItem struct {
-	ID           int64    `json:"id"`
-	Type         string   `json:"type"` // Movie | Series | Episode
-	Name         string   `json:"name"`
-	Overview     string   `json:"overview,omitempty"`
-	Year         int      `json:"year,omitempty"`
-	YearEnd      int      `json:"year_end,omitempty"`
-	Status       string   `json:"status,omitempty"`
-	Rating       float64  `json:"rating,omitempty"`
-	Season       int      `json:"season,omitempty"`
-	Episode      int      `json:"episode,omitempty"`
-	SeriesKey    string   `json:"series_key,omitempty"`
-	TMDBID       int64    `json:"tmdb_id,omitempty"`
-	RuntimeTicks int64    `json:"runtime_ticks,omitempty"`
-	MatchState   string   `json:"match_state,omitempty"`
-	Genres       []string `json:"genres,omitempty"`
-	SeriesID     int64    `json:"series_id,omitempty"`
-	SeriesName   string   `json:"series_name,omitempty"`
-	Position     float64  `json:"position,omitempty"`
-	Duration     float64  `json:"duration,omitempty"`
-	Progress     float64  `json:"played_percentage,omitempty"`
-	PrimaryURL   string   `json:"primary_url,omitempty"`
-	BackdropURL  string   `json:"backdrop_url,omitempty"`
-	ThumbURL     string   `json:"thumb_url,omitempty"`
-	LogoURL      string   `json:"logo_url,omitempty"`
+	ID           int64         `json:"id"`
+	Type         string        `json:"type"` // Movie | Series | Episode
+	Name         string        `json:"name"`
+	Overview     string        `json:"overview,omitempty"`
+	Year         int           `json:"year,omitempty"`
+	YearEnd      int           `json:"year_end,omitempty"`
+	Status       string        `json:"status,omitempty"`
+	Rating       float64       `json:"rating,omitempty"`
+	Season       int           `json:"season,omitempty"`
+	Episode      int           `json:"episode,omitempty"`
+	SeriesKey    string        `json:"series_key,omitempty"`
+	TMDBID       int64         `json:"tmdb_id,omitempty"`
+	RuntimeTicks int64         `json:"runtime_ticks,omitempty"`
+	MatchState   string        `json:"match_state,omitempty"`
+	Genres       []string      `json:"genres,omitempty"`
+	SeriesID     int64         `json:"series_id,omitempty"`
+	SeriesName   string        `json:"series_name,omitempty"`
+	Position     float64       `json:"position,omitempty"`
+	Duration     float64       `json:"duration,omitempty"`
+	Progress     float64       `json:"played_percentage,omitempty"`
+	PrimaryURL   string        `json:"primary_url,omitempty"`
+	BackdropURL  string        `json:"backdrop_url,omitempty"`
+	ThumbURL     string        `json:"thumb_url,omitempty"`
+	LogoURL      string        `json:"logo_url,omitempty"`
+	People       []localPerson `json:"people,omitempty"`
+}
+
+// localPerson is one cast/crew member shown on the detail page only.
+type localPerson struct {
+	Name       string `json:"name"`
+	Role       string `json:"role,omitempty"`
+	ProfileURL string `json:"profile_url,omitempty"`
 }
 
 type localRow struct {
@@ -72,11 +84,15 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/search", h.localSearch)
 	mux.HandleFunc("GET /api/local/genres", h.localGenres)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
+	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
 	mux.HandleFunc("POST /api/local/stop", h.localStop)
 }
 
-var errLocalDisabled = i18n.Errorf("本地刮削库未启用或不可用")
+var (
+	errLocalDisabled = i18n.Errorf("本地刮削库未启用或不可用")
+	errInvalidID     = i18n.Errorf("无效的条目 ID")
+)
 
 // Release tags that leak from file names into episode titles.
 var releaseSuffix = regexp.MustCompile(`(?i)\s+(?:AC3|EAC3|DTS(?:-HD)?|DDP?(?:\s*[0-9.]+)?|AAC|FLAC|TRUEHD|x264|x265|H\.?264|H\.?265|HEVC|AVC|AV1|10bit|8bit|WEB[-.]?DL|BluRay|BDRip|BRRip|HDTV|4K|UHD|2160p|1080p|720p|480p)(?:[^A-Za-z0-9].*)?$`)
@@ -129,6 +145,39 @@ func (h *handler) localImageURL(path, size string) string {
 		"&v=" + localImageCacheVersion
 }
 
+// featuredItems returns up to ten random movies/series with artwork and an
+// overview. The draw is cached for the life of the daemon, so navigating back
+// to the home keeps the same billboard; restarting picks a new set. Playback
+// progress is read fresh on every call so "继续播放" reflects the latest watch.
+func (h *handler) featuredItems(st LocalLibrary) []localItem {
+	h.featuredMu.Lock()
+	if !h.featuredDone {
+		if items, err := st.RandomFeatured(10); err == nil {
+			h.featuredRaw = items
+			h.featuredDone = true
+		}
+	}
+	raw := h.featuredRaw
+	h.featuredMu.Unlock()
+
+	out := make([]localItem, 0, len(raw))
+	for _, it := range raw {
+		d := h.toLocalItem(it)
+		switch it.Kind {
+		case scrape.KindMovie:
+			if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+				d.Position, d.Duration = pos, dur
+			}
+		case scrape.KindSeries:
+			if _, pos, dur, ok, err := st.ResumeEpisode(it.Key); err == nil && ok {
+				d.Position, d.Duration = pos, dur
+			}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
 func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	st := h.b.LocalLibrary()
 	if st == nil {
@@ -138,15 +187,7 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	lang := reqLang(r)
 	settings := h.b.LocalSettings()
 
-	// Featured billboard: well-rated items that have a backdrop.
-	var featured []localItem
-	if items, _, err := st.ListItems(scrape.Query{Kind: scrape.KindSeries, Sort: scrape.SortRating, Limit: 12}); err == nil {
-		for _, it := range items {
-			if it.Backdrop != "" && it.Overview != "" && len(featured) < 3 {
-				featured = append(featured, h.toLocalItem(it))
-			}
-		}
-	}
+	featured := h.featuredItems(st)
 
 	var rows []localRow
 
@@ -318,6 +359,9 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
 		return
 	}
+	// First use of the detail page's track selector: fetch the pinned ffprobe
+	// in the background when it is not installed yet.
+	go EnsureFFprobe(h.log)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
@@ -328,7 +372,48 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusNotFound, err)
 		return
 	}
-	doc := map[string]any{"item": h.toLocalItem(*it)}
+	// The detail hero mirrors the home billboard: a movie uses its own
+	// progress, a series uses the most recently watched unfinished episode.
+	d := h.toLocalItem(*it)
+	switch it.Kind {
+	case scrape.KindMovie:
+		if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+			d.Position, d.Duration = pos, dur
+		}
+	case scrape.KindSeries:
+		if _, pos, dur, ok, err := st.ResumeEpisode(it.Key); err == nil && ok {
+			d.Position, d.Duration = pos, dur
+		}
+	case scrape.KindEpisode:
+		if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+			d.Position, d.Duration = pos, dur
+		}
+		// The episode detail page borrows the parent series' art and name.
+		if it.SeriesKey != "" {
+			if ser, err := st.ItemByKey(scrape.KindSeries, it.SeriesKey); err == nil && ser != nil {
+				d.SeriesID = ser.ID
+				d.SeriesName = cleanDisplayName(ser.Title)
+				if d.BackdropURL == "" {
+					d.BackdropURL = h.localImageURL(ser.Backdrop, "w780")
+				}
+				if d.LogoURL == "" {
+					d.LogoURL = h.localImageURL(ser.Logo, "w500")
+				}
+			}
+		}
+	}
+	settings := h.b.LocalSettings()
+	ambient := settings.Ambient
+	if ambient == "" {
+		ambient = "follow"
+	}
+	if (it.Kind == scrape.KindMovie || it.Kind == scrape.KindSeries) && len(it.People) > 0 {
+		d.People = make([]localPerson, 0, len(it.People))
+		for _, p := range it.People {
+			d.People = append(d.People, localPerson{Name: p.Name, Role: p.Role, ProfileURL: h.localImageURL(p.Profile, "w185")})
+		}
+	}
+	doc := map[string]any{"item": d, "ambient": ambient, "top_fade": settings.TopFade}
 	if it.Kind == scrape.KindSeries {
 		eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500})
 		if err != nil {
@@ -337,7 +422,14 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 		}
 		out := make([]localItem, 0, len(eps))
 		for _, ep := range eps {
-			out = append(out, h.toLocalItem(ep))
+			e := h.toLocalItem(ep)
+			if pos, dur, ok := st.Progress(ep.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+				e.Position, e.Duration = pos, dur
+				if dur > 0 {
+					e.Progress = pos / dur * 100
+				}
+			}
+			out = append(out, e)
 		}
 		doc["episodes"] = out
 	}
@@ -371,13 +463,16 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID int64 `json:"id"`
+		ID        int64  `json:"id"`
+		FromStart bool   `json:"from_start"`
+		Path      string `json:"path"`
+		Audio     int    `json:"audio"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		writeErr(w, r, http.StatusBadRequest, errInvalidID)
 		return
 	}
-	if err := h.b.LocalPlay(req.ID); err != nil {
+	if err := h.b.LocalPlay(req.ID, LocalPlayOptions{FromStart: req.FromStart, Path: req.Path, Audio: req.Audio}); err != nil {
 		writeErr(w, r, http.StatusServiceUnavailable, err)
 		return
 	}

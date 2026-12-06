@@ -40,6 +40,7 @@ old names, so existing installs and auto-updates need no migration.</sub></p>
 
 - [How It Works](#how-it-works)
 - [Features](#features)
+- [Screenshots](#screenshots)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
 - [Media Library & Scraping](#media-library--scraping)
@@ -49,6 +50,20 @@ old names, so existing installs and auto-updates need no migration.</sub></p>
 - [Advanced](#advanced)
 - [Design Docs](#design-docs)
 - [License](#license)
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/images/home.jpg" alt="Home: featured billboard with resume, genre chips and continue watching" width="100%">
+</p>
+<p align="center">
+  <img src="docs/images/tv.jpg" alt="TV library poster grid" width="49%">
+  <img src="docs/images/detail.jpg" alt="Series detail page with seasons and episodes" width="49%">
+</p>
+<p align="center">
+  <img src="docs/images/search.jpg" alt="Search page with type filters" width="49%">
+  <img src="docs/images/settings.jpg" alt="WinUI-style settings hub" width="49%">
+</p>
 
 ## How It Works
 

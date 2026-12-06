@@ -34,6 +34,9 @@ SetCompressor /SOLID lzma
   !define OUTFILE "meowflix_${VERSION}_windows_${ARCH}_setup.exe"
 !endif
 
+; Third-party notices / FFmpeg (GPLv3) licence, shown and installed with the app.
+!define NOTICES "${__FILEDIR__}\THIRD_PARTY_NOTICES.txt"
+
 !define APPNAME     "MeowFlixEmby"
 !define PUBLISHER   "EasyTidy"
 !define UNINST_KEY  "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
@@ -70,6 +73,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenInstallDir
 
 !insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "${NOTICES}"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -148,6 +152,7 @@ Section "MeowFlix（必需）" SecMain
   File "${SRCDIR}/CHANGELOG.md"
   File "${SRCDIR}/新手入门指南.md"
   File "${SRCDIR}/Getting-Started-Windows.md"
+  File "${NOTICES}"
   File "${SRCDIR}/*.bat"
   SetOutPath "$INSTDIR\deploy\windows"
   File "${SRCDIR}/deploy/windows/*.bat"
@@ -218,7 +223,10 @@ Section "Uninstall"
   Delete "$INSTDIR\CHANGELOG.md"
   Delete "$INSTDIR\新手入门指南.md"
   Delete "$INSTDIR\Getting-Started-Windows.md"
+  Delete "$INSTDIR\THIRD_PARTY_NOTICES.txt"
   Delete "$INSTDIR\*.bat"
+  ; Downloaded ffprobe (optional, third-party) lives in the app data folder.
+  RMDir /r "$LOCALAPPDATA\${APPNAME}\ffprobe"
   Delete "$INSTDIR\.meowflix-instance.json"
   RMDir /r "$INSTDIR\deploy"
   Delete "$INSTDIR\uninstall.exe"

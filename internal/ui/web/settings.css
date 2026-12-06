@@ -1,0 +1,417 @@
+/* Settings page: WinUI 3 Fluent layout, hub cards, fields, about page. */
+
+/* Alignment helpers replacing inline styles (the page CSP rejects
+   style="" attributes, so alignment must come from classes). */
+.row-actions.end { justify-content: flex-end; }
+.row-actions.between { justify-content: space-between; }
+.row-actions.start { justify-content: flex-start; }
+.row-actions h2, .row-actions h3 { margin: 0; }
+.row-actions select { width: auto; }
+
+/* Card header with a short description under the title. */
+.card-title { min-width: 0; }
+.card-title h2, .card-title h3 { margin: 0; }
+.card-sub { margin: 3px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+
+/* ---- WinUI 3 Fluent settings ------------------------------------------------ */
+#view-settings {
+  --settings-gap: 16px;
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  grid-template-rows: auto;
+  column-gap: 28px;
+  row-gap: 16px;
+  padding: 20px 32px 110px;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--text);
+}
+.settings-head { grid-column: 1 / -1; padding: 2px 0 10px; }
+.settings-head h1 {
+  margin: 0; font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-size: 28px; font-weight: 600; letter-spacing: -.2px;
+}
+#view-settings .tabs {
+  grid-column: 1; grid-row: 2 / span 40; align-self: start;
+  position: sticky; top: 16px;
+  display: flex; flex-direction: column; gap: 2px;
+  margin: 0; padding: 0;
+}
+#view-settings .tabs button {
+  position: relative; display: flex; align-items: center; gap: 10px;
+  width: 100%; height: 40px; padding: 0 12px; margin: 0;
+  border: 0; border-radius: 6px; background: transparent;
+  color: var(--text); font: inherit; font-size: 14px; font-weight: 400;
+  text-align: left; cursor: pointer;
+}
+#view-settings .tabs button svg {
+  width: 16px; height: 16px; flex: none; opacity: .72;
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+#view-settings .tabs button:hover { background: var(--chip); }
+#view-settings .tabs button.active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-weight: 600;
+}
+#view-settings .tabs button.active::before {
+  content: ""; position: absolute; left: 0; top: 10px; bottom: 10px;
+  width: 3px; border-radius: 2px; background: var(--accent);
+}
+#view-settings .tabs button.active svg { opacity: 1; color: var(--accent); }
+#view-settings .tabs button.advanced { color: var(--muted); }
+#view-settings .tab, #view-settings #form { grid-column: 2; min-width: 0; }
+#view-settings .tab[hidden], #view-settings #form[hidden] { display: none; }
+
+#view-settings .card, #view-settings fieldset {
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+  padding: 14px 20px; margin: 0 0 16px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+}
+#view-settings .card h2, #view-settings legend {
+  margin: 0; padding: 4px 0 10px;
+  font-size: 16px; font-weight: 600; letter-spacing: 0;
+}
+#view-settings legend { padding-left: 2px; }
+#view-settings .card > p { margin: 0 0 8px; }
+#view-settings .card > .muted { margin: 0 0 8px; }
+#view-settings .card .row-actions { margin: 12px 0 2px; }
+
+#view-settings .field {
+  display: grid; grid-template-columns: minmax(180px, 1fr) auto;
+  align-items: center; gap: 3px 20px;
+  padding: 12px 0; margin: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+#view-settings .field > label { padding: 0; font-size: 14px; line-height: 1.4; }
+#view-settings .field > div { justify-self: end; width: min(340px, 100%); }
+#view-settings .field > select { width: 240px; }
+#view-settings .field .hint, #view-settings .field .env {
+  grid-column: 2; font-size: 12px; color: var(--muted); line-height: 1.45;
+}
+
+#view-settings input[type=text], #view-settings input[type=password],
+#view-settings input[type=number], #view-settings select, #view-settings textarea {
+  width: 100%; height: 32px; min-width: 0; padding: 0 10px;
+  border: 1px solid var(--border); border-bottom-color: color-mix(in srgb, var(--text) 22%, transparent);
+  border-radius: 4px; background: color-mix(in srgb, var(--card) 92%, var(--bg));
+  color: var(--text); font: inherit; font-size: 14px;
+}
+#view-settings textarea { height: auto; min-height: 64px; padding: 8px 10px; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+#view-settings select {
+  width: auto; padding-right: 30px; appearance: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M2 4l4 4 4-4' fill='none' stroke='%236b6b6b' stroke-width='1.4'/></svg>");
+  background-repeat: no-repeat; background-position: right 10px center;
+}
+#view-settings input:focus, #view-settings select:focus, #view-settings textarea:focus {
+  outline: none; border-color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+#view-settings .pw { display: flex; gap: 8px; }
+#view-settings .pw input { flex: 1; }
+
+#view-settings button {
+  height: 32px; padding: 0 14px; border-radius: 4px;
+  border: 1px solid var(--border); background: var(--card); color: var(--text);
+  font: inherit; font-size: 14px; font-weight: 400; cursor: pointer;
+  transition: background .12s ease, border-color .12s ease;
+}
+#view-settings button:hover { background: var(--chip); }
+#view-settings button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+#view-settings button.primary:hover { filter: brightness(1.06); }
+#view-settings button.small { height: 26px; padding: 0 10px; font-size: 12px; }
+#view-settings button:disabled { opacity: .55; cursor: default; }
+#view-settings :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+#view-settings .field > div > input[type=checkbox],
+#view-settings .field > input[type=checkbox] {
+  appearance: none; width: 40px; height: 20px; margin: 0; flex: none;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+  position: relative; cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+#view-settings .field > div > input[type=checkbox]::before,
+#view-settings .field > input[type=checkbox]::before {
+  content: ""; position: absolute; left: 3px; top: 3px; width: 12px; height: 12px;
+  border-radius: 50%; background: var(--muted);
+  transition: transform .15s ease, background .15s ease;
+}
+#view-settings .field > div > input[type=checkbox]:checked,
+#view-settings .field > input[type=checkbox]:checked {
+  background: var(--accent); border-color: var(--accent);
+}
+#view-settings .field > div > input[type=checkbox]:checked::before,
+#view-settings .field > input[type=checkbox]:checked::before {
+  transform: translateX(20px); background: #fff;
+}
+#view-settings .genre-checks input[type=checkbox] {
+  appearance: none; width: 16px; height: 16px; margin: 0;
+  border: 1px solid var(--border); border-radius: 3px; background: var(--card);
+  position: relative; cursor: pointer;
+}
+#view-settings .genre-checks input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+#view-settings .genre-checks input[type=checkbox]:checked::after {
+  content: ""; position: absolute; left: 4px; top: 1px; width: 5px; height: 9px;
+  border: solid #fff; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg);
+}
+
+#view-settings .install-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 14px 0; border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+#view-settings .install-row:first-child { border-top: 0; }
+#view-settings .install-row .row-actions { margin: 0; flex: none; }
+#view-settings .pill {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; margin-left: 6px;
+  border-radius: 99px; border: 1px solid var(--border); background: var(--chip);
+  color: var(--muted); font-size: 11px; vertical-align: middle;
+}
+#view-settings .lib-row {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+}
+#view-settings .notes { margin: 4px 0 10px; padding-left: 18px; }
+#view-settings details { margin-top: 10px; }
+#view-settings .savebar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+  display: flex; gap: 8px; justify-content: flex-end; align-items: center;
+  padding: 12px 24px;
+  background: color-mix(in srgb, var(--card) 88%, transparent);
+  border-top: 1px solid var(--border);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+}
+#view-settings .savebar span { margin-right: auto; }
+#view-settings .modal-box {
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 18px 50px -20px rgba(0, 0, 0, .45);
+}
+@media (max-width: 900px) {
+  #view-settings { grid-template-columns: 1fr; padding: 16px 18px 110px; }
+  #view-settings .tabs {
+    grid-column: 1; grid-row: auto; position: static;
+    flex-direction: row; overflow-x: auto; padding-bottom: 4px;
+  }
+  #view-settings .tabs button { width: auto; flex: none; }
+  #view-settings .tab, #view-settings #form { grid-column: 1; }
+  #view-settings .field { grid-template-columns: 1fr; }
+  #view-settings .field > div, #view-settings .field > select { justify-self: start; width: 100%; }
+  #view-settings .field .hint, #view-settings .field .env { grid-column: 1; }
+}
+
+/* Keep the settings save bar clear of the side navigation. */
+body.nav-side #view-settings .savebar { left: var(--nav-w, 252px); }
+
+/* Settings hub: category cards, then a drill-in page with a back button. */
+/* style.css caps <main> at 860px for the library pages; settings uses the
+   full content area and centres a 980px column inside it. */
+#view-settings { display: block; max-width: none; padding: 24px 32px 110px; }
+.settings-head {
+  display: flex; align-items: center; gap: 10px;
+  max-width: 980px; margin: 0 auto 20px; padding: 0;
+}
+.settings-head h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -.2px; }
+.settings-back {
+  width: 36px; height: 36px; padding: 0; flex: none;
+  border: 0; border-radius: 50%; background: transparent; color: var(--text);
+  display: grid; place-items: center; cursor: pointer;
+}
+.settings-back:hover { background: var(--chip); }
+.settings-back svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.settings-back[hidden] { display: none; }
+#view-settings .tabs {
+  display: grid; grid-template-columns: 1fr; gap: 12px;
+  grid-column: auto; grid-row: auto; position: static;
+  max-width: 980px; margin: 0 auto; padding: 0;
+}
+#view-settings .tabs[hidden] { display: none; }
+#view-settings .tabs button {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto; column-gap: 14px; row-gap: 4px;
+  align-items: center; width: 100%; height: auto; min-height: 86px;
+  padding: 16px 18px; margin: 0;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--card);
+  color: var(--text); text-align: left; cursor: pointer;
+  transition: background .12s ease, border-color .12s ease, box-shadow .12s ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .03);
+}
+#view-settings .tabs button:hover {
+  background: var(--chip); border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  box-shadow: 0 4px 16px -12px var(--shadow-strong);
+}
+#view-settings .tabs button svg {
+  grid-row: 1 / span 2; width: 24px; height: 24px;
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+  color: var(--accent); opacity: 1;
+}
+#view-settings .tabs button .tab-label { font-size: 15px; font-weight: 600; }
+#view-settings .tabs button .tab-desc { font-size: 12px; font-weight: 400; color: var(--muted); line-height: 1.4; }
+#view-settings .tabs button::after {
+  content: ""; grid-column: 3; grid-row: 1 / span 2;
+  width: 8px; height: 8px; margin-left: 4px;
+  border-right: 1.5px solid var(--muted); border-top: 1.5px solid var(--muted);
+  transform: rotate(45deg); opacity: .6;
+}
+#view-settings .tabs button.active::before { display: none; }
+#view-settings .tab, #view-settings #form { grid-column: auto; max-width: 980px; margin: 0 auto; }
+#view-settings .tab[hidden], #view-settings #form[hidden] { display: none; }
+
+#view-settings .about-hero { display: flex; align-items: center; gap: 18px; padding: 20px 22px; }
+#view-settings .about-hero .about-logo { width: 56px; height: 56px; border-radius: 14px; flex: none; }
+#view-settings .about-hero h2 { font-size: 20px; padding: 0 0 4px; }
+#view-settings .about-hero p { margin: 0 0 4px; }
+#view-settings .about-link {
+  display: inline-flex; align-items: center; height: 32px; padding: 0 14px;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--card);
+  color: var(--text); text-decoration: none; font-size: 14px;
+}
+#view-settings .about-link:hover { background: var(--chip); }
+#view-settings .about-link + .about-link { margin-left: 8px; }
+@media (max-width: 900px) {
+  #view-settings { padding: 16px 18px 110px; }
+  #view-settings .tabs { grid-template-columns: 1fr; }
+}
+
+/* WinUI-style back button: circular, borderless, hover surface. It sits in
+   the margin left of the 980px column so the page title lines up with the
+   hub's "设置" title. */
+#view-settings .settings-head { position: relative; }
+#view-settings .settings-back {
+  position: absolute; left: -42px; top: 50%; transform: translateY(-50%);
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; box-shadow: none; color: var(--text);
+  display: grid; place-items: center;
+}
+#view-settings .settings-back:hover { background: var(--chip); }
+#view-settings .settings-back svg { width: 16px; height: 16px; }
+.settings-back[hidden] { display: none; }
+
+/* Advanced YAML page: the editor fills the visible window. */
+#view-settings #yaml { max-width: none; display: flex; flex-direction: column; }
+#view-settings #yaml > p { margin: 0 0 12px; }
+#view-settings #yaml-text {
+  width: 100%; height: calc(100vh - 280px); min-height: 320px;
+  resize: none; border-radius: 8px; padding: 14px 16px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 13px; line-height: 1.6;
+}
+
+/* WinUI settings row: title + description on the left, control on the right. */
+#view-settings .field {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: start;
+  column-gap: 24px;
+  row-gap: 2px;
+  padding: 14px 0;
+}
+#view-settings .field > label {
+  grid-column: 1; grid-row: 1;
+  font-size: 14px; font-weight: 600; line-height: 1.4;
+}
+#view-settings .field .hint,
+#view-settings .field .env {
+  grid-column: 1; grid-row: 2;
+  font-size: 12px; color: var(--muted); line-height: 1.45; margin-top: 2px;
+}
+#view-settings .field > div,
+#view-settings .field > select,
+#view-settings .field > input[type=text],
+#view-settings .field > input[type=password],
+#view-settings .field > input[type=number],
+#view-settings .field > input[type=checkbox] {
+  grid-column: 2; grid-row: 1 / span 2; align-self: center;
+}
+#view-settings .field > div { justify-self: end; width: min(340px, 100%); }
+#view-settings .field > select { width: 240px; }
+@media (max-width: 900px) {
+  #view-settings .field { grid-template-columns: 1fr; }
+  #view-settings .field .hint, #view-settings .field .env { grid-column: 1; }
+  #view-settings .field > div, #view-settings .field > select,
+  #view-settings .field > input { grid-column: 1; grid-row: 3; justify-self: start; width: 100%; align-self: start; }
+}
+
+/* Hard override: settings text is left aligned, controls stay on the right. */
+#view-settings .field { grid-template-columns: minmax(0, 1fr) auto; text-align: left; }
+#view-settings .field > label {
+  grid-column: 1 !important; grid-row: 1 !important;
+  justify-self: start !important; width: auto !important; text-align: left !important;
+}
+#view-settings .field .hint,
+#view-settings .field .env {
+  grid-column: 1 !important; grid-row: 2 !important;
+  justify-self: start !important; width: auto !important; text-align: left !important;
+}
+#view-settings .field > div,
+#view-settings .field > select,
+#view-settings .field > input:not([type=checkbox]) {
+  grid-column: 2 !important; grid-row: 1 / span 2 !important;
+  justify-self: end !important; align-self: center !important;
+}
+@media (max-width: 900px) {
+  #view-settings .field > div,
+  #view-settings .field > select,
+  #view-settings .field > input:not([type=checkbox]) {
+    grid-column: 1 !important; grid-row: 3 !important;
+    justify-self: start !important; width: 100% !important; align-self: start !important;
+  }
+}
+
+/* Let titles/descriptions use the full left column instead of shrinking to
+   the Chinese min-content width; keep actions on the right. */
+#view-settings .field > label,
+#view-settings .field .hint,
+#view-settings .field .env {
+  width: 100% !important;
+  justify-self: stretch !important;
+  text-align: left !important;
+}
+/* Card header rows (e.g. 匹配项 + select) keep their own alignment. */
+
+/* WinUI-style multi-select dropdown for sidebar genres. */
+#view-settings .multi-select { position: relative; width: 100%; }
+#view-settings .multi-select-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; height: 32px; padding: 0 10px;
+  border: 1px solid var(--border); border-radius: 4px;
+  background: color-mix(in srgb, var(--card) 92%, var(--bg)); color: var(--text);
+  font: inherit; font-size: 14px; text-align: left; cursor: pointer;
+}
+#view-settings .multi-select-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#view-settings .multi-select-btn svg { width: 12px; height: 12px; flex: none; opacity: .6; fill: none; stroke: currentColor; stroke-width: 1.4; }
+#view-settings .multi-select-menu {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 40;
+  max-height: 260px; overflow: auto; padding: 6px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 14px 36px -20px rgba(0, 0, 0, .45);
+}
+#view-settings .multi-select-menu[hidden] { display: none; }
+#view-settings .multi-select .genre-checks { display: flex; flex-direction: column; gap: 1px; padding: 0; }
+#view-settings .multi-select .genre-checks label {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  border-radius: 4px; font-size: 14px; cursor: pointer;
+}
+#view-settings .multi-select .genre-checks label:hover { background: var(--chip); }
+#view-settings .multi-select-empty { padding: 8px; }
+
+/* Not enough margin for the floating back button: fall back to a row. */
+@media (max-width: 1130px) {
+  #view-settings .settings-back { position: static; transform: none; }
+}
+@media (min-width: 1000px) and (max-width: 1320px) {
+  body.nav-side #view-settings .settings-back { position: static; transform: none; }
+}
+
+/* Saved Emby/Jellyfin servers */
+#view-settings .server-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+#view-settings .server-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+}
+#view-settings .server-row .meta { flex: 1; min-width: 0; }
+#view-settings .server-row .name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+#view-settings .server-row .addr {
+  margin-top: 2px; font-size: 12px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#view-settings .server-row .actions { display: flex; gap: 8px; flex: none; }
+#view-settings #emby-modal .field { grid-template-columns: 120px minmax(0, 1fr); }

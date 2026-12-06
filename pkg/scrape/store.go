@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 6
+const schemaVersion = 7
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -50,6 +51,7 @@ CREATE TABLE IF NOT EXISTS items (
 	rating      REAL NOT NULL DEFAULT 0,
 	runtime     INTEGER NOT NULL DEFAULT 0,
 	genres      TEXT NOT NULL DEFAULT '[]',
+	people      TEXT NOT NULL DEFAULT '[]',
 	match_state TEXT NOT NULL DEFAULT 'unmatched',
 	match_score REAL NOT NULL DEFAULT 0,
 	updated_at  INTEGER NOT NULL,
@@ -63,6 +65,18 @@ CREATE TABLE IF NOT EXISTS play_history (
 	duration   REAL NOT NULL DEFAULT 0,
 	updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS emby_servers (
+	id              INTEGER PRIMARY KEY AUTOINCREMENT,
+	name            TEXT NOT NULL DEFAULT '',
+	type            TEXT NOT NULL DEFAULT 'emby',
+	address         TEXT NOT NULL DEFAULT '',
+	username        TEXT NOT NULL DEFAULT '',
+	password        TEXT NOT NULL DEFAULT '',
+	api_key         TEXT NOT NULL DEFAULT '',
+	device_name     TEXT NOT NULL DEFAULT '',
+	skip_tls_verify INTEGER NOT NULL DEFAULT 0,
+	created_at      INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS scrape_runs (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
 	library_id  INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
@@ -75,6 +89,117 @@ CREATE TABLE IF NOT EXISTS scrape_runs (
 	message     TEXT NOT NULL DEFAULT ''
 );
 `
+
+// EmbyServer is one saved media-server connection.
+type EmbyServer struct {
+	ID            int64
+	Name          string
+	Type          string
+	Address       string
+	Username      string
+	Password      string
+	APIKey        string
+	DeviceName    string
+	SkipTLSVerify bool
+	CreatedAt     time.Time
+}
+
+// EmbyServers lists saved servers in creation order.
+func (s *Store) EmbyServers() ([]EmbyServer, error) {
+	rows, err := s.db.Query(`SELECT id, name, type, address, username, password, api_key, device_name, skip_tls_verify, created_at
+		FROM emby_servers ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EmbyServer
+	for rows.Next() {
+		var e EmbyServer
+		var skip int
+		var created int64
+		if err := rows.Scan(&e.ID, &e.Name, &e.Type, &e.Address, &e.Username, &e.Password, &e.APIKey,
+			&e.DeviceName, &skip, &created); err != nil {
+			return nil, err
+		}
+		e.SkipTLSVerify = skip != 0
+		e.CreatedAt = time.Unix(created, 0)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// EmbyServerByID returns one saved server, or nil when it does not exist.
+func (s *Store) EmbyServerByID(id int64) (*EmbyServer, error) {
+	var e EmbyServer
+	var skip int
+	var created int64
+	err := s.db.QueryRow(`SELECT id, name, type, address, username, password, api_key, device_name, skip_tls_verify, created_at
+		FROM emby_servers WHERE id = ?`, id).Scan(&e.ID, &e.Name, &e.Type, &e.Address, &e.Username,
+		&e.Password, &e.APIKey, &e.DeviceName, &skip, &created)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.SkipTLSVerify = skip != 0
+	e.CreatedAt = time.Unix(created, 0)
+	return &e, nil
+}
+
+// AddEmbyServer inserts a server and returns its id.
+func (s *Store) AddEmbyServer(e EmbyServer) (int64, error) {
+	res, err := s.db.Exec(`INSERT INTO emby_servers
+		(name, type, address, username, password, api_key, device_name, skip_tls_verify, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?)`,
+		e.Name, e.Type, e.Address, e.Username, e.Password, e.APIKey, e.DeviceName, boolInt(e.SkipTLSVerify), time.Now().Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// UpdateEmbyServer replaces a saved server's fields.
+func (s *Store) UpdateEmbyServer(e EmbyServer) error {
+	_, err := s.db.Exec(`UPDATE emby_servers SET name=?, type=?, address=?, username=?, password=?, api_key=?,
+		device_name=?, skip_tls_verify=? WHERE id=?`,
+		e.Name, e.Type, e.Address, e.Username, e.Password, e.APIKey, e.DeviceName, boolInt(e.SkipTLSVerify), e.ID)
+	return err
+}
+
+// DeleteEmbyServer removes a saved server.
+func (s *Store) DeleteEmbyServer(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM emby_servers WHERE id = ?`, id)
+	return err
+}
+
+// ActiveEmbyServerID is the selected saved server; 0 means the config default.
+func (s *Store) ActiveEmbyServerID() (int64, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = 'emby_active_server'`).Scan(&v)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	id, _ := strconv.ParseInt(v, 10, 64)
+	return id, nil
+}
+
+// SetActiveEmbyServerID selects the active saved server (0 = config default).
+func (s *Store) SetActiveEmbyServerID(id int64) error {
+	_, err := s.db.Exec(`INSERT INTO settings(key, value) VALUES('emby_active_server', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, strconv.FormatInt(id, 10))
+	return err
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
 
 // Store is the SQLite-backed media index.
 type Store struct {
@@ -137,6 +262,11 @@ func Open(path string) (*Store, error) {
 		!strings.Contains(err.Error(), "duplicate column") {
 		db.Close()
 		return nil, fmt.Errorf("scrape: migrate status: %w", err)
+	}
+	if _, err := db.Exec(`ALTER TABLE items ADD COLUMN people TEXT NOT NULL DEFAULT '[]'`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		db.Close()
+		return nil, fmt.Errorf("scrape: migrate people: %w", err)
 	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
 		db.Close()
@@ -305,8 +435,8 @@ func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
 	}
 	stmt, err := tx.Prepare(`INSERT INTO items
 		(library_id, key, kind, title, year, end_year, status, season, episode, series_key, paths,
-		 tmdb_id, overview, poster, backdrop, logo, rating, runtime, genres, match_state, match_score, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		 tmdb_id, overview, poster, backdrop, logo, rating, runtime, genres, people, match_state, match_score, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -317,9 +447,10 @@ func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
 		it.UpdatedAt = time.Unix(now, 0)
 		paths, _ := json.Marshal(it.Paths)
 		genres, _ := json.Marshal(it.Genres)
+		people, _ := json.Marshal(it.People)
 		if _, err := stmt.Exec(libraryID, it.Key, string(it.Kind), it.Title, it.Year, it.EndYear, it.Status, it.Season, it.Episode,
 			it.SeriesKey, string(paths), it.TMDBID, it.Overview, it.Poster, it.Backdrop, it.Logo,
-			it.Rating, it.Runtime, string(genres), string(it.State), it.Score, now); err != nil {
+			it.Rating, it.Runtime, string(genres), string(people), string(it.State), it.Score, now); err != nil {
 			return fmt.Errorf("scrape: insert item %q: %w", it.Key, err)
 		}
 	}
@@ -381,7 +512,7 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	}
 	args = append(args, limit, max(q.Start, 0))
 	rows, err := s.db.Query(`SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
-		paths, tmdb_id, overview, poster, backdrop, logo, rating, runtime, genres, match_state, match_score, updated_at
+		paths, tmdb_id, overview, poster, backdrop, logo, rating, runtime, genres, people, match_state, match_score, updated_at
 		FROM items WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
@@ -412,17 +543,17 @@ func (s *Store) GetItem(id int64) (*Item, error) {
 }
 
 const itemColumns = `SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
-	paths, tmdb_id, overview, poster, backdrop, logo, rating, runtime, genres, match_state, match_score, updated_at FROM items`
+	paths, tmdb_id, overview, poster, backdrop, logo, rating, runtime, genres, people, match_state, match_score, updated_at FROM items`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanItem(r rowScanner) (Item, error) {
 	var it Item
-	var kind, state, paths, genres string
+	var kind, state, paths, genres, people string
 	var updated int64
 	err := r.Scan(&it.ID, &it.LibraryID, &it.Key, &kind, &it.Title, &it.Year, &it.EndYear, &it.Status, &it.Season, &it.Episode,
 		&it.SeriesKey, &paths, &it.TMDBID, &it.Overview, &it.Poster, &it.Backdrop, &it.Logo,
-		&it.Rating, &it.Runtime, &genres, &state, &it.Score, &updated)
+		&it.Rating, &it.Runtime, &genres, &people, &state, &it.Score, &updated)
 	if err != nil {
 		return it, err
 	}
@@ -430,8 +561,23 @@ func scanItem(r rowScanner) (Item, error) {
 	it.State = MatchState(state)
 	_ = json.Unmarshal([]byte(paths), &it.Paths)
 	_ = json.Unmarshal([]byte(genres), &it.Genres)
+	_ = json.Unmarshal([]byte(people), &it.People)
 	it.UpdatedAt = time.Unix(updated, 0)
 	return it, nil
+}
+
+// ItemByKey returns one item by its kind and library key (used to resolve an
+// episode's parent series for the detail page).
+func (s *Store) ItemByKey(kind Kind, key string) (*Item, error) {
+	row := s.db.QueryRow(itemColumns+` WHERE kind = ? AND key = ? LIMIT 1`, string(kind), key)
+	it, err := scanItem(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &it, nil
 }
 
 // Counts returns item counts by kind for a library (0 = all libraries).
@@ -526,6 +672,30 @@ func (s *Store) Genres(libraryID int64) ([]string, error) {
 	return out, rows.Err()
 }
 
+// RandomFeatured returns up to limit random movies and series that have both
+// a backdrop and an overview, so the home billboard can change between runs
+// instead of always showing the same highest-rated titles.
+func (s *Store) RandomFeatured(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	rows, err := s.db.Query(itemColumns+` WHERE kind IN ('movie','series')
+		AND backdrop != '' AND overview != '' ORDER BY RANDOM() LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
 // SetProgress records local playback progress for an episode or movie.
 func (s *Store) SetProgress(itemID int64, position, duration float64) error {
 	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, updated_at)
@@ -584,6 +754,32 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// ResumeEpisode returns the most recently watched unfinished episode of a
+// series together with its saved position, so "continue" on a series lands on
+// the episode the viewer actually stopped in.
+func (s *Store) ResumeEpisode(seriesKey string) (Item, float64, float64, bool, error) {
+	if seriesKey == "" {
+		return Item{}, 0, 0, false, nil
+	}
+	row := s.db.QueryRow(itemColumns+` WHERE kind = 'episode' AND series_key = ?
+		AND id IN (SELECT item_id FROM play_history
+			WHERE position > 0 AND (duration <= 0 OR position < duration * 0.95))
+		ORDER BY (SELECT updated_at FROM play_history WHERE item_id = items.id) DESC
+		LIMIT 1`, seriesKey)
+	it, err := scanItem(row)
+	if err == sql.ErrNoRows {
+		return Item{}, 0, 0, false, nil
+	}
+	if err != nil {
+		return Item{}, 0, 0, false, err
+	}
+	pos, dur, ok := s.Progress(it.ID)
+	if !ok {
+		return Item{}, 0, 0, false, nil
+	}
+	return it, pos, dur, true, nil
 }
 
 // Progress returns the saved local playback position for an item.
@@ -652,6 +848,35 @@ func (s *Store) SetItemYears(id int64, year, endYear int, status string) error {
 	return err
 }
 
+// ItemsMissingPeople lists matched movies/series that have no cast yet.
+func (s *Store) ItemsMissingPeople(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.Query(itemColumns+` WHERE tmdb_id > 0 AND people = '[]'
+		AND kind IN ('movie','series') ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// SetItemPeople stores the cast/crew list of one item.
+func (s *Store) SetItemPeople(id int64, people []Person) error {
+	raw, _ := json.Marshal(people)
+	_, err := s.db.Exec(`UPDATE items SET people=?, updated_at=? WHERE id=?`, string(raw), time.Now().Unix(), id)
+	return err
+}
+
 // ClearProgress forgets local playback progress for an item.
 func (s *Store) ClearProgress(itemID int64) error {
 	_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID)
@@ -671,6 +896,7 @@ type MatchUpdate struct {
 	Rating   float64
 	Runtime  int
 	Genres   []string
+	People   []Person
 	TMDBID   int64
 	State    MatchState
 	Score    float64
@@ -679,9 +905,10 @@ type MatchUpdate struct {
 // UpdateMatch replaces an item's metadata after a match.
 func (s *Store) UpdateMatch(id int64, u MatchUpdate) error {
 	genres, _ := json.Marshal(u.Genres)
+	people, _ := json.Marshal(u.People)
 	_, err := s.db.Exec(`UPDATE items SET title=?, year=?, end_year=?, status=?, overview=?, poster=?, backdrop=?, logo=?, rating=?,
-		runtime=?, genres=?, tmdb_id=?, match_state=?, match_score=?, updated_at=? WHERE id=?`,
-		u.Title, u.Year, u.EndYear, u.Status, u.Overview, u.Poster, u.Backdrop, u.Logo, u.Rating, u.Runtime, string(genres),
+		runtime=?, genres=?, people=?, tmdb_id=?, match_state=?, match_score=?, updated_at=? WHERE id=?`,
+		u.Title, u.Year, u.EndYear, u.Status, u.Overview, u.Poster, u.Backdrop, u.Logo, u.Rating, u.Runtime, string(genres), string(people),
 		u.TMDBID, string(u.State), u.Score, time.Now().Unix(), id)
 	return err
 }

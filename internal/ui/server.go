@@ -23,6 +23,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
@@ -72,6 +73,50 @@ type EmbyStatus struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// EmbyServerInfo is one saved media server as the settings page sees it.
+// Secrets are reported as "set" flags, never sent to the page.
+type EmbyServerInfo struct {
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	Type          string `json:"type"`
+	Address       string `json:"address"`
+	Username      string `json:"username"`
+	PasswordSet   bool   `json:"password_set"`
+	APIKeySet     bool   `json:"api_key_set"`
+	DeviceName    string `json:"device_name"`
+	SkipTLSVerify bool   `json:"skip_tls_verify"`
+}
+
+// EmbyServerInput is an add/edit form for a saved media server. Empty
+// password/api_key on update keeps the stored value.
+type EmbyServerInput struct {
+	Name          string `json:"name"`
+	Type          string `json:"type"`
+	Address       string `json:"address"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	APIKey        string `json:"api_key"`
+	DeviceName    string `json:"device_name"`
+	SkipTLSVerify bool   `json:"skip_tls_verify"`
+}
+
+// EmbyServersStatus is the saved-server list plus the active selection.
+type EmbyServersStatus struct {
+	Servers   []EmbyServerInfo `json:"servers"`
+	ActiveID  int64            `json:"active_id"`  // config default (settings page)
+	CurrentID int64            `json:"current_id"` // runtime switch (side nav), 0 = config
+	// ConfigAddress lets the page mark the saved server that the config file
+	// currently mirrors when CurrentID is 0.
+	ConfigAddress string `json:"config_address,omitempty"`
+}
+
+// LocalPlayOptions selects where and how local playback starts.
+type LocalPlayOptions struct {
+	FromStart bool   // ignore saved progress
+	Path      string // chosen file version (must belong to the item)
+	Audio     int    // 1-based audio track ordinal, 0 = player default
+}
+
 // Backend is what the page controls; the daemon implements it.
 type Backend interface {
 	// Status reports the daemon state with messages in lang (zh | en).
@@ -100,7 +145,7 @@ type Backend interface {
 	// LocalSettings controls the local library homepage layout.
 	LocalSettings() config.LibraryConfig
 	// LocalPlay plays a local-library item; LocalStop stops it.
-	LocalPlay(itemID int64) error
+	LocalPlay(itemID int64, opts LocalPlayOptions) error
 	LocalStop() error
 	// Scraping management.
 	ScrapeStatus() ScrapeStatus
@@ -117,6 +162,13 @@ type Backend interface {
 	ScrapeSettingsKeySet() bool
 	SaveScrapeSettings(s ScrapeSettings) error
 	BrowseDirs(path string) ([]DirEntry, error)
+	// Saved Emby/Jellyfin servers (SQLite). ActiveID 0 = config default.
+	EmbyServers() (EmbyServersStatus, error)
+	SaveEmbyServer(id int64, in EmbyServerInput) (int64, error)
+	DeleteEmbyServer(id int64) error
+	ActivateEmbyServer(id int64) error
+	SetCurrentEmbyServer(id int64) error
+	EmbyServerImage(id int64) ([]byte, string, error)
 }
 
 // Server is a running settings page.
@@ -200,6 +252,12 @@ type handler struct {
 	hosts  map[string]bool
 	cookie string // per-port name: cookies are shared across ports of a host
 	server *Server
+
+	// Home billboard: drawn once per daemon run so it stays stable across
+	// navigation and reshuffles on restart.
+	featuredMu   sync.Mutex
+	featuredRaw  []scrape.Item
+	featuredDone bool
 }
 
 // noCachePage makes the WebView revalidate the app shell and assets so a new
@@ -219,6 +277,7 @@ func (h *handler) routes() http.Handler {
 	static, _ := fs.Sub(webFS, "web")
 	mux.Handle("GET /", noCachePage(http.FileServerFS(static)))
 	mux.HandleFunc("GET /api/status", h.status)
+	h.embyRoutes(mux)
 	mux.HandleFunc("GET /api/config", h.getConfig)
 	mux.HandleFunc("PUT /api/config", h.putConfig)
 	mux.HandleFunc("GET /api/config/raw", h.getRaw)

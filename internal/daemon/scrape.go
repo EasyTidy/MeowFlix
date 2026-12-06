@@ -144,6 +144,11 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		} else if err != nil && ctx.Err() == nil {
 			d.log.Warn("year backfill stopped", slog.String("err", err.Error()))
 		}
+		if n, err := scrape.BackfillPeople(ctx, st, matcher, 500); n > 0 {
+			d.log.Info("people backfill finished", slog.Int("items", n))
+		} else if err != nil && ctx.Err() == nil {
+			d.log.Warn("people backfill stopped", slog.String("err", err.Error()))
+		}
 	}
 	d.scrapeMu.Lock()
 	d.scrapeRunning = false
@@ -242,13 +247,14 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 			Title: mv.Title, Year: max(scrape.YearOf(mv.Release), 0), Overview: mv.Overview,
 			Poster: mv.PosterPath, Backdrop: mv.Backdrop, Logo: mv.Logo,
 			Rating: mv.Rating, Runtime: mv.Runtime, Genres: scrape.GenreNames(mv.Genres),
+			People: scrape.PeopleFromCredits(mv.Credits),
 			TMDBID: tmdbID, State: scrape.MatchManual, Score: 1,
 		}); err != nil {
 			return err
 		}
 		it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = mv.Title, mv.Overview, mv.PosterPath, mv.Backdrop, mv.Logo
 		it.Year = max(scrape.YearOf(mv.Release), it.Year)
-		it.Rating, it.Runtime, it.Genres = mv.Rating, mv.Runtime, scrape.GenreNames(mv.Genres)
+		it.Rating, it.Runtime, it.Genres, it.People = mv.Rating, mv.Runtime, scrape.GenreNames(mv.Genres), scrape.PeopleFromCredits(mv.Credits)
 		it.State, it.TMDBID = scrape.MatchManual, tmdbID
 		exporter.Export(ctx, []*scrape.Item{it}, nil)
 		return nil
@@ -261,7 +267,8 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 		if err := st.UpdateMatch(itemID, scrape.MatchUpdate{
 			Title: tv.Name, Year: max(scrape.YearOf(tv.FirstAir), 0), EndYear: max(scrape.YearOf(tv.LastAir), 0),
 			Status: tv.Status, Overview: tv.Overview, Poster: tv.PosterPath, Backdrop: tv.Backdrop, Logo: tv.Logo,
-			Rating: tv.Rating, Genres: genres, TMDBID: tmdbID, State: scrape.MatchManual, Score: 1,
+			Rating: tv.Rating, Genres: genres, People: scrape.PeopleFromCredits(tv.Credits),
+			TMDBID: tmdbID, State: scrape.MatchManual, Score: 1,
 		}); err != nil {
 			return err
 		}
@@ -270,7 +277,7 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 		}
 		it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = tv.Name, tv.Overview, tv.PosterPath, tv.Backdrop, tv.Logo
 		it.Year, it.EndYear, it.Status = max(scrape.YearOf(tv.FirstAir), it.Year), max(scrape.YearOf(tv.LastAir), it.EndYear), tv.Status
-		it.Rating, it.Genres, it.State, it.TMDBID = tv.Rating, genres, scrape.MatchManual, tmdbID
+		it.Rating, it.Genres, it.People, it.State, it.TMDBID = tv.Rating, genres, scrape.PeopleFromCredits(tv.Credits), scrape.MatchManual, tmdbID
 		exporter.Export(ctx, []*scrape.Item{it}, nil)
 		return nil
 	}

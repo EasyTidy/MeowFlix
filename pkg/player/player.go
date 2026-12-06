@@ -42,11 +42,12 @@ type PlayRequest struct {
 	// MediaPath is a local filesystem path or an absolute stream/direct URL.
 	MediaPath string
 	// MountDisk is true when MediaPath is a local file (DirectPlay), false for HTTP.
-	MountDisk bool
-	StartSec  float64
-	SubFile   string // absolute subtitle URL or local path, optional
-	SubIndex  int    // internal subtitle track index, 0 = none/auto
-	Title     string
+	MountDisk  bool
+	StartSec   float64
+	SubFile    string // absolute subtitle URL or local path, optional
+	SubIndex   int    // internal subtitle track index, 0 = none/auto
+	AudioIndex int    // 1-based audio track ordinal, 0 = player default
+	Title      string
 	// Playlist holds the up-next queue (for players with native playlists).
 	Playlist []QueueItem
 }

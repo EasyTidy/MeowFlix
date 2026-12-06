@@ -38,6 +38,7 @@
 
 - [它如何工作](#它如何工作)
 - [核心特性](#核心特性)
+- [界面截图](#界面截图)
 - [安装](#安装)
 - [快速开始](#快速开始)
 - [媒体库与刮削](#媒体库与刮削)
@@ -47,6 +48,20 @@
 - [高级用法](#高级用法)
 - [设计文档](#设计文档)
 - [许可](#许可)
+
+## 界面截图
+
+<p align="center">
+  <img src="docs/images/home.jpg" alt="首页：随机推荐大图、继续播放、类型货架与继续观看" width="100%">
+</p>
+<p align="center">
+  <img src="docs/images/tv.jpg" alt="剧集海报墙" width="49%">
+  <img src="docs/images/detail.jpg" alt="剧集详情页：季与剧集列表" width="49%">
+</p>
+<p align="center">
+  <img src="docs/images/search.jpg" alt="搜索页与类型筛选" width="49%">
+  <img src="docs/images/settings.jpg" alt="WinUI 风格设置页" width="49%">
+</p>
 
 ## 它如何工作
 

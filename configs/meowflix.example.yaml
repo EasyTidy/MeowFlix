@@ -4,6 +4,8 @@
 # 敏感字段可用环境变量覆盖：
 #   MEOWFLIX_SERVER_ADDRESS / MEOWFLIX_USERNAME / MEOWFLIX_PASSWORD / MEOWFLIX_API_KEY
 
+# 这里的 server 是「默认服务器」；设置页 → Emby 插件 可再添加多个服务器
+# （保存在 SQLite 中），并选择当前使用的一个。
 server:
   enabled: true                           # Emby 串流插件开关；关闭后本地媒体库与本地播放照常使用
   type: emby                              # emby | jellyfin | plex

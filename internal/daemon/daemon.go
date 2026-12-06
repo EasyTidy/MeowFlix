@@ -101,10 +101,14 @@ type Daemon struct {
 	quitOnce  sync.Once
 	installMu sync.Mutex
 	curApp    atomic.Pointer[app.App]
-	local     atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
-	imageBase atomic.Value                 // string: TMDB image base for the image proxy
-	libCfg    atomic.Value                 // config.LibraryConfig for the UI
-	scrapeCfg atomic.Value                 // config.ScrapeConfig for the scraper UI
+	restartCh chan struct{}
+	// currentServer is a runtime-only Emby server choice (side nav switch);
+	// 0 means the config file's server. It resets when the daemon restarts.
+	currentServer atomic.Int64
+	local         atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
+	imageBase     atomic.Value                 // string: TMDB image base for the image proxy
+	libCfg        atomic.Value                 // config.LibraryConfig for the UI
+	scrapeCfg     atomic.Value                 // config.ScrapeConfig for the scraper UI
 
 	scrapeMu      sync.Mutex
 	scrapeRunning bool
@@ -182,6 +186,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.ctx = ctx
+	d.restartCh = make(chan struct{}, 1)
 	defer d.sink.close()
 
 	update.CleanupOld()
@@ -217,6 +222,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case ack := <-d.reloadCh:
 			d.reload(true)
 			close(ack)
+		case <-d.restartCh:
+			d.restartApp()
 		case <-poll.C:
 			d.pollConfig()
 			if d.applyPending() {
@@ -460,7 +467,25 @@ func (d *Daemon) configureLog(c config.LogConfig) {
 // ---- app lifecycle ------------------------------------------------------------
 
 func (d *Daemon) startApp() {
-	a := app.New(d.cfg, d.log, filepath.Dir(d.opts.ConfigPath))
+	// A runtime switch from the side navigation overrides the config for this
+	// app instance only; the config file is never rewritten by it.
+	cfg := *d.cfg
+	if id := d.currentServer.Load(); id > 0 {
+		if st := d.local.Load(); st != nil {
+			if srv, err := st.EmbyServerByID(id); err == nil && srv != nil {
+				cfg.Server.Type = config.ServerType(srv.Type)
+				cfg.Server.Address = srv.Address
+				cfg.Server.Username = srv.Username
+				cfg.Server.Password = srv.Password
+				cfg.Server.APIKey = srv.APIKey
+				if srv.DeviceName != "" {
+					cfg.Server.DeviceName = srv.DeviceName
+				}
+				cfg.Server.SkipTLSVerify = srv.SkipTLSVerify
+			}
+		}
+	}
+	a := app.New(&cfg, d.log, filepath.Dir(d.opts.ConfigPath))
 	ctx, cancel := context.WithCancel(d.ctx)
 	r := &appRun{app: a, cancel: cancel, done: make(chan error, 1), started: time.Now()}
 	go func() { r.done <- a.Run(ctx) }()
@@ -672,6 +697,13 @@ func (d *Daemon) backfillLogos(st *scrape.Store) {
 	if yerr != nil && ctx.Err() == nil {
 		d.log.Warn("year backfill stopped", slog.String("err", yerr.Error()))
 	}
+	np, perr := scrape.BackfillPeople(ctx, st, m, 400)
+	if np > 0 {
+		d.log.Info("people backfill finished", slog.Int("items", np))
+	}
+	if perr != nil && ctx.Err() == nil {
+		d.log.Warn("people backfill stopped", slog.String("err", perr.Error()))
+	}
 }
 
 func orDefaultStr(v, def string) string {
@@ -691,7 +723,7 @@ func (d *Daemon) LocalLibrary() ui.LocalLibrary {
 
 // LocalPlay implements ui.Backend: play a local-library item on this PC and
 // record its progress in SQLite.
-func (d *Daemon) LocalPlay(itemID int64) error {
+func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	st := d.local.Load()
 	if st == nil {
 		return i18n.Errorf("本地刮削库未启用或不可用")
@@ -716,11 +748,8 @@ func (d *Daemon) LocalPlay(itemID int64) error {
 			return i18n.Errorf("该剧集没有可用剧集")
 		}
 		target = &eps[0]
-		for i := range eps {
-			if pos, dur, ok := st.Progress(eps[i].ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
-				target = &eps[i]
-				break
-			}
+		if ep, _, _, ok, err := st.ResumeEpisode(it.Key); err == nil && ok {
+			target = &ep
 		}
 		if target.Title != "" {
 			title = it.Title + " · " + target.Title
@@ -730,16 +759,27 @@ func (d *Daemon) LocalPlay(itemID int64) error {
 	if len(paths) == 0 {
 		return i18n.Errorf("该条目没有可用文件")
 	}
+	// A version picked on the detail page must be one of this item's files.
+	if opts.Path != "" {
+		for _, p := range target.Paths {
+			if p == opts.Path {
+				paths = []string{opts.Path}
+				break
+			}
+		}
+	}
 	a := d.curApp.Load()
 	if a == nil {
 		return app.ErrNotConnected
 	}
 	start := 0.0
-	if pos, dur, ok := st.Progress(target.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
-		start = pos
+	if !opts.FromStart {
+		if pos, dur, ok := st.Progress(target.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+			start = pos
+		}
 	}
 	last := time.Now()
-	return a.PlayLocal(paths, title, start, func(pos, dur float64) {
+	return a.PlayLocal(paths, title, start, opts.Audio, func(pos, dur float64) {
 		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
 			_ = st.SetProgress(target.ID, pos, dur)
 			last = time.Now()

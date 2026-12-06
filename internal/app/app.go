@@ -57,7 +57,7 @@ type localSession struct {
 // PlayLocal plays a file from the local scraped library on this machine's
 // player. It reports progress to onProgress (every few seconds and once at
 // the end); the caller stores it.
-func (a *App) PlayLocal(paths []string, title string, startSec float64, onProgress func(pos, dur float64)) error {
+func (a *App) PlayLocal(paths []string, title string, startSec float64, audioTrack int, onProgress func(pos, dur float64)) error {
 	if len(paths) == 0 {
 		return errors.New("no file to play")
 	}
@@ -72,7 +72,7 @@ func (a *App) PlayLocal(paths []string, title string, startSec float64, onProgre
 	a.StopLocal()
 	ctx, cancel := context.WithCancel(context.Background())
 	h, err := pl.Start(ctx, player.PlayRequest{
-		MediaPath: paths[0], StartSec: startSec, Title: title,
+		MediaPath: paths[0], StartSec: startSec, AudioIndex: audioTrack, Title: title,
 	})
 	if err != nil {
 		cancel()
