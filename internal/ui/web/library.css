@@ -656,5 +656,5 @@ body.app-window:not(.nav-side) .top .brand .logo { width: 34px; height: 34px; }
 body.app-window:not(.nav-side) .top .brand { font-size: 18px; }
 body.app-window:not(.nav-side) .mainnav .nav-ico { display: block; width: 18px; height: 18px; }
 body.app-window:not(.nav-side) .mainnav a { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; }
-body.app-window:not(.nav-side) .window-controls { height: 64px; }
-body.app-window:not(.nav-side) .window-controls button { height: 64px; width: 48px; }
+body.app-window:not(.nav-side) .window-controls { height: 48px; }
+body.app-window:not(.nav-side) .window-controls button { height: 48px; width: 48px; }
