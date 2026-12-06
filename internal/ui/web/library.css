@@ -777,12 +777,14 @@ body:not(.nav-side) .top #top-settings.active {
 }
 body.nav-side #top-settings { display: none; }
 
-/* Solid header when the user turns off the local-home top fade. */
+/* No header background when the user turns off the local-home top fade:
+   the artwork shows straight through the top bar. */
 body.local-home.no-top-fade .top,
 body.local-home.no-top-fade .top.scrolled {
-  background: var(--chrome, #101820);
+  background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  box-shadow: none;
 }
 
 /* Window buttons fade out while the mouse is idle. */
