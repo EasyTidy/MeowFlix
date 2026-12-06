@@ -939,7 +939,7 @@ try {
 // sidebar logo row and the content top) moves the window through the host.
 if (typeof window.meowWindow === "function") {
   document.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || e.clientY > 44) return;
+    if (e.button !== 0 || e.clientY > 40) return;
     if (e.target.closest("button, input, select, textarea, .window-controls, .tabs")) return;
     if (e.target.closest("a:not(.brand)")) return;
     e.preventDefault();
