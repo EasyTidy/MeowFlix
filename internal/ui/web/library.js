@@ -977,7 +977,21 @@ if (typeof window.meowWindow === "function") {
 if (typeof window.meowWindow === "function") {
   document.body.classList.add("app-window");
   const act = (a) => { try { window.meowWindow(a); } catch { /* ignore */ } };
+  const MAX_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg>';
+  const RESTORE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="3.5" width="6.5" height="6.5" rx="1"/><path d="M4.5 3.5V2H11v6.5H9"/></svg>';
+  const maxBtn = document.getElementById("win-max");
+  window.meowWindowState = (max) => {
+    if (!maxBtn) return;
+    maxBtn.innerHTML = max ? RESTORE_ICON : MAX_ICON;
+    maxBtn.title = max ? t("还原") : t("最大化");
+  };
+  let hoverTimer;
+  maxBtn?.addEventListener("mouseenter", () => {
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => act("snap"), 700);
+  });
+  maxBtn?.addEventListener("mouseleave", () => clearTimeout(hoverTimer));
+  maxBtn?.addEventListener("click", () => { clearTimeout(hoverTimer); act("maximize"); });
   document.getElementById("win-min")?.addEventListener("click", () => act("minimize"));
-  document.getElementById("win-max")?.addEventListener("click", () => act("maximize"));
   document.getElementById("win-close")?.addEventListener("click", () => act("close"));
 }

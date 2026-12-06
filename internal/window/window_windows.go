@@ -48,6 +48,7 @@ var (
 	procGetCursorPos          = user32.NewProc("GetCursorPos")
 	procReleaseCapture        = user32.NewProc("ReleaseCapture")
 	procGetAsyncKeyState      = user32.NewProc("GetAsyncKeyState")
+	procKeybdEvent            = user32.NewProc("keybd_event")
 	procIsZoomed              = user32.NewProc("IsZoomed")
 	procPostMessage           = user32.NewProc("PostMessageW")
 	procLoadImage             = user32.NewProc("LoadImageW")
@@ -96,8 +97,12 @@ const (
 	swpNoActivate = uintptr(0x0010)
 	swpFrame      = uintptr(0x0020)
 	vkLButton     = 0x01
+	vkLWin        = 0x5B
+	vkZ           = 0x5A
+	keyEventUp    = 0x0002
 
 	wmClose       = 0x0010
+	wmSize        = 0x0005
 	wmNCCalcSize  = 0x0083
 	wmNCHitTest   = 0x0084
 	htClient      = 1
@@ -132,6 +137,7 @@ var (
 	captionWebview  webview.WebView
 	dragMu          sync.Mutex
 	dragging        bool
+	lastMax         atomic.Bool
 )
 
 // Available reports whether the WebView2 runtime is installed.
@@ -236,10 +242,18 @@ func Run(opts Options) error {
 			} else {
 				_, _, _ = procShowWindow.Call(uintptr(hwnd), swMaximize)
 			}
+			notifyWindowState(hwnd)
 		case "close":
 			_, _, _ = procPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
 		case "drag":
 			startWindowDrag(hwnd)
+		case "snap":
+			// Win+Z is the system Snap Layouts shortcut; custom caption
+			// buttons cannot show the native hover flyout directly.
+			_, _, _ = procKeybdEvent.Call(vkLWin, 0, 0, 0)
+			_, _, _ = procKeybdEvent.Call(vkZ, 0, 0, 0)
+			_, _, _ = procKeybdEvent.Call(vkZ, 0, keyEventUp, 0)
+			_, _, _ = procKeybdEvent.Call(vkLWin, 0, keyEventUp, 0)
 		default:
 			if strings.HasPrefix(action, "resize:") {
 				startWindowResize(hwnd, strings.TrimPrefix(action, "resize:"))
@@ -413,6 +427,9 @@ func installCaptionToggle(hwnd windows.HWND, w webview.WebView) {
 			}
 			return 0
 		}
+		if msg == wmSize {
+			defer notifyWindowState(windows.HWND(h))
+		}
 		if captionOldProc != 0 {
 			r, _, _ := procCallWindowProc.Call(captionOldProc, h, msg, wp, lp)
 			return r
@@ -460,6 +477,25 @@ func hamburgerCaptionICO(dark bool) []byte {
 		}
 	}
 	return icoFromImage(img)
+}
+
+// notifyWindowState pushes the maximize/restore state to the page so the
+// custom caption button can swap its glyph.
+func notifyWindowState(hwnd windows.HWND) {
+	wv := captionWebview
+	if wv == nil {
+		return
+	}
+	z, _, _ := procIsZoomed.Call(uintptr(hwnd))
+	max := z != 0
+	if lastMax.Swap(max) == max {
+		return
+	}
+	js := "window.meowWindowState && window.meowWindowState(false)"
+	if max {
+		js = "window.meowWindowState && window.meowWindowState(true)"
+	}
+	wv.Dispatch(func() { wv.Eval(js) })
 }
 
 // startWindowDrag moves the window by polling the cursor while the left

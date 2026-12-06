@@ -190,6 +190,7 @@ Object.assign(window.meowLang.EN, {
   "右上角 ◐ 按钮可在本窗口临时切换": "The ◐ button at the top right switches it for this window",
   "首页背景": "Home background", "跟随海报": "Follow artwork", "深色": "Dark", "浅色": "Light",
   "本地媒体库首页封面渐变的颜色；跟随海报会使用封面主色": "Gradient colour on the local library home; Follow artwork samples the poster",
+  "最小化": "Minimize", "最大化": "Maximize", "关闭": "Close", "还原": "Restore",
   "常规": "General", "播放": "Playback", "Emby 插件": "Emby plugin", "高级": "Advanced",
   "启用 Emby 串流插件": "Enable Emby casting plugin",
   "关闭后不连接 Emby；本地媒体库和本地播放器照常使用": "When off, MeowFlix does not connect to Emby; the local library and local player keep working",
