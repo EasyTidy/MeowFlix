@@ -216,6 +216,7 @@ library:
   genre_shelves: true      # 显示「按类型」胶囊和类型货架
   genre_rows: []           # 指定类型；留空自动选最常见的，如 [动作, 剧情]
   ambient: follow          # 首页渐变底色：follow 跟随海报主色 | dark 深色 | light 浅色
+  nav_genres: []           # 侧边栏类型快捷入口；留空不显示，如 [剧情, 动作]
 ```
 
 类型来自刮削时写入 SQLite 的 TMDB genres；关闭货架不会删除数据，重新打开无需重扫。

@@ -67,6 +67,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/items", h.localItems)
 	mux.HandleFunc("GET /api/local/item/{id}", h.localItemByID)
 	mux.HandleFunc("GET /api/local/search", h.localSearch)
+	mux.HandleFunc("GET /api/local/genres", h.localGenres)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
 	mux.HandleFunc("POST /api/local/stop", h.localStop)
@@ -210,6 +211,7 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"featured": featured, "genres": genres, "rows": rows, "ambient": ambient,
+		"nav_genres": settings.NavGenres,
 	})
 }
 
@@ -229,6 +231,22 @@ func sortLocalItems(items []localItem, by scrape.Sort) {
 		}
 		return a.Name < b.Name
 	})
+}
+
+// localGenres lists the distinct genres in the local index for the side-nav
+// type picker.
+func (h *handler) localGenres(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	genres, err := st.Genres(0)
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"genres": genres})
 }
 
 func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {

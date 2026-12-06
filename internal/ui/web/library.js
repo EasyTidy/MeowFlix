@@ -501,7 +501,7 @@ async function viewLocalHome() {
   try { doc = await api("GET", "api/local/home"); } catch (e) { return localError(e); }
   const mode = doc.ambient === "dark" || doc.ambient === "light" ? doc.ambient : "follow";
   document.body.classList.toggle("local-home-light", mode === "light");
-  renderSideGenres(doc.genres);
+  renderSideGenres(doc.nav_genres || []);
   const rows = doc.rows || [];
   if (!rows.length) {
     return message([el("p", {}, t("本地刮削库为空，请先在命令行运行 meowflix scrape。")),
@@ -913,3 +913,18 @@ setInterval(async () => {
   if (!lastStatus?.now_playing) return;
   try { renderNow((await api("GET", "api/status")).now_playing); } catch { /* ignore */ }
 }, 2000);
+
+
+// ---- side-rail collapse -------------------------------------------------------
+const NAV_COLLAPSE_KEY = "meowflix-nav-collapsed";
+function setNavCollapsed(collapsed) {
+  document.body.classList.toggle("nav-collapsed", collapsed);
+  try { localStorage.setItem(NAV_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch { /* ignore */ }
+  homeBgSync?.();
+}
+document.getElementById("nav-toggle")?.addEventListener("click", () => {
+  setNavCollapsed(!document.body.classList.contains("nav-collapsed"));
+});
+try {
+  if (localStorage.getItem(NAV_COLLAPSE_KEY) === "1") document.body.classList.add("nav-collapsed");
+} catch { /* ignore */ }

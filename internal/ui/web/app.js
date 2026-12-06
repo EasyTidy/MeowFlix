@@ -19,14 +19,14 @@ const SECTIONS = [
     { path: "players.exe", label: t("可执行文件路径"), type: "exe", keys: ["mpv", "vlc", "mpc-hc", "potplayer", "generic"] },
     { path: "players.by_path", label: t("按路径选择播放器"), type: "bypath", hint: t("媒体路径包含任一关键字时使用指定播放器，关键字用逗号分隔") },
   ]},
-  { title: t("播放策略"), tab: "playback", fields: [
+  { title: t("播放策略"), tab: "emby", fields: [
     { path: "playback.path_maps", label: t("路径映射"), type: "maps", src: t("服务器路径前缀"), dst: t("本地路径前缀"), hint: t("NAS 已挂载到本机时，把服务器路径换成本地路径直接读盘") },
     { path: "playback.path_check", label: t("校验本地文件存在"), type: "bool" },
     { path: "playback.force_disk_prefixes", label: t("强制本地磁盘前缀"), type: "lines", hint: t("每行一个") },
     { path: "playback.direct_url_hosts", label: t("直连 URL 域名"), type: "lines", hint: t("strm/http 源命中这些关键字时，播放器直连该 URL。每行一个") },
     { path: "playback.one_instance", label: t("播放器单实例"), type: "bool" },
   ]},
-  { title: t("openlist 网盘直连"), tab: "playback", fields: [
+  { title: t("openlist 网盘直连"), tab: "emby", fields: [
     { path: "openlist.host", label: t("openlist 地址"), type: "text", hint: t("留空关闭。例：http://192.168.31.10:5255") },
     { path: "openlist.token", label: "Token", type: "password" },
     { path: "openlist.path_maps", label: t("路径映射"), type: "maps", src: t("服务器路径前缀"), dst: t("openlist 路径前缀（可空）"), allowEmptyDst: true },
@@ -717,16 +717,28 @@ async function loadLibSettings() {
   langSel.value = lang;
   $("#set-nfo").checked = !!s.write_nfo;
   $("#set-images").checked = !!s.download_images;
-  loadLibAppearance();
+  await loadLibAppearance();
 }
 
 // loadLibAppearance fills the local-home appearance controls from ui config.
-function loadLibAppearance() {
+async function loadLibAppearance() {
   const lib = (loaded && loaded.library) || {};
   const ambient = $("#lib-ambient");
   if (ambient) ambient.value = lib.ambient || "follow";
   const genres = $("#lib-genres");
   if (genres) genres.checked = lib.genre_shelves !== false;
+
+  const box = $("#lib-nav-genres");
+  if (!box) return;
+  let all = [];
+  try { all = (await api("GET", "api/local/genres")).genres || []; } catch { /* keep empty */ }
+  const chosen = new Set(lib.nav_genres || []);
+  if (!all.length) {
+    box.replaceChildren(el("span", { class: "muted small" }, t("还没有类型数据，请先扫描媒体库。")));
+    return;
+  }
+  box.replaceChildren(...all.map((g) => el("label", {},
+    el("input", { type: "checkbox", value: g, checked: chosen.has(g) }), g)));
 }
 
 function openLibrary(lib) {
@@ -822,7 +834,8 @@ $("#lib-appearance-save").addEventListener("click", async (ev) => {
   try {
     if (!loaded) await loadConfig();
     const cfg = structuredClone(loaded);
-    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked };
+    const navGenres = [...document.querySelectorAll("#lib-nav-genres input:checked")].map((x) => x.value);
+    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, nav_genres: navGenres };
     renderStatus(await api("PUT", "api/config", cfg));
     loaded = cfg;
     flash($("#lib-appearance-msg"), t("已保存。"), true);

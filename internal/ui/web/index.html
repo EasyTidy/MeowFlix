@@ -15,37 +15,42 @@
 </head>
 <body>
 <header class="top">
-  <a href="#/home" class="brand"><img src="icons/classic.png" alt="" class="logo" id="logo"><span>MeowFlix</span></a>
+  <div class="side-head">
+    <button type="button" id="nav-toggle" class="nav-toggle" aria-label="收起 / 展开导航" title="收起 / 展开导航">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <a href="#/home" class="brand"><img src="icons/classic.png" alt="" class="logo" id="logo"><span>MeowFlix</span></a>
+  </div>
   <div class="source-switch" role="group" aria-label="媒体来源">
     <button type="button" data-source="local">资源库</button>
     <button type="button" data-source="emby">Emby</button>
   </div>
   <nav class="mainnav">
     <div class="nav-section">媒体库</div>
-    <a href="#/home" data-route="home">
+    <a href="#/home" data-route="home" title="主页">
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg>
       <span>主页</span>
     </a>
-    <a href="#/movies" data-route="movies">
+    <a href="#/movies" data-route="movies" title="电影">
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>
       <span>电影</span>
     </a>
-    <a href="#/tv" data-route="tv">
+    <a href="#/tv" data-route="tv" title="剧集">
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
       <span>剧集</span>
     </a>
     <div id="side-genres" class="side-genres"></div>
-    <a href="#/settings" data-route="settings" class="top-settings">
+    <a href="#/settings" data-route="settings" class="top-settings" title="设置">
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
       <span>设置</span>
     </a>
   </nav>
   <div class="nav-bottom">
-    <a href="#/settings/libraries" data-route="library-settings">
+    <a href="#/settings/libraries" data-route="library-settings" title="媒体库设置">
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
       <span>媒体库设置</span>
     </a>
-    <a href="#/settings" data-route="settings">
+    <a href="#/settings" data-route="settings" title="设置">
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>
       <span>设置</span>
     </a>
@@ -145,6 +150,10 @@
         <div class="hint">跟随海报会从封面主色生成渐变；深色 / 浅色使用固定底色。</div></div>
       <div class="field"><label for="lib-genres">类型货架</label><input id="lib-genres" type="checkbox"></div>
       <p class="muted small">类型来自刮削结果；关闭货架不会删除数据。</p>
+      <div class="field"><label>侧边栏类型</label>
+        <div id="lib-nav-genres" class="genre-checks"></div>
+        <div class="hint">勾选后显示在侧边栏的类型列表；默认不显示。</div>
+      </div>
       <div class="row-actions" style="justify-content:flex-end">
         <span id="lib-appearance-msg"></span>
         <button type="button" id="lib-appearance-save" class="primary">保存外观</button>

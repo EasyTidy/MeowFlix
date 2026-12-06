@@ -236,6 +236,7 @@ library:
   genre_shelves: true      # show genre chips and shelves
   genre_rows: []           # explicit genres; empty picks the most common ones, e.g. [Action, Drama]
   ambient: follow          # artwork tint: follow = sample the poster, dark, light
+  nav_genres: []           # side-rail genre shortcuts; empty hides them, e.g. [Drama, Action]
 ```
 
 Genres come from TMDB and are stored in SQLite during scraping; turning the shelves off
