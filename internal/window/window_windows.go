@@ -265,6 +265,8 @@ func Run(opts Options) error {
 		default:
 			if strings.HasPrefix(action, "resize:") {
 				startWindowResize(hwnd, strings.TrimPrefix(action, "resize:"))
+			} else if strings.HasPrefix(action, "snap:") {
+				snapWindow(hwnd, strings.TrimPrefix(action, "snap:"))
 			}
 		}
 	})
@@ -498,6 +500,54 @@ func hamburgerCaptionICO(dark bool) []byte {
 		}
 	}
 	return icoFromImage(img)
+}
+
+// snapWindow moves the window to a zone of the monitor work area.
+func snapWindow(hwnd windows.HWND, zone string) {
+	if z, _, _ := procIsZoomed.Call(uintptr(hwnd)); z != 0 {
+		_, _, _ = procShowWindow.Call(uintptr(hwnd), swRestore)
+	}
+	var mi monitorInfo
+	mi.CbSize = uint32(unsafe.Sizeof(mi))
+	mon, _, _ := procMonitorFromWindow.Call(uintptr(hwnd), 2)
+	if mon == 0 {
+		return
+	}
+	if ok, _, _ := procGetMonitorInfo.Call(mon, uintptr(unsafe.Pointer(&mi))); ok == 0 {
+		return
+	}
+	wl, wt := mi.RcWork.Left, mi.RcWork.Top
+	ww, wh := mi.RcWork.Right-mi.RcWork.Left, mi.RcWork.Bottom-mi.RcWork.Top
+	x, y, w, h := wl, wt, ww, wh
+	switch zone {
+	case "left":
+		w = ww / 2
+	case "right":
+		x, w = wl+ww/2, ww-ww/2
+	case "top":
+		h = wh / 2
+	case "bottom":
+		y, h = wt+wh/2, wh-wh/2
+	case "tl":
+		w, h = ww/2, wh/2
+	case "tr":
+		x, w, h = wl+ww/2, ww-ww/2, wh/2
+	case "bl":
+		y, w, h = wt+wh/2, ww/2, wh-wh/2
+	case "br":
+		x, y, w, h = wl+ww/2, wt+wh/2, ww-ww/2, wh-wh/2
+	case "l3":
+		w = ww / 3
+	case "c3":
+		x, w = wl+ww/3, ww/3
+	case "r3":
+		x, w = wl+2*ww/3, ww-2*ww/3
+	default:
+		return
+	}
+	_, _, _ = procSetWindowPos.Call(uintptr(hwnd), 0, uintptr(x), uintptr(y),
+		uintptr(w), uintptr(h), swpNoZOrder|swpNoActivate)
+	notifyWindowState(hwnd)
 }
 
 // notifyWindowState pushes the maximize/restore state to the page so the
