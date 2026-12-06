@@ -20,9 +20,13 @@ function renderSourceButtons() {
 
 function setSource(next) {
   if (next === source) return;
+  if (next === "emby" && lastStatus?.emby?.enabled === false) return;
   source = next;
   sourceChosen = true;
   localStorage.setItem("meowflix-source", next);
+  // Genres belong to the local library; the local home repopulates the rail.
+  const genres = document.getElementById("side-genres");
+  if (genres) genres.replaceChildren();
   renderSourceButtons();
   route();
 }
@@ -41,6 +45,32 @@ function img(ref, w, h) {
 function bg(node, url) {
   if (url) node.style.backgroundImage = `url("${url}")`;
   return node;
+}
+
+// sideIcon builds the line icon used by the side navigation.
+function sideIcon(paths) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "nav-ico");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of paths) {
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+// renderSideGenres fills the side rail with the real genres of the local
+// library (the reference layout uses category links for the same purpose).
+function renderSideGenres(genres) {
+  const box = document.getElementById("side-genres");
+  if (!box) return;
+  const list = (genres || []).slice(0, 10);
+  box.replaceChildren(...list.map((g) =>
+    el("a", { href: `#/genre/${encodeURIComponent(g)}` },
+      sideIcon(["M20.6 13.4 12 22l-9-9V4h9z", "M7.5 7.5h.01"]),
+      el("span", {}, g))));
 }
 
 function ticksToMin(t) { return Math.round(t / 600000000); }
@@ -224,6 +254,27 @@ function hero(it, { detail = false } = {}) {
 // ---- views ------------------------------------------------------------------
 
 let homeCache = null;
+let homeBgResize = null; // removes the page-background resize listener
+let homeBgSync = null;   // re-aligns the page artwork after a nav layout change
+
+// trackHeaderOffset keeps the page artwork aligned with the top of the page
+// when the header wraps to a different height (narrow windows), and puts it
+// back under the top of the content when the header is a side rail.
+function trackHeaderOffset(node) {
+  const topBar = document.querySelector(".top");
+  const sync = () => {
+    const side = document.body.classList.contains("nav-side");
+    node.style.setProperty("--top-offset", side ? "0px" : `${topBar ? topBar.offsetHeight : 0}px`);
+  };
+  if (homeBgResize) homeBgResize();
+  homeBgSync = sync;
+  sync();
+  window.addEventListener("resize", sync);
+  homeBgResize = () => {
+    window.removeEventListener("resize", sync);
+    if (homeBgSync === sync) homeBgSync = null;
+  };
+}
 
 async function viewHome() {
   if (source === "local") return viewLocalHome();
@@ -266,17 +317,181 @@ function localError(e) {
     el("p", {}, el("a", { href: "#/settings" }, t("前往设置检查服务器连接")))]);
 }
 
-function localHero(items) {
+// ---- ambient colour (Infuse-like) ---------------------------------------------
+
+// createPageBg manages two stacked artwork layers so changes cross-fade.
+function createPageBg() {
+  const a = el("div", { class: "page-bg" });
+  const b = el("div", { class: "page-bg" });
+  const fade = el("div", { class: "page-bg-fade" });
+  const wrap = el("div", { class: "page-bg-wrap" }, a, b, fade);
+  let front = a, back = b;
+  return {
+    node: wrap,
+    set(url) {
+      if (!url) return;
+      back.style.backgroundImage = `url("${url}")`;
+      back.classList.add("on");
+      front.classList.remove("on");
+      [front, back] = [back, front];
+    },
+  };
+}
+
+
+function hslToHex(h, s, l) {
+  const k = (n) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  const to = (x) => Math.round(255 * x).toString(16).padStart(2, "0");
+  return "#" + to(f(0)) + to(f(8)) + to(f(4));
+}
+
+// computePalette samples an artwork image and returns two colours:
+//   ambient — a dark, muted tint for the page background;
+//   chrome  — the top edge of the image darkened by the header scrim, used
+//             for the native title bar so it matches the header above the art.
+function computePalette(url) {
+  const fallback = { ambient: "#15161b", chrome: "#15161b" };
+  return new Promise((resolve) => {
+    if (!url) return resolve(fallback);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const n = 24, cv = document.createElement("canvas");
+        cv.width = n; cv.height = n;
+        const ctx = cv.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, n, n);
+        const d = ctx.getImageData(0, 0, n, n).data;
+
+        // Average the top ~8% across the centre half: that is what sits under
+        // the header's top scrim. Multiply by 1 - 0.55 to mirror the scrim.
+        let tr = 0, tg = 0, tb = 0, tw = 0;
+        for (let y = 0; y < 2; y++) {
+          for (let x = Math.floor(n / 4); x < Math.ceil(n * 3 / 4); x++) {
+            const i = (y * n + x) * 4;
+            tr += d[i]; tg += d[i + 1]; tb += d[i + 2]; tw++;
+          }
+        }
+        const chrome = tw
+          ? "#" + [tr, tg, tb].map((v) =>
+              Math.round(v / tw * 0.45).toString(16).padStart(2, "0")).join("")
+          : fallback.chrome;
+
+        let r = 0, g = 0, b = 0, w = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const R = d[i], G = d[i + 1], B = d[i + 2], A = d[i + 3];
+          if (A < 200) continue;
+          const lum = (R * 0.299 + G * 0.587 + B * 0.114) / 255;
+          if (lum < 0.05 || lum > 0.97) continue;
+          const wt = 1 - Math.abs(lum - 0.45);
+          r += R * wt; g += G * wt; b += B * wt; w += wt;
+        }
+        if (!w) return resolve({ ambient: fallback.ambient, chrome });
+        r /= w; g /= w; b /= w;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        let h = 0, sat = 0;
+        if (max !== min) {
+          const dd = max - min;
+          sat = dd / (1 - Math.abs((max + min) / 255 - 1));
+          switch (max) {
+            case r: h = ((g - b) / dd) % 6; break;
+            case g: h = (b - r) / dd + 2; break;
+            default: h = (r - g) / dd + 4;
+          }
+          h *= 60;
+          if (h < 0) h += 360;
+        }
+        resolve({
+          ambient: hslToHex(h, Math.min(0.32, Math.max(0.1, sat * 0.6)), 0.185),
+          chrome,
+        });
+      } catch {
+        resolve(fallback);
+      }
+    };
+    img.onerror = () => resolve(fallback);
+    img.src = url;
+  });
+}
+
+// shadeHex darkens a #rrggbb colour by factor (0..1).
+function shadeHex(color, factor) {
+  const m = /^#([0-9a-f]{6})$/i.exec(color);
+  if (!m) return color;
+  const n = parseInt(m[1], 16);
+  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+    .map((v) => Math.round(v * factor).toString(16).padStart(2, "0"));
+  return "#" + c.join("");
+}
+
+// Fixed alternatives to the sampled artwork colours (library.ambient).
+const FIXED_AMBIENT = {
+  dark: { ambient: "#15161b", chrome: "#0f1116", light: false },
+  light: { ambient: "#f2f0eb", chrome: "#f5f3ee", light: true },
+};
+
+function setAmbientColor(color, chrome, light = false) {
+  if (!document.body.classList.contains("local-home")) return;
+  document.documentElement.style.setProperty("--ambient", color);
+  // The native caption cannot take an image, so the header starts with this
+  // exact solid colour and fades into the artwork below it. Both sides of the
+  // caption/header boundary are then the same colour.
+  const cap = chrome || shadeHex(color, 0.5);
+  document.documentElement.style.setProperty("--chrome", cap);
+  window.meowTheme?.setTitleBar?.(cap, !light);
+}
+
+function clearAmbient() {
+  document.documentElement.style.removeProperty("--ambient");
+  document.documentElement.style.removeProperty("--chrome");
+  document.body.classList.remove("local-home-light");
+  window.meowTheme?.setTitleBar?.(null);
+}
+
+async function localHero(items, pageBg, mode) {
+  // Pre-compute every featured backdrop's colours so switching slides does
+  // not wait for a canvas read (which caused a visible colour hop). In the
+  // fixed dark/light modes no sampling is needed at all.
+  const fixed = FIXED_AMBIENT[mode] || null;
+  const palettes = fixed
+    ? items.map(() => fixed)
+    : await Promise.all(items.map((it) => computePalette(it.backdrop_url)));
   const wrap = el("section", { class: "hero-slide" });
   const dots = el("div", { class: "dots" });
-  const show = (n) => {
-    const h = hero(items[n]);
-    h.classList.add("local-hero");
-    wrap.replaceChildren(h, dots);
+  let current = -1;
+  let swapping = false;
+
+  const apply = (n, initial) => {
+    if (n === current) return;
+    const old = wrap.querySelector(".hero.local-hero");
+    const fresh = hero(items[n]);
+    fresh.classList.add("local-hero");
+    if (initial) {
+      wrap.append(fresh, dots);
+    } else {
+      // The new slide fades in over the old one, then replaces it.
+      fresh.classList.add("hero-enter");
+      wrap.insertBefore(fresh, dots);
+      requestAnimationFrame(() => fresh.classList.add("hero-in"));
+      swapping = true;
+      setTimeout(() => {
+        old?.remove();
+        fresh.classList.remove("hero-enter", "hero-in");
+        swapping = false;
+      }, 520);
+    }
+    current = n;
+    pageBg?.set(items[n].backdrop_url);
+    setAmbientColor(palettes[n].ambient, palettes[n].chrome, palettes[n].light);
     dots.querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === n));
   };
-  items.forEach((_, i) => dots.append(el("i", { class: i === 0 ? "on" : "", onclick: () => show(i) })));
-  show(0);
+
+  items.forEach((_, i) => dots.append(el("i", {
+    class: i === 0 ? "on" : "",
+    onclick: () => { if (!swapping) apply(i, false); },
+  })));
+  apply(0, true);
   return wrap;
 }
 
@@ -284,13 +499,23 @@ async function viewLocalHome() {
   message([el("p", {}, t("正在加载媒体库…"))]);
   let doc;
   try { doc = await api("GET", "api/local/home"); } catch (e) { return localError(e); }
+  const mode = doc.ambient === "dark" || doc.ambient === "light" ? doc.ambient : "follow";
+  document.body.classList.toggle("local-home-light", mode === "light");
+  renderSideGenres(doc.nav_genres || []);
   const rows = doc.rows || [];
   if (!rows.length) {
     return message([el("p", {}, t("本地刮削库为空，请先在命令行运行 meowflix scrape。")),
       el("p", {}, el("a", { href: "#/settings" }, t("前往设置检查服务器连接")))]);
   }
   const nodes = [];
-  if (doc.featured?.length) nodes.push(localHero(doc.featured));
+  const pageBg = createPageBg();
+  trackHeaderOffset(pageBg.node);
+  if (doc.featured?.length) {
+    nodes.push(await localHero(doc.featured, pageBg, mode));
+  } else if (FIXED_AMBIENT[mode]) {
+    const f = FIXED_AMBIENT[mode];
+    setAmbientColor(f.ambient, f.chrome, f.light);
+  }
 
   const hasGenreRows = rows.some((r) => r.kind === "genre");
   if (hasGenreRows && doc.genres?.length) {
@@ -310,7 +535,7 @@ async function viewLocalHome() {
     const more = r.kind === "genre" ? `#/genre/${encodeURIComponent(r.genre || r.title)}` : null;
     nodes.push(row(r.title, r.items, wide, more));
   }
-  lib.replaceChildren(...nodes);
+  lib.replaceChildren(pageBg.node, ...nodes);
   window.scrollTo(0, 0);
 }
 
@@ -595,12 +820,30 @@ async function route() {
   const params = new URLSearchParams(query || "");
   const parts = path.split("/").filter(Boolean);
   const name = parts[0] || "home";
-  document.querySelectorAll(".mainnav a").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
+  document.querySelectorAll(".mainnav a, .nav-bottom a").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
+  const libSettings = name === "settings" && parts[1] === "libraries";
+  document.querySelector('.nav-bottom a[data-route="library-settings"]')?.classList.toggle("active", libSettings);
+  if (libSettings) {
+    document.querySelectorAll('a[data-route="settings"]').forEach((a) => a.classList.remove("active"));
+    if (!document.body.classList.contains("nav-side")) {
+      document.querySelector('.mainnav a[data-route="settings"]')?.classList.add("active");
+    }
+  }
   setTitle({ home: t("主页"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
   const settings = name === "settings";
+  const homeOverlay = source === "local" && name === "home";
+  document.body.classList.toggle("local-home", homeOverlay);
+  if (!homeOverlay) {
+    clearAmbient();
+    if (homeBgResize) { homeBgResize(); homeBgResize = null; }
+  }
   $("#view-settings").hidden = !settings;
   lib.hidden = settings;
-  if (settings) return;
+  if (settings) {
+    // #/settings/libraries opens the media-library tab directly (side nav).
+    if (parts[1]) window.meowSelectSettingsTab?.(parts[1]);
+    return;
+  }
   switch (name) {
     case "movies": return viewGrid("movies", params);
     case "tv": return viewGrid("tv", params);
@@ -613,16 +856,34 @@ async function route() {
 
 window.onStatus = (s) => {
   lastStatus = s;
+  const side = s.nav === "side";
+  if (document.body.classList.contains("nav-side") !== side) {
+    document.body.classList.toggle("nav-side", side);
+    homeBgSync?.();
+    // Refresh the native caption icon: side mode shows the hamburger there.
+    window.meowTheme?.titleChanged();
+  }
+  // The Emby source only exists while the plugin is on. The local library is
+  // the primary experience and must work when the plugin is disabled.
+  const embyOn = !(s.emby && s.emby.enabled === false);
+  const sw = document.querySelector(".source-switch");
+  if (sw) sw.hidden = !embyOn;
+  if (!embyOn) {
+    source = "local";
+    sourceChosen = true;
+    renderSourceButtons();
+  }
   renderNow(s.now_playing);
   if (!sourceChosen) {
     source = s.local && s.local_items > 0 ? "local" : "emby";
     sourceChosen = true;
     renderSourceButtons();
   }
-  // Land on the settings page when there is nothing to browse yet.
+  // Land on the settings page only when there is nothing local to browse.
   if (firstRoute) {
     firstRoute = false;
-    if (!location.hash && (s.state === "config_error" || !s.connected)) location.hash = "#/settings";
+    const localReady = s.local && s.local_items > 0;
+    if (!location.hash && (s.state === "config_error" || (!s.connected && !localReady))) location.hash = "#/settings";
     else route();
   }
 };
@@ -654,3 +915,31 @@ setInterval(async () => {
   if (!lastStatus?.now_playing) return;
   try { renderNow((await api("GET", "api/status")).now_playing); } catch { /* ignore */ }
 }, 2000);
+
+
+// ---- side-rail collapse -------------------------------------------------------
+const NAV_COLLAPSE_KEY = "meowflix-nav-collapsed";
+function setNavCollapsed(collapsed) {
+  document.body.classList.toggle("nav-collapsed", collapsed);
+  try { localStorage.setItem(NAV_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch { /* ignore */ }
+  homeBgSync?.();
+  // Refresh the host's drag-region width after the rail changes size.
+  window.meowTheme?.titleChanged();
+}
+document.getElementById("nav-toggle")?.addEventListener("click", () => {
+  setNavCollapsed(!document.body.classList.contains("nav-collapsed"));
+});
+// Also exposed for the native caption icon fallback.
+window.meowToggleNav = () => setNavCollapsed(!document.body.classList.contains("nav-collapsed"));
+try {
+  if (localStorage.getItem(NAV_COLLAPSE_KEY) === "1") document.body.classList.add("nav-collapsed");
+} catch { /* ignore */ }
+
+// ---- custom window buttons ----------------------------------------------------
+if (typeof window.meowWindow === "function") {
+  document.body.classList.add("app-window");
+  const act = (a) => { try { window.meowWindow(a); } catch { /* ignore */ } };
+  document.getElementById("win-min")?.addEventListener("click", () => act("minimize"));
+  document.getElementById("win-max")?.addEventListener("click", () => act("maximize"));
+  document.getElementById("win-close")?.addEventListener("click", () => act("close"));
+}

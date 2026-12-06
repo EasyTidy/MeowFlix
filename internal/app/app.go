@@ -34,9 +34,18 @@ type App struct {
 	ctrl     atomic.Pointer[playback.Controller]
 	client   atomic.Pointer[emby.Client]
 	players  atomic.Pointer[player.MapRegistry]
+	plugin   atomic.Value // pluginStatus
 
 	localMu   sync.Mutex
 	localSess *localSession
+}
+
+// pluginStatus is the state of the optional Emby casting plugin, shown in
+// the settings page. Local playback does not depend on it.
+type pluginStatus struct {
+	enabled bool
+	state   string // starting | disabled | connecting | connected | error
+	err     string
 }
 
 // localSession is one local-library playback (no Emby reporting).
@@ -182,7 +191,20 @@ func New(cfg *config.Config, log *slog.Logger, stateDir string) *App {
 	if stateDir == "" {
 		stateDir = "."
 	}
-	return &App{cfg: cfg, log: log, stateDir: filepath.Clean(stateDir)}
+	a := &App{cfg: cfg, log: log, stateDir: filepath.Clean(stateDir)}
+	a.plugin.Store(pluginStatus{enabled: cfg.Server.Enabled, state: "starting"})
+	return a
+}
+
+// PluginStatus reports the optional Emby casting plugin: enabled, state
+// (starting|disabled|connecting|connected|error) and the latest error.
+func (a *App) PluginStatus() (bool, string, string) {
+	v, _ := a.plugin.Load().(pluginStatus)
+	return v.enabled, v.state, v.err
+}
+
+func (a *App) setPluginStatus(enabled bool, state, msg string) {
+	a.plugin.Store(pluginStatus{enabled: enabled, state: state, err: msg})
 }
 
 // defaultCapabilities is what we advertise so the web client lists us under
@@ -218,12 +240,66 @@ func flavorFor(t config.ServerType) (emby.Flavor, error) {
 // M3: authenticate, announce capabilities and open the remote WebSocket session
 // so the client appears under "Play On", then consume inbound commands. Later
 // milestones (M4/M5) replace the log-only consumer with resolve + play + report.
+// castRetryDelay is how long the app waits before retrying a failed Emby
+// session. Players stay available for local playback while it retries.
+const castRetryDelay = 15 * time.Second
+
+// Run starts the daemon and blocks until ctx is cancelled.
+//
+// The local player registry is built first, so the local library can play
+// even when the Emby plugin is disabled or cannot connect. The Emby casting
+// plugin then connects in the background and retries on failure.
 func (a *App) Run(ctx context.Context) error {
 	a.log.Info("MeowFlix starting",
 		slog.String("server_type", string(a.cfg.Server.Type)),
 		slog.String("device_name", a.cfg.Server.DeviceName),
+		slog.Bool("emby_enabled", a.cfg.Server.Enabled),
 	)
 
+	players := a.buildPlayers()
+	a.players.Store(players)
+	defer a.players.Store(nil)
+	defer a.StopLocal()
+
+	if !a.cfg.Server.Enabled {
+		a.log.Info("Emby casting plugin disabled; local library only")
+		a.setPluginStatus(false, "disabled", "")
+		<-ctx.Done()
+		a.log.Info("MeowFlix shutting down")
+		return nil
+	}
+
+	for {
+		if ctx.Err() != nil {
+			a.log.Info("MeowFlix shutting down")
+			return nil
+		}
+		a.setPluginStatus(true, "connecting", "")
+		err := a.runRemote(ctx)
+		if ctx.Err() != nil {
+			a.log.Info("MeowFlix shutting down")
+			return nil
+		}
+		msg := "cast session ended"
+		if err != nil {
+			msg = err.Error()
+		}
+		a.setPluginStatus(true, "error", msg)
+		a.log.Error("cast session failed; retrying",
+			slog.String("err", msg), slog.Duration("in", castRetryDelay))
+		select {
+		case <-ctx.Done():
+			a.log.Info("MeowFlix shutting down")
+			return nil
+		case <-time.After(castRetryDelay):
+		}
+	}
+}
+
+// runRemote authenticates with the media server and runs the remote-cast
+// session until it fails or ctx is cancelled. The player registry is owned by
+// Run and stays available for local playback.
+func (a *App) runRemote(ctx context.Context) error {
 	flavor, err := flavorFor(a.cfg.Server.Type)
 	if err != nil {
 		return err
@@ -242,17 +318,17 @@ func (a *App) Run(ctx context.Context) error {
 	})
 
 	if err := client.Authenticate(ctx); err != nil {
-		return fmt.Errorf("authenticate: %w", err)
+		return err
 	}
 	a.log.Info("authenticated", slog.String("device_id", deviceID))
+	a.setPluginStatus(true, "connected", "")
 	a.client.Store(client)
 	defer a.client.Store(nil)
 
-	// Assemble the playback controller (resolver + player registry + reporter).
-	players := a.buildPlayers()
-	a.players.Store(players)
-	defer a.players.Store(nil)
-	defer a.StopLocal()
+	players := a.players.Load()
+	if players == nil {
+		return errors.New("player registry unavailable")
+	}
 	controller := playback.New(playback.Options{
 		Server:      client,
 		Resolver:    resolver.New(),
@@ -262,15 +338,10 @@ func (a *App) Run(ctx context.Context) error {
 		DeviceID:    deviceID,
 		Logger:      a.log,
 	})
-
 	a.ctrl.Store(controller)
 	defer a.ctrl.Store(nil)
 
 	session := client.NewSession(a.log, defaultCapabilities())
-
-	// Consume commands through the controller until the session ends. Run
-	// waits for it so the player is stopped (and the stop reported) before a
-	// config reload starts the next instance.
 	consumed := make(chan struct{})
 	go func() {
 		defer close(consumed)
@@ -279,11 +350,10 @@ func (a *App) Run(ctx context.Context) error {
 
 	err = session.Run(ctx)
 	<-consumed
-	a.log.Info("MeowFlix shutting down")
 	if err != nil {
 		return fmt.Errorf("run: %w", err)
 	}
-	return nil
+	return errors.New("cast session ended")
 }
 
 // buildPlayers constructs the player registry from configuration. mpv is the

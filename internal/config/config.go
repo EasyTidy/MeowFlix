@@ -44,6 +44,12 @@ type Config struct {
 type LibraryConfig struct {
 	GenreShelves bool     `yaml:"genre_shelves" json:"genre_shelves"`
 	GenreRows    []string `yaml:"genre_rows" json:"genre_rows"` // empty = pick the most common genres
+	// Ambient selects the colour the home artwork fades into:
+	// follow (sample the artwork), dark, or light.
+	Ambient string `yaml:"ambient" json:"ambient"`
+	// NavGenres lists the genre shortcuts shown in the side navigation.
+	// Empty (the default) keeps that section hidden.
+	NavGenres []string `yaml:"nav_genres" json:"nav_genres"`
 }
 
 // Validate checks the library section on its own.
@@ -52,6 +58,11 @@ func (l LibraryConfig) Validate() error {
 		if strings.TrimSpace(g) == "" {
 			return fmt.Errorf("library.genre_rows[%d] is empty", i)
 		}
+	}
+	switch l.Ambient {
+	case "", "follow", "dark", "light":
+	default:
+		return fmt.Errorf("library.ambient must be follow, dark or light")
 	}
 	return nil
 }
@@ -119,6 +130,8 @@ type UIConfig struct {
 	Theme   string `yaml:"theme" json:"theme"`   // auto | light | dark; empty = auto
 	// Language of the settings page and tray menu: auto (system) | zh | en.
 	Language string `yaml:"language" json:"language"`
+	// Nav is the navigation layout: top (default) or side.
+	Nav string `yaml:"nav" json:"nav"`
 }
 
 // Languages are the ui.language values; "auto" follows the system.
@@ -126,6 +139,9 @@ var Languages = []string{"auto", "zh", "en"}
 
 // Themes are the settings page color themes; "auto" follows the system.
 var Themes = []string{"auto", "light", "dark"}
+
+// Navs are the ui.nav layouts; top is the original header bar.
+var Navs = []string{"top", "side"}
 
 // TrayConfig controls the system tray icon (Windows, console/autostart mode
 // only) and the logo style used by the tray and the settings page.
@@ -188,6 +204,9 @@ type OpenlistConfig struct {
 
 // ServerConfig describes how to reach and authenticate against the media server.
 type ServerConfig struct {
+	// Enabled turns the Emby/Jellyfin casting plugin on. The local library
+	// and local playback work regardless of this switch.
+	Enabled    bool       `yaml:"enabled" json:"enabled"`
 	Type       ServerType `yaml:"type" json:"type"`
 	Address    string     `yaml:"address" json:"address"`
 	Username   string     `yaml:"username" json:"username"`
@@ -308,15 +327,16 @@ func Default() *Config {
 	}
 	return &Config{
 		Server: ServerConfig{
+			Enabled:    true,
 			Type:       ServerEmby,
 			DeviceName: "MeowFlix (" + host + ")",
 		},
 		Playback: PlaybackConfig{PathCheck: false, OneInstance: false},
 		Players:  PlayersConfig{Default: "mpv", Exe: map[string]string{}},
 		Log:      LogConfig{Level: "info", MaskSensitive: true},
-		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto"},
+		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto", Nav: "top"},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
-		Library:  LibraryConfig{GenreShelves: true},
+		Library:  LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
 			APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
 		}},
@@ -366,19 +386,21 @@ func (c *Config) applyEnvOverrides() {
 
 // Validate checks required fields and internal consistency.
 func (c *Config) Validate() error {
-	switch c.Server.Type {
-	case ServerEmby, ServerJellyfin, ServerPlex:
-	default:
-		return fmt.Errorf("server.type must be emby|jellyfin|plex, got %q", c.Server.Type)
-	}
-	if strings.TrimSpace(c.Server.Address) == "" {
-		return fmt.Errorf("server.address is required")
-	}
-	if !strings.HasPrefix(c.Server.Address, "http://") && !strings.HasPrefix(c.Server.Address, "https://") {
-		return fmt.Errorf("server.address must start with http:// or https://")
-	}
-	if c.Server.APIKey == "" && (c.Server.Username == "" || c.Server.Password == "") {
-		return fmt.Errorf("provide server.api_key, or both server.username and server.password")
+	if c.Server.Enabled {
+		switch c.Server.Type {
+		case ServerEmby, ServerJellyfin, ServerPlex:
+		default:
+			return fmt.Errorf("server.type must be emby|jellyfin|plex, got %q", c.Server.Type)
+		}
+		if strings.TrimSpace(c.Server.Address) == "" {
+			return fmt.Errorf("server.address is required")
+		}
+		if !strings.HasPrefix(c.Server.Address, "http://") && !strings.HasPrefix(c.Server.Address, "https://") {
+			return fmt.Errorf("server.address must start with http:// or https://")
+		}
+		if c.Server.APIKey == "" && (c.Server.Username == "" || c.Server.Password == "") {
+			return fmt.Errorf("provide server.api_key, or both server.username and server.password")
+		}
 	}
 	if c.Players.Default == "" {
 		return fmt.Errorf("players.default is required")
@@ -424,6 +446,9 @@ func (u UIConfig) Validate() error {
 	}
 	if u.Theme != "" && !slices.Contains(Themes, u.Theme) {
 		return fmt.Errorf("ui.theme must be one of %s, got %q", strings.Join(Themes, "|"), u.Theme)
+	}
+	if u.Nav != "" && !slices.Contains(Navs, u.Nav) {
+		return fmt.Errorf("ui.nav must be one of %s, got %q", strings.Join(Navs, "|"), u.Nav)
 	}
 	if !u.Enabled {
 		return nil

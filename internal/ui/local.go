@@ -67,6 +67,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/items", h.localItems)
 	mux.HandleFunc("GET /api/local/item/{id}", h.localItemByID)
 	mux.HandleFunc("GET /api/local/search", h.localSearch)
+	mux.HandleFunc("GET /api/local/genres", h.localGenres)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
 	mux.HandleFunc("POST /api/local/stop", h.localStop)
@@ -101,11 +102,17 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 	return d
 }
 
+// localImageCacheVersion is part of every image URL. Bump it when the proxy
+// changes so clients do not keep serving an image cached under the old rules
+// (a truncated JPEG cached for a week showed up as a half-painted backdrop).
+const localImageCacheVersion = "2"
+
 func (h *handler) localImageURL(path, size string) string {
 	if path == "" {
 		return ""
 	}
-	return "/api/local/image?size=" + url.QueryEscape(size) + "&path=" + url.QueryEscape(path)
+	return "/api/local/image?size=" + url.QueryEscape(size) + "&path=" + url.QueryEscape(path) +
+		"&v=" + localImageCacheVersion
 }
 
 func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
@@ -198,8 +205,13 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, localRow{Kind: "top", Title: i18n.T(lang, "高分推荐"), Items: items[:min(18, len(items))]})
 	}
 
+	ambient := settings.Ambient
+	if ambient == "" {
+		ambient = "follow"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"featured": featured, "genres": genres, "rows": rows,
+		"featured": featured, "genres": genres, "rows": rows, "ambient": ambient,
+		"nav_genres": settings.NavGenres,
 	})
 }
 
@@ -219,6 +231,22 @@ func sortLocalItems(items []localItem, by scrape.Sort) {
 		}
 		return a.Name < b.Name
 	})
+}
+
+// localGenres lists the distinct genres in the local index for the side-nav
+// type picker.
+func (h *handler) localGenres(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	genres, err := st.Genres(0)
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"genres": genres})
 }
 
 func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
@@ -373,7 +401,18 @@ func (h *handler) localImage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadGateway, i18n.Errorf("图片获取失败"))
 		return
 	}
+	// Read the whole image first. Streaming straight to the response would
+	// let an upstream hiccup (or the page closing) end a 200 response
+	// mid-image, and browsers happily cache that truncated JPEG and paint
+	// only the rows that decoded. With the body buffered we can reject a
+	// short read instead of publishing a broken image.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+	if err != nil || resp.ContentLength >= 0 && int64(len(body)) != resp.ContentLength {
+		writeErr(w, r, http.StatusBadGateway, i18n.Errorf("图片获取失败"))
+		return
+	}
 	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.Header().Set("Cache-Control", "public, max-age=604800")
-	_, _ = io.Copy(w, io.LimitReader(resp.Body, 20<<20))
+	_, _ = w.Write(body)
 }

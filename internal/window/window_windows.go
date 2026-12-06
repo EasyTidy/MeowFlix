@@ -3,15 +3,21 @@
 package window
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	webview "github.com/jchv/go-webview2"
@@ -29,6 +35,9 @@ var (
 
 	procDwmSetWindowAttribute = dwmapi.NewProc("DwmSetWindowAttribute")
 	procSendMessage           = user32.NewProc("SendMessageW")
+	procSetWindowLongPtr      = user32.NewProc("SetWindowLongPtrW")
+	procCallWindowProc        = user32.NewProc("CallWindowProcW")
+	procDefWindowProc         = user32.NewProc("DefWindowProcW")
 	procLoadImage             = user32.NewProc("LoadImageW")
 	procGetSystemMetrics      = user32.NewProc("GetSystemMetrics")
 	procEnumWindows           = user32.NewProc("EnumWindows")
@@ -56,6 +65,20 @@ const (
 	smCxIcon       = 11
 	smCxSmIcon     = 49
 	swRestore      = 9
+
+	gwlWndProc       = ^uintptr(3) // GWLP_WNDPROC (-4)
+	wmNCLButtonDown  = 0x00A1
+	htSysMenu        = 3
+)
+
+// Caption-icon toggle: a side-rail hamburger appears in the native title bar
+// icon spot; clicking it expands/collapses the rail. The web page owns the
+// collapse state; this only forwards the click.
+var (
+	captionProc     uintptr
+	captionOldProc  uintptr
+	captionNavOn    atomic.Bool
+	captionWebview  webview.WebView
 )
 
 // Available reports whether the WebView2 runtime is installed.
@@ -110,6 +133,7 @@ func Run(opts Options) error {
 	}
 	defer w.Destroy()
 	hwnd := windows.HWND(uintptr(w.Window()))
+	installCaptionToggle(hwnd, w)
 	w.SetSize(int(px(900)), int(px(600)), webview.HintMin)
 	// Show it explicitly: go-webview2's ShowWindow call is the process's
 	// first one and can be overridden by a SW_HIDE start-up flag from the
@@ -130,8 +154,10 @@ func Run(opts Options) error {
 		Dark  bool   `json:"dark"`
 		Title string `json:"title"`
 		Icon  string `json:"icon"`
+		Nav   string `json:"nav"`
 	}) {
 		c.apply(p.Color, p.Dark)
+		c.setNav(p.Nav)
 		if t := strings.TrimSpace(p.Title); t != "" && len(t) < 200 {
 			w.SetTitle(t)
 		}
@@ -165,10 +191,12 @@ func Run(opts Options) error {
 }
 
 type chrome struct {
-	hwnd windows.HWND
-	icon func(string) []byte
-	mu   sync.Mutex
-	cur  string
+	hwnd    windows.HWND
+	icon    func(string) []byte
+	mu      sync.Mutex
+	cur     string
+	dark    bool
+	navSide bool
 }
 
 // apply colors the caption (Windows 11) and picks the light/dark frame
@@ -179,17 +207,34 @@ func (c *chrome) apply(color string, dark bool) {
 		d = 1
 	}
 	setAttr(c.hwnd, dwmwaUseImmersiveDarkMode, d)
-	rgb, ok := parseColor(color)
-	if !ok {
-		return
-	}
-	setAttr(c.hwnd, dwmwaCaptionColor, rgb)
-	setAttr(c.hwnd, dwmwaBorderColor, rgb)
+	c.mu.Lock()
+	c.dark = dark
+	c.mu.Unlock()
 	text := uint32(0x00000000) // black
 	if dark {
 		text = 0x00FFFFFF
 	}
 	setAttr(c.hwnd, dwmwaTextColor, text)
+	if rgb, ok := parseColor(color); ok {
+		setAttr(c.hwnd, dwmwaCaptionColor, rgb)
+		setAttr(c.hwnd, dwmwaBorderColor, rgb)
+	}
+	c.setCaptionIcon()
+}
+
+// setNav tells the caption whether the web page is in side-rail mode. Only
+// then does the hamburger replace the caption icon; clicking it is handled by
+// installCaptionToggle.
+func (c *chrome) setNav(nav string) {
+	side := nav == "side"
+	c.mu.Lock()
+	changed := c.navSide != side
+	c.navSide = side
+	c.mu.Unlock()
+	captionNavOn.Store(side)
+	if changed {
+		c.setCaptionIcon()
+	}
 }
 
 func setAttr(hwnd windows.HWND, attr uint32, value uint32) {
@@ -210,18 +255,46 @@ func parseColor(s string) (uint32, bool) {
 	return b<<16 | g<<8 | r, true
 }
 
-// setIcon sets the window and taskbar icon to a logo style. LoadImage needs
-// a file, so the ICO is written to the temp dir once per style.
+// setIcon sets the big taskbar/Alt+Tab icon to a logo style.
 func (c *chrome) setIcon(style string) {
 	if c.icon == nil {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if style == c.cur {
+		c.mu.Unlock()
 		return
 	}
 	data := c.icon(style)
+	c.mu.Unlock()
+	if len(data) == 0 {
+		return
+	}
+	c.setWindowIcon(iconBig, smCxIcon, data)
+	c.mu.Lock()
+	c.cur = style
+	c.mu.Unlock()
+}
+
+// setCaptionIcon draws the side-rail hamburger in the small caption icon
+// slot (or a transparent icon in top-nav mode).
+func (c *chrome) setCaptionIcon() {
+	c.mu.Lock()
+	dark, side := c.dark, c.navSide
+	c.mu.Unlock()
+	var data []byte
+	if side {
+		data = hamburgerCaptionICO(dark)
+	} else {
+		data = transparentCaptionICO()
+	}
+	if len(data) > 0 {
+		c.setWindowIcon(iconSmall, smCxSmIcon, data)
+	}
+}
+
+// setWindowIcon writes an ICO to the temp dir and applies it to the window.
+func (c *chrome) setWindowIcon(which, metric uintptr, data []byte) {
 	if len(data) == 0 {
 		return
 	}
@@ -233,14 +306,71 @@ func (c *chrome) setIcon(style string) {
 		}
 	}
 	p, _ := windows.UTF16PtrFromString(path)
-	for _, k := range []struct{ which, metric uintptr }{{iconSmall, smCxSmIcon}, {iconBig, smCxIcon}} {
-		size, _, _ := procGetSystemMetrics.Call(k.metric)
-		h, _, _ := procLoadImage.Call(0, uintptr(unsafe.Pointer(p)), imageIcon, size, size, lrLoadFromFile)
-		if h != 0 {
-			_, _, _ = procSendMessage.Call(uintptr(c.hwnd), wmSetIcon, k.which, h)
+	size, _, _ := procGetSystemMetrics.Call(metric)
+	h, _, _ := procLoadImage.Call(0, uintptr(unsafe.Pointer(p)), imageIcon, size, size, lrLoadFromFile)
+	if h != 0 {
+		_, _, _ = procSendMessage.Call(uintptr(c.hwnd), wmSetIcon, which, h)
+	}
+}
+
+// installCaptionToggle subclasses the window to turn a left-click on the
+// caption icon into a side-rail toggle while the page is in side mode.
+func installCaptionToggle(hwnd windows.HWND, w webview.WebView) {
+	captionWebview = w
+	captionProc = windows.NewCallback(func(h, msg, wp, lp uintptr) uintptr {
+		if msg == wmNCLButtonDown && wp == htSysMenu && captionNavOn.Load() {
+			if wv := captionWebview; wv != nil {
+				wv.Dispatch(func() { wv.Eval("window.meowToggleNav && window.meowToggleNav()") })
+			}
+			return 0
+		}
+		if captionOldProc != 0 {
+			r, _, _ := procCallWindowProc.Call(captionOldProc, h, msg, wp, lp)
+			return r
+		}
+		r, _, _ := procDefWindowProc.Call(h, msg, wp, lp)
+		return r
+	})
+	old, _, _ := procSetWindowLongPtr.Call(uintptr(hwnd), gwlWndProc, captionProc)
+	captionOldProc = old
+}
+
+func icoFromImage(img *image.RGBA) []byte {
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		return nil
+	}
+	payload := pngBuf.Bytes()
+	ico := make([]byte, 22+len(payload))
+	ico[2] = 1 // ICONDIR.type = icon
+	ico[4] = 1 // ICONDIR.count
+	ico[6], ico[7] = 16, 16
+	binary.LittleEndian.PutUint16(ico[10:], 1)  // planes
+	binary.LittleEndian.PutUint16(ico[12:], 32) // bit count
+	binary.LittleEndian.PutUint32(ico[14:], uint32(len(payload)))
+	binary.LittleEndian.PutUint32(ico[18:], 22) // image offset
+	copy(ico[22:], payload)
+	return ico
+}
+
+func transparentCaptionICO() []byte {
+	return icoFromImage(image.NewRGBA(image.Rect(0, 0, 16, 16)))
+}
+
+// hamburgerCaptionICO draws three 2px bars in the caption text colour.
+func hamburgerCaptionICO(dark bool) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	col := color.RGBA{A: 255} // black
+	if dark {
+		col = color.RGBA{R: 255, G: 255, B: 255, A: 255}
+	}
+	for _, y := range []int{4, 8, 12} {
+		for x := 3; x <= 12; x++ {
+			img.SetRGBA(x, y, col)
+			img.SetRGBA(x, y+1, col)
 		}
 	}
-	c.cur = style
+	return icoFromImage(img)
 }
 
 // singleInstance takes a per-data-dir mutex; first is false when another

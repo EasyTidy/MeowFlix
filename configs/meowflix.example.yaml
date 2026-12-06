@@ -5,6 +5,7 @@
 #   MEOWFLIX_SERVER_ADDRESS / MEOWFLIX_USERNAME / MEOWFLIX_PASSWORD / MEOWFLIX_API_KEY
 
 server:
+  enabled: true                           # Emby 串流插件开关；关闭后本地媒体库与本地播放照常使用
   type: emby                              # emby | jellyfin | plex
   address: https://emby.example.com       # 必填，含 http(s):// 前缀
   username: alice                         # 用户名+密码 或 api_key 二选一
@@ -80,6 +81,7 @@ ui:
   listen: 127.0.0.1:18096
   theme: auto                             # 界面风格：auto 跟随系统 | light 明亮 | dark 暗色
   language: auto                          # 界面语言（设置页 + 托盘菜单）：auto 跟随系统 | zh 中文 | en English
+  nav: top                                # 导航栏：top 顶部（默认）| side 侧边（侧边含「媒体库设置」入口）
 
 # 本地媒体库刮削：扫描媒体目录，解析片名/季集，按 TMDB 匹配后写入 SQLite。
 # 目录既可以是本地磁盘，也可以是已挂载的网盘路径。
@@ -105,6 +107,8 @@ scrape:
 library:
   genre_shelves: true                     # 显示「按类型」胶囊和类型货架
   genre_rows: []                          # 指定类型；留空自动选最常见的，如 [动作, 剧情]
+  ambient: follow                         # 首页封面渐变底色：follow 跟随海报主色 | dark 深色 | light 浅色
+  nav_genres: []                          # 侧边栏类型快捷入口；留空不显示，如 [剧情, 动作]
 
 # 系统托盘图标（仅 Windows；以服务方式运行时不显示）。
 # 菜单：打开设置 / 检查更新 / 重新加载配置 / 打开日志 / 退出。

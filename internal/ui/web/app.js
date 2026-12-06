@@ -2,7 +2,8 @@
 
 // Field schema. type: text | password | number | bool | select | lines | maps | bypath | exe
 const SECTIONS = [
-  { title: t("媒体服务器"), fields: [
+  { title: t("媒体服务器"), tab: "emby", fields: [
+    { path: "server.enabled", label: t("启用 Emby 串流插件"), type: "bool", hint: t("关闭后不连接 Emby；本地媒体库和本地播放器照常使用") },
     { path: "server.type", label: t("类型"), type: "select", options: ["emby", "jellyfin"] },
     { path: "server.address", label: t("服务器地址"), type: "text", hint: t("必须以 http:// 或 https:// 开头") },
     { path: "server.username", label: t("用户名"), type: "text" },
@@ -11,41 +12,43 @@ const SECTIONS = [
     { path: "server.device_name", label: t("设备名"), type: "text", hint: t("在网页「播放到」列表中显示的名字") },
     { path: "server.skip_tls_verify", label: t("跳过证书校验"), type: "bool", hint: t("仅自签名证书时开启") },
   ]},
-  { title: t("播放器"), fields: [
+  { title: t("播放器"), tab: "playback", fields: [
     { path: "players.default", label: t("默认播放器"), type: "select", options: ["mpv", "vlc", "mpc-hc", "potplayer", "generic"],
       hint: t("mpv 支持全部遥控；vlc / mpc-hc 支持大部分；potplayer / generic 仅启动+停止") },
     { path: "players.fullscreen", label: t("全屏启动"), type: "bool" },
     { path: "players.exe", label: t("可执行文件路径"), type: "exe", keys: ["mpv", "vlc", "mpc-hc", "potplayer", "generic"] },
     { path: "players.by_path", label: t("按路径选择播放器"), type: "bypath", hint: t("媒体路径包含任一关键字时使用指定播放器，关键字用逗号分隔") },
   ]},
-  { title: t("播放策略"), fields: [
+  { title: t("播放策略"), tab: "emby", fields: [
     { path: "playback.path_maps", label: t("路径映射"), type: "maps", src: t("服务器路径前缀"), dst: t("本地路径前缀"), hint: t("NAS 已挂载到本机时，把服务器路径换成本地路径直接读盘") },
     { path: "playback.path_check", label: t("校验本地文件存在"), type: "bool" },
     { path: "playback.force_disk_prefixes", label: t("强制本地磁盘前缀"), type: "lines", hint: t("每行一个") },
     { path: "playback.direct_url_hosts", label: t("直连 URL 域名"), type: "lines", hint: t("strm/http 源命中这些关键字时，播放器直连该 URL。每行一个") },
     { path: "playback.one_instance", label: t("播放器单实例"), type: "bool" },
   ]},
-  { title: t("openlist 网盘直连"), fields: [
+  { title: t("openlist 网盘直连"), tab: "emby", fields: [
     { path: "openlist.host", label: t("openlist 地址"), type: "text", hint: t("留空关闭。例：http://192.168.31.10:5255") },
     { path: "openlist.token", label: "Token", type: "password" },
     { path: "openlist.path_maps", label: t("路径映射"), type: "maps", src: t("服务器路径前缀"), dst: t("openlist 路径前缀（可空）"), allowEmptyDst: true },
   ]},
-  { title: t("字幕与版本偏好"), fields: [
+  { title: t("字幕与版本偏好"), tab: "playback", fields: [
     { path: "subtitle.priority", label: t("字幕关键字优先级"), type: "lines", hint: t("越靠前越优先，每行一个") },
     { path: "version.prefer", label: t("多版本关键字优先级"), type: "lines", hint: t("越靠前越优先，每行一个") },
   ]},
-  { title: t("界面与托盘"), fields: [
+  { title: t("界面与托盘"), tab: "general", fields: [
     { path: "ui.language", label: t("界面语言"), type: "select", options: ["auto", "zh", "en"],
       labels: { auto: t("跟随系统"), zh: "中文", en: "English" }, hint: t("右上角 文/A 按钮可在本窗口临时切换") },
     { path: "ui.theme", label: t("界面风格"), type: "select", options: ["auto", "light", "dark"],
       labels: { auto: t("跟随系统"), light: t("明亮"), dark: t("暗色") }, hint: t("右上角 ◐ 按钮可在本窗口临时切换") },
+    { path: "ui.nav", label: t("导航栏位置"), type: "select", options: ["top", "side"],
+      labels: { top: t("顶部"), side: t("侧边") }, hint: t("侧边导航会显示媒体库设置入口") },
     { path: "tray.enabled", label: t("显示托盘图标"), type: "bool", hint: t("仅 Windows。以服务方式运行时不显示") },
     { path: "tray.icon", label: t("图标样式"), type: "icon", hint: t("托盘图标和本页图标，保存后立即切换"),
       options: [["classic", t("经典")], ["screen", t("屏幕猫")], ["line", t("线条")], ["night", t("夜猫")]] },
     { path: "ui.enabled", label: t("启用设置页"), type: "bool", hint: t("关闭后只能编辑配置文件来修改设置") },
     { path: "ui.listen", label: t("设置页监听地址"), type: "text", hint: t("只能是本机回环地址，如 127.0.0.1:18096") },
   ]},
-  { title: t("自动更新"), fields: [
+  { title: t("自动更新"), tab: "general", fields: [
     { path: "update.enabled", label: t("定期检查更新"), type: "bool" },
     { path: "update.auto_install", label: t("自动安装"), type: "bool", hint: t("发现新版本后自动下载安装，空闲时重启") },
     { path: "update.interval_hours", label: t("检查间隔（小时）"), type: "number", min: 1 },
@@ -55,7 +58,7 @@ const SECTIONS = [
     { path: "update.repo", label: t("仓库"), type: "text", hint: "owner/name" },
     { path: "update.api_base", label: t("API 地址"), type: "text", hint: t("默认 https://api.github.com ，可换成兼容的代理") },
   ]},
-  { title: t("日志"), fields: [
+  { title: t("日志"), tab: "general", fields: [
     { path: "log.level", label: t("级别"), type: "select", options: ["debug", "info", "warn", "error"] },
     { path: "log.file", label: t("日志文件"), type: "text", hint: t("留空输出到控制台") },
   ]},
@@ -63,6 +66,7 @@ const SECTIONS = [
 
 const $ = (sel) => document.querySelector(sel);
 let loaded = null;   // config as last loaded from the server
+let activeSettingsTab = "general";
 let envKeys = [];
 
 function get(obj, path) {
@@ -234,6 +238,8 @@ function renderForm(cfg) {
   readers = [];
   for (const sec of SECTIONS) {
     const fs = el("fieldset", {}, el("legend", {}, sec.title));
+    fs.dataset.tab = sec.tab || "general";
+    fs.hidden = fs.dataset.tab !== activeSettingsTab;
     for (const f of sec.fields) {
       const r = renderField(f, cfg);
       readers.push(r);
@@ -260,8 +266,20 @@ const STATE_TEXT = {
 function renderStatus(s) {
   envKeys = s.env_overrides || [];
   const badge = $("#state");
-  badge.className = "badge " + s.state;
-  badge.textContent = (STATE_TEXT[s.state] || s.state) + (s.playing ? t(" · 播放中") : "");
+  if (badge) {
+    badge.className = "badge " + s.state;
+    badge.textContent = (STATE_TEXT[s.state] || s.state) + (s.playing ? t(" · 播放中") : "");
+  }
+  const e = s.emby || {};
+  const es = $("#emby-state");
+  if (es) {
+    const text = e.enabled === false ? t("未启用")
+      : ({ starting: t("启动中"), connecting: t("连接中"), connected: t("已连接"), error: t("连接失败") })[e.state] || e.state;
+    es.className = "badge " + (e.enabled === false ? "off" : e.state === "connected" ? "running" : e.state === "error" ? "config_error" : "starting");
+    es.textContent = text;
+  }
+  const ee = $("#emby-error");
+  if (ee) { ee.hidden = !e.error; ee.textContent = e.error || ""; }
   $("#version").textContent = s.version + (s.commit && s.commit !== "none" ? ` (${s.commit})` : "");
   $("#cfg-path").textContent = s.config_path;
   if (s.icon) {
@@ -324,8 +342,8 @@ async function refreshStatus() {
   try {
     renderStatus(await api("GET", "api/status"));
   } catch (e) {
-    $("#state").className = "badge stopped";
-    $("#state").textContent = t("无法连接");
+    const badge = $("#state");
+    if (badge) { badge.className = "badge stopped"; badge.textContent = t("无法连接"); }
   }
 }
 
@@ -356,19 +374,33 @@ async function busy(btn, fn) {
 
 // ---- wiring -----------------------------------------------------------------
 
+// showSettingsTab switches the settings page tab. It is also exposed for the
+// side navigation's "媒体库设置" shortcut (#/settings/libraries).
+async function showSettingsTab(name) {
+  if (name === "libraries") name = "library";
+  const b = document.querySelector(`.tabs button[data-tab="${name}"]`);
+  if (!b) return;
+  activeSettingsTab = name;
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+  $("#general-cards").hidden = name !== "general";
+  $("#emby-card").hidden = name !== "emby";
+  $("#form").hidden = name === "library" || name === "yaml";
+  $("#libraries").hidden = name !== "library";
+  $("#scrape").hidden = name !== "library";
+  $("#yaml").hidden = name !== "yaml";
+  document.querySelectorAll("#fields fieldset").forEach((fs) => { fs.hidden = fs.dataset.tab !== name; });
+  if (name === "yaml") await loadYAML();
+  else if (name === "library") {
+    await loadConfig();
+    await loadLibraries();
+    await loadScrape();
+  } else await loadConfig();
+}
+window.meowSelectSettingsTab = showSettingsTab;
+
 document.addEventListener("DOMContentLoaded", async () => {
   for (const b of document.querySelectorAll(".tabs button")) {
-    b.addEventListener("click", async () => {
-      document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
-      $("#form").hidden = b.dataset.tab !== "form";
-      $("#yaml").hidden = b.dataset.tab !== "yaml";
-      $("#scrape").hidden = b.dataset.tab !== "scrape";
-      $("#libraries").hidden = b.dataset.tab !== "libraries";
-      if (b.dataset.tab === "yaml") await loadYAML();
-      else if (b.dataset.tab === "scrape") await loadScrape();
-      else if (b.dataset.tab === "libraries") await loadLibraries();
-      else await loadConfig();
-    });
+    b.addEventListener("click", () => showSettingsTab(b.dataset.tab));
   }
 
   $("#form").addEventListener("submit", (ev) => {
@@ -685,6 +717,28 @@ async function loadLibSettings() {
   langSel.value = lang;
   $("#set-nfo").checked = !!s.write_nfo;
   $("#set-images").checked = !!s.download_images;
+  await loadLibAppearance();
+}
+
+// loadLibAppearance fills the local-home appearance controls from ui config.
+async function loadLibAppearance() {
+  const lib = (loaded && loaded.library) || {};
+  const ambient = $("#lib-ambient");
+  if (ambient) ambient.value = lib.ambient || "follow";
+  const genres = $("#lib-genres");
+  if (genres) genres.checked = lib.genre_shelves !== false;
+
+  const box = $("#lib-nav-genres");
+  if (!box) return;
+  let all = [];
+  try { all = (await api("GET", "api/local/genres")).genres || []; } catch { /* keep empty */ }
+  const chosen = new Set(lib.nav_genres || []);
+  if (!all.length) {
+    box.replaceChildren(el("span", { class: "muted small" }, t("还没有类型数据，请先扫描媒体库。")));
+    return;
+  }
+  box.replaceChildren(...all.map((g) => el("label", {},
+    el("input", { type: "checkbox", value: g, checked: chosen.has(g) }), g)));
 }
 
 function openLibrary(lib) {
@@ -769,6 +823,27 @@ $("#dir-choose").addEventListener("click", () => {
   }
   $("#dir-modal").hidden = true;
 });
+$("#set-official").addEventListener("click", () => {
+  $("#set-api").value = "https://api.themoviedb.org/3";
+  $("#set-img").value = "https://image.tmdb.org/t/p";
+});
+
+$("#lib-appearance-save").addEventListener("click", async (ev) => {
+  const btn = ev.target;
+  btn.disabled = true;
+  try {
+    if (!loaded) await loadConfig();
+    const cfg = structuredClone(loaded);
+    const navGenres = [...document.querySelectorAll("#lib-nav-genres input:checked")].map((x) => x.value);
+    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, nav_genres: navGenres };
+    renderStatus(await api("PUT", "api/config", cfg));
+    loaded = cfg;
+    flash($("#lib-appearance-msg"), t("已保存。"), true);
+  } catch (e) {
+    flash($("#lib-appearance-msg"), t("保存失败：") + e.message, false);
+  } finally { btn.disabled = false; }
+});
+
 $("#lib-settings-save").addEventListener("click", async (ev) => {
   const btn = ev.target;
   btn.disabled = true;

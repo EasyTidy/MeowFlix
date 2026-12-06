@@ -43,6 +43,7 @@ server:
 
 ```yaml
 server:
+  enabled: true                           # Emby casting plugin; local library works when false
   type: emby                              # emby | jellyfin
   address: https://emby.example.com       # Required — must start with http:// or https://
   username: alice
@@ -175,6 +176,10 @@ edit the raw file.
 The page has a light and a dark theme, set by `ui.theme` (default: follow the system) or
 under "界面与托盘"; the ◐ button at the top right switches it for the current window.
 
+The navigation layout is set by `ui.nav`: `top` (default) keeps the original header bar,
+while `side` moves it into a left rail. The side rail also adds a "Library settings"
+shortcut that opens the 媒体库 tab of the settings page directly.
+
 The language is set by `ui.language` (default: follow the system), Chinese or English, and
 applies to the settings page, the library and the tray menu; the 文/A button at the top right
 switches it for the current window. Titles, overviews and other library data come from the
@@ -230,11 +235,14 @@ Origin checks), so other devices on the LAN cannot reach it.
 library:
   genre_shelves: true      # show genre chips and shelves
   genre_rows: []           # explicit genres; empty picks the most common ones, e.g. [Action, Drama]
+  ambient: follow          # artwork tint: follow = sample the poster, dark, light
+  nav_genres: []           # side-rail genre shortcuts; empty hides them, e.g. [Drama, Action]
 ```
 
 Genres come from TMDB and are stored in SQLite during scraping; turning the shelves off
-keeps the data, so switching back on does not need a rescan. The "资源库" section on the
-settings page toggles it and takes effect immediately.
+keeps the data, so switching back on does not need a rescan. `ambient` controls the colour
+the home artwork fades into: `follow` samples the poster's main colour, `dark` and `light`
+always use a fixed scheme. The settings page ("Settings → Home background") edits it.
 
 **Library folders and scraper options live in SQLite (like tinyMediaManager).** The
 "媒体库" tab on the settings page adds/edits/removes media folders (name, path, kind,

@@ -41,6 +41,7 @@ server:
 
 ```yaml
 server:
+  enabled: true                           # Emby 串流插件；关闭后本地媒体库仍可正常使用
   type: emby                              # emby | jellyfin
   address: https://emby.example.com       # 必填 — 必须以 http:// 或 https:// 开头
   username: alice
@@ -170,6 +171,9 @@ ui:
 界面有明亮和暗色两种风格，由 `ui.theme` 决定（默认跟随系统），也可以在「界面与托盘」里选；
 右上角 ◐ 按钮可在当前窗口临时切换。
 
+导航栏位置由 `ui.nav` 决定：`top`（默认）保持原来的顶部导航栏，`side` 改为左侧导航栏；
+侧边导航会额外显示「媒体库设置」入口，直接打开设置页的「媒体库」标签。
+
 界面语言由 `ui.language` 决定（默认跟随系统），中英文可选，同时作用于设置页、媒体库和托盘菜单；右上角「文/A」按钮可在当前窗口临时切换。媒体库里的片名、简介等来自媒体服务器，保持原样。
 
 设置页在 MeowFlix 自己的窗口里打开（Windows 自带的 WebView2，即 Edge 内核）：没有地址栏，标题栏颜色、标题和图标跟随页面的明亮/暗色风格与图标样式（Windows 11 可改标题栏颜色，Windows 10 只区分明暗）。同一时间只开一个窗口，再次打开会切到已有窗口。缺少 WebView2 运行时时，退回 Edge / Chrome 的应用窗口，再退回默认浏览器。
@@ -211,10 +215,13 @@ ui:
 library:
   genre_shelves: true      # 显示「按类型」胶囊和类型货架
   genre_rows: []           # 指定类型；留空自动选最常见的，如 [动作, 剧情]
+  ambient: follow          # 首页渐变底色：follow 跟随海报主色 | dark 深色 | light 浅色
+  nav_genres: []           # 侧边栏类型快捷入口；留空不显示，如 [剧情, 动作]
 ```
 
 类型来自刮削时写入 SQLite 的 TMDB genres；关闭货架不会删除数据，重新打开无需重扫。
-设置页「资源库」分区可以开关和填写指定类型，保存后即时生效。
+`ambient` 控制首页封面渐变到哪种底色：`follow` 跟随海报主色，`dark` / `light` 固定使用
+深色或浅色方案。设置页「设置 → 首页背景」可以直接选择。
 
 **媒体库与刮削参数保存在 SQLite（类似 tinyMediaManager）**：设置页「媒体库」页可以
 添加/编辑/删除媒体库目录、选择类型与启用状态，并配置 TMDB Key/镜像/语言、NFO 与图片开关。

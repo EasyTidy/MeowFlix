@@ -52,6 +52,8 @@ type Status struct {
 	Icon           string               `json:"icon"`      // logo style in use
 	Theme          string               `json:"theme"`     // ui.theme: auto | light | dark
 	Language       string               `json:"language"`  // ui.language: auto | zh | en
+	Nav            string               `json:"nav"`       // ui.nav: top | side
+	Emby           *EmbyStatus          `json:"emby,omitempty"`
 	Connected      bool                 `json:"connected"` // authenticated with the media server
 	Local          bool                 `json:"local"`     // scraped local library available
 	LocalItems     int                  `json:"local_items,omitempty"`
@@ -59,6 +61,14 @@ type Status struct {
 	Update         *update.Result       `json:"update,omitempty"`
 	UpdateError    string               `json:"update_error,omitempty"`
 	Updating       bool                 `json:"updating"`
+}
+
+// EmbyStatus is the state of the optional Emby casting plugin, shown in the
+// Emby settings tab. Local library playback does not depend on it.
+type EmbyStatus struct {
+	Enabled bool   `json:"enabled"`
+	State   string `json:"state"` // starting | disabled | connecting | connected | error
+	Error   string `json:"error,omitempty"`
 }
 
 // Backend is what the page controls; the daemon implements it.
