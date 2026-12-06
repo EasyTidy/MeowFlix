@@ -1145,3 +1145,19 @@ body.local-home-light .page-bg-wrap {
   -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 74%, transparent 100%);
   mask-image: linear-gradient(180deg, #000 0%, #000 74%, transparent 100%);
 }
+
+/* Viewport-anchored solid fade: the bottom of the window always settles into
+   the artwork colour, independent of page length or scroll position. */
+body.local-home::after,
+body.detail-art::after {
+  content: "";
+  position: fixed; left: 0; right: 0; bottom: 0;
+  height: min(36vh, 340px);
+  z-index: 0; pointer-events: none;
+  background: linear-gradient(180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ambient, #15161b) 22%, transparent) 36%,
+    color-mix(in srgb, var(--ambient, #15161b) 58%, transparent) 64%,
+    color-mix(in srgb, var(--ambient, #15161b) 86%, transparent) 85%,
+    var(--ambient, #15161b) 100%);
+}

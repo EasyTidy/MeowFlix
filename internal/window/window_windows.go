@@ -107,22 +107,23 @@ const (
 	vkZ           = 0x5A
 	keyEventUp    = 0x0002
 
-	wmClose       = 0x0010
-	wmSize        = 0x0005
-	wmNCCalcSize  = 0x0083
-	wmNCHitTest   = 0x0084
-	htClient      = 1
-	htCaption     = 2
-	htLeft        = 10
-	htRight       = 11
-	htTop         = 12
-	htTopLeft     = 13
-	htTopRight    = 14
-	htBottom      = 15
-	htBottomLeft  = 16
-	htBottomRight = 17
-	swMinimize    = 6
-	swMaximize    = 3
+	wmClose         = 0x0010
+	wmSize          = 0x0005
+	wmGetMinMaxInfo = 0x0024
+	wmNCCalcSize    = 0x0083
+	wmNCHitTest     = 0x0084
+	htClient        = 1
+	htCaption       = 2
+	htLeft          = 10
+	htRight         = 11
+	htTop           = 12
+	htTopLeft       = 13
+	htTopRight      = 14
+	htBottom        = 15
+	htBottomLeft    = 16
+	htBottomRight   = 17
+	swMinimize      = 6
+	swMaximize      = 3
 )
 
 type winRect struct {
@@ -136,6 +137,15 @@ type monitorInfo struct {
 	RcMonitor winRect
 	RcWork    winRect
 	DwFlags   uint32
+}
+
+// minMaxInfo is MINMAXINFO for WM_GETMINMAXINFO.
+type minMaxInfo struct {
+	PtReserved     winPoint
+	PtMaxSize      winPoint
+	PtMaxPosition  winPoint
+	PtMinTrackSize winPoint
+	PtMaxTrackSize winPoint
 }
 
 // Caption-icon toggle: a side-rail hamburger appears in the native title bar
@@ -443,6 +453,28 @@ func (c *chrome) setWindowIcon(which, metric uintptr, data []byte) {
 func installCaptionToggle(hwnd windows.HWND, w webview.WebView) {
 	captionWebview = w
 	captionProc = windows.NewCallback(func(h, msg, wp, lp uintptr) uintptr {
+		if msg == wmGetMinMaxInfo && lp != 0 {
+			// Maximize to the monitor work area, not the full monitor. With a
+			// bottom taskbar the default would make the window one taskbar
+			// taller than the client area, leaving a black strip below it.
+			if mon, _, _ := procMonitorFromWindow.Call(h, 2); mon != 0 {
+				mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+				if ok, _, _ := procGetMonitorInfo.Call(mon, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+					mm := (*minMaxInfo)(unsafe.Pointer(lp))
+					mm.PtMaxPosition.X = mi.RcWork.Left - mi.RcMonitor.Left
+					mm.PtMaxPosition.Y = mi.RcWork.Top - mi.RcMonitor.Top
+					mm.PtMaxSize.X = mi.RcWork.Right - mi.RcWork.Left
+					mm.PtMaxSize.Y = mi.RcWork.Bottom - mi.RcWork.Top
+					if mm.PtMaxTrackSize.X < mm.PtMaxSize.X {
+						mm.PtMaxTrackSize.X = mm.PtMaxSize.X
+					}
+					if mm.PtMaxTrackSize.Y < mm.PtMaxSize.Y {
+						mm.PtMaxTrackSize.Y = mm.PtMaxSize.Y
+					}
+					return 0
+				}
+			}
+		}
 		if msg == wmNCCalcSize && wp != 0 {
 			// A maximized thick-framed window extends a few pixels past the
 			// screen; returning 0 there would push the top of the page (and
