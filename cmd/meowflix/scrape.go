@@ -102,19 +102,29 @@ func runScrape(args []string) {
 	}
 
 	engine := &scrape.Engine{Store: store}
+	var exporter *scrape.Exporter
+	if cfg.Scrape.WriteNFO || cfg.Scrape.DownloadImages {
+		exporter = scrape.NewExporter(scrape.ExportOptions{
+			NFO:       cfg.Scrape.WriteNFO,
+			Images:    cfg.Scrape.DownloadImages,
+			ImageBase: cfg.Scrape.TMDB.ImageBase,
+		})
+	}
 	type rootResult struct {
 		Root     string      `json:"root"`
 		Run      *scrape.Run `json:"run"`
 		Movies   int         `json:"movies"`
 		Series   int         `json:"series"`
 		Episodes int         `json:"episodes"`
+		NFO      int         `json:"nfo"`
+		Images   int         `json:"images"`
 	}
 	var results []rootResult
 	var firstErr error
 	for _, t := range targets {
 		var last time.Time
 		res, err := engine.Run(context.Background(), scrape.RunOptions{
-			Root: t.path, Kind: t.kind, Matcher: matcher,
+			Root: t.path, Kind: t.kind, Matcher: matcher, Exporter: exporter,
 			Progress: func(p scrape.Progress) {
 				if *jsonOut || !last.IsZero() && time.Since(last) < 300*time.Millisecond {
 					return
@@ -137,6 +147,7 @@ func runScrape(args []string) {
 		results = append(results, rootResult{
 			Root: t.path, Run: res.Run,
 			Movies: len(res.Scan.Movies), Series: len(res.Scan.Series), Episodes: len(res.Scan.Episodes),
+			NFO: res.Export.NFO, Images: res.Export.Images,
 		})
 	}
 

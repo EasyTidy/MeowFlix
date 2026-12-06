@@ -306,6 +306,8 @@ scrape:
     api_base: https://api.themoviedb.org/3
     image_base: https://image.tmdb.org/t/p
     language: zh-CN
+  write_nfo: true           # write Emby/Jellyfin/Kodi compatible .nfo files
+  download_images: true     # download poster / fanart / episode stills
   roots:
     - path: Z:\Movies       # local disk or a mounted cloud-drive path
       kind: auto             # auto | movies | tv

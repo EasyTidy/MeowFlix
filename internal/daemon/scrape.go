@@ -96,11 +96,17 @@ func (d *Daemon) ScrapeStart(root string) error {
 	d.scrapeTotal, d.scrapeDone, d.scrapeMatched, d.scrapeFailed = 0, 0, 0, 0
 	d.scrapeMu.Unlock()
 
-	go d.runScrape(ctx, st, roots, matcher)
+	var exporter *scrape.Exporter
+	if c.WriteNFO || c.DownloadImages {
+		exporter = scrape.NewExporter(scrape.ExportOptions{
+			NFO: c.WriteNFO, Images: c.DownloadImages, ImageBase: c.TMDB.ImageBase,
+		})
+	}
+	go d.runScrape(ctx, st, roots, matcher, exporter)
 	return nil
 }
 
-func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string, matcher scrape.Matcher) {
+func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string, matcher scrape.Matcher, exporter *scrape.Exporter) {
 	engine := &scrape.Engine{Store: st}
 	var lastErr error
 	for _, root := range roots {
@@ -111,7 +117,7 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 			}
 		}
 		_, err := engine.Run(ctx, scrape.RunOptions{
-			Root: root, Kind: kind, Matcher: matcher,
+			Root: root, Kind: kind, Matcher: matcher, Exporter: exporter,
 			Progress: func(p scrape.Progress) {
 				d.scrapeMu.Lock()
 				d.scrapePhase, d.scrapeTotal, d.scrapeDone = p.Phase, p.Total, p.Done
@@ -210,17 +216,28 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 	if !ok {
 		return errors.New("unexpected matcher")
 	}
+	c := d.scrapeConfig()
+	exporter := scrape.NewExporter(scrape.ExportOptions{
+		NFO: c.WriteNFO, Images: c.DownloadImages, ImageBase: c.TMDB.ImageBase,
+	})
 	switch it.Kind {
 	case scrape.KindMovie:
 		mv, err := tm.Movie(ctx, tmdbID)
 		if err != nil {
 			return err
 		}
-		return st.UpdateMatch(itemID, scrape.MatchUpdate{
+		if err := st.UpdateMatch(itemID, scrape.MatchUpdate{
 			Title: mv.Title, Overview: mv.Overview, Poster: mv.PosterPath, Backdrop: mv.Backdrop,
 			Rating: mv.Rating, Runtime: mv.Runtime, Genres: scrape.GenreNames(mv.Genres),
 			TMDBID: tmdbID, State: scrape.MatchManual, Score: 1,
-		})
+		}); err != nil {
+			return err
+		}
+		it.Title, it.Overview, it.Poster, it.Backdrop = mv.Title, mv.Overview, mv.PosterPath, mv.Backdrop
+		it.Rating, it.Runtime, it.Genres = mv.Rating, mv.Runtime, scrape.GenreNames(mv.Genres)
+		it.State, it.TMDBID = scrape.MatchManual, tmdbID
+		exporter.Export(ctx, []*scrape.Item{it}, nil)
+		return nil
 	case scrape.KindSeries:
 		tv, err := tm.TV(ctx, tmdbID)
 		if err != nil {
@@ -233,7 +250,13 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 		}); err != nil {
 			return err
 		}
-		return st.UpdateSeriesEpisodes(it.Key, genres, scrape.MatchManual, 1)
+		if err := st.UpdateSeriesEpisodes(it.Key, genres, scrape.MatchManual, 1); err != nil {
+			return err
+		}
+		it.Title, it.Overview, it.Poster, it.Backdrop = tv.Name, tv.Overview, tv.PosterPath, tv.Backdrop
+		it.Rating, it.Genres, it.State, it.TMDBID = tv.Rating, genres, scrape.MatchManual, tmdbID
+		exporter.Export(ctx, []*scrape.Item{it}, nil)
+		return nil
 	}
 	return i18n.Errorf("该条目类型不支持手动匹配")
 }

@@ -62,6 +62,10 @@ type ScrapeConfig struct {
 	DB      string       `yaml:"db" json:"db"` // SQLite file; relative to the config file
 	TMDB    TMDBConfig   `yaml:"tmdb" json:"tmdb"`
 	Roots   []ScrapeRoot `yaml:"roots" json:"roots"`
+	// WriteNFO / DownloadImages write Emby/Jellyfin/Kodi sidecars next to the
+	// media files after matching.
+	WriteNFO       bool `yaml:"write_nfo" json:"write_nfo"`
+	DownloadImages bool `yaml:"download_images" json:"download_images"`
 }
 
 // TMDBConfig points the scraper at TMDB or a compatible mirror.
@@ -313,7 +317,7 @@ func Default() *Config {
 		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto"},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
 		Library:  LibraryConfig{GenreShelves: true},
-		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, TMDB: TMDBConfig{
+		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
 			APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
 		}},
 		Update: UpdateConfig{

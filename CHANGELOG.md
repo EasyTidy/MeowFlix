@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### NFO/图片落盘与共享库刮削 API
+
+#### Added
+- 刮削匹配后写入 Emby/Jellyfin/Kodi 兼容的 `.nfo`：电影 `<影片>.nfo`（或 `movie.nfo`）、
+  剧集 `tvshow.nfo`、单集 `<集>.nfo`；同时下载 `-poster.jpg` / `-fanart.jpg` /
+  `-thumb.jpg`，可配置 `scrape.write_nfo` 与 `scrape.download_images`。
+- C 共享库新增刮削接口：`MeowflixScrapeStart/Cancel/Status/List/Search/Match`，
+  扫描进度通过事件回调（`type: "scrape"`）推送；手动匹配会同步写 NFO/图片。
+- `docs/ffi/EVENTS.md` 补充事件与接口说明。
+
 ### 刮削设置页
 
 #### Added

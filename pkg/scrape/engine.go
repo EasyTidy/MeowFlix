@@ -31,6 +31,7 @@ type RunOptions struct {
 	Kind     string // auto | movies | tv
 	Matcher  Matcher
 	Progress func(Progress)
+	Exporter *Exporter // optional NFO/artwork sidecar writer
 }
 
 // Result is what a pass produced.
@@ -38,6 +39,7 @@ type Result struct {
 	Library *Library
 	Run     *Run
 	Scan    *ScanResult
+	Export  ExportStats
 }
 
 // Run scans opts.Root, matches items when a Matcher is given, and stores the
@@ -127,6 +129,13 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		}
 	}
 
+	var exportStats ExportStats
+	if opts.Exporter != nil && ctx.Err() == nil {
+		progress(Progress{LibraryID: lib.ID, Phase: "write", Total: len(all)})
+		exportStats = opts.Exporter.Export(ctx, all, func(done, total int, current string) {
+			progress(Progress{LibraryID: lib.ID, Phase: "write", Total: total, Done: done, Current: current})
+		})
+	}
 	if err := e.Store.ReplaceItems(lib.ID, all); err != nil {
 		run.Status, run.Message = "failed", err.Error()
 		_ = e.Store.FinishRun(run)
@@ -142,7 +151,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	if err := e.Store.FinishRun(run); err != nil {
 		return nil, err
 	}
-	return &Result{Library: lib, Run: run, Scan: scanRes}, nil
+	return &Result{Library: lib, Run: run, Scan: scanRes, Export: exportStats}, nil
 }
 
 func matchMovie(ctx context.Context, m Matcher, it *Item) error {

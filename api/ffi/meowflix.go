@@ -64,20 +64,14 @@ func main() {} // required for c-shared, never called
 
 // event is the JSON envelope delivered to the host callback. See EVENTS.md.
 type event struct {
-	Type    string `json:"type"`              // "starting" | "running" | "stopped" | "error"
-	Time    string `json:"time"`              // RFC3339
-	Message string `json:"message,omitempty"` // human-readable detail
+	Type     string          `json:"type"`               // starting | running | stopped | error | scrape
+	Time     string          `json:"time"`               // RFC3339
+	Message  string          `json:"message,omitempty"`  // human-readable detail
+	Progress *scrapeProgress `json:"progress,omitempty"` // for type "scrape"
 }
 
 // emit sends an event to the registered callback, if any.
 func emit(t, msg string) {
-	mu.Lock()
-	cb := eventCB
-	active := cbActive
-	mu.Unlock()
-	if !active {
-		return
-	}
 	payload, err := json.Marshal(event{
 		Type:    t,
 		Time:    time.Now().UTC().Format(time.RFC3339),
@@ -86,30 +80,42 @@ func emit(t, msg string) {
 	if err != nil {
 		return
 	}
-	cs := C.CString(string(payload))
+	emitRaw(string(payload))
+}
+
+// emitRaw delivers an already-encoded JSON event to the host callback.
+func emitRaw(payload string) {
+	mu.Lock()
+	cb := eventCB
+	active := cbActive
+	mu.Unlock()
+	if !active {
+		return
+	}
+	cs := C.CString(payload)
 	C.meowflix_invoke_cb(cb, cs)
 	C.free(unsafe.Pointer(cs))
 }
 
-//export MeowflixVersion
-//
 // MeowflixVersion returns the library version as a NUL-terminated C string.
 // The caller must free the returned pointer with MeowflixFreeString.
+//
+//export MeowflixVersion
 func MeowflixVersion() *C.char {
 	return C.CString(version)
 }
 
-//export MeowflixFreeString
-//
 // MeowflixFreeString frees a string returned by this library.
+//
+//export MeowflixFreeString
 func MeowflixFreeString(s *C.char) {
 	C.free(unsafe.Pointer(s))
 }
 
-//export MeowflixSetEventCallback
-//
 // MeowflixSetEventCallback registers a callback for lifecycle events. Pass NULL
 // to clear. Register before MeowflixStart to catch the "starting" event.
+//
+//export MeowflixSetEventCallback
 func MeowflixSetEventCallback(cb C.meowflix_event_cb) {
 	mu.Lock()
 	eventCB = cb
@@ -117,11 +123,11 @@ func MeowflixSetEventCallback(cb C.meowflix_event_cb) {
 	mu.Unlock()
 }
 
-//export MeowflixStart
-//
 // MeowflixStart loads the config at cfgPath and starts the daemon on a
 // background goroutine. Returns 0 on success, non-zero if already running or on
 // a config error (see MeowflixLastError). Non-blocking.
+//
+//export MeowflixStart
 func MeowflixStart(cfgPath *C.char) C.int {
 	mu.Lock()
 	defer mu.Unlock()
@@ -168,11 +174,11 @@ func MeowflixStart(cfgPath *C.char) C.int {
 	return 0
 }
 
-//export MeowflixStop
-//
 // MeowflixStop signals the daemon to shut down and blocks up to timeoutMs for a
 // clean exit (<=0 means wait indefinitely). Returns 0 on clean stop, 1 if not
 // running, 2 on timeout.
+//
+//export MeowflixStop
 func MeowflixStop(timeoutMs C.int) C.int {
 	mu.Lock()
 	if !running || cancel == nil {
@@ -196,9 +202,9 @@ func MeowflixStop(timeoutMs C.int) C.int {
 	}
 }
 
-//export MeowflixIsRunning
-//
 // MeowflixIsRunning returns 1 if the daemon is currently running, else 0.
+//
+//export MeowflixIsRunning
 func MeowflixIsRunning() C.int {
 	mu.Lock()
 	defer mu.Unlock()
@@ -208,10 +214,10 @@ func MeowflixIsRunning() C.int {
 	return 0
 }
 
-//export MeowflixLastError
-//
 // MeowflixLastError returns the last error message (empty string if none) as a
 // NUL-terminated C string. The caller must free it with MeowflixFreeString.
+//
+//export MeowflixLastError
 func MeowflixLastError() *C.char {
 	mu.Lock()
 	defer mu.Unlock()

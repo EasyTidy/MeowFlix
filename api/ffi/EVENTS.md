@@ -72,3 +72,40 @@ Every event is a JSON object:
 
 Only one daemon instance runs per process. Call `MeowflixStop` before starting
 again.
+
+## Scraper events
+
+`MeowflixScrapeStart` reports progress through the same callback with
+`type: "scrape"` and a `progress` object:
+
+```json
+{
+  "type": "scrape",
+  "time": "2026-12-06T03:00:00Z",
+  "progress": {
+    "running": true, "phase": "match", "total": 1008, "done": 42,
+    "matched": 12, "failed": 1, "current": "Slow Horses", "db": "/path/meowflix.db"
+  }
+}
+```
+
+Progress events are throttled to about one per second; the final event has
+`running: false` and `error` set when the scan failed or was cancelled.
+
+## Scraper API
+
+```c
+int  MeowflixScrapeStart(const char* cfgPath);   // 0 ok, 1 already running, 2 config error
+int  MeowflixScrapeCancel(void);                 // 0 sent, 1 nothing running
+char* MeowflixScrapeStatus(void);                // JSON scrapeProgress, free with MeowflixFreeString
+char* MeowflixScrapeList(const char* cfgPath, const char* state, const char* kind, long long limit);
+char* MeowflixScrapeSearch(const char* cfgPath, const char* query, const char* kind); // kind: movie|tv
+int  MeowflixScrapeMatch(const char* cfgPath, long long itemID, long long tmdbID);
+```
+
+`MeowflixScrapeList` returns `{"items":[...],"total":n}`; `MeowflixScrapeSearch`
+returns `{"items":[{"id","title","year","overview","poster"}]}`. All JSON
+strings must be released with `MeowflixFreeString`. When NFO/artwork writing is
+enabled in the config, a scan and a manual match also write sidecars next to
+the media files.
+

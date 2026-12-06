@@ -1,0 +1,287 @@
+package scrape
+
+// Writers for Emby/Jellyfin/Kodi compatible sidecar metadata:
+//   movie:   <movie>.nfo (or movie.nfo for generic file names) + -poster.jpg / -fanart.jpg
+//   series:  tvshow.nfo + poster.jpg + fanart.jpg next to the series folder
+//   episode: <episode>.nfo + -thumb.jpg
+//
+// Images are downloaded through the configured TMDB image base (mirror).
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// ExportOptions configures sidecar writing.
+type ExportOptions struct {
+	NFO       bool
+	Images    bool
+	ImageBase string // TMDB image base (e.g. https://image.tmdb.org/t/p or a mirror)
+	Overwrite bool   // re-download images that already exist
+	Client    *http.Client
+}
+
+// ExportStats summarises one export pass.
+type ExportStats struct {
+	NFO     int `json:"nfo"`
+	Images  int `json:"images"`
+	Skipped int `json:"skipped"`
+	Failed  int `json:"failed"`
+}
+
+// Exporter writes NFO files and artwork.
+type Exporter struct {
+	opts ExportOptions
+}
+
+// NewExporter builds an exporter.
+func NewExporter(o ExportOptions) *Exporter {
+	if o.Client == nil {
+		o.Client = &http.Client{Timeout: 30 * time.Second}
+	}
+	return &Exporter{opts: o}
+}
+
+// Export writes metadata for matched items. Errors on individual files are
+// counted, not fatal. progress is called with (done, total).
+func (e *Exporter) Export(ctx context.Context, items []*Item, progress func(done, total int, current string)) ExportStats {
+	var st ExportStats
+	var done atomic.Int64
+	total := len(items)
+	report := func(cur string) {
+		d := int(done.Add(1))
+		if progress != nil {
+			progress(d, total, cur)
+		}
+	}
+	for _, it := range items {
+		if ctx.Err() != nil {
+			break
+		}
+		if it.State != MatchAuto && it.State != MatchManual {
+			report(it.Title)
+			continue
+		}
+		switch it.Kind {
+		case KindMovie:
+			e.exportMovie(ctx, it, &st)
+		case KindSeries:
+			e.exportSeries(ctx, it, &st)
+		case KindEpisode:
+			e.exportEpisode(ctx, it, &st)
+		}
+		report(it.Title)
+	}
+	return st
+}
+
+func (e *Exporter) exportMovie(ctx context.Context, it *Item, st *ExportStats) {
+	if len(it.Paths) == 0 {
+		return
+	}
+	path := it.Paths[0]
+	dir := filepath.Dir(path)
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	if genericName(base) {
+		e.writeNFO(dir, "movie.nfo", movieNFO(it), st)
+		e.image(ctx, it.Poster, "w500", filepath.Join(dir, "poster.jpg"), st)
+		e.image(ctx, it.Backdrop, "w1280", filepath.Join(dir, "fanart.jpg"), st)
+		return
+	}
+	e.writeNFO(dir, base+".nfo", movieNFO(it), st)
+	e.image(ctx, it.Poster, "w500", filepath.Join(dir, base+"-poster.jpg"), st)
+	e.image(ctx, it.Backdrop, "w1280", filepath.Join(dir, base+"-fanart.jpg"), st)
+}
+
+func (e *Exporter) exportSeries(ctx context.Context, it *Item, st *ExportStats) {
+	if len(it.Paths) == 0 {
+		return
+	}
+	dir := it.Paths[0]
+	e.writeNFO(dir, "tvshow.nfo", seriesNFO(it), st)
+	e.image(ctx, it.Poster, "w500", filepath.Join(dir, "poster.jpg"), st)
+	e.image(ctx, it.Backdrop, "w1280", filepath.Join(dir, "fanart.jpg"), st)
+}
+
+func (e *Exporter) exportEpisode(ctx context.Context, it *Item, st *ExportStats) {
+	if len(it.Paths) == 0 {
+		return
+	}
+	path := it.Paths[0]
+	dir := filepath.Dir(path)
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	e.writeNFO(dir, base+".nfo", episodeNFO(it), st)
+	e.image(ctx, it.Poster, "w300", filepath.Join(dir, base+"-thumb.jpg"), st)
+}
+
+func (e *Exporter) writeNFO(dir, name string, data []byte, st *ExportStats) {
+	if !e.opts.NFO {
+		return
+	}
+	if err := writeFileAtomic(filepath.Join(dir, name), data); err != nil {
+		st.Failed++
+		return
+	}
+	st.NFO++
+}
+
+// image downloads path (TMDB image path) at size and stores it at dst.
+func (e *Exporter) image(ctx context.Context, path, size, dst string, st *ExportStats) {
+	if !e.opts.Images || path == "" {
+		return
+	}
+	if !e.opts.Overwrite {
+		if fi, err := os.Stat(dst); err == nil && fi.Size() > 0 {
+			st.Skipped++
+			return
+		}
+	}
+	base := strings.TrimRight(e.opts.ImageBase, "/")
+	if base == "" {
+		base = DefaultTMDBImages
+	}
+	u := base + "/" + size + path
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		st.Failed++
+		return
+	}
+	req.Header.Set("User-Agent", "MeowFlix-scraper")
+	resp, err := e.opts.Client.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		st.Failed++
+		return
+	}
+	defer resp.Body.Close()
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "image/") {
+		st.Failed++
+		return
+	}
+	tmp := dst + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		st.Failed++
+		return
+	}
+	_, err = io.Copy(f, io.LimitReader(resp.Body, 20<<20))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, dst)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		st.Failed++
+		return
+	}
+	st.Images++
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// ---- NFO documents -------------------------------------------------------------
+
+var xmlHdr = []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
+
+func esc(s string) string {
+	var b bytes.Buffer
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
+func movieNFO(it *Item) []byte {
+	var b bytes.Buffer
+	b.Write(xmlHdr)
+	b.WriteString("<movie>\n")
+	line(&b, "title", it.Title)
+	if it.Year > 0 {
+		line(&b, "year", fmt.Sprint(it.Year))
+	}
+	line(&b, "plot", it.Overview)
+	if it.Rating > 0 {
+		line(&b, "rating", fmt.Sprintf("%.1f", it.Rating))
+	}
+	if it.Runtime > 0 {
+		line(&b, "runtime", fmt.Sprint(it.Runtime))
+	}
+	for _, g := range it.Genres {
+		line(&b, "genre", g)
+	}
+	if it.TMDBID > 0 {
+		fmt.Fprintf(&b, "  <uniqueid type=\"tmdb\" default=\"true\">%d</uniqueid>\n", it.TMDBID)
+		fmt.Fprintf(&b, "  <tmdbid>%d</tmdbid>\n", it.TMDBID)
+	}
+	line(&b, "thumb", "poster.jpg")
+	b.WriteString("  <fanart><thumb>fanart.jpg</thumb></fanart>\n")
+	b.WriteString("</movie>\n")
+	return b.Bytes()
+}
+
+func seriesNFO(it *Item) []byte {
+	var b bytes.Buffer
+	b.Write(xmlHdr)
+	b.WriteString("<tvshow>\n")
+	line(&b, "title", it.Title)
+	if it.Year > 0 {
+		line(&b, "year", fmt.Sprint(it.Year))
+	}
+	line(&b, "plot", it.Overview)
+	if it.Rating > 0 {
+		line(&b, "rating", fmt.Sprintf("%.1f", it.Rating))
+	}
+	for _, g := range it.Genres {
+		line(&b, "genre", g)
+	}
+	if it.TMDBID > 0 {
+		fmt.Fprintf(&b, "  <uniqueid type=\"tmdb\" default=\"true\">%d</uniqueid>\n", it.TMDBID)
+		fmt.Fprintf(&b, "  <tmdbid>%d</tmdbid>\n", it.TMDBID)
+	}
+	line(&b, "thumb", "poster.jpg")
+	b.WriteString("  <fanart><thumb>fanart.jpg</thumb></fanart>\n")
+	b.WriteString("</tvshow>\n")
+	return b.Bytes()
+}
+
+func episodeNFO(it *Item) []byte {
+	var b bytes.Buffer
+	b.Write(xmlHdr)
+	b.WriteString("<episodedetails>\n")
+	line(&b, "title", it.Title)
+	line(&b, "season", fmt.Sprint(it.Season))
+	line(&b, "episode", fmt.Sprint(it.Episode))
+	line(&b, "plot", it.Overview)
+	if it.Rating > 0 {
+		line(&b, "rating", fmt.Sprintf("%.1f", it.Rating))
+	}
+	if it.Runtime > 0 {
+		line(&b, "runtime", fmt.Sprint(it.Runtime))
+	}
+	b.WriteString("</episodedetails>\n")
+	return b.Bytes()
+}
+
+func line(b *bytes.Buffer, tag, value string) {
+	if value == "" {
+		return
+	}
+	fmt.Fprintf(b, "  <%s>%s</%s>\n", tag, esc(value), tag)
+}

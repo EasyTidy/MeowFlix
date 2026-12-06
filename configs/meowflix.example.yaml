@@ -92,6 +92,8 @@ scrape:
     api_base: https://api.themoviedb.org/3
     image_base: https://image.tmdb.org/t/p
     language: zh-CN
+  write_nfo: true                          # 匹配后写 Emby/Jellyfin/Kodi 兼容的 .nfo
+  download_images: true                    # 下载 poster/fanart/剧照到影片旁边
   roots: []                               # 例：
   # roots:
   #   - path: Z:\电影

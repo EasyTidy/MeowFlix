@@ -280,6 +280,8 @@ scrape:
     api_base: https://api.themoviedb.org/3
     image_base: https://image.tmdb.org/t/p
     language: zh-CN
+  write_nfo: true            # 写 Emby/Jellyfin/Kodi 兼容的 .nfo
+  download_images: true      # 下载 poster / fanart / 剧照
   roots:
     - path: Z:\电影         # 本地磁盘或已挂载的网盘路径
       kind: auto             # auto | movies | tv
