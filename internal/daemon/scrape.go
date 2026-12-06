@@ -227,13 +227,13 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 			return err
 		}
 		if err := st.UpdateMatch(itemID, scrape.MatchUpdate{
-			Title: mv.Title, Overview: mv.Overview, Poster: mv.PosterPath, Backdrop: mv.Backdrop,
+			Title: mv.Title, Overview: mv.Overview, Poster: mv.PosterPath, Backdrop: mv.Backdrop, Logo: mv.Logo,
 			Rating: mv.Rating, Runtime: mv.Runtime, Genres: scrape.GenreNames(mv.Genres),
 			TMDBID: tmdbID, State: scrape.MatchManual, Score: 1,
 		}); err != nil {
 			return err
 		}
-		it.Title, it.Overview, it.Poster, it.Backdrop = mv.Title, mv.Overview, mv.PosterPath, mv.Backdrop
+		it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = mv.Title, mv.Overview, mv.PosterPath, mv.Backdrop, mv.Logo
 		it.Rating, it.Runtime, it.Genres = mv.Rating, mv.Runtime, scrape.GenreNames(mv.Genres)
 		it.State, it.TMDBID = scrape.MatchManual, tmdbID
 		exporter.Export(ctx, []*scrape.Item{it}, nil)
@@ -245,7 +245,7 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 		}
 		genres := scrape.GenreNames(tv.Genres)
 		if err := st.UpdateMatch(itemID, scrape.MatchUpdate{
-			Title: tv.Name, Overview: tv.Overview, Poster: tv.PosterPath, Backdrop: tv.Backdrop,
+			Title: tv.Name, Overview: tv.Overview, Poster: tv.PosterPath, Backdrop: tv.Backdrop, Logo: tv.Logo,
 			Rating: tv.Rating, Genres: genres, TMDBID: tmdbID, State: scrape.MatchManual, Score: 1,
 		}); err != nil {
 			return err
@@ -253,7 +253,7 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 		if err := st.UpdateSeriesEpisodes(it.Key, genres, scrape.MatchManual, 1); err != nil {
 			return err
 		}
-		it.Title, it.Overview, it.Poster, it.Backdrop = tv.Name, tv.Overview, tv.PosterPath, tv.Backdrop
+		it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = tv.Name, tv.Overview, tv.PosterPath, tv.Backdrop, tv.Logo
 		it.Rating, it.Genres, it.State, it.TMDBID = tv.Rating, genres, scrape.MatchManual, tmdbID
 		exporter.Export(ctx, []*scrape.Item{it}, nil)
 		return nil

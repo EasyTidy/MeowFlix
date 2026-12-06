@@ -714,3 +714,25 @@ body:not(.nav-side) .search.open input {
   #view-library.view-anim-right, #view-settings.view-anim-right,
   #view-library.view-anim-left, #view-settings.view-anim-left { animation: none; }
 }
+
+/* Glass capsule navigation for the top layout. */
+body.app-window:not(.nav-side) .top .mainnav {
+  margin: 0 auto; padding: 3px; gap: 2px; border-radius: 99px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+}
+body.app-window:not(.nav-side) .top .mainnav a {
+  padding: 7px 14px; border-radius: 99px;
+  color: color-mix(in srgb, currentColor 78%, transparent);
+}
+body.app-window:not(.nav-side) .top .mainnav a:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+}
+body.app-window:not(.nav-side) .top .mainnav a.active {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  color: inherit;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 32%, transparent), 0 2px 8px rgba(0,0,0,.08);
+}

@@ -189,7 +189,7 @@ func matchSeries(ctx context.Context, m Matcher, it *Item) error {
 	if d, err := m.TV(ctx, best.ID); err == nil {
 		it.Title = orDefault(d.Name, it.Title)
 		it.Overview = d.Overview
-		it.Poster, it.Backdrop = d.PosterPath, d.Backdrop
+		it.Poster, it.Backdrop, it.Logo = d.PosterPath, d.Backdrop, d.Logo
 		it.Rating = d.Rating
 		it.Genres = genreNames(d.Genres)
 	} else {
@@ -251,7 +251,7 @@ func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
 func applyMovieDetail(it *Item, d *MovieDetail) {
 	it.Title = orDefault(d.Title, it.Title)
 	it.Overview = d.Overview
-	it.Poster, it.Backdrop = d.PosterPath, d.Backdrop
+	it.Poster, it.Backdrop, it.Logo = d.PosterPath, d.Backdrop, d.Logo
 	it.Rating = d.Rating
 	it.Runtime = d.Runtime
 	it.Genres = genreNames(d.Genres)

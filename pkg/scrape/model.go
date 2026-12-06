@@ -54,6 +54,7 @@ type Item struct {
 	Overview  string     `json:"overview,omitempty"`
 	Poster    string     `json:"poster,omitempty"`   // TMDB path, e.g. /abc.jpg
 	Backdrop  string     `json:"backdrop,omitempty"` // TMDB path
+	Logo      string     `json:"logo,omitempty"`     // TMDB title logo path (transparent PNG)
 	Rating    float64    `json:"rating,omitempty"`
 	Runtime   int        `json:"runtime,omitempty"` // minutes
 	Genres    []string   `json:"genres,omitempty"`

@@ -219,7 +219,8 @@ function hero(it, { detail = false } = {}) {
   const bgNode = el("div", { class: "hero-bg" });
   bg(bgNode, it.backdrop_url || img(it.backdrop || it.thumb, 1920));
   const body = el("div");
-  if (it.logo) body.append(el("img", { class: "hero-logo", src: img(it.logo, 800), alt: it.name }));
+  const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
+  if (logo) body.append(el("img", { class: "hero-logo", src: logo, alt: it.name }));
   else body.append(el("h1", {}, it.type === "Episode" ? (it.series_name || it.name) : it.name));
 
   const meta = el("div", { class: "meta" });

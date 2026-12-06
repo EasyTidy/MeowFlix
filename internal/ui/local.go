@@ -53,6 +53,7 @@ type localItem struct {
 	PrimaryURL   string   `json:"primary_url,omitempty"`
 	BackdropURL  string   `json:"backdrop_url,omitempty"`
 	ThumbURL     string   `json:"thumb_url,omitempty"`
+	LogoURL      string   `json:"logo_url,omitempty"`
 }
 
 type localRow struct {
@@ -90,11 +91,13 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		d.PrimaryURL = h.localImageURL(it.Poster, "w342")
 		d.BackdropURL = h.localImageURL(it.Backdrop, "w780")
 		d.ThumbURL = h.localImageURL(it.Backdrop, "w500")
+		d.LogoURL = h.localImageURL(it.Logo, "w500")
 	case scrape.KindSeries:
 		d.Type = "Series"
 		d.PrimaryURL = h.localImageURL(it.Poster, "w342")
 		d.BackdropURL = h.localImageURL(it.Backdrop, "w780")
 		d.ThumbURL = h.localImageURL(it.Backdrop, "w500")
+		d.LogoURL = h.localImageURL(it.Logo, "w500")
 	case scrape.KindEpisode:
 		d.Type = "Episode"
 		d.PrimaryURL = h.localImageURL(it.Poster, "w300")

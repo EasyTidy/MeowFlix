@@ -119,6 +119,21 @@ type Genre struct {
 	Name string `json:"name"`
 }
 
+// Image is one TMDB image entry (logos and similar).
+type Image struct {
+	FilePath    string  `json:"file_path"`
+	ISO6391     string  `json:"iso_639_1"`
+	VoteAverage float64 `json:"vote_average"`
+	VoteCount   int     `json:"vote_count"`
+	Width       int     `json:"width"`
+	Height      int     `json:"height"`
+}
+
+// Images is the appended images block of a detail response.
+type Images struct {
+	Logos []Image `json:"logos"`
+}
+
 // MovieDetail is the subset of /movie/{id} we store.
 type MovieDetail struct {
 	ID         int64   `json:"id"`
@@ -126,10 +141,12 @@ type MovieDetail struct {
 	Overview   string  `json:"overview"`
 	PosterPath string  `json:"poster_path"`
 	Backdrop   string  `json:"backdrop_path"`
+	Logo       string  `json:"-"`
 	Runtime    int     `json:"runtime"`
 	Rating     float64 `json:"vote_average"`
 	Release    string  `json:"release_date"`
 	Genres     []Genre `json:"genres"`
+	Images     Images  `json:"images"`
 }
 
 // TVDetail is the subset of /tv/{id} we store.
@@ -139,9 +156,11 @@ type TVDetail struct {
 	Overview   string  `json:"overview"`
 	PosterPath string  `json:"poster_path"`
 	Backdrop   string  `json:"backdrop_path"`
+	Logo       string  `json:"-"`
 	Rating     float64 `json:"vote_average"`
 	FirstAir   string  `json:"first_air_date"`
 	Genres     []Genre `json:"genres"`
+	Images     Images  `json:"images"`
 }
 
 // EpisodeInfo is one episode of a season.
@@ -198,18 +217,20 @@ func (t *TMDB) search(ctx context.Context, path string, q url.Values) ([]SearchR
 // Movie loads movie details.
 func (t *TMDB) Movie(ctx context.Context, id int64) (*MovieDetail, error) {
 	var out MovieDetail
-	if err := t.get(ctx, fmt.Sprintf("/movie/%d", id), t.langOnly(), &out); err != nil {
+	if err := t.get(ctx, fmt.Sprintf("/movie/%d", id), t.detailQuery(), &out); err != nil {
 		return nil, err
 	}
+	out.Logo = pickLogo(out.Images.Logos, t.language)
 	return &out, nil
 }
 
 // TV loads series details.
 func (t *TMDB) TV(ctx context.Context, id int64) (*TVDetail, error) {
 	var out TVDetail
-	if err := t.get(ctx, fmt.Sprintf("/tv/%d", id), t.langOnly(), &out); err != nil {
+	if err := t.get(ctx, fmt.Sprintf("/tv/%d", id), t.detailQuery(), &out); err != nil {
 		return nil, err
 	}
+	out.Logo = pickLogo(out.Images.Logos, t.language)
 	return &out, nil
 }
 
@@ -225,6 +246,54 @@ func (t *TMDB) Season(ctx context.Context, tvID int64, season int) ([]EpisodeInf
 }
 
 func (t *TMDB) langOnly() url.Values { return url.Values{"language": {t.language}} }
+
+// detailQuery asks for the title logos along with the details.
+func (t *TMDB) detailQuery() url.Values {
+	q := t.langOnly()
+	q.Set("append_to_response", "images")
+	lang := strings.ToLower(t.language)
+	if i := strings.IndexAny(lang, "-_"); i > 0 {
+		lang = lang[:i]
+	}
+	inc := lang
+	if lang != "en" {
+		inc += ",en"
+	}
+	inc += ",null"
+	q.Set("include_image_language", inc)
+	return q
+}
+
+// pickLogo chooses a title logo, preferring the configured language, then
+// English, then textless artwork, and transparent PNGs over JPGs.
+func pickLogo(logos []Image, language string) string {
+	lang := strings.ToLower(language)
+	if i := strings.IndexAny(lang, "-_"); i > 0 {
+		lang = lang[:i]
+	}
+	best, bestScore := "", -1.0
+	for _, l := range logos {
+		if l.FilePath == "" {
+			continue
+		}
+		score := l.VoteAverage*10 + float64(l.VoteCount)/100
+		switch strings.ToLower(l.ISO6391) {
+		case lang:
+			score += 1000
+		case "en":
+			score += 500
+		case "":
+			score += 200
+		}
+		if strings.HasSuffix(strings.ToLower(l.FilePath), ".png") {
+			score += 50
+		}
+		if score > bestScore {
+			best, bestScore = l.FilePath, score
+		}
+	}
+	return best
+}
 
 // get performs a rate-limited GET with retries for 429 and 5xx.
 func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) error {
