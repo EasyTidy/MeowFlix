@@ -389,14 +389,17 @@ function shadeHex(color, factor) {
 function setAmbientColor(color, chrome) {
   if (!document.body.classList.contains("local-home")) return;
   document.documentElement.style.setProperty("--ambient", color);
-  // The native caption sits directly above the darkened header scrim; use the
-  // artwork's own top edge (darkened like the scrim) so the two do not read as
-  // separate bands. Fall back to a darkened ambient if sampling failed.
-  window.meowTheme?.setTitleBar?.(chrome || shadeHex(color, 0.5), true);
+  // The native caption cannot take an image, so the header starts with this
+  // exact solid colour and fades into the artwork below it. Both sides of the
+  // caption/header boundary are then the same colour.
+  const cap = chrome || shadeHex(color, 0.5);
+  document.documentElement.style.setProperty("--chrome", cap);
+  window.meowTheme?.setTitleBar?.(cap, true);
 }
 
 function clearAmbient() {
   document.documentElement.style.removeProperty("--ambient");
+  document.documentElement.style.removeProperty("--chrome");
   window.meowTheme?.setTitleBar?.(null);
 }
 
