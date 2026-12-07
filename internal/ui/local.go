@@ -132,13 +132,13 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		d.PrimaryURL = h.localImageURL(it.Poster, "w342")
 		d.BackdropURL = h.localImageURL(it.Backdrop, "w1280")
 		d.ThumbURL = h.localImageURL(it.Backdrop, "w780")
-		d.LogoURL = h.localImageURL(it.Logo, "w780")
+		d.LogoURL = h.localImageURL(it.Logo, "w500")
 	case scrape.KindSeries:
 		d.Type = "Series"
 		d.PrimaryURL = h.localImageURL(it.Poster, "w342")
 		d.BackdropURL = h.localImageURL(it.Backdrop, "w1280")
 		d.ThumbURL = h.localImageURL(it.Backdrop, "w780")
-		d.LogoURL = h.localImageURL(it.Logo, "w780")
+		d.LogoURL = h.localImageURL(it.Logo, "w500")
 	case scrape.KindEpisode:
 		d.Type = "Episode"
 		d.PrimaryURL = h.localImageURL(it.Poster, "w300")
@@ -494,10 +494,10 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 				d.SeriesID = ser.ID
 				d.SeriesName = cleanDisplayName(ser.Title)
 				if d.BackdropURL == "" {
-					d.BackdropURL = h.localImageURL(ser.Backdrop, "original")
+					d.BackdropURL = h.localImageURL(ser.Backdrop, "w1280")
 				}
 				if d.LogoURL == "" {
-					d.LogoURL = h.localImageURL(ser.Logo, "w780")
+					d.LogoURL = h.localImageURL(ser.Logo, "w500")
 				}
 			}
 		}
@@ -510,20 +510,20 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 			d.PrimaryURL = h.localImageURL(it.Poster, "w500")
 		}
 		if it.Backdrop != "" {
-			d.BackdropURL = h.localImageURL(it.Backdrop, "original")
+			d.BackdropURL = h.localImageURL(it.Backdrop, "w1280")
 		}
 		if it.Logo != "" {
-			d.LogoURL = h.localImageURL(it.Logo, "w780")
+			d.LogoURL = h.localImageURL(it.Logo, "w500")
 		}
 	case scrape.KindEpisode:
 		if it.Poster != "" {
-			d.PrimaryURL = h.localImageURL(it.Poster, "original")
+			d.PrimaryURL = h.localImageURL(it.Poster, "w300")
 		}
 		if it.Backdrop != "" {
-			d.BackdropURL = h.localImageURL(it.Backdrop, "original")
+			d.BackdropURL = h.localImageURL(it.Backdrop, "w1280")
 		}
 		if it.Logo != "" {
-			d.LogoURL = h.localImageURL(it.Logo, "w780")
+			d.LogoURL = h.localImageURL(it.Logo, "w500")
 		}
 	}
 	settings := h.b.LocalSettings()
