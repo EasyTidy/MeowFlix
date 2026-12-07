@@ -989,12 +989,34 @@ async function loadScrapeItems() {
   }));
 }
 
+let matchOpenToken = 0;
 function openMatch(item) {
   matchCtx = item;
+  const token = ++matchOpenToken;
   $("#match-title").textContent = t("手动匹配：{0}", item.name);
   $("#match-q").value = item.name;
   const idInput = $("#match-id");
   if (idInput) idInput.value = "";
+  const pathBox = $("#match-path");
+  if (pathBox) {
+    pathBox.hidden = false;
+    pathBox.replaceChildren(el("div", { class: "muted" }, t("正在读取文件路径…")));
+    if (item.id) {
+      api("GET", "api/local/item/" + encodeURIComponent(item.id))
+        .then((doc) => {
+          if (token !== matchOpenToken) return;
+          const paths = (doc.item && doc.item.paths) || item.paths || [];
+          pathBox.replaceChildren(...(paths.length
+            ? paths.map((p) => el("div", { class: "match-path-line", title: p }, p))
+            : [el("div", { class: "muted" }, t("没有可用的文件路径"))]));
+        })
+        .catch(() => {
+          if (token === matchOpenToken) pathBox.hidden = true;
+        });
+    } else {
+      pathBox.hidden = true;
+    }
+  }
   $("#match-kind").value = item.type === "Series" ? "tv" : "movie";
   $("#match-results").replaceChildren(el("div", { class: "muted small" }, t("输入片名搜索 TMDB")));
   $("#match-modal").hidden = false;
