@@ -7,8 +7,9 @@
 ### 安装包构建修复
 
 #### Fixed
-- NSIS 安装包在 Linux/CI 上构建失败：`THIRD_PARTY_NOTICES.txt` 的路径由 `\` 改为 `/`，
-  修复 `LicenseData: open failed`。
+- NSIS 安装包在 Linux/CI 上构建失败：`makensis` 会先切换到 .nsi 所在目录，
+  再按该目录解析相对路径；许可文件改用相对脚本目录的文件名，修复
+  `LicenseData: open failed`。
 
 ### 详情页导航栏与首页一致
 
