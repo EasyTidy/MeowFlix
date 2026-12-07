@@ -30,6 +30,7 @@ var (
 	reNumberFile  = regexp.MustCompile(`(?i)^(?:e|ep)?[\s._-]*(\d{1,4})(?:v\d)?$`)
 	reNumberTok   = regexp.MustCompile(`^\d{1,3}(?:\.\d{1,2})?$`)
 	reYear        = regexp.MustCompile(`(?:^|[^\d])((?:19|20)\d{2})(?:[^\d]|$)`)
+	reYearDigits  = regexp.MustCompile(`(?:19|20)\d{2}`)
 	reBrackets    = regexp.MustCompile(`[\[\(【（][^\]\)】）]*[\]\)】）]`)
 	reSep         = regexp.MustCompile(`[._]+`)
 	reSpaces      = regexp.MustCompile(`\s+`)
@@ -45,7 +46,7 @@ var releaseTags = map[string]bool{
 	"aac": true, "ac3": true, "eac3": true, "ddp": true, "dd": true, "dts": true, "truehd": true, "atmos": true,
 	"10bit": true, "8bit": true, "hdr": true, "hdr10": true, "dv": true, "sdr": true,
 	"proper": true, "repack": true, "extended": true, "uncut": true, "limited": true, "internal": true,
-	"multi": true, "chs": true, "cht": true, "chinese": true, "eng": true, "sub": true, "subs": true,
+	"multi": true, "chs": true, "cht": true, "eng": true, "sub": true, "subs": true,
 	"atvp": true, "atv": true, "nf": true, "amzn": true, "dsnp": true, "hmax": true, "hulu": true,
 	"apple": true, "netflix": true, "hdr10+": true, "ddp5": true, "ddp2": true,
 	"dd5": true, "dd2": true, "h": true, "265": true, "264": true,
@@ -58,6 +59,7 @@ var releaseTags = map[string]bool{
 var videoExts = map[string]bool{
 	".mkv": true, ".mp4": true, ".avi": true, ".ts": true, ".m2ts": true, ".mts": true,
 	".iso": true, ".rmvb": true, ".rm": true, ".wmv": true, ".mov": true, ".flv": true, ".webm": true,
+	".vob": true, // DVD VIDEO_TS; the disc folder becomes one movie
 }
 
 // IsVideoFile reports whether name has a video extension.
@@ -132,9 +134,18 @@ func ParseName(name string) Parsed {
 		}
 	}
 
-	if m := reYear.FindStringSubmatchIndex(s); m != nil {
-		p.Year, _ = strconv.Atoi(s[m[2]:m[3]])
-		s = s[:m[0]] + " " + s[m[1]:]
+	// Release names are "Title.Year.Release.Tags". Cut the title at the release
+	// year instead of only removing the year: otherwise audio/codec/group tags
+	// after it leak into the title ("Ip Man 2Audio MA 7 1") and break matching.
+	// Titles that themselves contain years (1917, Blade Runner 2049, ranges
+	// like 2005-2015) are handled by chooseReleaseYear.
+	if ms := findYearTokens(s); len(ms) > 0 {
+		m := chooseReleaseYear(s, ms)
+		prefix := strings.TrimRight(s[:m[0]], " ._-()[]【】（")
+		if strings.TrimSpace(cleanTitle(prefix)) != "" {
+			p.Year, _ = strconv.Atoi(s[m[0]:m[1]])
+			s = prefix
+		}
 	}
 
 	p.Title = cleanTitle(s)
@@ -142,6 +153,81 @@ func ParseName(name string) Parsed {
 		p.Title = cleanTitle(reBrackets.ReplaceAllString(raw, " "))
 	}
 	return p
+}
+
+// chooseReleaseYear picks the token that separates the title from the release
+// tags: normally the last year-looking token. A range such as "2008-2018"
+// uses its first year so the range does not leak into the title.
+func chooseReleaseYear(s string, ms [][]int) []int {
+	if len(ms) >= 2 {
+		prev, last := ms[len(ms)-2], ms[len(ms)-1]
+		switch strings.ToLower(strings.TrimSpace(s[prev[1]:last[0]])) {
+		case "-", "~", "–", "—", "to":
+			return prev
+		}
+	}
+	return ms[len(ms)-1]
+}
+
+// findYearTokens returns every 4-digit year in s. reYear consumes the
+// character after a year, so adjacent years ("1917.2019") would hide each
+// other; matching the digits and checking the boundaries keeps both.
+func findYearTokens(s string) [][]int {
+	var out [][]int
+	for _, m := range reYearDigits.FindAllStringSubmatchIndex(s, -1) {
+		if m[0] > 0 && s[m[0]-1] >= '0' && s[m[0]-1] <= '9' {
+			continue
+		}
+		if m[1] < len(s) && s[m[1]] >= '0' && s[m[1]] <= '9' {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// BracketedTitles returns bracketed names that look like titles, such as the
+// Chinese name in "[大话西游之月光宝盒].A.Chinese.Odyssey...". They are used as
+// extra TMDB search queries when the release name does not match.
+func BracketedTitles(name string) []string {
+	base := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range reBrackets.FindAllString(base, -1) {
+		inner := strings.Trim(m, "[]()【】（） ")
+		if utf8.RuneCountInString(inner) < 2 || isReleasePhrase(inner) || HasSeasonMarker(inner) {
+			continue
+		}
+		han := 0
+		for _, r := range inner {
+			if r >= 0x4e00 && r <= 0x9fff {
+				han++
+			}
+		}
+		if han < 2 {
+			continue
+		}
+		k := NormKey(inner)
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, inner)
+	}
+	return out
+}
+
+func isReleasePhrase(s string) bool {
+	if releaseTags[strings.ToLower(strings.TrimSpace(s))] {
+		return true
+	}
+	for _, bad := range []string{"字幕", "中字", "国语", "粤语", "双语", "中英", "内封", "特效",
+		"简繁", "台配", "国配", "音轨", "评论", "导演", "压制", "高清", "蓝光", "重制", "加长", "完整版", "豆瓣"} {
+		if strings.Contains(s, bad) {
+			return true
+		}
+	}
+	return false
 }
 
 // TitlePrefix returns the part of a name before its first episode/season

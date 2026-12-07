@@ -1034,6 +1034,8 @@ async function applyMatch(tmdbID) {
     $("#match-modal").hidden = true;
     flash($("#scrape-msg"), t("匹配已更新。"), true);
     await loadScrape();
+    // The manual match may have been started from a library card.
+    window.meowLibraryRefresh?.(true);
   } catch (e) {
     flash($("#scrape-msg"), e.message, false);
   }

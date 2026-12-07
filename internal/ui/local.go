@@ -68,6 +68,9 @@ type localItem struct {
 	CollectionID   int64  `json:"collection_id,omitempty"`
 	CollectionName string `json:"collection_name,omitempty"`
 	ItemCount      int    `json:"item_count,omitempty"`
+	// Paths is only set by the detail endpoint (not list/home responses): the
+	// files of a movie (best version first), an episode file, or a series dir.
+	Paths []string `json:"paths,omitempty"`
 }
 
 // localPerson is one cast/crew member shown on the detail page only.
@@ -471,6 +474,7 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	// The detail hero mirrors the home billboard: a movie uses its own
 	// progress, a series uses the most recently watched unfinished episode.
 	d := h.toLocalItem(*it)
+	d.Paths = it.Paths
 	switch it.Kind {
 	case scrape.KindMovie:
 		if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {

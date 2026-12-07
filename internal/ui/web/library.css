@@ -265,7 +265,13 @@ body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(-
 }
 .card-item.wide .art { aspect-ratio: 16 / 9; }
 .card-item:hover .art, .card-item:focus-visible .art { transform: translateY(-3px); box-shadow: 0 10px 24px var(--shadow-strong); outline: 2px solid var(--accent2); }
-.card-item .art .fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px; text-align: center; color: var(--lib-muted); font-size: 13px; }
+/* New cards merged in during a scan fade in instead of popping in. */
+.card-item.card-fresh { animation: card-fresh-in .45s ease both; }
+@keyframes card-fresh-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+.card-item .art .fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px; text-align: center; color: var(--lib-muted); font-size: 13px; pointer-events: none; }
 .card-item .title { margin-top: 8px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-item .sub { font-size: 12px; color: var(--lib-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0,0,0,.5); }
@@ -313,6 +319,39 @@ body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(-
   width: 92px; height: 138px; object-fit: cover; border-radius: 10px;
   box-shadow: 0 10px 26px var(--shadow-strong);
 }
+.collection-back {
+  width: 36px; height: 36px; padding: 0; display: grid; place-items: center;
+  border: 1px solid var(--border); border-radius: 50%;
+  background: var(--chip); color: var(--text); cursor: pointer;
+}
+.collection-back svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.collection-back:hover { border-color: var(--accent); }
+
+/* Full file location on the detail page. */
+.file-path {
+  display: flex; align-items: center; gap: 10px; margin: 0 28px 6px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--lib-card);
+}
+.file-path code {
+  flex: 1; min-width: 0; font-size: 12px; line-height: 1.5;
+  color: var(--lib-muted); overflow-wrap: anywhere; word-break: break-all;
+}
+.file-path button { flex: 0 0 auto; }
+
+/* Right-click menu on movie/show cards. */
+.context-menu {
+  position: fixed; z-index: 230; min-width: 150px; padding: 5px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--card); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 16px 44px rgba(0,0,0,.38);
+}
+.context-menu button {
+  border: 0; background: transparent; color: inherit; text-align: left;
+  padding: 8px 12px; border-radius: 6px; font-size: 13px; cursor: pointer;
+}
+.context-menu button:hover { background: var(--chip); }
 .grid-head select, .seasons select {
   width: auto; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--lib-card); color: var(--lib-text);
 }
@@ -412,16 +451,18 @@ body.local-home-light .library {
   background-color: var(--ambient, #f2f0eb);
   color: var(--text);
 }
-body.local-home-light .top { color: #141418; }
-body.local-home-light .mainnav a { color: rgba(0,0,0,.72); text-shadow: none; }
-body.local-home-light .mainnav a:hover { color: #000; background: rgba(0,0,0,.07); }
-body.local-home-light .source-switch { background: rgba(255,255,255,.55); border-color: rgba(0,0,0,.14); }
-body.local-home-light .source-switch button { color: rgba(0,0,0,.75); text-shadow: none; }
-body.local-home-light .search input {
+/* A light library appearance applies the same navigation styling on the
+   detail pages (body.detail-light), so they match the home. */
+body:is(.local-home-light, .detail-art.detail-light) .top { color: #141418; }
+body:is(.local-home-light, .detail-art.detail-light) .mainnav a { color: rgba(0,0,0,.72); text-shadow: none; }
+body:is(.local-home-light, .detail-art.detail-light) .mainnav a:hover { color: #000; background: rgba(0,0,0,.07); }
+body:is(.local-home-light, .detail-art.detail-light) .source-switch { background: rgba(255,255,255,.55); border-color: rgba(0,0,0,.14); }
+body:is(.local-home-light, .detail-art.detail-light) .source-switch button { color: rgba(0,0,0,.75); text-shadow: none; }
+body:is(.local-home-light, .detail-art.detail-light) .search input {
   background: rgba(255,255,255,.65); border-color: rgba(0,0,0,.14); color: #111;
 }
-body.local-home-light .search input::placeholder { color: rgba(0,0,0,.45); }
-body.local-home-light .theme-toggle {
+body:is(.local-home-light, .detail-art.detail-light) .search input::placeholder { color: rgba(0,0,0,.45); }
+body:is(.local-home-light, .detail-art.detail-light) .theme-toggle {
   background: rgba(255,255,255,.55); border-color: rgba(0,0,0,.14); color: #111;
 }
 body.local-home-light .genres-bar button {
@@ -649,15 +690,15 @@ body.app-window .window-controls { display: flex; }
 body.app-window:not(.nav-side) .top { padding-right: 156px; }
 body.app-window:not(.nav-side) .window-controls { color: var(--header-text); }
 body.app-window:is(.local-home, .detail-art):not(.nav-side) .window-controls { color: #fff; }
-body.app-window.local-home-light:not(.nav-side) .window-controls { color: #16161a; }
+body.app-window:is(.local-home-light, .detail-art.detail-light):not(.nav-side) .window-controls { color: #16161a; }
 body.app-window.nav-side .window-controls {
   color: #fff; background: rgba(0,0,0,.22);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
-body.app-window.nav-side.local-home-light .window-controls {
+body.app-window.nav-side:is(.local-home-light, .detail-art.detail-light) .window-controls {
   color: #16161a; background: rgba(255,255,255,.45);
 }
-body.app-window.nav-side:not(.local-home):not(.detail-art) .window-controls {
+body.app-window.nav-side:not(.local-home):not(.detail-art):not(.detail-light) .window-controls {
   color: var(--header-text);
   background: color-mix(in srgb, var(--header-bg) 72%, transparent);
 }
@@ -673,7 +714,7 @@ body.app-window.nav-side .titlebar-strip {
   background: var(--header-bg);
 }
 body.app-window.nav-side:is(.local-home, .detail-art) .titlebar-strip { background: var(--chrome, #15161b); }
-body.app-window.nav-side.local-home-light .titlebar-strip { background: var(--chrome, #f5f3ee); }
+body.app-window.nav-side:is(.local-home-light, .detail-art.detail-light) .titlebar-strip { background: var(--chrome, #f5f3ee); }
 
 /* Sidebar + content start below the strip; logo moves up to align with the
    window buttons. */
@@ -692,13 +733,13 @@ body.app-window.nav-side #view-settings { padding-top: 56px; }
 body.app-window.nav-side .nowbar { top: 40px; }
 
 body.app-window.nav-side .window-controls,
-body.app-window.nav-side.local-home-light .window-controls {
+body.app-window.nav-side:is(.local-home-light, .detail-art.detail-light) .window-controls {
   height: 40px; background: transparent;
   backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 body.app-window.nav-side .window-controls button { height: 40px; }
 body.app-window.nav-side .window-controls { color: #fff; }
-body.app-window.nav-side.local-home-light .window-controls { color: #16161a; }
+body.app-window.nav-side:is(.local-home-light, .detail-art.detail-light) .window-controls { color: #16161a; }
 body.app-window.nav-side:not(.local-home) .window-controls { color: var(--header-text); }
 
 /* Top-navigation layout in the app window. */
@@ -833,8 +874,8 @@ body.nav-side #top-settings { display: none; }
 
 /* No header background when the user turns off the local-home top fade:
    the artwork shows straight through the top bar. */
-body.local-home.no-top-fade:not(.nav-side) .top,
-body.local-home.no-top-fade:not(.nav-side) .top.scrolled {
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top.scrolled {
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -867,13 +908,13 @@ body:not(.nav-side) .top .search.open input { height: 34px; padding-left: 36px; 
 /* Transparent top bar over artwork: dark frosted controls with white text
    for readable labels on bright backdrops. Same 3px inner padding for the
    source and navigation capsules. */
-body.local-home.no-top-fade:not(.nav-side) .top {
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top {
   color: #fff;
 }
-body.local-home.no-top-fade:not(.nav-side) .top .source-switch,
-body.local-home.no-top-fade:not(.nav-side) .top .mainnav,
-body.local-home.no-top-fade:not(.nav-side) .top .search,
-body.local-home.no-top-fade:not(.nav-side) .top .theme-toggle {
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .source-switch,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .mainnav,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .search,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .theme-toggle {
   background: rgba(10, 14, 18, .38);
   border: 1px solid rgba(255, 255, 255, .16);
   color: #fff;
@@ -882,29 +923,29 @@ body.local-home.no-top-fade:not(.nav-side) .top .theme-toggle {
   backdrop-filter: blur(18px) saturate(1.4);
   -webkit-backdrop-filter: blur(18px) saturate(1.4);
 }
-body.local-home.no-top-fade:not(.nav-side) .top .source-switch { padding: 3px; }
-body.local-home.no-top-fade:not(.nav-side) .top .mainnav { padding: 3px; }
-body.local-home.no-top-fade:not(.nav-side) .top .source-switch button,
-body.local-home.no-top-fade:not(.nav-side) .top .mainnav a {
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .source-switch { padding: 3px; }
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .mainnav { padding: 3px; }
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .source-switch button,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .mainnav a {
   color: rgba(255, 255, 255, .80);
   text-shadow: inherit;
 }
-body.local-home.no-top-fade:not(.nav-side) .top .source-switch button:hover,
-body.local-home.no-top-fade:not(.nav-side) .top .mainnav a:hover {
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .source-switch button:hover,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .mainnav a:hover {
   background: rgba(255, 255, 255, .10);
   color: #fff;
 }
-body.local-home.no-top-fade:not(.nav-side) .top .source-switch button.active,
-body.local-home.no-top-fade:not(.nav-side) .top .mainnav a.active {
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .source-switch button.active,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .mainnav a.active {
   background: rgba(255, 255, 255, .18);
   color: #fff;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28);
 }
-body.local-home.no-top-fade:not(.nav-side) .top .theme-toggle { color: #fff; }
-body.local-home.no-top-fade:not(.nav-side) .top .search-ico { color: #fff; opacity: .85; }
-body.local-home.no-top-fade:not(.nav-side) .top .search input { color: #fff; }
-body.local-home.no-top-fade:not(.nav-side) .top .search input::placeholder { color: rgba(255, 255, 255, .65); }
-body.app-window.local-home-light.no-top-fade:not(.nav-side) .window-controls { color: #fff; }
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .theme-toggle { color: #fff; }
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .search-ico { color: #fff; opacity: .85; }
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .search input { color: #fff; }
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .search input::placeholder { color: rgba(255, 255, 255, .65); }
+body.app-window:is(.local-home-light, .detail-art.detail-light).no-top-fade:not(.nav-side) .window-controls { color: #fff; }
 
 /* The brand logo is pinned to the window corner in the app's top layout,
    independent of the scrolling header. The side-head keeps its footprint so
@@ -920,7 +961,7 @@ body.app-window:not(.nav-side) .side-head .brand {
 /* With the top fade off the bar stays fully transparent at rest; once the
    page is scrolled it gets a glass backing so artwork and title logos do not
    slide through the fixed brand / controls. */
-body.local-home.no-top-fade:not(.nav-side) .top.scrolled {
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top.scrolled {
   background: rgba(10, 14, 18, .55);
   backdrop-filter: blur(18px) saturate(1.3);
   -webkit-backdrop-filter: blur(18px) saturate(1.3);

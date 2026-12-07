@@ -10,11 +10,38 @@ let playLock = false;
 let source = localStorage.getItem("meowflix-source") || "";
 let sourceChosen = !!source;
 
-// Live refresh while a scan is running (see window.meowLibraryRefresh).
-// libRefreshing also suppresses the route fade/slide for these refreshes.
-const LIVE_REFRESH_ROUTES = new Set(["home", "recent", "movies", "tv", "genre", "collections", "collection"]);
+// Live update while a scan publishes items (see window.meowLibraryRefresh).
+// Only the movies/TV grid is merged in place; re-rendering the whole page
+// every few seconds made the UI flash, so other pages update on navigation.
+let currentGridRefresh = null;
 let libRefreshAt = 0;
-let libRefreshing = false;
+
+// Library pages follow the home page's appearance (light/dark), even when the
+// header toggle had stored an override: the library setting is the base look,
+// and the toggle still works afterwards for the rest of the session.
+const LOCAL_THEME_ROUTES = new Set(["recent", "movies", "tv", "genre", "collections", "collection", "search", "item"]);
+let localAppearance = "";
+let localNoTopFade = false; // library.top_fade == false: floating glass header
+let localSettingsLoaded = false;
+let appliedLocalAppearance = "";
+function applyLocalAppearance(mode) {
+  if (mode !== "light" && mode !== "dark") return;
+  if (appliedLocalAppearance === mode) return;
+  appliedLocalAppearance = mode;
+  if (window.meowTheme?.current?.() !== mode) window.meowTheme.set(mode);
+}
+async function syncLocalAppearance() {
+  if (source !== "local") return;
+  if (!localSettingsLoaded) {
+    try {
+      const doc = await api("GET", "api/local/home");
+      localAppearance = doc.ambient || "follow";
+      localNoTopFade = doc.top_fade === false;
+      localSettingsLoaded = true;
+    } catch { return; }
+  }
+  applyLocalAppearance(localAppearance);
+}
 
 function renderSourceButtons() {
   document.querySelectorAll(".source-switch button").forEach((b) => {
@@ -129,6 +156,26 @@ function toast(text, isErr) {
   setTimeout(() => t.remove(), 3500);
 }
 
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch { /* fall back to a hidden textarea */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.append(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function message(html) {
   const box = el("div", { class: "lib-msg" });
   box.append(...html);
@@ -185,8 +232,20 @@ function card(it, wide) {
   } else {
     url = it.primary_url || img(it.primary, 300);
   }
-  if (url) bg(art, url);
-  else art.append(el("div", { class: "fallback" }, it.name));
+  if (url) {
+    bg(art, url);
+    // A TMDB path may exist while the image itself is missing; show the name
+    // instead of leaving an empty card.
+    const probe = new Image();
+    probe.onerror = () => {
+      if (art.isConnected && !art.querySelector(".fallback")) {
+        art.append(el("div", { class: "fallback" }, it.name));
+      }
+    };
+    probe.src = url;
+  } else {
+    art.append(el("div", { class: "fallback" }, it.name));
+  }
   if (it.played_percentage > 0 && !it.played) art.append(progressBar(it.played_percentage));
   if (it.type === "Series" && it.unplayed_count > 0) art.append(el("span", { class: "badge-corner" }, String(it.unplayed_count)));
   else if (it.played) art.append(el("span", { class: "badge-corner done" }, "✓"));
@@ -203,15 +262,67 @@ function card(it, wide) {
   const href = isCollection
     ? `#/collection/${encodeURIComponent(it.id)}`
     : `#/item/${encodeURIComponent(target)}`;
-  const a = el("a", { class: "card-item" + (wide ? " wide" : ""), href, title: it.name },
+  const a = el("a", { class: "card-item" + (wide ? " wide" : ""), href, title: it.name, "data-id": String(it.id) },
     art, el("div", { class: "title" }, title), el("div", { class: "sub" }, sub || " "));
   // The overlay plays directly; the rest of the card opens the detail page.
   art.querySelector(".play-overlay")?.addEventListener("click", (ev) => {
     ev.preventDefault();
     play(it.id);
   });
+  // Right-click menu: identify one movie/show, open details or play.
+  if (source === "local" && (it.type === "Movie" || it.type === "Series")) {
+    a.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openCardMenu(ev.clientX, ev.clientY, it);
+    });
+  }
   return a;
 }
+
+// updateCard refreshes one rendered card in place (scan live update).
+function updateCard(node, it) {
+  const art = node.querySelector(".art");
+  const url = it.primary_url || "";
+  if (url && !art.style.backgroundImage.includes(url)) {
+    bg(art, url);
+    art.querySelector(".fallback")?.remove();
+  }
+  const title = node.querySelector(".title");
+  if (title && title.textContent !== it.name) title.textContent = it.name;
+  const sub = node.querySelector(".sub");
+  const subText = yearText(it) || " ";
+  if (sub && sub.textContent !== subText) sub.textContent = subText;
+  if (node.title !== it.name) node.title = it.name;
+}
+
+let cardMenu = null;
+function closeCardMenu() {
+  if (cardMenu) {
+    cardMenu.remove();
+    cardMenu = null;
+  }
+}
+function openCardMenu(x, y, it) {
+  closeCardMenu();
+  const action = (label, fn) => el("button", {
+    type: "button", role: "menuitem",
+    onclick: () => { closeCardMenu(); fn(); },
+  }, label);
+  const menu = el("div", { class: "context-menu", role: "menu" },
+    action(t("识别影片"), () => openMatch(it)),
+    action(t("详情"), () => { location.hash = `#/item/${encodeURIComponent(it.id)}`; }),
+    action(t("播放"), () => play(it.id)));
+  document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + "px";
+  menu.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + "px";
+  cardMenu = menu;
+}
+document.addEventListener("click", closeCardMenu);
+document.addEventListener("contextmenu", (ev) => { if (!ev.target.closest?.(".card-item")) closeCardMenu(); });
+document.addEventListener("scroll", closeCardMenu, { capture: true, passive: true });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeCardMenu(); });
 
 // Circular play badge shown over artwork: gray by default, accent when the
 // pointer is on the badge itself. Only this badge plays; the rest of a card
@@ -262,8 +373,15 @@ function hero(it, { detail = false } = {}) {
   bg(bgNode, it.backdrop_url || img(it.backdrop || it.thumb, 1920));
   const body = el("div", { class: "hero-copy" });
   const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
-  if (logo) body.append(el("img", { class: "hero-logo", src: logo, alt: it.name }));
-  else body.append(el("h1", {}, it.type === "Episode" ? (it.series_name || it.name) : it.name));
+  const heroTitle = it.type === "Episode" ? (it.series_name || it.name) : it.name;
+  if (logo) {
+    const logoImg = el("img", { class: "hero-logo", src: logo, alt: heroTitle });
+    // A stored logo path can be broken; fall back to the text title.
+    logoImg.onerror = () => logoImg.replaceWith(el("h1", {}, heroTitle));
+    body.append(logoImg);
+  } else {
+    body.append(el("h1", {}, heroTitle));
+  }
 
   const meta = el("div", { class: "meta" });
   if (it.type === "Episode") meta.append(el("span", {}, [epLabel(it), it.name].filter(Boolean).join(" · ")));
@@ -516,17 +634,26 @@ function setAmbientColor(color, chrome, light = false) {
   const detail = document.body.classList.contains("detail-art");
   if (!artHome && !detail) return;
   document.documentElement.style.setProperty("--ambient", color);
-  // Both the home and detail pages paint the header/caption with the
-  // artwork's top colour so the navigation looks the same everywhere.
-  const cap = chrome || shadeHex(color, 0.5);
+  // Detail pages follow the library's light/dark appearance for the header
+  // (the artwork still drives the page background), so their navigation
+  // matches the home instead of turning dark on its own.
+  let cap = chrome || shadeHex(color, 0.5);
+  let darkTitle = !light;
+  if (detail && (localAppearance === "light" || localAppearance === "dark")) {
+    const fixed = fixedAmbient(localAppearance);
+    if (fixed) {
+      cap = fixed.chrome;
+      darkTitle = !fixed.light;
+    }
+  }
   document.documentElement.style.setProperty("--chrome", cap);
-  window.meowTheme?.setTitleBar?.(cap, !light);
+  window.meowTheme?.setTitleBar?.(cap, darkTitle);
 }
 
 function clearAmbient() {
   document.documentElement.style.removeProperty("--ambient");
   document.documentElement.style.removeProperty("--chrome");
-  document.body.classList.remove("local-home-light");
+  document.body.classList.remove("local-home-light", "detail-light");
   window.meowTheme?.setTitleBar?.(null);
 }
 
@@ -618,13 +745,12 @@ async function viewLocalHome() {
   }
   document.body.classList.toggle("local-home-light", mode === "light");
   document.body.classList.toggle("no-top-fade", doc.top_fade === false);
-  // The home's explicit light/dark appearance is the primary look. While the
-  // UI theme follows the system (auto), keep the other pages in that same
-  // scheme instead of letting the system dark mode make them look different.
-  if (window.meowTheme?.isAuto?.() && !window.meowTheme.isOverridden?.() &&
-      (mode === "light" || mode === "dark") && window.meowTheme.current() !== mode) {
-    window.meowTheme.set(mode);
-  }
+  // The home's current light/dark look and top-fade setting are the base for
+  // every local-library page, so the navigation matches the home.
+  localAppearance = mode;
+  localNoTopFade = doc.top_fade === false;
+  localSettingsLoaded = true;
+  applyLocalAppearance(mode);
   renderSideGenres(doc.nav_genres || []);
   const rows = doc.rows || [];
   if (!rows.length) {
@@ -702,11 +828,23 @@ async function viewLocalCollection(id) {
   try { doc = await api("GET", "api/local/collection/" + encodeURIComponent(id)); } catch (e) { return localError(e); }
   const c = doc.collection;
   setTitle(c.name);
-  const head = el("div", { class: "grid-head collection-head" },
+  const back = el("button", { type: "button", class: "collection-back", title: t("返回"), "aria-label": t("返回") });
+  back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
+  back.addEventListener("click", () => {
+    if (history.length > 1) history.back();
+    else location.hash = "#/collections";
+  });
+  const head = el("div", { class: "grid-head collection-head" });
+  head.append(back);
+  if (c.primary_url) {
+    const poster = el("img", { class: "collection-poster", src: c.primary_url, alt: "" });
+    poster.onerror = () => poster.remove();
+    head.append(poster);
+  }
+  head.append(
     el("h1", {}, c.name),
     el("span", { class: "muted small" },
       [yearText(c), t("共 {0} 部", c.item_count || doc.items.length)].filter(Boolean).join(" · ")));
-  if (c.primary_url) head.prepend(el("img", { class: "collection-poster", src: c.primary_url, alt: "" }));
   const body = doc.items.length
     ? el("div", { class: "grid" }, ...doc.items.map((it) => card(it, false)))
     : el("p", { class: "muted small", style: "padding: 0 28px" }, t("这个合集里还没有已入库的影片。"));
@@ -735,7 +873,8 @@ function infiniteList(grid, fetchPage, countEl) {
       const items = page.items || [];
       state.total = page.total || 0;
       state.start += items.length;
-      grid.append(...items.map((it) => card(it, false)));
+      const existing = new Set([...grid.children].map((n) => n.dataset.id).filter(Boolean));
+      grid.append(...items.filter((it) => !existing.has(String(it.id))).map((it) => card(it, false)));
       if (countEl) countEl.textContent = t("共 {0} 部", state.total);
       state.done = items.length === 0 || state.start >= state.total;
     } catch (e) {
@@ -754,6 +893,35 @@ function infiniteList(grid, fetchPage, countEl) {
     }
   };
 
+  // refresh merges the first page into the existing grid without rebuilding
+  // it: rendered cards are updated in place and new ones are prepended, so a
+  // running scan never causes the page to flash.
+  const refresh = async () => {
+    if (state.loading) return;
+    state.loading = true;
+    try {
+      const page = await fetchPage(0, 60);
+      const items = page.items || [];
+      if (countEl) countEl.textContent = t("共 {0} 部", page.total || 0);
+      const fresh = [];
+      for (const it of items) {
+        const node = grid.querySelector(`.card-item[data-id="${it.id}"]`);
+        if (node) updateCard(node, it);
+        else fresh.push(it);
+      }
+      for (let i = fresh.length - 1; i >= 0; i--) {
+        const node = card(fresh[i], false);
+        node.classList.add("card-fresh");
+        grid.prepend(node);
+      }
+      if (fresh.length) setTimeout(() => {
+        grid.querySelectorAll(".card-fresh").forEach((n) => n.classList.remove("card-fresh"));
+      }, 600);
+      state.total = page.total || state.total;
+    } catch { /* keep the current grid */ }
+    finally { state.loading = false; }
+  };
+
   if (listObserver) listObserver.disconnect();
   listObserver = null;
   if (typeof IntersectionObserver === "function") {
@@ -766,7 +934,7 @@ function infiniteList(grid, fetchPage, countEl) {
     sentinel.className = "";
     sentinel.append(el("button", { type: "button", class: "btn-ghost more", onclick: load }, t("加载更多")));
   }
-  return { load, wrapper };
+  return { load, refresh, wrapper };
 }
 
 async function viewLocalGrid(kind, params) {
@@ -789,6 +957,9 @@ async function viewLocalGrid(kind, params) {
   lib.replaceChildren(
     el("div", { class: "grid-head" }, el("h1", {}, isTV ? t("剧集") : t("电影")), sortSel, count),
     grid, list.wrapper);
+  // Newest-first is the only order where merging new items at the top is
+  // correct; other sorts refresh when the page is next opened.
+  if (state.sort === "updated") currentGridRefresh = list.refresh;
   await list.load();
 }
 
@@ -1060,11 +1231,13 @@ async function viewLocalItem(id) {
   // Detail pages take the artwork's colour for the page background, but the
   // navigation keeps the normal themed look (no local-home overrides).
   clearAmbient();
-  document.body.classList.remove("local-home", "local-home-light", "no-top-fade");
+  document.body.classList.remove("local-home", "local-home-light");
+  document.body.classList.toggle("no-top-fade", source === "local" && localNoTopFade);
   document.body.classList.add("detail-art");
-  const cs = getComputedStyle(document.documentElement);
-  const fallbackBg = cs.getPropertyValue("--bg").trim() || "#101014";
-  setAmbientColor(fallbackBg, "", false);
+  document.body.classList.toggle("detail-light", source === "local" && localAppearance === "light");
+  // Detail pages always paint white text; keep the fallback dark even when
+  // the library theme is light (e.g. a missing backdrop would be unreadable).
+  setAmbientColor("#15161b", "", false);
   const nodes = [];
   if (backdrop) {
     // Same full-bleed artwork + gradient fade as the home billboard.
@@ -1111,6 +1284,25 @@ async function viewLocalItem(id) {
     });
     nodes.push(el("section", { class: "row people" }, el("h2", {}, t("演职人员")), strip(...cards)));
   }
+  // Disk location last. Movies can have several versions; episodes and series
+  // show their file / folder.
+  const paths = it.paths || [];
+  if (paths.length) {
+    const box = el("section", { class: "row file-paths" }, el("h2", {}, t("文件位置")));
+    paths.forEach((p, i) => {
+      const copy = el("button", { type: "button", class: "small" }, t("复制"));
+      copy.addEventListener("click", async () => {
+        const ok = await copyText(p);
+        copy.textContent = ok ? t("已复制") : t("复制失败");
+        setTimeout(() => { copy.textContent = t("复制"); }, 1500);
+      });
+      const line = el("div", { class: "file-path" });
+      if (paths.length > 1) line.append(el("span", { class: "muted small" }, String(i + 1)));
+      line.append(el("code", { title: p }, p), copy);
+      box.append(line);
+    });
+    nodes.push(box);
+  }
   lib.replaceChildren(...nodes);
   window.scrollTo(0, 0);
 }
@@ -1126,11 +1318,13 @@ async function viewItem(id) {
   const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
   await Promise.all([preloadImage(backdrop), preloadImage(poster), preloadImage(logo)]);
   clearAmbient();
-  document.body.classList.remove("local-home", "local-home-light", "no-top-fade");
+  document.body.classList.remove("local-home", "local-home-light");
+  document.body.classList.toggle("no-top-fade", source === "local" && localNoTopFade);
   document.body.classList.add("detail-art");
-  const cs = getComputedStyle(document.documentElement);
-  const fallbackBg = cs.getPropertyValue("--bg").trim() || "#101014";
-  setAmbientColor(fallbackBg, "", false);
+  document.body.classList.toggle("detail-light", source === "local" && localAppearance === "light");
+  // Detail pages always paint white text; keep the fallback dark even when
+  // the library theme is light (e.g. a missing backdrop would be unreadable).
+  setAmbientColor("#15161b", "", false);
   const nodes = [];
   if (backdrop) {
     const pageBg = createPageBg();
@@ -1235,7 +1429,6 @@ let lastRouteName = "";
 // direction of the navigation order.
 function animateRoute(prev, name) {
   if (name === "item") return; // detail pages appear together with their artwork
-  if (libRefreshing) return;   // live scan refresh: no fade/slide flicker
   const target = name === "settings" ? $("#view-settings") : lib;
   const order = ["home", "recent", "movies", "tv", "settings"];
   const pi = order.indexOf(prev), ni = order.indexOf(name);
@@ -1252,11 +1445,15 @@ function animateRoute(prev, name) {
 async function route() {
   // A previous grid's sentinel may still be observed after its DOM is gone.
   if (listObserver) { listObserver.disconnect(); listObserver = null; }
+  currentGridRefresh = null;
+  closeCardMenu();
   const hash = location.hash.slice(1) || "/home";
   const [path, query] = hash.split("?");
   const params = new URLSearchParams(query || "");
   const parts = path.split("/").filter(Boolean);
   const name = parts[0] || "home";
+  // Non-home library pages inherit the home's light/dark appearance.
+  if (LOCAL_THEME_ROUTES.has(name)) await syncLocalAppearance();
   if (name !== "item") lastListRoute = location.hash || "#/home";
   document.querySelectorAll(".mainnav a, .nav-bottom a, #top-settings").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
   const libSettings = name === "settings" && parts[1] === "libraries";
@@ -1377,26 +1574,16 @@ searchForm.addEventListener("submit", (ev) => {
   location.hash = "#/search?" + p;
 });
 
-// meowLibraryRefresh re-renders the current local-library page while a scan
-// publishes items, keeping the scroll position. The settings status poll calls
-// it every few seconds; force bypasses the throttle for the final state.
-window.meowLibraryRefresh = async (force = false) => {
-  if (source !== "local" || libRefreshing) return;
-  const name = (location.hash.replace(/^#\/?/, "").split("?")[0].split("/")[0]) || "home";
-  if (!LIVE_REFRESH_ROUTES.has(name)) return;
-  // Do not reset a paginated grid the user has scrolled deep into.
-  if ((name === "movies" || name === "tv") && window.scrollY > window.innerHeight) return;
+// meowLibraryRefresh updates the movie/TV grid in place while a scan publishes
+// items: existing cards are updated, new ones are prepended. It never rebuilds
+// the page, so nothing flashes. Other pages pick up the changes when the user
+// navigates to them; force bypasses the throttle for the final state.
+window.meowLibraryRefresh = (force = false) => {
+  if (source !== "local" || !currentGridRefresh) return;
   const now = Date.now();
-  if (!force && now - libRefreshAt < 4000) return;
+  if (!force && now - libRefreshAt < 3000) return;
   libRefreshAt = now;
-  libRefreshing = true;
-  const y = window.scrollY;
-  try {
-    await route();
-  } finally {
-    requestAnimationFrame(() => window.scrollTo(0, y));
-    libRefreshing = false;
-  }
+  currentGridRefresh();
 };
 
 window.addEventListener("hashchange", route);
@@ -1450,6 +1637,8 @@ window.meowToggleNav = () => setNavCollapsed(!document.body.classList.contains("
 window.meowHomeTheme = (theme) => {
   if (theme !== "light" && theme !== "dark") return;
   try { sessionStorage.setItem("meowflix-home-scheme", theme); } catch { /* ignore */ }
+  localAppearance = theme;
+  applyLocalAppearance(theme);
   if (document.body.classList.contains("local-home") && source === "local") route();
 };
 try {

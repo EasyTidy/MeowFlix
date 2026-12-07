@@ -18,6 +18,19 @@ func TestParseName(t *testing.T) {
 		{"第二十一集.mkv", "", 0, 0, 21, true},
 		{"Friends.S09E23E24.2002.1080p-BLAH.mkv", "Friends", 2002, 9, 23, true},
 		{"全職高手_S01E01.mkv", "全職高手", 0, 1, 1, true},
+		// Release tags after the year must not leak into the title.
+		{"Bruce.Almighty.2003.1080p.BluRay.x264.DTS.2Audio-19977.mkv", "Bruce Almighty", 2003, 0, 0, false},
+		{"Ip.Man.2.2010.BluRay.1080p.2Audio.DTS-HD.MA.7.1.x264-BeiTai.mkv", "Ip Man 2", 2010, 0, 0, false},
+		{"A.Chinese.Odyssey.Part.Two.1995.WEB-DL.1080P.x264.AAC.Mandarin-HQC@抠脚.mkv", "A Chinese Odyssey Part Two", 1995, 0, 0, false},
+		{"F1.The.Movie.2025.USA.Repack.UHD.BluRay.2160p.x265.10bit.DoVi.HDR.TrueHD.7.1.2Audios-CMCT.mkv", "F1 The Movie", 2025, 0, 0, false},
+		{"Mulan 2020 Disney+ 4K WEBRip HDR10+ x265 10bit DD+ 5.1 Atmos -LMovHD.mkv", "Mulan", 2020, 0, 0, false},
+		{"Godzilla.1998.1080p.4K.Remastered.BluRay.AC3.x264-nelly45.mkv", "Godzilla", 1998, 0, 0, false},
+		// Titles that contain years: use the last year as the release year.
+		{"1917.2019.1080p.BluRay.x264.mkv", "1917", 2019, 0, 0, false},
+		{"2012.2009.1080p.BluRay.x264.mkv", "2012", 2009, 0, 0, false},
+		{"Blade.Runner.2049.2017.1080p.BluRay.x264.mkv", "Blade Runner 2049", 2017, 0, 0, false},
+		// Year ranges belong to the release, not the title.
+		{"Ip.Man.Anthology.2008-2018.BluRay.1080p.x264.mkv", "Ip Man Anthology", 2008, 0, 0, false},
 	}
 	for _, c := range cases {
 		p := ParseName(c.name)
@@ -25,6 +38,19 @@ func TestParseName(t *testing.T) {
 			t.Errorf("ParseName(%q) = %+v, want title=%q year=%d s=%d e=%d ep=%v",
 				c.name, p, c.title, c.year, c.season, c.episode, c.hasEp)
 		}
+	}
+}
+
+func TestBracketedTitles(t *testing.T) {
+	got := BracketedTitles("[大话西游之月光宝盒].A.Chinese.Odyssey.Part.Two.1995.mkv")
+	if len(got) != 1 || got[0] != "大话西游之月光宝盒" {
+		t.Fatalf("bracketed titles = %q", got)
+	}
+	if got := BracketedTitles("[国英双语][特效字幕]Movie.2001.mkv"); len(got) != 0 {
+		t.Fatalf("release tags became titles: %q", got)
+	}
+	if got := BracketedTitles("[BDMV] Demon Slayer/BDMV/STREAM/00001.m2ts"); len(got) != 0 {
+		t.Fatalf("BDMV tag became a title: %q", got)
 	}
 }
 
