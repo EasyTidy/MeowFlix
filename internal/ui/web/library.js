@@ -10,12 +10,22 @@ let playLock = false;
 let source = localStorage.getItem("meowflix-source") || "";
 let sourceChosen = !!source;
 
+// Live refresh while a scan is running (see window.meowLibraryRefresh).
+// libRefreshing also suppresses the route fade/slide for these refreshes.
+const LIVE_REFRESH_ROUTES = new Set(["home", "recent", "movies", "tv", "genre", "collections", "collection"]);
+let libRefreshAt = 0;
+let libRefreshing = false;
+
 function renderSourceButtons() {
   document.querySelectorAll(".source-switch button").forEach((b) => {
     const on = b.dataset.source === source;
     b.classList.toggle("active", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
   });
+  // Collections are built from TMDB data in the local index; Emby has its own
+  // box sets and no matching endpoint here.
+  const collections = document.getElementById("nav-collections");
+  if (collections) collections.hidden = source !== "local";
 }
 
 function setSource(next) {
@@ -166,6 +176,7 @@ async function play(itemId, fromStart, useChoice) {
 
 // card renders a poster (portrait) or wide (landscape) card.
 function card(it, wide) {
+  const isCollection = it.type === "Collection";
   const art = el("div", { class: "art" });
   let url;
   if (wide) {
@@ -179,18 +190,23 @@ function card(it, wide) {
   if (it.played_percentage > 0 && !it.played) art.append(progressBar(it.played_percentage));
   if (it.type === "Series" && it.unplayed_count > 0) art.append(el("span", { class: "badge-corner" }, String(it.unplayed_count)));
   else if (it.played) art.append(el("span", { class: "badge-corner done" }, "✓"));
-  art.append(playBadge());
+  if (!isCollection) art.append(playBadge());
 
   let title = it.name, sub = yearText(it);
-  if (it.type === "Episode") {
+  if (isCollection) {
+    sub = [yearText(it), t("共 {0} 部", it.item_count || 0)].filter(Boolean).join(" · ");
+  } else if (it.type === "Episode") {
     title = it.series_name || it.name;
     sub = seasonEpLabel(it);
   }
   const target = it.type === "Episode" ? (it.series_id || it.id) : it.id;
-  const a = el("a", { class: "card-item" + (wide ? " wide" : ""), href: `#/item/${encodeURIComponent(target)}`, title: it.name },
+  const href = isCollection
+    ? `#/collection/${encodeURIComponent(it.id)}`
+    : `#/item/${encodeURIComponent(target)}`;
+  const a = el("a", { class: "card-item" + (wide ? " wide" : ""), href, title: it.name },
     art, el("div", { class: "title" }, title), el("div", { class: "sub" }, sub || " "));
   // The overlay plays directly; the rest of the card opens the detail page.
-  art.querySelector(".play-overlay").addEventListener("click", (ev) => {
+  art.querySelector(".play-overlay")?.addEventListener("click", (ev) => {
     ev.preventDefault();
     play(it.id);
   });
@@ -258,6 +274,10 @@ function hero(it, { detail = false } = {}) {
   if (it.type === "Series" && it.status) meta.append(el("span", {}, it.status === "Ended" ? t("已完结") : t("连载中")));
   body.append(meta);
   if (detail && it.genres?.length) body.append(el("div", { class: "genres" }, ...it.genres.map((g) => el("span", {}, g))));
+  if (detail && it.collection_id && it.collection_name) {
+    body.append(el("p", { class: "collection-link" }, t("合集："),
+      el("a", { href: `#/collection/${encodeURIComponent(it.collection_id)}` }, it.collection_name)));
+  }
   if (it.overview) body.append(el("p", { class: "overview" }, it.overview));
 
   const actions = el("div", { class: "actions" });
@@ -496,9 +516,8 @@ function setAmbientColor(color, chrome, light = false) {
   const detail = document.body.classList.contains("detail-art");
   if (!artHome && !detail) return;
   document.documentElement.style.setProperty("--ambient", color);
-  // Detail pages keep the normal themed navigation/titlebar; only the home
-  // paints the caption with the artwork's top colour.
-  if (!artHome) return;
+  // Both the home and detail pages paint the header/caption with the
+  // artwork's top colour so the navigation looks the same everywhere.
   const cap = chrome || shadeHex(color, 0.5);
   document.documentElement.style.setProperty("--chrome", cap);
   window.meowTheme?.setTitleBar?.(cap, !light);
@@ -637,7 +656,9 @@ async function viewLocalHome() {
 
   for (const r of rows) {
     const wide = r.kind === "continue";
-    const more = r.kind === "genre" ? `#/genre/${encodeURIComponent(r.genre || r.title)}` : null;
+    let more = null;
+    if (r.kind === "genre") more = `#/genre/${encodeURIComponent(r.genre || r.title)}`;
+    else if (r.kind === "collections") more = "#/collections";
     nodes.push(row(r.title, r.items, wide, more));
   }
   lib.replaceChildren(pageBg.node, ...nodes);
@@ -662,45 +683,113 @@ async function viewGenre(name) {
   window.scrollTo(0, 0);
 }
 
+async function viewLocalCollections() {
+  message([el("p", {}, t("正在加载…"))]);
+  let page;
+  try { page = await api("GET", "api/local/collections"); } catch (e) { return localError(e); }
+  if (!page.items.length) return message([el("p", {}, t("还没有合集。"))]);
+  lib.replaceChildren(
+    el("div", { class: "grid-head" },
+      el("h1", {}, t("合集")),
+      el("span", { class: "muted small" }, t("共 {0} 个合集", page.total))),
+    el("div", { class: "grid" }, ...page.items.map((it) => card(it, false))));
+  window.scrollTo(0, 0);
+}
+
+async function viewLocalCollection(id) {
+  message([el("p", {}, t("正在加载…"))]);
+  let doc;
+  try { doc = await api("GET", "api/local/collection/" + encodeURIComponent(id)); } catch (e) { return localError(e); }
+  const c = doc.collection;
+  setTitle(c.name);
+  const head = el("div", { class: "grid-head collection-head" },
+    el("h1", {}, c.name),
+    el("span", { class: "muted small" },
+      [yearText(c), t("共 {0} 部", c.item_count || doc.items.length)].filter(Boolean).join(" · ")));
+  if (c.primary_url) head.prepend(el("img", { class: "collection-poster", src: c.primary_url, alt: "" }));
+  const body = doc.items.length
+    ? el("div", { class: "grid" }, ...doc.items.map((it) => card(it, false)))
+    : el("p", { class: "muted small", style: "padding: 0 28px" }, t("这个合集里还没有已入库的影片。"));
+  lib.replaceChildren(head, body);
+  window.scrollTo(0, 0);
+}
+
+// infiniteList appends pages to grid as its sentinel approaches the viewport,
+// so long movie/TV lists scroll seamlessly instead of needing a button.
+// fetchPage(start, limit) resolves to {items, total}.
+let listObserver = null;
+function infiniteList(grid, fetchPage, countEl) {
+  const state = { start: 0, total: 0, done: false, loading: false };
+  const sentinel = el("div", { class: "load-sentinel" });
+  const loader = el("div", { class: "load-more", hidden: true },
+    el("span", { class: "load-dot", "aria-hidden": "true" }), el("span", {}, t("正在加载…")));
+  const end = el("div", { class: "load-more-end muted small", hidden: true }, t("已全部加载"));
+  const wrapper = el("div", {}, sentinel, loader, end);
+
+  const load = async () => {
+    if (state.loading || state.done) return;
+    state.loading = true;
+    loader.hidden = false;
+    try {
+      const page = await fetchPage(state.start, 60);
+      const items = page.items || [];
+      state.total = page.total || 0;
+      state.start += items.length;
+      grid.append(...items.map((it) => card(it, false)));
+      if (countEl) countEl.textContent = t("共 {0} 部", state.total);
+      state.done = items.length === 0 || state.start >= state.total;
+    } catch (e) {
+      toast(t("加载失败：") + e.message, true);
+      state.done = true; // do not retry in a loop
+    } finally {
+      state.loading = false;
+    }
+    loader.hidden = true;
+    end.hidden = !(state.done && state.total > 0);
+    // A short page may leave the sentinel inside the viewport; keep filling.
+    if (!state.done) {
+      requestAnimationFrame(() => {
+        if (sentinel.isConnected && sentinel.getBoundingClientRect().top < window.innerHeight + 500) load();
+      });
+    }
+  };
+
+  if (listObserver) listObserver.disconnect();
+  listObserver = null;
+  if (typeof IntersectionObserver === "function") {
+    listObserver = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) load();
+    }, { rootMargin: "500px 0px" });
+    listObserver.observe(sentinel);
+  } else {
+    // Older webviews: keep a manual button as a fallback.
+    sentinel.className = "";
+    sentinel.append(el("button", { type: "button", class: "btn-ghost more", onclick: load }, t("加载更多")));
+  }
+  return { load, wrapper };
+}
+
 async function viewLocalGrid(kind, params) {
   const isTV = kind === "tv";
-  const state = {
-    sort: params.get("sort") || "updated",
-    start: 0,
-    total: 0,
-  };
+  const state = { sort: params.get("sort") || "updated" };
   message([el("p", {}, t("正在加载…"))]);
   const sortSel = el("select", { "aria-label": t("排序") },
     ...LOCAL_SORTS.map(([v, label]) => el("option", { value: v, selected: v === state.sort }, label)));
   const count = el("span", { class: "muted small" });
   const grid = el("div", { class: "grid" });
-  const more = el("button", { type: "button", class: "btn-ghost more", hidden: true }, t("加载更多"));
+  const list = infiniteList(grid, (start, limit) => {
+    const q = new URLSearchParams({ kind: isTV ? "series" : "movie", sort: state.sort, start, limit });
+    return api("GET", "api/local/items?" + q);
+  }, count);
   sortSel.onchange = () => {
     const q = new URLSearchParams();
     if (sortSel.value !== "updated") q.set("sort", sortSel.value);
     location.hash = `#/${kind}` + (q.toString() ? "?" + q : "");
   };
-  const load = async () => {
-    more.disabled = true;
-    try {
-      const q = new URLSearchParams({ kind: isTV ? "series" : "movie", sort: state.sort, start: state.start, limit: 60 });
-      const page = await api("GET", "api/local/items?" + q);
-      state.total = page.total;
-      state.start += page.items.length;
-      grid.append(...page.items.map((it) => card(it, false)));
-      count.textContent = t("共 {0} 部", page.total);
-      more.hidden = state.start >= state.total;
-    } catch (e) {
-      toast(t("加载失败：") + e.message, true);
-    } finally {
-      more.disabled = false;
-    }
-  };
-  more.onclick = load;
   lib.replaceChildren(
     el("div", { class: "grid-head" }, el("h1", {}, isTV ? t("剧集") : t("电影")), sortSel, count),
-    grid, more);
-  await load();
+    grid, list.wrapper);
+  await list.load();
 }
 
 async function viewGrid(kind, params) {
@@ -711,8 +800,6 @@ async function viewGrid(kind, params) {
   const state = {
     parent: params.get("parent") || "",
     sort: params.get("sort") || SORTS[0][0],
-    start: 0,
-    total: 0,
   };
   message([el("p", {}, t("正在加载…"))]);
 
@@ -728,7 +815,12 @@ async function viewGrid(kind, params) {
     ...SORTS.map(([v, t]) => el("option", { value: v, selected: v === state.sort }, t)));
   const count = el("span", { class: "muted small" });
   const grid = el("div", { class: "grid" });
-  const more = el("button", { type: "button", class: "btn-ghost more", hidden: true }, t("加载更多"));
+  const list = infiniteList(grid, (start, limit) => {
+    const [sort, order] = state.sort.split(":");
+    const q = new URLSearchParams({ type, sort, order, start, limit });
+    if (state.parent) q.set("parent", state.parent);
+    return api("GET", "api/library/items?" + q);
+  }, count);
 
   const update = () => {
     const q = new URLSearchParams();
@@ -739,30 +831,10 @@ async function viewGrid(kind, params) {
   libSel.onchange = update;
   sortSel.onchange = update;
 
-  const load = async () => {
-    const [sort, order] = state.sort.split(":");
-    const q = new URLSearchParams({ type, sort, order, start: state.start, limit: 60 });
-    if (state.parent) q.set("parent", state.parent);
-    more.disabled = true;
-    try {
-      const page = await api("GET", "api/library/items?" + q);
-      state.total = page.total;
-      state.start += page.items.length;
-      grid.append(...page.items.map((it) => card(it, false)));
-      count.textContent = t("共 {0} 部", page.total);
-      more.hidden = state.start >= state.total;
-    } catch (e) {
-      toast(t("加载失败：") + e.message, true);
-    } finally {
-      more.disabled = false;
-    }
-  };
-  more.onclick = load;
-
   lib.replaceChildren(
     el("div", { class: "grid-head" }, el("h1", {}, isTV ? t("剧集") : t("电影")), libSel, sortSel, count),
-    grid, more);
-  await load();
+    grid, list.wrapper);
+  await list.load();
 }
 
 // Dedicated search page: the header search field replaces the nav, a back
@@ -1163,6 +1235,7 @@ let lastRouteName = "";
 // direction of the navigation order.
 function animateRoute(prev, name) {
   if (name === "item") return; // detail pages appear together with their artwork
+  if (libRefreshing) return;   // live scan refresh: no fade/slide flicker
   const target = name === "settings" ? $("#view-settings") : lib;
   const order = ["home", "recent", "movies", "tv", "settings"];
   const pi = order.indexOf(prev), ni = order.indexOf(name);
@@ -1177,6 +1250,8 @@ function animateRoute(prev, name) {
 }
 
 async function route() {
+  // A previous grid's sentinel may still be observed after its DOM is gone.
+  if (listObserver) { listObserver.disconnect(); listObserver = null; }
   const hash = location.hash.slice(1) || "/home";
   const [path, query] = hash.split("?");
   const params = new URLSearchParams(query || "");
@@ -1192,7 +1267,7 @@ async function route() {
       document.querySelector('#top-settings')?.classList.add("active");
     }
   }
-  setTitle({ home: t("主页"), recent: t("最近观看"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型") }[name] || "");
+  setTitle({ home: t("主页"), recent: t("最近观看"), movies: t("电影"), tv: t("剧集"), settings: t("设置"), search: t("搜索"), genre: t("按类型"), collections: t("合集"), collection: t("合集") }[name] || "");
   const settings = name === "settings";
   const homeOverlay = source === "local" && name === "home";
   const artPage = name === "item";
@@ -1225,6 +1300,8 @@ async function route() {
     case "item": viewDone = viewItem(decodeURIComponent(parts[1] || "")); break;
     case "search": viewDone = viewSearch(params); break;
     case "genre": viewDone = viewGenre(decodeURIComponent(parts[1] || "")); break;
+    case "collections": viewDone = viewLocalCollections(); break;
+    case "collection": viewDone = viewLocalCollection(decodeURIComponent(parts[1] || "")); break;
     default: viewDone = viewHome();
   }
   await viewDone;
@@ -1299,6 +1376,28 @@ searchForm.addEventListener("submit", (ev) => {
   if (document.body.classList.contains("searching")) p.set("type", currentSearchType || "movie,series");
   location.hash = "#/search?" + p;
 });
+
+// meowLibraryRefresh re-renders the current local-library page while a scan
+// publishes items, keeping the scroll position. The settings status poll calls
+// it every few seconds; force bypasses the throttle for the final state.
+window.meowLibraryRefresh = async (force = false) => {
+  if (source !== "local" || libRefreshing) return;
+  const name = (location.hash.replace(/^#\/?/, "").split("?")[0].split("/")[0]) || "home";
+  if (!LIVE_REFRESH_ROUTES.has(name)) return;
+  // Do not reset a paginated grid the user has scrolled deep into.
+  if ((name === "movies" || name === "tv") && window.scrollY > window.innerHeight) return;
+  const now = Date.now();
+  if (!force && now - libRefreshAt < 4000) return;
+  libRefreshAt = now;
+  libRefreshing = true;
+  const y = window.scrollY;
+  try {
+    await route();
+  } finally {
+    requestAnimationFrame(() => window.scrollTo(0, y));
+    libRefreshing = false;
+  }
+};
 
 window.addEventListener("hashchange", route);
 // Soft header transition: a blur is always on; the shadow fades in on scroll.

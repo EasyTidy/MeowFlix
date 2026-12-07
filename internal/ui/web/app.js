@@ -736,6 +736,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   await refreshStatus();
   await loadConfig();
   await loadInstall();
+  // The floating scan bubble stays in sync even when the scan was started
+  // from another tab, the CLI or the Emby plugin.
+  fetchScrapeStatus();
+  setInterval(fetchScrapeStatus, 4000);
   setInterval(refreshStatus, 5000);
 });
 
@@ -826,6 +830,22 @@ async function loadYAML() {
 
 let scrapePoll = null;
 let matchCtx = null;
+let scanWasRunning = false;
+let scanStatusBusy = false;
+let lastScanErr = "";
+let scanRefreshKey = "";
+let lastLiveRefresh = 0;
+
+const SCAN_PHASES = { scan: "扫描目录", match: "匹配 TMDB", write: "写入元数据" };
+
+async function fetchScrapeStatus() {
+  if (scanStatusBusy) return;
+  scanStatusBusy = true;
+  try {
+    renderScrapeStatus(await api("GET", "api/scrape/status"));
+  } catch { /* keep the last known state */ }
+  finally { scanStatusBusy = false; }
+}
 
 async function loadScrape() {
   try {
@@ -834,6 +854,76 @@ async function loadScrape() {
     flash($("#scrape-msg"), e.message, false);
   }
   await loadScrapeItems();
+}
+
+function scanPercent(s) {
+  return s.total ? Math.min(100, Math.round((s.done / s.total) * 100)) : 0;
+}
+
+// One-line description of the current scan phase for the scraper page.
+function scanPhaseText(s) {
+  if (s.phase === "scan" && !s.total) {
+    let text = t("正在扫描目录：已扫描 {0} 个目录", s.dirs || 0);
+    if (s.empty_dirs) text += t("，跳过 {0} 个无视频目录", s.empty_dirs);
+    return text;
+  }
+  if (s.phase === "scan") {
+    return t("已找到 {0} 个条目，跳过 {1} 个无视频目录", s.total, s.empty_dirs || 0);
+  }
+  if (s.phase === "write") {
+    return t("正在写入元数据：{0}/{1}", s.done, s.total) + (s.current ? "  " + s.current : "");
+  }
+  return t("正在匹配 TMDB：{0}/{1}，匹配 {2}，失败 {3}", s.done, s.total, s.matched, s.failed) +
+    (s.current ? "  " + s.current : "");
+}
+
+function renderScanBubble(s) {
+  const bubble = $("#scan-bubble");
+  if (!bubble) return;
+  if (!s.running) {
+    bubble.hidden = true;
+    if (scanWasRunning && !s.error) say(t("扫描完成"));
+    scanWasRunning = false;
+    return;
+  }
+  scanWasRunning = true;
+  bubble.hidden = false;
+  bubble.title = t("查看扫描进度");
+  const pct = scanPercent(s);
+  const scanning = s.phase === "scan" && !s.total;
+  bubble.style.setProperty("--pct", String(scanning ? 0 : pct));
+  $("#scan-bubble-phase").textContent = SCAN_PHASES[s.phase] || t("扫描中");
+  let detail;
+  if (scanning) {
+    detail = t("已扫描 {0} 个目录", s.dirs || 0);
+  } else if (s.phase === "scan") {
+    detail = t("找到 {0} 个条目，跳过 {1} 个无视频目录", s.total, s.empty_dirs || 0);
+  } else {
+    detail = t("{0}/{1} · {2}%", s.done, s.total, pct);
+    if (s.current) detail += "  " + s.current;
+  }
+  $("#scan-bubble-detail").textContent = detail;
+}
+
+// While a scan publishes matches, refresh the local-library page (and the
+// settings match list) so completed items appear without a manual reload.
+function refreshLibraryWhileScanning(s) {
+  if (!s.running) {
+    if (scanRefreshKey) {
+      scanRefreshKey = "";
+      window.meowLibraryRefresh?.(true);
+      if (activeSettingsTab === "library") loadScrapeItems();
+    }
+    return;
+  }
+  const key = [s.phase || "", s.done || 0, s.total || 0, s.dirs || 0].join(":");
+  if (key === scanRefreshKey) return;
+  scanRefreshKey = key;
+  const now = Date.now();
+  if (now - lastLiveRefresh < 4000) return;
+  lastLiveRefresh = now;
+  window.meowLibraryRefresh?.();
+  if (activeSettingsTab === "library") loadScrapeItems();
 }
 
 function renderScrapeStatus(s) {
@@ -846,22 +936,30 @@ function renderScrapeStatus(s) {
   ].filter(Boolean).join("    ");
   $("#scrape-start").disabled = !!s.running;
   $("#scrape-cancel").hidden = !s.running;
-  const pct = s.total ? Math.min(100, Math.round((s.done / s.total) * 100)) : 0;
-  $("#scrape-fill").style.width = (s.running ? pct : 0) + "%";
-  let text = s.running
-    ? t("正在扫描：{0} {1}/{2}，匹配 {3}，失败 {4}", s.phase || "", s.done, s.total, s.matched, s.failed) +
-      (s.current ? "  " + s.current : "")
-    : t("空闲");
-  if (!s.running && s.done > 0) {
-    text = t("上次扫描：共 {0}，匹配 {1}，失败 {2}", s.total, s.matched, s.failed);
+  const indeterminate = !!s.running && s.phase === "scan" && !s.total;
+  const pct = scanPercent(s);
+  $("#scrape-progress")?.classList.toggle("indeterminate", indeterminate);
+  $("#scrape-fill").style.width = (s.running ? (indeterminate ? 100 : pct) : 0) + "%";
+  let text = t("空闲");
+  if (s.running) text = scanPhaseText(s);
+  else if (s.done > 0) {
+    text = t("上次扫描：共 {0}，匹配 {1}，失败 {2}", s.total, s.matched, s.failed) +
+      (s.empty_dirs ? t("，跳过 {0} 个无视频目录", s.empty_dirs) : "");
   }
   $("#scrape-progress-text").textContent = text;
-  $("#scrape-msg").textContent = s.error || "";
-  $("#scrape-msg").className = s.error ? "err" : "";
+  // Only rewrite the message line when the daemon error changes, so flash
+  // messages (manual match, save) are not wiped by the 4s status poll.
+  const scanErr = s.error || "";
+  if (scanErr !== lastScanErr) {
+    lastScanErr = scanErr;
+    $("#scrape-msg").textContent = scanErr;
+    $("#scrape-msg").className = scanErr ? "err" : "";
+  }
+  renderScanBubble(s);
+  refreshLibraryWhileScanning(s);
   clearTimeout(scrapePoll);
-  if (s.running) scrapePoll = setTimeout(async () => {
-    try { renderScrapeStatus(await api("GET", "api/scrape/status")); } catch { /* ignore */ }
-  }, 1000);
+  scrapePoll = null;
+  if (s.running) scrapePoll = setTimeout(fetchScrapeStatus, 1000);
 }
 
 async function loadScrapeItems() {
@@ -956,6 +1054,16 @@ $("#scrape-filter").addEventListener("change", loadScrapeItems);
 $("#match-form").addEventListener("submit", searchMatch);
 $("#match-close").addEventListener("click", () => { $("#match-modal").hidden = true; });
 $("#match-modal").addEventListener("click", (e) => { if (e.target.id === "match-modal") $("#match-modal").hidden = true; });
+$("#scan-bubble")?.addEventListener("click", () => {
+  const scroll = () => $("#scrape")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (location.hash.startsWith("#/settings")) {
+    window.meowSelectSettingsTab?.("library");
+    setTimeout(scroll, 60);
+  } else {
+    location.hash = "#/settings/library";
+    setTimeout(scroll, 450);
+  }
+});
 
 // ---- media libraries (SQLite, tinyMediaManager-like) ---------------------------
 

@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Matcher is the part of a metadata provider the engine needs. *TMDB
@@ -58,12 +60,22 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	progress := opts.Progress
-	if progress == nil {
-		progress = func(Progress) {}
+	rawProgress := opts.Progress
+	if rawProgress == nil {
+		rawProgress = func(Progress) {}
+	}
+	// Progress is reported from several matching workers; serialize callbacks
+	// so callers can update their state without locking.
+	var progressMu sync.Mutex
+	progress := func(p Progress) {
+		progressMu.Lock()
+		defer progressMu.Unlock()
+		rawProgress(p)
 	}
 
-	scanRes, err := Scan(opts.Root)
+	scanRes, err := ScanWithProgress(ctx, opts.Root, func(dirs int) {
+		progress(Progress{LibraryID: lib.ID, Phase: "scan", Dirs: dirs})
+	})
 	if err != nil {
 		run.Status, run.Message = "failed", err.Error()
 		_ = e.Store.FinishRun(run)
@@ -71,34 +83,74 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	}
 	all := scanRes.All()
 	total := len(all)
-	progress(Progress{LibraryID: lib.ID, Phase: "scan", Total: total})
+	progress(Progress{LibraryID: lib.ID, Phase: "scan", Total: total,
+		Dirs: scanRes.Dirs, EmptyDirs: scanRes.EmptyDirs})
+
+	failRun := func(err error) (*Result, error) {
+		run.Status, run.Message = "failed", err.Error()
+		_ = e.Store.FinishRun(run)
+		return nil, err
+	}
+
+	// Publish the fresh scan right away (parsed titles only). Matching can
+	// take minutes, and the library page should not stay empty until it ends.
+	if err := e.Store.ReplaceItems(lib.ID, all); err != nil {
+		return failRun(err)
+	}
 
 	matched, failed := 0, 0
 	var messages []string
 	if opts.Matcher != nil {
-		for i, it := range all {
-			if err := ctx.Err(); err != nil {
-				run.Status = "cancelled"
-				break
+		// Publish matches in small batches while they happen. The final write
+		// below is authoritative; these upserts are best effort so a transient
+		// error does not abort the scan.
+		var flushMu sync.Mutex
+		var pending []*Item
+		lastFlush := time.Now()
+		persist := func(it *Item, force bool) {
+			flushMu.Lock()
+			if it != nil {
+				pending = append(pending, it)
 			}
-			var err error
-			switch it.Kind {
-			case KindMovie:
-				err = matchMovie(ctx, opts.Matcher, it)
-			case KindSeries:
-				err = matchSeries(ctx, opts.Matcher, it)
+			if len(pending) == 0 || (!force && time.Since(lastFlush) < 500*time.Millisecond) {
+				flushMu.Unlock()
+				return
 			}
-			if err != nil {
-				failed++
-				if len(messages) < 5 {
-					messages = append(messages, fmt.Sprintf("%s: %v", it.Title, err))
-				}
-			} else if it.State == MatchAuto {
-				matched++
-			}
-			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: i + 1,
-				Matched: matched, Failed: failed, Current: it.Title})
+			batch := pending
+			pending = nil
+			lastFlush = time.Now()
+			flushMu.Unlock()
+			_ = e.Store.UpsertItems(lib.ID, batch)
 		}
+		// Flush on a timer too: when several workers finish at once, only the
+		// first completion would otherwise be visible until the next one.
+		stopFlush := make(chan struct{})
+		var flushWG sync.WaitGroup
+		flushWG.Add(1)
+		go func() {
+			defer flushWG.Done()
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopFlush:
+					return
+				case <-ticker.C:
+					persist(nil, true)
+				}
+			}
+		}()
+		matched, failed, messages = matchAll(ctx, opts.Matcher, all, func(done, matched, failed int, current string, it *Item) {
+			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: done,
+				Matched: matched, Failed: failed, Current: current})
+			if ctx.Err() == nil {
+				persist(it, false)
+			}
+		})
+		close(stopFlush)
+		flushWG.Wait()
+		persist(nil, true)
+
 		dedupeByTMDB(scanRes)
 		// Episodes follow their series.
 		byKey := map[string]*Item{}
@@ -116,6 +168,11 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			ep.Score = s.Score
 			ep.Genres = s.Genres
 		}
+		// Merged duplicates disappear from the index here.
+		if err := e.Store.ReplaceItems(lib.ID, scanRes.All()); err != nil {
+			return failRun(err)
+		}
+
 		enrichEpisodes(ctx, opts.Matcher, scanRes)
 		all = scanRes.All()
 		total = len(all)
@@ -128,6 +185,11 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 				failed++
 			}
 		}
+		// Episode titles/stills are complete; persist before artwork downloads
+		// so a long "write" phase does not keep the index stale.
+		if err := e.Store.ReplaceItems(lib.ID, all); err != nil {
+			return failRun(err)
+		}
 	}
 
 	var exportStats ExportStats
@@ -137,12 +199,9 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			progress(Progress{LibraryID: lib.ID, Phase: "write", Total: total, Done: done, Current: current})
 		})
 	}
-	if err := e.Store.ReplaceItems(lib.ID, all); err != nil {
-		run.Status, run.Message = "failed", err.Error()
-		_ = e.Store.FinishRun(run)
-		return nil, err
-	}
-	if run.Status != "cancelled" {
+	if ctx.Err() != nil {
+		run.Status = "cancelled"
+	} else {
 		run.Status = "done"
 	}
 	run.Total, run.Matched, run.Failed = total, matched, failed
@@ -153,6 +212,70 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		return nil, err
 	}
 	return &Result{Library: lib, Run: run, Scan: scanRes, Export: exportStats}, nil
+}
+
+// matchWorkers is how many items are matched against TMDB at once. Matching is
+// network-bound, so a small pool overlaps request latency without hammering
+// the API (the TMDB client still paces all requests through one limiter).
+const matchWorkers = 4
+
+// matchAll matches movies and series concurrently and returns the counts.
+// progress is called after each item with the item itself so callers can
+// publish it before the whole pass finishes.
+func matchAll(ctx context.Context, m Matcher, items []*Item, progress func(done, matched, failed int, current string, it *Item)) (matched, failed int, messages []string) {
+	if len(items) == 0 {
+		return 0, 0, nil
+	}
+	workers := matchWorkers
+	if len(items) < workers {
+		workers = len(items)
+	}
+	var mu sync.Mutex
+	done := 0
+	jobs := make(chan *Item)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for it := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				var err error
+				switch it.Kind {
+				case KindMovie:
+					err = matchMovie(ctx, m, it)
+				case KindSeries:
+					err = matchSeries(ctx, m, it)
+				}
+				mu.Lock()
+				done++
+				if err != nil {
+					failed++
+					if len(messages) < 5 {
+						messages = append(messages, fmt.Sprintf("%s: %v", it.Title, err))
+					}
+				} else if it.State == MatchAuto {
+					matched++
+				}
+				d, ma, fa := done, matched, failed
+				mu.Unlock()
+				progress(d, ma, fa, it.Title, it)
+			}
+		}()
+	}
+send:
+	for _, it := range items {
+		select {
+		case jobs <- it:
+		case <-ctx.Done():
+			break send
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	return matched, failed, messages
 }
 
 func matchMovie(ctx context.Context, m Matcher, it *Item) error {
@@ -208,7 +331,13 @@ func matchSeries(ctx context.Context, m Matcher, it *Item) error {
 }
 
 // enrichEpisodes fills episode titles/overviews/stills from TMDB seasons.
+// Seasons are fetched concurrently; each job owns a disjoint set of episodes.
 func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
+	type job struct {
+		series *Item
+		season int
+		eps    []*Item
+	}
 	bySeries := map[string][]*Item{}
 	for _, ep := range r.Episodes {
 		bySeries[ep.SeriesKey] = append(bySeries[ep.SeriesKey], ep)
@@ -217,44 +346,73 @@ func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
 	for _, s := range r.Series {
 		seriesByKey[s.Key] = s
 	}
+	var jobs []job
 	for key, eps := range bySeries {
 		s := seriesByKey[key]
 		if s == nil || s.State != MatchAuto || s.TMDBID == 0 {
 			continue
 		}
-		seasons := map[int]bool{}
+		bySeason := map[int][]*Item{}
 		for _, ep := range eps {
-			seasons[ep.Season] = true
+			bySeason[ep.Season] = append(bySeason[ep.Season], ep)
 		}
-		for season := range seasons {
-			info, err := m.Season(ctx, s.TMDBID, season)
-			if err != nil {
-				continue
-			}
-			byNum := map[int]EpisodeInfo{}
-			for _, e := range info {
-				byNum[e.Number] = e
-			}
-			for _, ep := range eps {
-				if ep.Season != season {
-					continue
-				}
-				e, ok := byNum[ep.Episode]
-				if !ok {
-					continue
-				}
-				if e.Name != "" {
-					ep.Title = e.Name
-				}
-				ep.Overview = e.Overview
-				ep.Poster = e.Still
-				ep.Rating = e.Rating
-				if e.Runtime > 0 {
-					ep.Runtime = e.Runtime
-				}
-			}
+		for season, list := range bySeason {
+			jobs = append(jobs, job{s, season, list})
 		}
 	}
+	if len(jobs) == 0 {
+		return
+	}
+	workers := matchWorkers
+	if len(jobs) < workers {
+		workers = len(jobs)
+	}
+	ch := make(chan job)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range ch {
+				if ctx.Err() != nil {
+					return
+				}
+				info, err := m.Season(ctx, j.series.TMDBID, j.season)
+				if err != nil {
+					continue
+				}
+				byNum := make(map[int]EpisodeInfo, len(info))
+				for _, e := range info {
+					byNum[e.Number] = e
+				}
+				for _, ep := range j.eps {
+					e, ok := byNum[ep.Episode]
+					if !ok {
+						continue
+					}
+					if e.Name != "" {
+						ep.Title = e.Name
+					}
+					ep.Overview = e.Overview
+					ep.Poster = e.Still
+					ep.Rating = e.Rating
+					if e.Runtime > 0 {
+						ep.Runtime = e.Runtime
+					}
+				}
+			}
+		}()
+	}
+send:
+	for _, j := range jobs {
+		select {
+		case ch <- j:
+		case <-ctx.Done():
+			break send
+		}
+	}
+	close(ch)
+	wg.Wait()
 }
 
 func applyMovieDetail(it *Item, d *MovieDetail) {
@@ -268,6 +426,11 @@ func applyMovieDetail(it *Item, d *MovieDetail) {
 		it.Year = y
 	}
 	it.People = PeopleFromCredits(d.Credits)
+	it.CollectionChecked = true
+	if c := d.Collection; c != nil && c.ID > 0 {
+		it.CollectionID, it.CollectionName = c.ID, c.Name
+		it.CollectionPoster, it.CollectionBackdrop = c.PosterPath, c.BackdropPath
+	}
 }
 
 // PeopleFromCredits keeps the top-billed cast plus key crew (director,
@@ -339,6 +502,39 @@ func BackfillPeople(ctx context.Context, st *Store, m Matcher, limit int) (int, 
 			if err := st.SetItemPeople(it.ID, people); err == nil {
 				done++
 			}
+		}
+	}
+	return done, nil
+}
+
+// BackfillCollections fills TMDB collection (franchise) data for matched
+// movies indexed before collections were stored. Movies without a collection
+// are marked as checked so they are not requested again.
+func BackfillCollections(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingCollection(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		d, err := m.Movie(ctx, it.TMDBID)
+		if err != nil {
+			continue // stay unchecked; the next run retries
+		}
+		var cid int64
+		var name, poster, backdrop string
+		if c := d.Collection; c != nil && c.ID > 0 {
+			cid, name, poster, backdrop = c.ID, c.Name, c.PosterPath, c.BackdropPath
+			done++
+		}
+		if err := st.SetItemCollection(it.ID, cid, name, poster, backdrop); err != nil {
+			continue
 		}
 	}
 	return done, nil

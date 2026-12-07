@@ -135,8 +135,9 @@ body.local-home .library {
    exact same solid colour (--chrome) as the caption and only then fades into
    the artwork. The gradient therefore lives inside the header, away from the
    caption/header boundary, where no colour step can show. Once scrolled, the
-   header settles back to the ambient colour so the rows stay readable. */
-body.local-home .top {
+   header settles back to the ambient colour so the rows stay readable.
+   Detail pages use the same treatment so their navigation matches the home. */
+body:is(.local-home, .detail-art) .top {
   background: linear-gradient(180deg,
     var(--chrome, #101820) 0%,
     var(--chrome, #101820) 38%,
@@ -148,22 +149,22 @@ body.local-home .top {
   color: #fff;
   border-bottom: 0;
 }
-body.local-home .top.scrolled {
+body:is(.local-home, .detail-art) .top.scrolled {
   /* Keep the same colour as the native caption while scrolled too. The base
      .top.scrolled inset line (--border) is light; drop it here. */
   background: color-mix(in srgb, var(--chrome, #101820) 96%, transparent);
   box-shadow: 0 10px 28px -16px rgba(0,0,0,.45);
 }
-body.local-home .brand span { filter: drop-shadow(0 1px 2px rgba(0,0,0,.55)); }
-body.local-home .mainnav a { color: rgba(255,255,255,.82); text-shadow: 0 1px 2px rgba(0,0,0,.5); }
-body.local-home .mainnav a:hover { color: #fff; background: rgba(255,255,255,.12); }
-body.local-home .source-switch { background: rgba(0,0,0,.30); border-color: rgba(255,255,255,.24); }
-body.local-home .source-switch button { color: rgba(255,255,255,.9); text-shadow: 0 1px 2px rgba(0,0,0,.45); }
-body.local-home .search input {
+body:is(.local-home, .detail-art) .brand span { filter: drop-shadow(0 1px 2px rgba(0,0,0,.55)); }
+body:is(.local-home, .detail-art) .mainnav a { color: rgba(255,255,255,.82); text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+body:is(.local-home, .detail-art) .mainnav a:hover { color: #fff; background: rgba(255,255,255,.12); }
+body:is(.local-home, .detail-art) .source-switch { background: rgba(0,0,0,.30); border-color: rgba(255,255,255,.24); }
+body:is(.local-home, .detail-art) .source-switch button { color: rgba(255,255,255,.9); text-shadow: 0 1px 2px rgba(0,0,0,.45); }
+body:is(.local-home, .detail-art) .search input {
   background: rgba(0,0,0,.36); border-color: rgba(255,255,255,.24); color: #fff;
 }
-body.local-home .search input::placeholder { color: rgba(255,255,255,.72); }
-body.local-home .theme-toggle {
+body:is(.local-home, .detail-art) .search input::placeholder { color: rgba(255,255,255,.72); }
+body:is(.local-home, .detail-art) .theme-toggle {
   background: rgba(0,0,0,.30); border-color: rgba(255,255,255,.24); color: #fff;
 }
 /* The artwork is a page-level background that runs behind the hero and the
@@ -306,6 +307,12 @@ body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(-
 /* Grid pages */
 .grid-head { display: flex; align-items: center; gap: 12px; padding: 22px 28px 14px; flex-wrap: wrap; }
 .grid-head h1 { font-size: 24px; margin: 0 12px 0 0; }
+.collection-head { padding-top: 26px; }
+.collection-head h1 { margin: 0; }
+.collection-poster {
+  width: 92px; height: 138px; object-fit: cover; border-radius: 10px;
+  box-shadow: 0 10px 26px var(--shadow-strong);
+}
 .grid-head select, .seasons select {
   width: auto; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--lib-card); color: var(--lib-text);
 }
@@ -313,11 +320,32 @@ body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(-
 .grid .card-item { width: auto; }
 .more { display: block; margin: 26px auto 0; }
 
+/* Infinite list: a 1px sentinel at the end triggers the next page, with a
+   spinner shown only while that page is loading. */
+.load-sentinel { height: 1px; }
+.load-more {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 18px 0 34px; color: var(--lib-muted); font-size: 13px;
+}
+.load-dot {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: load-spin .8s linear infinite;
+}
+.load-more-end { text-align: center; padding: 18px 0 34px; }
+@keyframes load-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .load-dot { animation: none; }
+}
+
 /* Detail page */
 .detail-top { display: flex; gap: 28px; align-items: flex-end; }
 .detail-poster { width: 200px; flex: 0 0 auto; border-radius: 12px; box-shadow: 0 10px 30px var(--shadow-strong); }
 .genres { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .genres span { font-size: 12px; padding: 2px 10px; border-radius: 99px; background: var(--chip); }
+.collection-link { margin: 0 0 10px; font-size: 13px; color: var(--lib-muted); }
+.collection-link a { color: var(--accent2); text-decoration: none; }
+.collection-link a:hover { text-decoration: underline; }
 .people .card-item { width: 110px; }
 .people .art { aspect-ratio: 1; border-radius: 50%; }
 .seasons { display: flex; gap: 8px; padding: 0 28px 12px; flex-wrap: wrap; }
@@ -620,7 +648,7 @@ body.app-window .window-controls { display: flex; }
 
 body.app-window:not(.nav-side) .top { padding-right: 156px; }
 body.app-window:not(.nav-side) .window-controls { color: var(--header-text); }
-body.app-window.local-home:not(.nav-side) .window-controls { color: #fff; }
+body.app-window:is(.local-home, .detail-art):not(.nav-side) .window-controls { color: #fff; }
 body.app-window.local-home-light:not(.nav-side) .window-controls { color: #16161a; }
 body.app-window.nav-side .window-controls {
   color: #fff; background: rgba(0,0,0,.22);
@@ -629,7 +657,7 @@ body.app-window.nav-side .window-controls {
 body.app-window.nav-side.local-home-light .window-controls {
   color: #16161a; background: rgba(255,255,255,.45);
 }
-body.app-window.nav-side:not(.local-home) .window-controls {
+body.app-window.nav-side:not(.local-home):not(.detail-art) .window-controls {
   color: var(--header-text);
   background: color-mix(in srgb, var(--header-bg) 72%, transparent);
 }
@@ -644,7 +672,7 @@ body.app-window.nav-side .titlebar-strip {
   z-index: 25; pointer-events: auto;
   background: var(--header-bg);
 }
-body.app-window.nav-side.local-home .titlebar-strip { background: var(--chrome, #15161b); }
+body.app-window.nav-side:is(.local-home, .detail-art) .titlebar-strip { background: var(--chrome, #15161b); }
 body.app-window.nav-side.local-home-light .titlebar-strip { background: var(--chrome, #f5f3ee); }
 
 /* Sidebar + content start below the strip; logo moves up to align with the
@@ -656,8 +684,8 @@ body.app-window.nav-side .top.scrolled {
 body.app-window.nav-side .side-head { height: 32px; }
 body.app-window.nav-side .top .brand { height: 32px; padding: 0; }
 body.app-window.nav-side .top .brand .logo { width: 30px; height: 30px; }
-body.app-window.nav-side.local-home .top,
-body.app-window.nav-side.local-home .top.scrolled { background: var(--chrome, #15161b); }
+body.app-window.nav-side:is(.local-home, .detail-art) .top,
+body.app-window.nav-side:is(.local-home, .detail-art) .top.scrolled { background: var(--chrome, #15161b); }
 body.app-window.nav-side #view-library,
 body.app-window.nav-side .library { padding-top: 40px; }
 body.app-window.nav-side #view-settings { padding-top: 56px; }

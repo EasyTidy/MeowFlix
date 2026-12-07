@@ -51,6 +51,10 @@
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
       <span>剧集</span>
     </a>
+    <a href="#/collections" data-route="collections" id="nav-collections" title="合集">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="12" height="12" rx="2"/><path d="M8 4h11a2 2 0 0 1 2 2v11"/></svg>
+      <span>合集</span>
+    </a>
     <div id="side-genres" class="side-genres"></div>
     <div id="side-servers" class="nav-servers">
       <div class="nav-section">服务器</div>
@@ -355,7 +359,7 @@
         <button type="button" id="scrape-start" class="primary">开始扫描</button>
         <button type="button" id="scrape-cancel" hidden>取消扫描</button>
       </div>
-      <div class="scrape-progress"><div id="scrape-fill"></div></div>
+      <div class="scrape-progress" id="scrape-progress"><div id="scrape-fill"></div></div>
       <div id="scrape-progress-text" class="muted small"></div>
       <div id="scrape-msg"></div>
     </div>
@@ -405,5 +409,13 @@
     </div>
   </section>
 </main>
+
+<button type="button" id="scan-bubble" class="scan-bubble" hidden aria-live="polite" title="查看扫描进度">
+  <span class="scan-ring"><i></i></span>
+  <span class="scan-bubble-text">
+    <b id="scan-bubble-phase">扫描中</b>
+    <span id="scan-bubble-detail"></span>
+  </span>
+</button>
 </body>
 </html>

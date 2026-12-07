@@ -1,6 +1,7 @@
 package scrape
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -57,6 +58,38 @@ func TestScanGroupsMoviesSeriesEpisodes(t *testing.T) {
 		if ep.Season == 1 && filepath.Base(ep.Paths[0]) == "第01集.mkv" {
 			t.Fatalf("遮天 episode should be season 2, got %+v", ep)
 		}
+	}
+}
+
+func TestScanExcludesDirectoriesWithoutVideo(t *testing.T) {
+	root := t.TempDir()
+	touch(t, filepath.Join(root, "Movies", "Inception (2010)", "Inception.2010.1080p.mkv"))
+	// Trees with no video anywhere must not contribute items, and their
+	// directories are reported as excluded.
+	touch(t, filepath.Join(root, "Photos", "2024", "IMG_0001.jpg"))
+	touch(t, filepath.Join(root, "Music", "Album", "track.flac"))
+	if err := os.MkdirAll(filepath.Join(root, "Backup", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var lastScan int
+	res, err := ScanWithProgress(context.Background(), root, func(dirs int) { lastScan = dirs })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Movies) != 1 || len(res.Series) != 0 || len(res.Episodes) != 0 {
+		t.Fatalf("unexpected items: movies=%d series=%d episodes=%d", len(res.Movies), len(res.Series), len(res.Episodes))
+	}
+	// root, Movies, Movies/Inception (2010), Photos, Photos/2024, Music,
+	// Music/Album, Backup, Backup/empty.
+	if res.Dirs != 9 {
+		t.Fatalf("dirs = %d, want 9", res.Dirs)
+	}
+	if res.EmptyDirs != 6 {
+		t.Fatalf("empty dirs = %d, want 6", res.EmptyDirs)
+	}
+	if lastScan != res.Dirs {
+		t.Fatalf("final progress = %d, want %d", lastScan, res.Dirs)
 	}
 }
 

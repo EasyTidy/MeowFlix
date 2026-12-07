@@ -64,6 +64,26 @@ type Item struct {
 	State     MatchState `json:"match_state"`
 	Score     float64    `json:"match_score,omitempty"`
 	UpdatedAt time.Time  `json:"updated_at,omitempty"`
+	// TMDB movie collection (franchise) this movie belongs to.
+	CollectionID       int64  `json:"collection_id,omitempty"`
+	CollectionName     string `json:"collection_name,omitempty"`
+	CollectionPoster   string `json:"collection_poster,omitempty"`
+	CollectionBackdrop string `json:"collection_backdrop,omitempty"`
+	// CollectionChecked records that the collection lookup ran (even when the
+	// movie has no collection), so backfills do not retry forever.
+	CollectionChecked bool `json:"-"`
+}
+
+// Collection is a TMDB movie collection as present in the local index: the
+// movies of one franchise, with artwork taken from the movies' TMDB data.
+type Collection struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Poster   string `json:"poster,omitempty"`
+	Backdrop string `json:"backdrop,omitempty"`
+	Count    int    `json:"count"`
+	Year     int    `json:"year,omitempty"`
+	EndYear  int    `json:"year_end,omitempty"`
 }
 
 // Person is one cast or key crew member stored with an item.
@@ -75,15 +95,16 @@ type Person struct {
 
 // Query filters ListItems.
 type Query struct {
-	LibraryID int64
-	Kind      Kind
-	SeriesKey string
-	Search    string
-	Genre     string
-	State     MatchState
-	Sort      Sort
-	Start     int
-	Limit     int
+	LibraryID    int64
+	Kind         Kind
+	SeriesKey    string
+	CollectionID int64
+	Search       string
+	Genre        string
+	State        MatchState
+	Sort         Sort
+	Start        int
+	Limit        int
 }
 
 // Sort orders a listing.
@@ -121,13 +142,17 @@ type Run struct {
 	Message    string    `json:"message,omitempty"`
 }
 
-// Progress is reported while matching.
+// Progress is reported while scanning, matching and writing metadata.
 type Progress struct {
 	LibraryID int64  `json:"library_id"`
-	Phase     string `json:"phase"` // scan | match
+	Phase     string `json:"phase"` // scan | match | write
 	Total     int    `json:"total"`
 	Done      int    `json:"done"`
 	Matched   int    `json:"matched"`
 	Failed    int    `json:"failed"`
 	Current   string `json:"current,omitempty"`
+	// Dirs/EmptyDirs are set during the scan phase: directories read and
+	// directories with no video files below them.
+	Dirs      int `json:"dirs,omitempty"`
+	EmptyDirs int `json:"empty_dirs,omitempty"`
 }

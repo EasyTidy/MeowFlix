@@ -26,8 +26,8 @@ type TMDBOptions struct {
 	ImageBase string // empty = DefaultTMDBImages
 	Language  string // e.g. zh-CN; empty = en-US
 	Client    *http.Client
-	// Delay between requests; empty/zero = 250ms. TMDB tolerates more, but
-	// scans are background work and should stay polite.
+	// Delay between requests; empty/zero = 100ms (about 10 req/s). TMDB allows
+	// far more, but scans stay polite; 429/5xx are retried with backoff.
 	Delay time.Duration
 }
 
@@ -57,7 +57,7 @@ func NewTMDB(o TMDBOptions) (*TMDB, error) {
 		t.hc = &http.Client{Timeout: 20 * time.Second}
 	}
 	if t.delay <= 0 {
-		t.delay = 250 * time.Millisecond
+		t.delay = 100 * time.Millisecond
 	}
 	return t, nil
 }
@@ -164,6 +164,17 @@ type MovieDetail struct {
 	Genres     []Genre `json:"genres"`
 	Images     Images  `json:"images"`
 	Credits    Credits `json:"credits"`
+	// Collection is the franchise the movie belongs to (nil for stand-alone
+	// films). TMDB always includes it in movie details.
+	Collection *CollectionRef `json:"belongs_to_collection"`
+}
+
+// CollectionRef is the subset of TMDB's belongs_to_collection we keep.
+type CollectionRef struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	PosterPath   string `json:"poster_path"`
+	BackdropPath string `json:"backdrop_path"`
 }
 
 // TVDetail is the subset of /tv/{id} we store.
