@@ -56,6 +56,7 @@ func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 		Roots: roots, Counts: counts, Running: d.scrapeRunning, Phase: d.scrapePhase,
 		Total: d.scrapeTotal, Done: d.scrapeDone, Matched: d.scrapeMatched,
 		Failed: d.scrapeFailed, Current: d.scrapeCurrent, Error: d.scrapeErr,
+		Dirs: d.scrapeDirs, EmptyDirs: d.scrapeEmpty,
 		TMDB: c.TMDB.APIKey != "", DB: c.DB,
 	}
 }
@@ -94,6 +95,7 @@ func (d *Daemon) ScrapeStart(root string) error {
 	d.scrapeCancel = cancel
 	d.scrapePhase, d.scrapeCurrent, d.scrapeErr = "scan", "", ""
 	d.scrapeTotal, d.scrapeDone, d.scrapeMatched, d.scrapeFailed = 0, 0, 0, 0
+	d.scrapeDirs, d.scrapeEmpty = 0, 0
 	d.scrapeMu.Unlock()
 
 	var exporter *scrape.Exporter
@@ -122,6 +124,14 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 				d.scrapeMu.Lock()
 				d.scrapePhase, d.scrapeTotal, d.scrapeDone = p.Phase, p.Total, p.Done
 				d.scrapeMatched, d.scrapeFailed, d.scrapeCurrent = p.Matched, p.Failed, p.Current
+				// The walk reports these before matching starts; later
+				// phases do not carry them, so keep the last values.
+				if p.Dirs > 0 {
+					d.scrapeDirs = p.Dirs
+				}
+				if p.EmptyDirs > 0 {
+					d.scrapeEmpty = p.EmptyDirs
+				}
 				d.scrapeMu.Unlock()
 			},
 		})
@@ -148,6 +158,11 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 			d.log.Info("people backfill finished", slog.Int("items", n))
 		} else if err != nil && ctx.Err() == nil {
 			d.log.Warn("people backfill stopped", slog.String("err", err.Error()))
+		}
+		if n, err := scrape.BackfillCollections(ctx, st, matcher, 500); n > 0 {
+			d.log.Info("collection backfill finished", slog.Int("items", n))
+		} else if err != nil && ctx.Err() == nil {
+			d.log.Warn("collection backfill stopped", slog.String("err", err.Error()))
 		}
 	}
 	d.scrapeMu.Lock()
@@ -243,15 +258,26 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 		if err != nil {
 			return err
 		}
+		var collectionID int64
+		var collectionName, collectionPoster, collectionBackdrop string
+		if c := mv.Collection; c != nil && c.ID > 0 {
+			collectionID, collectionName = c.ID, c.Name
+			collectionPoster, collectionBackdrop = c.PosterPath, c.BackdropPath
+		}
 		if err := st.UpdateMatch(itemID, scrape.MatchUpdate{
 			Title: mv.Title, Year: max(scrape.YearOf(mv.Release), 0), Overview: mv.Overview,
 			Poster: mv.PosterPath, Backdrop: mv.Backdrop, Logo: mv.Logo,
+			CollectionID: collectionID, CollectionName: collectionName,
+			CollectionPoster: collectionPoster, CollectionBackdrop: collectionBackdrop,
 			Rating: mv.Rating, Runtime: mv.Runtime, Genres: scrape.GenreNames(mv.Genres),
 			People: scrape.PeopleFromCredits(mv.Credits),
 			TMDBID: tmdbID, State: scrape.MatchManual, Score: 1,
 		}); err != nil {
 			return err
 		}
+		it.CollectionID, it.CollectionName = collectionID, collectionName
+		it.CollectionPoster, it.CollectionBackdrop = collectionPoster, collectionBackdrop
+		it.CollectionChecked = true
 		it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = mv.Title, mv.Overview, mv.PosterPath, mv.Backdrop, mv.Logo
 		it.Year = max(scrape.YearOf(mv.Release), it.Year)
 		it.Rating, it.Runtime, it.Genres, it.People = mv.Rating, mv.Runtime, scrape.GenreNames(mv.Genres), scrape.PeopleFromCredits(mv.Credits)

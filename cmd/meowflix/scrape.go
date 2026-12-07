@@ -176,13 +176,15 @@ func runScrape(args []string) {
 		})
 	}
 	type rootResult struct {
-		Root     string      `json:"root"`
-		Run      *scrape.Run `json:"run"`
-		Movies   int         `json:"movies"`
-		Series   int         `json:"series"`
-		Episodes int         `json:"episodes"`
-		NFO      int         `json:"nfo"`
-		Images   int         `json:"images"`
+		Root      string      `json:"root"`
+		Run       *scrape.Run `json:"run"`
+		Movies    int         `json:"movies"`
+		Series    int         `json:"series"`
+		Episodes  int         `json:"episodes"`
+		NFO       int         `json:"nfo"`
+		Images    int         `json:"images"`
+		Dirs      int         `json:"dirs"`
+		EmptyDirs int         `json:"empty_dirs"`
 	}
 	var results []rootResult
 	var firstErr error
@@ -213,6 +215,7 @@ func runScrape(args []string) {
 			Root: t.path, Run: res.Run,
 			Movies: len(res.Scan.Movies), Series: len(res.Scan.Series), Episodes: len(res.Scan.Episodes),
 			NFO: res.Export.NFO, Images: res.Export.Images,
+			Dirs: res.Scan.Dirs, EmptyDirs: res.Scan.EmptyDirs,
 		})
 	}
 
@@ -224,6 +227,9 @@ func runScrape(args []string) {
 		for _, r := range results {
 			fmt.Printf("%s\n  movies=%d series=%d episodes=%d  matched=%d failed=%d  status=%s\n",
 				r.Root, r.Movies, r.Series, r.Episodes, r.Run.Matched, r.Run.Failed, r.Run.Status)
+			if r.Dirs > 0 {
+				fmt.Printf("  dirs=%d  skipped %d folders without videos\n", r.Dirs, r.EmptyDirs)
+			}
 		}
 		fmt.Printf("index: %s\n", db)
 	}

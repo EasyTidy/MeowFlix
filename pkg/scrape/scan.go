@@ -1,10 +1,14 @@
 package scrape
 
 import (
-	"io/fs"
+	"context"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // ScanResult is one scan of a library root.
@@ -13,6 +17,10 @@ type ScanResult struct {
 	Series   []*Item
 	Episodes []*Item
 	Skipped  int
+	// Dirs is how many directories were read. EmptyDirs is how many of them
+	// had no video file anywhere below them; such subtrees produced no items.
+	Dirs      int
+	EmptyDirs int
 }
 
 // All returns movies, series and episodes in a stable order.
@@ -24,48 +32,174 @@ func (r *ScanResult) All() []*Item {
 	return out
 }
 
+// scanWorkers is how many directories are read at once. Media roots often sit
+// on network shares where a ReadDir costs a round trip; reading eight at a
+// time is much faster than walking the tree one directory at a time.
+const scanWorkers = 8
+
 // Scan walks root and groups video files into movies, series and episodes.
-// Hidden folders, samples, extras and recycle bins are skipped.
+// Hidden folders, samples, extras and recycle bins are skipped. Directories
+// with no video file anywhere below them are excluded from the result.
 func Scan(root string) (*ScanResult, error) {
+	return ScanWithProgress(context.Background(), root, nil)
+}
+
+// ScanWithProgress is Scan with a callback reporting how many directories have
+// been read so far (throttled), and cancellation through ctx. It is used for
+// the scan-phase progress bar and for the Cancel button.
+func ScanWithProgress(ctx context.Context, root string, progress func(scannedDirs int)) (*ScanResult, error) {
 	root = filepath.Clean(root)
 	res := &ScanResult{}
+
+	var videos []string
+	var scanned, skipped int64
+	var reportMu sync.Mutex
+	var lastReport time.Time
+	report := func(force bool) {
+		if progress == nil {
+			return
+		}
+		reportMu.Lock()
+		defer reportMu.Unlock()
+		if !force && time.Since(lastReport) < 150*time.Millisecond {
+			return
+		}
+		lastReport = time.Now()
+		progress(int(atomic.LoadInt64(&scanned)))
+	}
+
+	info, err := os.Stat(root)
+	if err != nil {
+		// Match filepath.WalkDir's lenient behaviour: an unreadable root is
+		// counted as skipped instead of failing the whole scan.
+		res.Skipped = 1
+		return res, nil
+	}
+	if !info.IsDir() {
+		if IsVideoFile(info.Name()) && !isJunkFile(info.Name()) {
+			videos = []string{root}
+		} else {
+			res.Skipped = 1
+		}
+	} else {
+		// Breadth-first traversal in levels: each level is read by a pool of
+		// workers, then the next level is queued. A directory that cannot be
+		// read is skipped; its subtree is not visited.
+		frontier := []string{root}
+		for len(frontier) > 0 {
+			workers := scanWorkers
+			if len(frontier) < workers {
+				workers = len(frontier)
+			}
+			jobs := make(chan string)
+			var nextMu sync.Mutex
+			var next []string
+			var wg sync.WaitGroup
+			for i := 0; i < workers; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for dir := range jobs {
+						if ctx.Err() != nil {
+							return
+						}
+						entries, rerr := os.ReadDir(dir)
+						if rerr != nil {
+							atomic.AddInt64(&skipped, 1)
+							atomic.AddInt64(&scanned, 1)
+							report(false)
+							continue
+						}
+						var found, children []string
+						for _, e := range entries {
+							if e.IsDir() {
+								if IsIgnoredDir(e.Name()) {
+									continue
+								}
+								children = append(children, filepath.Join(dir, e.Name()))
+								continue
+							}
+							if IsVideoFile(e.Name()) && !isJunkFile(e.Name()) {
+								found = append(found, filepath.Join(dir, e.Name()))
+								continue
+							}
+							atomic.AddInt64(&skipped, 1)
+						}
+						if len(found) > 0 {
+							reportMu.Lock()
+							videos = append(videos, found...)
+							reportMu.Unlock()
+						}
+						if len(children) > 0 {
+							nextMu.Lock()
+							next = append(next, children...)
+							nextMu.Unlock()
+						}
+						atomic.AddInt64(&scanned, 1)
+						report(false)
+					}
+				}()
+			}
+			cancelled := false
+			for _, dir := range frontier {
+				select {
+				case jobs <- dir:
+				case <-ctx.Done():
+					cancelled = true
+				}
+				if cancelled {
+					break
+				}
+			}
+			close(jobs)
+			wg.Wait()
+			if cancelled {
+				break
+			}
+			frontier = next
+		}
+	}
+	report(true)
+
+	res.Skipped = int(atomic.LoadInt64(&skipped))
+	res.Dirs = int(atomic.LoadInt64(&scanned))
+
 	movies := map[string]*Item{}
 	series := map[string]*Item{}
 	episodes := map[string]*Item{}
-
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			res.Skipped++ // unreadable folder: keep going
-			if d != nil && d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if path != root && IsIgnoredDir(name) {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !IsVideoFile(name) || isJunkFile(name) {
-			res.Skipped++
-			return nil
-		}
-
+	for _, path := range videos {
 		p := ParseName(path)
 		if !p.HasEpisode {
 			p = episodeFromFolder(path, p)
 		}
 		if p.HasEpisode {
 			addEpisode(episodes, series, path, p)
-			return nil
+			continue
 		}
 		addMovie(movies, path, p)
-		return nil
-	})
-	if err != nil {
-		return nil, err
+	}
+
+	// Every directory above a video file is media-bearing; everything else
+	// that was read is a directory without films.
+	if info.IsDir() {
+		mediaDirs := make(map[string]struct{})
+		for _, path := range videos {
+			dir := filepath.Dir(path)
+			for {
+				mediaDirs[dir] = struct{}{}
+				if dir == root {
+					break
+				}
+				parent := filepath.Dir(dir)
+				if parent == dir {
+					break
+				}
+				dir = parent
+			}
+		}
+		if n := res.Dirs - len(mediaDirs); n > 0 {
+			res.EmptyDirs = n
+		}
 	}
 
 	res.Movies = sortedItems(movies)

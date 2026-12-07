@@ -32,6 +32,9 @@ type scrapeProgress struct {
 	Current string `json:"current,omitempty"`
 	Error   string `json:"error,omitempty"`
 	DB      string `json:"db,omitempty"`
+	// Scan phase: directories read, and folders with no videos below them.
+	Dirs      int `json:"dirs,omitempty"`
+	EmptyDirs int `json:"empty_dirs,omitempty"`
 }
 
 var (
@@ -227,6 +230,12 @@ func scrapeStart(cfgArg string, ov tmdbOverride) C.int {
 					scrapeState.Total, scrapeState.Done = p.Total, p.Done
 					scrapeState.Matched, scrapeState.Failed = p.Matched, p.Failed
 					scrapeState.Current = p.Current
+					if p.Dirs > 0 {
+						scrapeState.Dirs = p.Dirs
+					}
+					if p.EmptyDirs > 0 {
+						scrapeState.EmptyDirs = p.EmptyDirs
+					}
 					scrapeMu.Unlock()
 					emitScrape(false)
 				},

@@ -30,6 +30,10 @@ type ScrapeStatus struct {
 	Error   string         `json:"error,omitempty"`
 	TMDB    bool           `json:"tmdb"`
 	DB      string         `json:"db,omitempty"`
+	// Dirs / EmptyDirs come from the scan phase: directories read, and
+	// directories with no video files below them (excluded from the index).
+	Dirs      int `json:"dirs,omitempty"`
+	EmptyDirs int `json:"empty_dirs,omitempty"`
 }
 
 // ScrapeSettings are the library/scraper settings stored in SQLite.

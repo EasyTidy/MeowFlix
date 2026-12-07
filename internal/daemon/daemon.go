@@ -119,6 +119,8 @@ type Daemon struct {
 	scrapeFailed  int
 	scrapeCurrent string
 	scrapeErr     string
+	scrapeDirs    int
+	scrapeEmpty   int
 	scrapeCancel  context.CancelFunc
 	logoOnce      sync.Once
 
@@ -703,6 +705,13 @@ func (d *Daemon) backfillLogos(st *scrape.Store) {
 	}
 	if perr != nil && ctx.Err() == nil {
 		d.log.Warn("people backfill stopped", slog.String("err", perr.Error()))
+	}
+	nc, cerr := scrape.BackfillCollections(ctx, st, m, 400)
+	if nc > 0 {
+		d.log.Info("collection backfill finished", slog.Int("items", nc))
+	}
+	if cerr != nil && ctx.Err() == nil {
+		d.log.Warn("collection backfill stopped", slog.String("err", cerr.Error()))
 	}
 }
 

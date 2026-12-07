@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -51,37 +52,82 @@ func NewExporter(o ExportOptions) *Exporter {
 	return &Exporter{opts: o}
 }
 
+// exportWorkers is how many items get their NFO/artwork written at once.
+// Artwork downloads are network-bound, so a few workers remove most of the
+// wall-clock time of a first scan with images enabled.
+const exportWorkers = 4
+
 // Export writes metadata for matched items. Errors on individual files are
 // counted, not fatal. progress is called with (done, total).
 func (e *Exporter) Export(ctx context.Context, items []*Item, progress func(done, total int, current string)) ExportStats {
-	var st ExportStats
-	var done atomic.Int64
 	total := len(items)
+	if total == 0 {
+		return ExportStats{}
+	}
+	var done atomic.Int64
+	var reportMu sync.Mutex
 	report := func(cur string) {
 		d := int(done.Add(1))
-		if progress != nil {
-			progress(d, total, cur)
+		if progress == nil {
+			return
 		}
+		reportMu.Lock()
+		defer reportMu.Unlock()
+		progress(d, total, cur)
 	}
+
+	workers := exportWorkers
+	if total < workers {
+		workers = total
+	}
+	jobs := make(chan *Item)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var merged ExportStats
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var st ExportStats
+			defer func() {
+				mu.Lock()
+				merged.NFO += st.NFO
+				merged.Images += st.Images
+				merged.Skipped += st.Skipped
+				merged.Failed += st.Failed
+				mu.Unlock()
+			}()
+			for it := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				if it.State != MatchAuto && it.State != MatchManual {
+					report(it.Title)
+					continue
+				}
+				switch it.Kind {
+				case KindMovie:
+					e.exportMovie(ctx, it, &st)
+				case KindSeries:
+					e.exportSeries(ctx, it, &st)
+				case KindEpisode:
+					e.exportEpisode(ctx, it, &st)
+				}
+				report(it.Title)
+			}
+		}()
+	}
+send:
 	for _, it := range items {
-		if ctx.Err() != nil {
-			break
+		select {
+		case jobs <- it:
+		case <-ctx.Done():
+			break send
 		}
-		if it.State != MatchAuto && it.State != MatchManual {
-			report(it.Title)
-			continue
-		}
-		switch it.Kind {
-		case KindMovie:
-			e.exportMovie(ctx, it, &st)
-		case KindSeries:
-			e.exportSeries(ctx, it, &st)
-		case KindEpisode:
-			e.exportEpisode(ctx, it, &st)
-		}
-		report(it.Title)
 	}
-	return st
+	close(jobs)
+	wg.Wait()
+	return merged
 }
 
 func (e *Exporter) exportMovie(ctx context.Context, it *Item, st *ExportStats) {

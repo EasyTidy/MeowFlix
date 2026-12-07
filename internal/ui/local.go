@@ -26,6 +26,8 @@ type LocalLibrary interface {
 	GetItem(int64) (*scrape.Item, error)
 	Counts(int64) (map[scrape.Kind]int, error)
 	Genres(libraryID int64) ([]string, error)
+	Collections(libraryID int64) ([]scrape.Collection, error)
+	Collection(id int64) (*scrape.Collection, error)
 	Continue(libraryID int64, limit int) ([]scrape.ContinueItem, error)
 	RandomFeatured(limit int) ([]scrape.Item, error)
 	Progress(itemID int64) (position, duration float64, ok bool)
@@ -61,6 +63,11 @@ type localItem struct {
 	ThumbURL     string        `json:"thumb_url,omitempty"`
 	LogoURL      string        `json:"logo_url,omitempty"`
 	People       []localPerson `json:"people,omitempty"`
+	// Movie collections. Type "Collection" items are pseudo entries for the
+	// home shelf and the collection grid; ItemCount is then set.
+	CollectionID   int64  `json:"collection_id,omitempty"`
+	CollectionName string `json:"collection_name,omitempty"`
+	ItemCount      int    `json:"item_count,omitempty"`
 }
 
 // localPerson is one cast/crew member shown on the detail page only.
@@ -83,6 +90,8 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/item/{id}", h.localItemByID)
 	mux.HandleFunc("GET /api/local/search", h.localSearch)
 	mux.HandleFunc("GET /api/local/genres", h.localGenres)
+	mux.HandleFunc("GET /api/local/collections", h.localCollections)
+	mux.HandleFunc("GET /api/local/collection/{id}", h.localCollection)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
@@ -109,8 +118,10 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		ID: it.ID, Name: cleanDisplayName(it.Title), Overview: it.Overview, Year: it.Year, YearEnd: it.EndYear, Status: it.Status,
 		Rating: it.Rating, Season: it.Season, Episode: it.Episode,
 		SeriesKey: it.SeriesKey, TMDBID: it.TMDBID, MatchState: string(it.State),
-		Genres:       it.Genres,
-		RuntimeTicks: int64(it.Runtime) * 60 * 10_000_000,
+		Genres:         it.Genres,
+		CollectionID:   it.CollectionID,
+		CollectionName: it.CollectionName,
+		RuntimeTicks:   int64(it.Runtime) * 60 * 10_000_000,
 	}
 	switch it.Kind {
 	case scrape.KindMovie:
@@ -130,6 +141,18 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		d.PrimaryURL = h.localImageURL(it.Poster, "w300")
 	}
 	return d
+}
+
+// toLocalCollection shapes a collection as a card item. Type "Collection"
+// tells the page to link to the collection instead of an item detail page.
+func (h *handler) toLocalCollection(c scrape.Collection) localItem {
+	return localItem{
+		ID: c.ID, Type: "Collection", Name: c.Name,
+		Year: c.Year, YearEnd: c.EndYear, ItemCount: c.Count,
+		PrimaryURL:  h.localImageURL(c.Poster, "w342"),
+		BackdropURL: h.localImageURL(c.Backdrop, "w780"),
+		ThumbURL:    h.localImageURL(c.Backdrop, "w500"),
+	}
 }
 
 // localImageCacheVersion is part of every image URL. Bump it when the proxy
@@ -214,6 +237,18 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 				d.Progress = c.Position / c.Duration * 100
 			}
 			row.Items = append(row.Items, d)
+		}
+		rows = append(rows, row)
+	}
+
+	// Movie collections (franchises) present in the index.
+	if cols, err := st.Collections(0); err == nil && len(cols) > 0 {
+		row := localRow{Kind: "collections", Title: i18n.T(lang, "合集")}
+		for _, c := range cols {
+			row.Items = append(row.Items, h.toLocalCollection(c))
+			if len(row.Items) >= 12 {
+				break
+			}
 		}
 		rows = append(rows, row)
 	}
@@ -313,6 +348,67 @@ func (h *handler) localGenres(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"genres": genres})
+}
+
+// localCollections lists the movie collections present in the index.
+func (h *handler) localCollections(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	cols, err := st.Collections(0)
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	out := make([]localItem, 0, len(cols))
+	for _, c := range cols {
+		out = append(out, h.toLocalCollection(c))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": len(out)})
+}
+
+// localCollection returns one collection and its indexed movies in release
+// order (year, then title).
+func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		return
+	}
+	c, err := st.Collection(id)
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	if c == nil {
+		writeErr(w, r, http.StatusNotFound, i18n.Errorf("合集不存在"))
+		return
+	}
+	items, _, err := st.ListItems(scrape.Query{
+		Kind: scrape.KindMovie, CollectionID: id, Sort: scrape.SortYear, Limit: 200,
+	})
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Year != items[j].Year {
+			return items[i].Year < items[j].Year
+		}
+		return items[i].Title < items[j].Title
+	})
+	out := make([]localItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, h.toLocalItem(it))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"collection": h.toLocalCollection(*c), "items": out})
 }
 
 func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
