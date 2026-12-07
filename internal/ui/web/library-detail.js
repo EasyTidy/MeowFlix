@@ -171,7 +171,7 @@ async function viewLocalItem(id) {
   if (people.length) {
     const cards = people.map((p) => {
       const art = el("div", { class: "art" });
-      if (p.profile_url) bg(art, p.profile_url);
+      if (p.profile_url) lazyBg(art, p.profile_url, p.name);
       else art.append(el("div", { class: "fallback" }, p.name.slice(0, 1)));
       return el("div", { class: "card-item" }, art,
         el("div", { class: "title" }, p.name),
@@ -256,7 +256,7 @@ async function viewItem(id) {
   if (cast.length) {
     const cards = cast.map((p) => {
       const art = el("div", { class: "art" });
-      if (p.has_image) bg(art, img({ item_id: p.id, kind: "Primary" }, 200, 200));
+      if (p.has_image) lazyBg(art, img({ item_id: p.id, kind: "Primary" }, 200, 200), p.name);
       else art.append(el("div", { class: "fallback" }, p.name.slice(0, 1)));
       return el("div", { class: "card-item" }, art, el("div", { class: "title" }, p.name), el("div", { class: "sub" }, p.role || " "));
     });
@@ -269,7 +269,7 @@ async function viewItem(id) {
 
 function episodeRow(ep) {
   const art = el("div", { class: "art" });
-  bg(art, ep.primary_url || img(ep.primary, 440));
+  lazyBg(art, ep.primary_url || img(ep.primary, 440), ep.name);
   if (ep.played_percentage > 0 && !ep.played) art.append(progressBar(ep.played_percentage));
   art.append(playBadge());
   const side = el("div", { class: "side" });

@@ -49,8 +49,10 @@ function animateRoute(prev, name) {
 }
 
 async function route() {
-  // A previous grid's sentinel may still be observed after its DOM is gone.
+  // A previous grid's sentinel / lazy cards may still be observed after their
+  // DOM is gone.
   if (listObserver) { listObserver.disconnect(); listObserver = null; }
+  if (artObserver) { artObserver.disconnect(); artObserver = null; }
   currentGridRefresh = null;
   closeCardMenu();
   const hash = location.hash.slice(1) || "/home";

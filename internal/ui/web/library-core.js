@@ -85,6 +85,42 @@ function bg(node, url) {
   return node;
 }
 
+// Lazy background artwork: cards below the fold must not flood the browser's
+// few connections, otherwise the detail page's poster/backdrop queue behind
+// dozens of home images and stay blank for a long time.
+let artObserver = null;
+function lazyBg(node, url, name) {
+  const apply = () => {
+    bg(node, url);
+    // A TMDB path may exist while the image itself is missing; show the name
+    // instead of leaving an empty card.
+    const probe = new Image();
+    probe.onerror = () => {
+      if (node.isConnected && !node.querySelector(".fallback")) {
+        node.append(el("div", { class: "fallback" }, name));
+      }
+    };
+    probe.src = url;
+  };
+  if (typeof IntersectionObserver !== "function") {
+    apply();
+    return node;
+  }
+  if (!artObserver) {
+    artObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        artObserver.unobserve(entry.target);
+        entry.target._lazyApply?.();
+        delete entry.target._lazyApply;
+      }
+    }, { rootMargin: "600px 0px" });
+  }
+  node._lazyApply = apply;
+  artObserver.observe(node);
+  return node;
+}
+
 // sideIcon builds the line icon used by the side navigation.
 function sideIcon(paths) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -233,16 +269,7 @@ function card(it, wide) {
     url = it.primary_url || img(it.primary, 300);
   }
   if (url) {
-    bg(art, url);
-    // A TMDB path may exist while the image itself is missing; show the name
-    // instead of leaving an empty card.
-    const probe = new Image();
-    probe.onerror = () => {
-      if (art.isConnected && !art.querySelector(".fallback")) {
-        art.append(el("div", { class: "fallback" }, it.name));
-      }
-    };
-    probe.src = url;
+    lazyBg(art, url, it.name);
   } else {
     art.append(el("div", { class: "fallback" }, it.name));
   }
@@ -287,6 +314,13 @@ function updateCard(node, it) {
   if (url && !art.style.backgroundImage.includes(url)) {
     bg(art, url);
     art.querySelector(".fallback")?.remove();
+    const probe = new Image();
+    probe.onerror = () => {
+      if (art.isConnected && !art.querySelector(".fallback")) {
+        art.append(el("div", { class: "fallback" }, it.name));
+      }
+    };
+    probe.src = url;
   }
   const title = node.querySelector(".title");
   if (title && title.textContent !== it.name) title.textContent = it.name;

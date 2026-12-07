@@ -250,16 +250,20 @@ async function localHero(items, pageBg, mode) {
   const dots = el("div", { class: "dots" });
   let current = -1;
   let swapping = false;
-  // Warm the title logos and backdrops so switching slides does not pop in
-  // the clearlogo a frame late.
-  for (const it of items) {
+  // Warm only the current and next slide; preloading all ten billboards at
+  // once crowded out the detail page's artwork on the browser's connections.
+  const warm = (n) => {
+    const it = items[n];
+    if (!it) return;
     for (const u of [it.logo_url, it.backdrop_url]) {
       if (u) { const im = new Image(); im.src = u; }
     }
-  }
+  };
 
   const apply = (n, initial) => {
     if (n === current) return;
+    warm(n);
+    if (items.length > 1) warm((n + 1) % items.length);
     const old = wrap.querySelector(".hero.local-hero");
     const fresh = hero(items[n]);
     fresh.classList.add("local-hero");
