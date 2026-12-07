@@ -125,6 +125,7 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		Rating: it.Rating, Season: it.Season, Episode: it.Episode,
 		SeriesKey: it.SeriesKey, TMDBID: it.TMDBID, MatchState: string(it.State),
 		Favorite:       it.Favorite,
+		Paths:          it.Paths,
 		Genres:         it.Genres,
 		CollectionID:   it.CollectionID,
 		CollectionName: it.CollectionName,

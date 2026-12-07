@@ -999,15 +999,21 @@ function openMatch(item) {
   if (idInput) idInput.value = "";
   const pathBox = $("#match-path");
   if (pathBox) {
-    pathBox.hidden = false;
-    pathBox.replaceChildren(el("div", { class: "muted" }, t("正在读取文件路径…")));
-    if (item.id) {
+    const paths = item.paths || [];
+    if (paths.length) {
+      // List responses now carry the files, so the dialog shows the path
+      // immediately (a separate detail fetch was queued behind image loads).
+      pathBox.hidden = false;
+      pathBox.replaceChildren(...paths.map((p) => el("div", { class: "match-path-line", title: p }, p)));
+    } else if (item.id) {
+      pathBox.hidden = false;
+      pathBox.replaceChildren(el("div", { class: "muted" }, t("正在读取文件路径…")));
       api("GET", "api/local/item/" + encodeURIComponent(item.id))
         .then((doc) => {
           if (token !== matchOpenToken) return;
-          const paths = (doc.item && doc.item.paths) || item.paths || [];
-          pathBox.replaceChildren(...(paths.length
-            ? paths.map((p) => el("div", { class: "match-path-line", title: p }, p))
+          const list = (doc.item && doc.item.paths) || [];
+          pathBox.replaceChildren(...(list.length
+            ? list.map((p) => el("div", { class: "match-path-line", title: p }, p))
             : [el("div", { class: "muted" }, t("没有可用的文件路径"))]));
         })
         .catch(() => {
