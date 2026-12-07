@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 安装包构建修复
+
+#### Fixed
+- NSIS 安装包在 Linux/CI 上构建失败：`THIRD_PARTY_NOTICES.txt` 的路径由 `\` 改为 `/`，
+  修复 `LicenseData: open failed`。
+
 ### 详情页导航栏与首页一致
 
 #### Fixed
