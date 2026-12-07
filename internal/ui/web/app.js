@@ -1031,6 +1031,9 @@ async function searchMatch(ev) {
 
 async function applyMatch(tmdbID) {
   if (!matchCtx) return;
+  $("#match-results").replaceChildren(el("div", { class: "muted small" }, t("识别中…")));
+  const idBtn = $("#match-apply-id");
+  if (idBtn) idBtn.disabled = true;
   try {
     await api("POST", "api/scrape/match", { id: matchCtx.id, tmdb_id: tmdbID });
     $("#match-modal").hidden = true;
@@ -1041,6 +1044,8 @@ async function applyMatch(tmdbID) {
   } catch (e) {
     $("#match-results").replaceChildren(el("div", { class: "err" }, e.message));
     flash($("#scrape-msg"), e.message, false);
+  } finally {
+    if (idBtn) idBtn.disabled = false;
   }
 }
 
@@ -1062,9 +1067,24 @@ $("#match-apply-id")?.addEventListener("click", () => {
   const tmdbID = Number(raw);
   if (!raw || !Number.isInteger(tmdbID) || tmdbID <= 0) {
     $("#match-results").replaceChildren(el("div", { class: "err" }, t("请输入 TMDB 编号")));
+    $("#match-id")?.focus();
     return;
   }
   applyMatch(tmdbID);
+});
+// Typing a new value must clear the previous validation error, otherwise it
+// looks as if the new click did nothing.
+$("#match-id")?.addEventListener("input", () => {
+  const box = $("#match-results");
+  if (box && box.querySelector(".err")) {
+    box.replaceChildren(el("div", { class: "muted small" }, t("输入片名搜索 TMDB")));
+  }
+});
+$("#match-id")?.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    $("#match-apply-id")?.click();
+  }
 });
 $("#match-close").addEventListener("click", () => { $("#match-modal").hidden = true; });
 $("#match-modal").addEventListener("click", (e) => { if (e.target.id === "match-modal") $("#match-modal").hidden = true; });

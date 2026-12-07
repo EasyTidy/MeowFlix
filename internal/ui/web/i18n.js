@@ -124,7 +124,7 @@ Object.assign(window.meowLang.EN, {
   "更多操作": "More actions", "已收藏": "Favorited", "收藏": "Favorite", "取消收藏": "Remove favorite",
   "已加入收藏": "Added to favorites", "已取消收藏": "Removed from favorites", "操作失败：": "Failed: ",
   "识别…": "Identify…", "刷新元数据": "Refresh metadata", "正在刷新元数据…": "Refreshing metadata…",
-  "元数据已刷新": "Metadata refreshed", "刷新失败：": "Refresh failed: ", "我的收藏": "Favorites",
+  "元数据已刷新": "Metadata refreshed", "刷新失败：": "Refresh failed: ", "我的收藏": "Favorites", "识别中…": "Identifying…",
   "没有符合条件的条目。": "No matching items.",
   "匹配已更新。": "Match updated.", "关闭窗口": "Close",
   "按类型货架": "Genre shelves",
