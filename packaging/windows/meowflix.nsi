@@ -35,7 +35,9 @@ SetCompressor /SOLID lzma
 !endif
 
 ; Third-party notices / FFmpeg (GPLv3) licence, shown and installed with the app.
-!define NOTICES "${__FILEDIR__}\THIRD_PARTY_NOTICES.txt"
+; Use a forward slash: CI runs makensis on Linux, where a backslash in a host
+; path is a literal filename character and LicenseData fails to open the file.
+!define NOTICES "${__FILEDIR__}/THIRD_PARTY_NOTICES.txt"
 
 !define APPNAME     "MeowFlixEmby"
 !define PUBLISHER   "EasyTidy"
