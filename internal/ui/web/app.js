@@ -993,6 +993,7 @@ function openMatch(item) {
   matchCtx = item;
   $("#match-title").textContent = t("手动匹配：{0}", item.name);
   $("#match-q").value = item.name;
+  $("#match-id").value = "";
   $("#match-kind").value = item.type === "Series" ? "tv" : "movie";
   $("#match-results").replaceChildren(el("div", { class: "muted small" }, t("输入片名搜索 TMDB")));
   $("#match-modal").hidden = false;
@@ -1037,6 +1038,7 @@ async function applyMatch(tmdbID) {
     // The manual match may have been started from a library card.
     window.meowLibraryRefresh?.(true);
   } catch (e) {
+    $("#match-results").replaceChildren(el("div", { class: "err" }, e.message));
     flash($("#scrape-msg"), e.message, false);
   }
 }
@@ -1054,6 +1056,15 @@ $("#scrape-cancel").addEventListener("click", async () => {
 });
 $("#scrape-filter").addEventListener("change", loadScrapeItems);
 $("#match-form").addEventListener("submit", searchMatch);
+$("#match-apply-id").addEventListener("click", () => {
+  const raw = ($("#match-id").value || "").trim();
+  const tmdbID = Number(raw);
+  if (!raw || !Number.isInteger(tmdbID) || tmdbID <= 0) {
+    $("#match-results").replaceChildren(el("div", { class: "err" }, t("请输入 TMDB 编号")));
+    return;
+  }
+  applyMatch(tmdbID);
+});
 $("#match-close").addEventListener("click", () => { $("#match-modal").hidden = true; });
 $("#match-modal").addEventListener("click", (e) => { if (e.target.id === "match-modal") $("#match-modal").hidden = true; });
 $("#scan-bubble")?.addEventListener("click", () => {

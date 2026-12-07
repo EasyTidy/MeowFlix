@@ -86,4 +86,5 @@ var en = map[string]string{
 	"服务器地址必须以 http:// 或 https:// 开头": "server address must start with http:// or https://",
 	"合集":    "Collections",
 	"合集不存在": "collection not found",
+	"我的收藏":  "Favorites",
 }

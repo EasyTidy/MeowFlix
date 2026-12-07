@@ -64,6 +64,7 @@ type Item struct {
 	State     MatchState `json:"match_state"`
 	Score     float64    `json:"match_score,omitempty"`
 	UpdatedAt time.Time  `json:"updated_at,omitempty"`
+	Favorite  bool       `json:"favorite,omitempty"`
 	// TMDB movie collection (franchise) this movie belongs to.
 	CollectionID       int64  `json:"collection_id,omitempty"`
 	CollectionName     string `json:"collection_name,omitempty"`
@@ -102,6 +103,7 @@ type Query struct {
 	Search       string
 	Genre        string
 	State        MatchState
+	Favorite     bool
 	Sort         Sort
 	Start        int
 	Limit        int

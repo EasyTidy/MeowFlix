@@ -401,6 +401,11 @@
         </select>
         <button type="submit" class="primary">搜索</button>
       </form>
+      <div class="row-actions">
+        <input id="match-id" type="text" inputmode="numeric" placeholder="或直接输入 TMDB 编号">
+        <button type="button" id="match-apply-id" class="primary">按编号识别</button>
+      </div>
+      <p class="muted small">识别错误或未匹配时，可搜索正确片名，或填 TMDB 编号（类型需与上面的电影/剧集一致）。</p>
       <div id="match-results" class="match-results"></div>
     </div>
   </div>

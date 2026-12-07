@@ -33,6 +33,7 @@ type LocalLibrary interface {
 	Progress(itemID int64) (position, duration float64, ok bool)
 	ResumeEpisode(seriesKey string) (scrape.Item, float64, float64, bool, error)
 	ItemByKey(kind scrape.Kind, key string) (*scrape.Item, error)
+	SetItemFavorite(id int64, favorite bool) error
 }
 
 // localItem is the JSON shape the library page already understands, with
@@ -68,6 +69,7 @@ type localItem struct {
 	CollectionID   int64  `json:"collection_id,omitempty"`
 	CollectionName string `json:"collection_name,omitempty"`
 	ItemCount      int    `json:"item_count,omitempty"`
+	Favorite       bool   `json:"favorite,omitempty"`
 	// Paths is only set by the detail endpoint (not list/home responses): the
 	// files of a movie (best version first), an episode file, or a series dir.
 	Paths []string `json:"paths,omitempty"`
@@ -95,6 +97,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/genres", h.localGenres)
 	mux.HandleFunc("GET /api/local/collections", h.localCollections)
 	mux.HandleFunc("GET /api/local/collection/{id}", h.localCollection)
+	mux.HandleFunc("POST /api/local/favorite", h.localFavorite)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
@@ -121,6 +124,7 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		ID: it.ID, Name: cleanDisplayName(it.Title), Overview: it.Overview, Year: it.Year, YearEnd: it.EndYear, Status: it.Status,
 		Rating: it.Rating, Season: it.Season, Episode: it.Episode,
 		SeriesKey: it.SeriesKey, TMDBID: it.TMDBID, MatchState: string(it.State),
+		Favorite:       it.Favorite,
 		Genres:         it.Genres,
 		CollectionID:   it.CollectionID,
 		CollectionName: it.CollectionName,
@@ -242,6 +246,25 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 			row.Items = append(row.Items, d)
 		}
 		rows = append(rows, row)
+	}
+
+	// Favorites marked from the card menu.
+	var favorites []localItem
+	for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries} {
+		list, _, err := st.ListItems(scrape.Query{Kind: kind, Favorite: true, Sort: scrape.SortUpdated, Limit: 12})
+		if err != nil {
+			continue
+		}
+		for _, it := range list {
+			favorites = append(favorites, h.toLocalItem(it))
+		}
+	}
+	if len(favorites) > 0 {
+		sortLocalItems(favorites, scrape.SortUpdated)
+		rows = append(rows, localRow{
+			Kind: "favorites", Title: i18n.T(lang, "我的收藏"),
+			Items: favorites[:min(18, len(favorites))],
+		})
 	}
 
 	// Movie collections (franchises) present in the index.
@@ -412,6 +435,28 @@ func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
 		out = append(out, h.toLocalItem(it))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"collection": h.toLocalCollection(*c), "items": out})
+}
+
+// localFavorite toggles the favorite flag of one item.
+func (h *handler) localFavorite(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	var req struct {
+		ID       int64 `json:"id"`
+		Favorite bool  `json:"favorite"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		return
+	}
+	if err := st.SetItemFavorite(req.ID, req.Favorite); err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID, "favorite": req.Favorite})
 }
 
 func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {

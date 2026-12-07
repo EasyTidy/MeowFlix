@@ -118,6 +118,13 @@ Object.assign(window.meowLang.EN, {
   "按 TMDB 匹配状态筛选；点击条目可手动重新匹配":
     "Filter by TMDB match status; click an item to search again", "未匹配": "Unmatched", "自动匹配": "Auto", "手动匹配": "Manual", "匹配失败": "Failed",
   "手动匹配：{0}": "Match manually: {0}", "输入片名搜索 TMDB": "Search TMDB by title",
+  "或直接输入 TMDB 编号": "or enter a TMDB ID", "按编号识别": "Identify by TMDB ID", "请输入 TMDB 编号": "Enter a TMDB ID",
+  "识别错误或未匹配时，可搜索正确片名，或填 TMDB 编号（类型需与上面的电影/剧集一致）。":
+    "If it was matched wrong or not at all, search the correct title or enter a TMDB ID (the type must match Movie/Show above).",
+  "更多操作": "More actions", "已收藏": "Favorited", "收藏": "Favorite", "取消收藏": "Remove favorite",
+  "已加入收藏": "Added to favorites", "已取消收藏": "Removed from favorites", "操作失败：": "Failed: ",
+  "识别…": "Identify…", "刷新元数据": "Refresh metadata", "正在刷新元数据…": "Refreshing metadata…",
+  "元数据已刷新": "Metadata refreshed", "刷新失败：": "Refresh failed: ", "我的收藏": "Favorites",
   "没有符合条件的条目。": "No matching items.",
   "匹配已更新。": "Match updated.", "关闭窗口": "Close",
   "按类型货架": "Genre shelves",

@@ -349,9 +349,34 @@ body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(-
 }
 .context-menu button {
   border: 0; background: transparent; color: inherit; text-align: left;
-  padding: 8px 12px; border-radius: 6px; font-size: 13px; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between; gap: 20px;
+  min-width: 172px; padding: 8px 12px; border-radius: 6px; font-size: 13px; cursor: pointer;
 }
 .context-menu button:hover { background: var(--chip); }
+.context-menu .ico { color: var(--muted); font-size: 12px; }
+
+/* Hover actions on local movie/show cards. */
+.card-item .art .card-more {
+  position: absolute; right: 6px; bottom: 6px; z-index: 4;
+  width: 30px; height: 30px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer;
+  border: 1px solid rgba(255,255,255,.25); background: rgba(12,14,18,.62); color: #fff;
+  opacity: 0; transform: translateY(3px);
+  transition: opacity .15s ease, transform .15s ease, background .15s ease;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.card-item:hover .art .card-more,
+.card-item:focus-visible .art .card-more { opacity: 1; transform: none; }
+.card-item .art .card-more:hover { background: rgba(12,14,18,.88); }
+.card-more svg { width: 16px; height: 16px; fill: currentColor; }
+.fav-mark {
+  position: absolute; left: 6px; top: 6px; z-index: 3;
+  color: #ff7a8a; font-size: 17px; line-height: 1;
+  text-shadow: 0 1px 4px rgba(0,0,0,.65);
+}
+@media (hover: none) {
+  .card-item .art .card-more { opacity: 1; transform: none; }
+}
 .grid-head select, .seasons select {
   width: auto; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--lib-card); color: var(--lib-text);
 }

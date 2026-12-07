@@ -277,6 +277,19 @@ function card(it, wide) {
   if (it.type === "Series" && it.unplayed_count > 0) art.append(el("span", { class: "badge-corner" }, String(it.unplayed_count)));
   else if (it.played) art.append(el("span", { class: "badge-corner done" }, "✓"));
   if (!isCollection) art.append(playBadge());
+  if (it.favorite) art.append(el("span", { class: "fav-mark", title: t("已收藏") }, "♥"));
+  // Hover menu for local movies/shows: favorite, identify, refresh, play.
+  if (source === "local" && (it.type === "Movie" || it.type === "Series")) {
+    const more = el("button", { type: "button", class: "card-more", title: t("更多操作"), "aria-label": t("更多操作") });
+    more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
+    more.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const r = more.getBoundingClientRect();
+      openCardMenu(r.right - 4, r.bottom + 4, it);
+    });
+    art.append(more);
+  }
 
   let title = it.name, sub = yearText(it);
   if (isCollection) {
@@ -339,19 +352,51 @@ function closeCardMenu() {
 }
 function openCardMenu(x, y, it) {
   closeCardMenu();
-  const action = (label, fn) => el("button", {
+  const action = (label, icon, fn) => el("button", {
     type: "button", role: "menuitem",
     onclick: () => { closeCardMenu(); fn(); },
-  }, label);
-  const menu = el("div", { class: "context-menu", role: "menu" },
-    action(t("识别影片"), () => openMatch(it)),
-    action(t("详情"), () => { location.hash = `#/item/${encodeURIComponent(it.id)}`; }),
-    action(t("播放"), () => play(it.id)));
+  }, el("span", {}, label), el("span", { class: "ico", "aria-hidden": "true" }, icon));
+  const items = [
+    action(t("播放"), "▶", () => play(it.id)),
+    action(it.favorite ? t("取消收藏") : t("收藏"), "♥", () => toggleFavorite(it)),
+    action(t("识别…"), "⌕", () => openMatch(it)),
+  ];
+  if (it.tmdb_id) items.push(action(t("刷新元数据"), "↻", () => refreshLocalItem(it)));
+  items.push(action(t("详情"), "ⓘ", () => { location.hash = `#/item/${encodeURIComponent(it.id)}`; }));
+  const menu = el("div", { class: "context-menu", role: "menu" }, ...items);
   document.body.append(menu);
   const r = menu.getBoundingClientRect();
   menu.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + "px";
   menu.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + "px";
   cardMenu = menu;
+}
+
+async function toggleFavorite(it) {
+  const favorite = !it.favorite;
+  try {
+    await api("POST", "api/local/favorite", { id: Number(it.id), favorite });
+    it.favorite = favorite;
+    document.querySelectorAll(`.card-item[data-id="${it.id}"] .art`).forEach((art) => {
+      const mark = art.querySelector(".fav-mark");
+      if (favorite && !mark) art.append(el("span", { class: "fav-mark", title: t("已收藏") }, "♥"));
+      else if (!favorite && mark) mark.remove();
+    });
+    toast(t(favorite ? "已加入收藏" : "已取消收藏"));
+  } catch (e) {
+    toast(t("操作失败：") + e.message, true);
+  }
+}
+
+async function refreshLocalItem(it) {
+  if (!it.tmdb_id) return;
+  try {
+    toast(t("正在刷新元数据…"));
+    await api("POST", "api/scrape/match", { id: Number(it.id), tmdb_id: Number(it.tmdb_id) });
+    toast(t("元数据已刷新"));
+    window.meowLibraryRefresh?.(true);
+  } catch (e) {
+    toast(t("刷新失败：") + e.message, true);
+  }
 }
 document.addEventListener("click", closeCardMenu);
 document.addEventListener("contextmenu", (ev) => { if (!ev.target.closest?.(".card-item")) closeCardMenu(); });
