@@ -130,15 +130,15 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 	case scrape.KindMovie:
 		d.Type = "Movie"
 		d.PrimaryURL = h.localImageURL(it.Poster, "w342")
-		d.BackdropURL = h.localImageURL(it.Backdrop, "w780")
-		d.ThumbURL = h.localImageURL(it.Backdrop, "w500")
-		d.LogoURL = h.localImageURL(it.Logo, "w500")
+		d.BackdropURL = h.localImageURL(it.Backdrop, "w1280")
+		d.ThumbURL = h.localImageURL(it.Backdrop, "w780")
+		d.LogoURL = h.localImageURL(it.Logo, "w780")
 	case scrape.KindSeries:
 		d.Type = "Series"
 		d.PrimaryURL = h.localImageURL(it.Poster, "w342")
-		d.BackdropURL = h.localImageURL(it.Backdrop, "w780")
-		d.ThumbURL = h.localImageURL(it.Backdrop, "w500")
-		d.LogoURL = h.localImageURL(it.Logo, "w500")
+		d.BackdropURL = h.localImageURL(it.Backdrop, "w1280")
+		d.ThumbURL = h.localImageURL(it.Backdrop, "w780")
+		d.LogoURL = h.localImageURL(it.Logo, "w780")
 	case scrape.KindEpisode:
 		d.Type = "Episode"
 		d.PrimaryURL = h.localImageURL(it.Poster, "w300")
@@ -153,8 +153,8 @@ func (h *handler) toLocalCollection(c scrape.Collection) localItem {
 		ID: c.ID, Type: "Collection", Name: c.Name,
 		Year: c.Year, YearEnd: c.EndYear, ItemCount: c.Count,
 		PrimaryURL:  h.localImageURL(c.Poster, "w342"),
-		BackdropURL: h.localImageURL(c.Backdrop, "w780"),
-		ThumbURL:    h.localImageURL(c.Backdrop, "w500"),
+		BackdropURL: h.localImageURL(c.Backdrop, "w1280"),
+		ThumbURL:    h.localImageURL(c.Backdrop, "w780"),
 	}
 }
 
@@ -230,10 +230,10 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 				d.PrimaryURL = h.localImageURL(c.SeriesPoster, "w342")
 			}
 			if d.BackdropURL == "" {
-				d.BackdropURL = h.localImageURL(c.SeriesBackdrop, "w780")
+				d.BackdropURL = h.localImageURL(c.SeriesBackdrop, "w1280")
 			}
 			if d.ThumbURL == "" {
-				d.ThumbURL = h.localImageURL(c.SeriesBackdrop, "w500")
+				d.ThumbURL = h.localImageURL(c.SeriesBackdrop, "w780")
 			}
 			d.Position, d.Duration = c.Position, c.Duration
 			if c.Duration > 0 {
@@ -494,12 +494,36 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 				d.SeriesID = ser.ID
 				d.SeriesName = cleanDisplayName(ser.Title)
 				if d.BackdropURL == "" {
-					d.BackdropURL = h.localImageURL(ser.Backdrop, "w780")
+					d.BackdropURL = h.localImageURL(ser.Backdrop, "original")
 				}
 				if d.LogoURL == "" {
-					d.LogoURL = h.localImageURL(ser.Logo, "w500")
+					d.LogoURL = h.localImageURL(ser.Logo, "w780")
 				}
 			}
+		}
+	}
+	// The detail hero and page background are full-bleed; the card sizes used
+	// for lists look soft there (Emby serves these at the requested size).
+	switch it.Kind {
+	case scrape.KindMovie, scrape.KindSeries:
+		if it.Poster != "" {
+			d.PrimaryURL = h.localImageURL(it.Poster, "w500")
+		}
+		if it.Backdrop != "" {
+			d.BackdropURL = h.localImageURL(it.Backdrop, "original")
+		}
+		if it.Logo != "" {
+			d.LogoURL = h.localImageURL(it.Logo, "w780")
+		}
+	case scrape.KindEpisode:
+		if it.Poster != "" {
+			d.PrimaryURL = h.localImageURL(it.Poster, "original")
+		}
+		if it.Backdrop != "" {
+			d.BackdropURL = h.localImageURL(it.Backdrop, "original")
+		}
+		if it.Logo != "" {
+			d.LogoURL = h.localImageURL(it.Logo, "w780")
 		}
 	}
 	settings := h.b.LocalSettings()
