@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +28,7 @@ var errNoLocalDB = i18n.Errorf("本地数据库未启用，无法保存服务器
 func (d *Daemon) EmbyServers() (ui.EmbyServersStatus, error) {
 	st := d.local.Load()
 	if st == nil {
-		return ui.EmbyServersStatus{}, errNoLocalDB
+		return ui.EmbyServersStatus{Servers: []ui.EmbyServerInfo{}}, nil
 	}
 	list, err := st.EmbyServers()
 	if err != nil {
@@ -37,9 +38,16 @@ func (d *Daemon) EmbyServers() (ui.EmbyServersStatus, error) {
 	if err != nil {
 		return ui.EmbyServersStatus{}, err
 	}
+	// The settings page is usable before the first valid config was loaded
+	// (no file, invalid YAML). A nil dereference here used to drop the
+	// connection and show an empty list.
+	configAddress := ""
+	if cfg := d.config(); cfg != nil {
+		configAddress = cfg.Server.Address
+	}
 	out := ui.EmbyServersStatus{
 		ActiveID: active, CurrentID: d.currentServer.Load(), Servers: []ui.EmbyServerInfo{},
-		ConfigAddress: d.cfg.Server.Address,
+		ConfigAddress: configAddress,
 	}
 	for _, s := range list {
 		out.Servers = append(out.Servers, ui.EmbyServerInfo{
@@ -85,24 +93,28 @@ func (d *Daemon) SaveEmbyServer(id int64, in ui.EmbyServerInput) (int64, error) 
 		Password: in.Password, APIKey: in.APIKey, DeviceName: in.DeviceName, SkipTLSVerify: in.SkipTLSVerify,
 	}
 	if id == 0 {
-		// The first saved server becomes the config-file default.
+		// The first saved server becomes the config-file default. Write the
+		// config before inserting, so a failed config write does not leave a
+		// half-added server whose retry inserts a duplicate row.
 		list, err := st.EmbyServers()
 		if err != nil {
 			return 0, err
 		}
 		first := len(list) == 0
+		if first {
+			if err := d.applyServerToConfig(&e); err != nil {
+				return 0, err
+			}
+		}
 		newID, err := st.AddEmbyServer(e)
 		if err != nil {
 			return 0, err
 		}
 		if first {
-			e.ID = newID
-			if err := d.applyServerToConfig(&e); err != nil {
-				return newID, err
-			}
 			if err := st.SetActiveEmbyServerID(newID); err != nil {
 				return newID, err
 			}
+			invalidateAvatar(0)
 			go d.Reload()
 		}
 		return newID, nil
@@ -121,7 +133,24 @@ func (d *Daemon) SaveEmbyServer(id int64, in ui.EmbyServerInput) (int64, error) 
 	if e.APIKey == "" {
 		e.APIKey = old.APIKey
 	}
-	return id, st.UpdateEmbyServer(e)
+	// Editing the default server must update the running session and the YAML
+	// section, not just the database row.
+	if active, _ := st.ActiveEmbyServerID(); active == id {
+		if err := d.applyServerToConfig(&e); err != nil {
+			return id, err
+		}
+	}
+	if err := st.UpdateEmbyServer(e); err != nil {
+		return id, err
+	}
+	invalidateAvatar(id)
+	if active, _ := st.ActiveEmbyServerID(); active == id {
+		// The config write above is picked up by the config watcher.
+		invalidateAvatar(0)
+	} else if d.currentServer.Load() == id {
+		d.requestRestart()
+	}
+	return id, nil
 }
 
 func (d *Daemon) DeleteEmbyServer(id int64) error {
@@ -135,6 +164,8 @@ func (d *Daemon) DeleteEmbyServer(id int64) error {
 	if active, _ := st.ActiveEmbyServerID(); active == id {
 		_ = st.SetActiveEmbyServerID(0)
 	}
+	invalidateAvatar(id)
+	invalidateAvatar(0)
 	if d.currentServer.Load() == id {
 		d.currentServer.Store(0)
 		d.requestRestart()
@@ -165,7 +196,13 @@ func (d *Daemon) ActivateEmbyServer(id int64) error {
 		return err
 	}
 	d.currentServer.Store(0)
-	d.requestRestart()
+	invalidateAvatar(id)
+	invalidateAvatar(0)
+	// When a server was written to the config, the config watcher applies it
+	// (one restart). Asking for a restart here too made it restart twice.
+	if id == 0 {
+		d.requestRestart()
+	}
 	return nil
 }
 
@@ -186,17 +223,41 @@ func (d *Daemon) SetCurrentEmbyServer(id int64) error {
 		}
 	}
 	d.currentServer.Store(id)
+	invalidateAvatar(id)
+	if id == 0 {
+		invalidateAvatar(0)
+	}
 	d.requestRestart()
 	return nil
 }
 
 // applyServerToConfig writes one saved server into the YAML server section,
-// preserving the rest of the file (including comments).
+// preserving the rest of the file (including comments). It re-reads the file
+// without environment overrides: values supplied through the environment must
+// not be persisted, and edits the user has not yet triggered a reload for must
+// not be overwritten by the in-memory copy.
 func (d *Daemon) applyServerToConfig(srv *scrape.EmbyServer) error {
-	if d.cfg == nil {
-		return errors.New("配置尚未加载")
+	var cfg *config.Config
+	raw, err := os.ReadFile(d.opts.ConfigPath)
+	switch {
+	case err == nil:
+		cfg, err = config.ParseBytes(raw, d.opts.ConfigPath, false)
+		if err != nil {
+			// The settings page is usable while the YAML is broken; adding a
+			// server must still work and start from defaults.
+			cfg = config.Default()
+		}
+	case errors.Is(err, os.ErrNotExist):
+		// First run: start from defaults rather than refusing, so the very
+		// first server can be added from the settings page.
+		if base := d.config(); base != nil {
+			cfg = base.Clone()
+		} else {
+			cfg = config.Default()
+		}
+	default:
+		return err
 	}
-	cfg := d.cfg.Clone()
 	cfg.Server.Type = config.ServerType(srv.Type)
 	cfg.Server.Address = srv.Address
 	cfg.Server.Username = srv.Username
@@ -236,11 +297,23 @@ var embyAvatarCache = struct {
 	m map[int64]embyAvatar
 }{m: map[int64]embyAvatar{}}
 
+// invalidateAvatar forgets a cached avatar after the server was edited,
+// activated or deleted; id 0 is the config-file default server.
+func invalidateAvatar(id int64) {
+	embyAvatarCache.Lock()
+	delete(embyAvatarCache.m, id)
+	embyAvatarCache.Unlock()
+}
+
 // embyServerFields resolves a server id (0 = config default) to connection
 // fields for the image proxy.
 func (d *Daemon) embyServerFields(id int64) (address, typ, user, pass, key, device string, skip bool) {
 	if id == 0 {
-		s := d.cfg.Server
+		cfg := d.config()
+		if cfg == nil {
+			return
+		}
+		s := cfg.Server
 		return s.Address, string(s.Type), s.Username, s.Password, s.APIKey, s.DeviceName, s.SkipTLSVerify
 	}
 	st := d.local.Load()

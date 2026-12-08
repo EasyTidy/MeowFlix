@@ -36,10 +36,18 @@ type mediaAudio struct {
 	Default  bool   `json:"default,omitempty"`
 }
 
+// mediaChapter is one chapter marker of a movie file.
+type mediaChapter struct {
+	Start float64 `json:"start"` // seconds
+	End   float64 `json:"end,omitempty"`
+	Title string  `json:"title,omitempty"`
+}
+
 type mediaInfoDoc struct {
 	File     string         `json:"file,omitempty"`
 	Versions []mediaVersion `json:"versions,omitempty"`
 	Audio    []mediaAudio   `json:"audio,omitempty"`
+	Chapters []mediaChapter `json:"chapters,omitempty"`
 	ProbeOK  bool           `json:"probe_ok"`
 }
 
@@ -53,6 +61,7 @@ var probeCache = struct {
 type probeEntry struct {
 	size, mod int64
 	audio     []mediaAudio
+	chapters  []mediaChapter
 }
 
 // localMedia lists playable file versions and audio tracks for an item.
@@ -76,7 +85,7 @@ func (h *handler) localMedia(w http.ResponseWriter, r *http.Request) {
 	if it.Kind == scrape.KindSeries {
 		// The hero / play button resolves a series to its resume episode (or
 		// the first episode); probe exactly that file.
-		ep, _, _, ok, err := st.ResumeEpisode(it.Key)
+		ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key)
 		if err != nil {
 			writeErr(w, r, http.StatusInternalServerError, err)
 			return
@@ -84,7 +93,7 @@ func (h *handler) localMedia(w http.ResponseWriter, r *http.Request) {
 		if ok {
 			target = &ep
 		} else {
-			eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 1})
+			eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 1})
 			if err != nil {
 				writeErr(w, r, http.StatusInternalServerError, err)
 				return
@@ -118,8 +127,8 @@ func (h *handler) localMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	if chosen != "" {
 		doc.File = chosen
-		audio, ok := probeAudio(r.Context(), chosen)
-		doc.Audio, doc.ProbeOK = audio, ok
+		audio, chapters, ok := probeMedia(r.Context(), chosen)
+		doc.Audio, doc.Chapters, doc.ProbeOK = audio, chapters, ok
 	}
 	writeJSON(w, http.StatusOK, doc)
 }
@@ -130,10 +139,10 @@ func fileLabel(path string) string {
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
-func probeAudio(ctx context.Context, path string) ([]mediaAudio, bool) {
+func probeMedia(ctx context.Context, path string) ([]mediaAudio, []mediaChapter, bool) {
 	bin, err := findFFprobe()
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	key := path
 	var size, mod int64
@@ -143,7 +152,7 @@ func probeAudio(ctx context.Context, path string) ([]mediaAudio, bool) {
 	probeCache.Lock()
 	if e, ok := probeCache.m[key]; ok && e.size == size && e.mod == mod {
 		probeCache.Unlock()
-		return e.audio, true
+		return e.audio, e.chapters, true
 	}
 	probeCache.Unlock()
 
@@ -151,11 +160,11 @@ func probeAudio(ctx context.Context, path string) ([]mediaAudio, bool) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "-v", "error", "-select_streams", "a",
 		"-show_entries", "stream=index,codec_name,channels,channel_layout:stream_tags=language,title:stream_disposition=default",
-		"-of", "json", path)
+		"-show_chapters", "-of", "json", path)
 	hideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	var doc struct {
 		Streams []struct {
@@ -171,9 +180,18 @@ func probeAudio(ctx context.Context, path string) ([]mediaAudio, bool) {
 				Default int `json:"default"`
 			} `json:"disposition"`
 		} `json:"streams"`
+		Chapters []struct {
+			StartTime string  `json:"start_time"`
+			EndTime   string  `json:"end_time"`
+			Start     float64 `json:"start"`
+			End       float64 `json:"end"`
+			Tags      struct {
+				Title string `json:"title"`
+			} `json:"tags"`
+		} `json:"chapters"`
 	}
 	if json.Unmarshal(out, &doc) != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	audio := make([]mediaAudio, 0, len(doc.Streams))
 	for i, s := range doc.Streams {
@@ -183,8 +201,22 @@ func probeAudio(ctx context.Context, path string) ([]mediaAudio, bool) {
 			Default: s.Disposition.Default == 1,
 		})
 	}
+	var chapters []mediaChapter
+	for _, c := range doc.Chapters {
+		start := c.Start
+		if v, err := strconv.ParseFloat(c.StartTime, 64); err == nil {
+			start = v
+		}
+		end := c.End
+		if v, err := strconv.ParseFloat(c.EndTime, 64); err == nil {
+			end = v
+		}
+		chapters = append(chapters, mediaChapter{
+			Start: start, End: end, Title: strings.TrimSpace(c.Tags.Title),
+		})
+	}
 	probeCache.Lock()
-	probeCache.m[key] = probeEntry{size: size, mod: mod, audio: audio}
+	probeCache.m[key] = probeEntry{size: size, mod: mod, audio: audio, chapters: chapters}
 	probeCache.Unlock()
-	return audio, true
+	return audio, chapters, true
 }

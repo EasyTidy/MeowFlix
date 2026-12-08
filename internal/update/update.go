@@ -16,6 +16,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -23,6 +25,20 @@ import (
 
 // ChecksumsAsset is the checksum file published with every release.
 const ChecksumsAsset = "SHA256SUMS.txt"
+
+// SignatureAsset is an Ed25519 signature over SHA256SUMS.txt, published next
+// to it by the release workflow. Without it a compromised mirror could serve
+// a replacement checksum file along with a replacement binary.
+const SignatureAsset = "SHA256SUMS.txt.sig"
+
+// TrustedPublicKeyHex is the Ed25519 public key (hex, 32 bytes) that signs
+// SHA256SUMS.txt. It is injected at build time:
+//
+//	-X github.com/EasyTidy/MeowFlix/internal/update.TrustedPublicKeyHex=<hex>
+//
+// An empty value keeps the historical behaviour (checksums only) so builds
+// without a configured key still update; set it to enforce signatures.
+var TrustedPublicKeyHex = ""
 
 // DefaultAPIBase is the public GitHub REST API.
 const DefaultAPIBase = "https://api.github.com"
@@ -36,9 +52,14 @@ type Options struct {
 	Mirror         string // download URL prefix or template with {url}; empty = direct
 	Prerelease     bool   // consider pre-releases
 	CurrentVersion string // running version, e.g. v1.2.3
-	Client         *http.Client
-	GOOS, GOARCH   string // target platform; empty = runtime values
-	ExePath        string // executable to replace; empty = os.Executable()
+	// CurrentBuildDate is when the running binary was built. The fourth
+	// version part is MMDD with no year, so a cross-year rebuild cannot be
+	// ordered numerically; comparing publication time with the build date
+	// decides those cases.
+	CurrentBuildDate time.Time
+	Client           *http.Client
+	GOOS, GOARCH     string // target platform; empty = runtime values
+	ExePath          string // executable to replace; empty = os.Executable()
 }
 
 func (o *Options) defaults() {
@@ -72,6 +93,7 @@ type Result struct {
 
 	assetURL     string
 	checksumsURL string
+	signatureURL string
 }
 
 // release is the subset of the GitHub release object we use.
@@ -97,6 +119,37 @@ func AssetName(tag, goos, goarch string) string {
 	return fmt.Sprintf("meowflix_%s_%s_%s%s", tag, goos, goarch, ext)
 }
 
+// requireSecureTransport refuses plain-HTTP update endpoints: both the
+// checksum file and the binary come from them, so an attacker on the path
+// could replace both. Loopback is exempt for tests and local mirrors.
+func requireSecureTransport(apiBase, mirror string) error {
+	if err := requireHTTPS(apiBase, "update.api_base"); err != nil {
+		return err
+	}
+	if mirror != "" && strings.HasPrefix(strings.ToLower(mirror), "http://") {
+		if err := requireHTTPS(mirror, "update.mirror"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func requireHTTPS(raw, name string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("update: invalid %s %q", name, raw)
+	}
+	if u.Scheme == "https" || (u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
+		return nil
+	}
+	return fmt.Errorf("update: %s must use https (refusing %q)", name, raw)
+}
+
+func isLoopbackHost(h string) bool {
+	h = strings.ToLower(h)
+	return h == "localhost" || h == "::1" || h == "127.0.0.1" || strings.HasPrefix(h, "127.")
+}
+
 // MirrorURL rewrites a github.com download URL through mirror. A mirror
 // containing "{url}" is a template; otherwise it is a prefix, the scheme used
 // by common GitHub proxies (https://proxy.example/https://github.com/...).
@@ -116,6 +169,9 @@ func Check(ctx context.Context, opts Options) (*Result, error) {
 	opts.defaults()
 	if strings.Count(opts.Repo, "/") != 1 {
 		return nil, fmt.Errorf("update: repo must be owner/name, got %q", opts.Repo)
+	}
+	if err := requireSecureTransport(opts.APIBase, opts.Mirror); err != nil {
+		return nil, err
 	}
 	rel, err := latestFromAPI(ctx, opts)
 	if err != nil && !opts.Prerelease {
@@ -157,19 +213,30 @@ func buildResult(opts Options, rel *release) *Result {
 	default:
 		res.Available = cmp > 0
 	}
+	if release && ok && rel.TagName != opts.CurrentVersion &&
+		!opts.CurrentBuildDate.IsZero() && !rel.PublishedAt.IsZero() &&
+		rel.PublishedAt.After(opts.CurrentBuildDate) {
+		// The latest release was published after this binary was built, so
+		// it is newer even when the year-less MMDD part compares smaller
+		// (a rebuild in January after a December release).
+		res.Available = true
+	}
 
 	base := fmt.Sprintf("https://github.com/%s/releases/download/%s/", opts.Repo, rel.TagName)
 	res.assetURL = base + url.PathEscape(res.AssetName)
 	res.checksumsURL = base + ChecksumsAsset
+	res.signatureURL = base + SignatureAsset
 	if len(rel.Assets) > 0 {
 		// Release listed by the API: require the platform asset to exist.
-		res.assetURL, res.checksumsURL = "", ""
+		res.assetURL, res.checksumsURL, res.signatureURL = "", "", ""
 		for _, a := range rel.Assets {
 			switch a.Name {
 			case res.AssetName:
 				res.assetURL = a.URL
 			case ChecksumsAsset:
 				res.checksumsURL = a.URL
+			case SignatureAsset:
+				res.signatureURL = a.URL
 			}
 		}
 	}
@@ -182,7 +249,27 @@ func buildResult(opts Options, rel *release) *Result {
 	default:
 		res.Installable = true
 	}
+	// An install into an unwritable directory (a root-owned /usr/bin from a
+	// .deb) would download repeatedly and always fail; say so up front.
+	if res.Installable {
+		if exe, err := executablePath(opts.ExePath); err == nil && !dirWritable(filepath.Dir(exe)) {
+			res.Installable = false
+			res.Reason = fmt.Sprintf("执行文件目录不可写：%s（请用系统包管理器更新）", filepath.Dir(exe))
+		}
+	}
 	return res
+}
+
+// dirWritable reports whether a file can be created in dir.
+func dirWritable(dir string) bool {
+	f, err := os.CreateTemp(dir, ".meowflix-write-test-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
 }
 
 func latestFromAPI(ctx context.Context, opts Options) (*release, error) {

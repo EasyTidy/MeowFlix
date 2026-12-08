@@ -401,8 +401,8 @@ func (w *webview) Terminate() {
 	_, _, _ = w32.User32PostQuitMessage.Call(0)
 }
 
-func (w *webview) Window() unsafe.Pointer {
-	return unsafe.Pointer(w.hwnd)
+func (w *webview) Window() uintptr {
+	return w.hwnd
 }
 
 func (w *webview) Navigate(url string) {

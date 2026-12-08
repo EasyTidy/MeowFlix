@@ -3,8 +3,6 @@
 
 package webview2
 
-import "unsafe"
-
 // This is copied from webview/webview.
 // The documentation is included for convenience.
 
@@ -47,7 +45,7 @@ type WebView interface {
 	// Window returns a native window handle pointer. When using GTK backend the
 	// pointer is GtkWindow pointer, when using Cocoa backend the pointer is
 	// NSWindow pointer, when using Win32 backend the pointer is HWND pointer.
-	Window() unsafe.Pointer
+	Window() uintptr
 
 	// SetTitle updates the title of the native window. Must be called from the UI
 	// thread.

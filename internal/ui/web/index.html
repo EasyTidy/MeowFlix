@@ -362,12 +362,37 @@
       <h2>刮削</h2>
       <p id="scrape-summary" class="muted small"></p>
       <div class="row-actions end">
+        <button type="button" id="scrape-repair" class="small">扫描缺失数据</button>
         <button type="button" id="scrape-start" class="primary">开始扫描</button>
         <button type="button" id="scrape-cancel" hidden>取消扫描</button>
       </div>
       <div class="scrape-progress" id="scrape-progress"><div id="scrape-fill"></div></div>
       <div id="scrape-progress-text" class="muted small"></div>
       <div id="scrape-msg"></div>
+    </div>
+    <div class="card trakt-card">
+      <div class="row-actions between">
+        <div class="card-title">
+          <h2>Trakt 同步</h2>
+          <p class="card-sub">本地库的播放进度与已看记录同步到 Trakt（单向，仅本地库；投屏由 Emby 服务器自行同步）</p>
+        </div>
+        <span id="trakt-state" class="badge">未配置</span>
+      </div>
+      <div class="row-actions trakt-fields">
+        <input id="trakt-client-id" type="text" placeholder="Trakt Client ID" autocomplete="off">
+        <input id="trakt-client-secret" type="password" placeholder="Trakt Client Secret" autocomplete="new-password">
+        <button type="button" id="trakt-save" class="small">保存</button>
+      </div>
+      <div class="row-actions trakt-actions">
+        <button type="button" id="trakt-connect" class="primary">连接 Trakt</button>
+        <button type="button" id="trakt-disconnect" hidden>断开连接</button>
+      </div>
+      <div id="trakt-device" hidden>
+        <p class="muted small">在 <a id="trakt-verify" href="https://trakt.tv/activate" target="_blank" rel="noopener">trakt.tv/activate</a> 输入代码：</p>
+        <p><b id="trakt-code" class="trakt-code"></b></p>
+        <p id="trakt-device-msg" class="muted small"></p>
+      </div>
+      <div id="trakt-msg"></div>
     </div>
     <div class="card">
       <div class="row-actions between">

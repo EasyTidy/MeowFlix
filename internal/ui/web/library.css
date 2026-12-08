@@ -229,6 +229,35 @@ body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(-
 }
 .genres-bar button:hover { border-color: var(--accent2); }
 .row h2 { font-size: 18px; margin: 0 0 12px; padding: 0 28px; display: flex; align-items: baseline; gap: 12px; }
+/* Movie chapters: a horizontal card strip above the cast. */
+.chapters-slot:empty { display: none; }
+.chapter-card { width: 280px; }
+.chapter-art {
+  position: relative; aspect-ratio: 16 / 9; border-radius: 10px;
+  background: rgba(255,255,255,.055);
+  display: grid; place-items: center;
+  color: rgba(255,255,255,.55);
+}
+.chapter-art svg { width: 48px; height: 48px; }
+.chapter-name {
+  margin-top: 10px; font-size: 17px; font-weight: 600; color: #fff;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.chapter-time {
+  margin-top: 4px; font-size: 13px; color: var(--lib-muted);
+  font-variant-numeric: tabular-nums;
+}
+/* "风格" pills under the cast list (Infuse-like). */
+.style-chips { display: flex; gap: 10px; padding: 0 28px 6px; flex-wrap: wrap; }
+.style-chip {
+  display: inline-flex; align-items: center;
+  padding: 9px 22px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.22);
+  background: rgba(255,255,255,.07);
+  color: #fff; font-size: 14px; line-height: 1.2; text-decoration: none;
+  transition: background .15s ease, border-color .15s ease;
+}
+a.style-chip:hover { background: rgba(255,255,255,.14); border-color: var(--accent2); }
 .row h2 a { font-size: 13px; font-weight: 400; color: var(--lib-muted); text-decoration: none; }
 .row h2 a:hover { color: var(--text); }
 .scroller {
@@ -369,6 +398,29 @@ body.local-home .genres-bar button.on { background: linear-gradient(90deg, var(-
 .card-item:focus-visible .art .card-more { opacity: 1; transform: none; }
 .card-item .art .card-more:hover { background: rgba(12,14,18,.88); }
 .card-more svg { width: 16px; height: 16px; fill: currentColor; }
+/* Hover quick actions (favorite / mark played) on local-library cards. */
+.card-item .art .card-actions {
+  position: absolute; left: 6px; bottom: 6px; z-index: 4;
+  display: flex; gap: 6px;
+  opacity: 0; transform: translateY(3px);
+  transition: opacity .15s ease, transform .15s ease;
+}
+.card-item:hover .art .card-actions,
+.card-item:focus-visible .art .card-actions { opacity: 1; transform: none; }
+.card-item .art .card-action {
+  width: 30px; height: 30px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer;
+  font-size: 16px; line-height: 1;
+  border: 1px solid rgba(255,255,255,.25); background: rgba(12,14,18,.62); color: #fff;
+  transition: background .15s ease, transform .15s ease;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.card-item .art .card-action:hover { background: rgba(12,14,18,.88); transform: scale(1.06); }
+.card-item .art .card-action.fav.on { color: #ff7a8a; }
+.card-item .art .card-action.watched.on { background: rgba(46,139,87,.92); border-color: transparent; }
+@media (hover: none) {
+  .card-item .art .card-actions { opacity: 1; transform: none; }
+}
 .fav-mark {
   position: absolute; left: 6px; top: 6px; z-index: 3;
   color: #ff7a8a; font-size: 17px; line-height: 1;

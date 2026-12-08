@@ -243,9 +243,24 @@ async function localHero(items, pageBg, mode) {
   // not wait for a canvas read (which caused a visible colour hop). In the
   // fixed dark/light modes no sampling is needed at all.
   const fixed = fixedAmbient(mode);
-  const palettes = fixed
-    ? items.map(() => fixed)
-    : await Promise.all(items.map((it) => computePalette(it.backdrop_url)));
+  // Render immediately with the active theme colours; sampling the artwork is
+  // only a nicety and must never block the first paint (a slow image host
+  // used to keep the whole home on "loading" until all ten backdrops arrived).
+  const fallback = fixed || {
+    ambient: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() ||
+      (mode === "light" ? "#f6f5f3" : "#101014"),
+    chrome: getComputedStyle(document.documentElement).getPropertyValue("--header-bg").trim() ||
+      (mode === "light" ? "#ffffff" : "#18181d"),
+    light: mode === "light",
+  };
+  let palettes = items.map(() => fallback);
+  if (!fixed) {
+    Promise.all(items.map((it) => computePalette(it.backdrop_url))).then((ps) => {
+      palettes = ps;
+      const p = palettes[current];
+      if (p) setAmbientColor(p.ambient, p.chrome, p.light);
+    }).catch(() => { /* keep theme colours */ });
+  }
   const wrap = el("section", { class: "hero-slide" });
   const dots = el("div", { class: "dots" });
   let current = -1;
@@ -318,12 +333,6 @@ async function viewLocalHome() {
   let doc;
   try { doc = await api("GET", "api/local/home"); } catch (e) { return localError(e); }
   let mode = doc.ambient === "dark" || doc.ambient === "light" ? doc.ambient : "follow";
-  // The theme button previews the home in the chosen light/dark scheme for
-  // this window; the library appearance setting remains the default.
-  try {
-    const homeScheme = sessionStorage.getItem("meowflix-home-scheme");
-    if (homeScheme === "light" || homeScheme === "dark") mode = homeScheme;
-  } catch { /* ignore */ }
   if (window.meowTheme?.isOverridden?.()) {
     const chosen = window.meowTheme.current();
     if (chosen === "light" || chosen === "dark") mode = chosen;
@@ -379,17 +388,19 @@ async function viewLocalHome() {
 async function viewGenre(name) {
   message([el("p", {}, t("正在加载…"))]);
   const items = [];
+  let total = 0;
   for (const kind of ["movie", "series"]) {
     try {
-      const page = await api("GET", "api/local/items?" + new URLSearchParams({ kind, genre: name, limit: 200, sort: "rating" }));
+      const page = await api("GET", "api/local/items?" + new URLSearchParams({ kind, genre: name, limit: 5000, sort: "rating" }));
       items.push(...page.items);
+      total += page.total || page.items.length;
     } catch (e) { return localError(e); }
   }
   if (!items.length) return message([el("p", {}, t("没有找到「{0}」相关的内容。", name))]);
   lib.replaceChildren(
     el("div", { class: "grid-head" },
       el("h1", {}, t("类型：{0}", name)),
-      el("span", { class: "muted small" }, t("共 {0} 部", items.length))),
+      el("span", { class: "muted small" }, t("共 {0} 部", total))),
     el("div", { class: "grid" }, ...items.map((it) => card(it, false))));
   window.scrollTo(0, 0);
 }

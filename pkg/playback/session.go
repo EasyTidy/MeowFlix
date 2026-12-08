@@ -33,15 +33,23 @@ type session struct {
 	playerName  string
 	curIndex    int // queue index of itemID (index itself is owned by run)
 	userStopped bool
+	paused      bool
 	stepDelta   int // set by advance(): +1 next, -1 prev, 0 natural
 }
 
 // run plays queue items until the queue is exhausted, stopped, or ctx is done.
 func (s *session) run() {
-	for s.ctx.Err() == nil && s.index >= 0 && s.index < len(s.queue) {
+	for {
+		// The queue can grow from enqueue() (PlayNext/PlayLast).
+		s.mu.Lock()
+		if s.ctx.Err() != nil || s.index < 0 || s.index >= len(s.queue) {
+			s.mu.Unlock()
+			return
+		}
 		itemID := s.queue[s.index]
 		startTick := s.startTick
 		s.startTick = 0 // only the first item honours the resume position
+		s.mu.Unlock()
 
 		next := s.playItem(itemID, startTick)
 		if next == 0 {
@@ -49,6 +57,26 @@ func (s *session) run() {
 		}
 		s.index += next
 	}
+}
+
+// enqueue appends items to the running queue: PlayLast appends at the end,
+// PlayNext inserts right after the item playing now.
+func (s *session) enqueue(ids []string, last bool) {
+	if len(ids) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if last || s.curIndex >= len(s.queue)-1 {
+		s.queue = append(s.queue, ids...)
+		return
+	}
+	at := s.curIndex + 1
+	q := make([]string, 0, len(s.queue)+len(ids))
+	q = append(q, s.queue[:at]...)
+	q = append(q, ids...)
+	q = append(q, s.queue[at:]...)
+	s.queue = q
 }
 
 // playItem resolves, plays and reports one item. It returns the queue step to
@@ -87,9 +115,10 @@ func (s *session) playItem(itemID string, startTick int64) int {
 
 	s.mu.Lock()
 	s.itemID, s.title, s.playerName, s.curIndex = itemID, req.Title, pl.Name(), s.index
+	s.paused = false
 	s.mu.Unlock()
 	s.setHandle(handle)
-	return s.reportUntilExit(item, dec, handle)
+	return s.reportUntilExit(item, dec, handle, req.StartSec)
 }
 
 // resolve fetches playback info and runs the resolver decision for itemID.
@@ -130,7 +159,7 @@ func (s *session) finalizeOpenlist(log *slog.Logger, item *mediaserver.MediaItem
 
 // reportUntilExit sends start/progress/stop check-ins while the player runs,
 // then returns the next queue step based on how playback ended.
-func (s *session) reportUntilExit(item *mediaserver.MediaItem, dec resolver.Decision, h player.Handle) int {
+func (s *session) reportUntilExit(item *mediaserver.MediaItem, dec resolver.Decision, h player.Handle, startPos float64) int {
 	srv := s.ctrl.opts.Server
 	base := s.baseState(item, dec)
 
@@ -141,10 +170,22 @@ func (s *session) reportUntilExit(item *mediaserver.MediaItem, dec resolver.Deci
 	done := make(chan float64, 1)
 	go func() { pos, _ := h.Wait(); done <- pos }()
 
-	var lastPos, lastDur float64
+	// Seed with the resume position: stopping within the first tick (or a
+	// player that cannot report progress) must still report where playback
+	// started, not 0.
+	lastPos, lastDur := startPos, 0.0
 	for {
 		select {
 		case <-s.ctx.Done():
+			// Stop may have been requested mid-tick; take one last reading.
+			if pos, dur, ok := h.Progress(); ok {
+				if pos > 0 {
+					lastPos = pos
+				}
+				if dur > 0 {
+					lastDur = dur
+				}
+			}
 			s.reportStop(base, lastPos)
 			return 0
 		case <-ticker.C:
@@ -152,6 +193,7 @@ func (s *session) reportUntilExit(item *mediaserver.MediaItem, dec resolver.Deci
 				lastPos, lastDur = pos, dur
 				st := base
 				st.PositionTicks = secToTicks(pos)
+				st.IsPaused = s.isPaused()
 				_ = srv.ReportProgress(s.ctx, st)
 			}
 		case pos := <-done:
@@ -194,8 +236,11 @@ func (s *session) baseState(item *mediaserver.MediaItem, dec resolver.Decision) 
 	if dec.Source != nil {
 		msID = dec.Source.ID
 	}
+	// Report the Emby stream index, not mpv's per-type ordinal.
 	subIdx := -1
-	if dec.SubIndex > 0 {
+	if dec.SubEmbyIndex > 0 {
+		subIdx = dec.SubEmbyIndex
+	} else if dec.SubIndex > 0 {
 		subIdx = dec.SubIndex
 	}
 	return mediaserver.PlaybackState{
@@ -254,6 +299,14 @@ func (s *session) setHandle(h player.Handle) {
 
 func (s *session) control(c player.Control) {
 	s.mu.Lock()
+	switch c.Cmd {
+	case player.CtrlPause:
+		s.paused = true
+	case player.CtrlUnpause:
+		s.paused = false
+	case player.CtrlPlayPause:
+		s.paused = !s.paused
+	}
 	h := s.handle
 	s.mu.Unlock()
 	if h != nil {
@@ -263,16 +316,27 @@ func (s *session) control(c player.Control) {
 	}
 }
 
+func (s *session) isPaused() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.paused
+}
+
 // advance requests moving to another queue item: it records the delta and quits
 // the current player so the run loop applies it.
 func (s *session) advance(delta int) {
 	s.mu.Lock()
+	// With nothing playing the request has no effect and must not be
+	// remembered for the next item. "Previous" on the first item is a no-op,
+	// not a request to end the whole session.
+	if s.handle == nil || (delta < 0 && s.curIndex == 0) {
+		s.mu.Unlock()
+		return
+	}
 	s.stepDelta = delta
 	h := s.handle
 	s.mu.Unlock()
-	if h != nil {
-		_ = h.Control(player.Control{Cmd: player.CtrlStop})
-	}
+	_ = h.Control(player.Control{Cmd: player.CtrlStop})
 }
 
 // stop marks the session as user-stopped and tears down the player + context.

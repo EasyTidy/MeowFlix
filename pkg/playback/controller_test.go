@@ -2,6 +2,8 @@ package playback
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -103,6 +105,9 @@ func newTestController(srv mediaserver.Server, pl player.Player) *Controller {
 		Players:       oneSelector{pl},
 		ResolverCfg:   resolver.Config{PathMaps: []resolver.PathMap{{Src: "/mnt/disk1", Dst: "/local"}}},
 		ProgressEvery: 10 * time.Millisecond,
+		// Discard output: the first real log write lazy-loads the timezone on
+		// non-English Windows and used to make timing assertions flaky.
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 }
 
@@ -140,7 +145,12 @@ func TestNoAutoNextWhenStoppedEarly(t *testing.T) {
 		ItemIDs: []string{"a", "b"}, Command: remote.PlayNow,
 	}})
 
-	time.Sleep(200 * time.Millisecond)
+	// Poll until the session ends instead of sleeping a fixed 200ms: under a
+	// loaded test run the start can take longer than that (T1).
+	deadline := time.Now().Add(10 * time.Second)
+	for c.Active() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if got := srv.startedItems(); len(got) != 1 || got[0] != "a" {
 		t.Fatalf("started = %v, want only [a]", got)
 	}

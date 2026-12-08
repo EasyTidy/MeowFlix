@@ -48,7 +48,13 @@ function animateRoute(prev, name) {
   setTimeout(() => target.classList.remove(cls), 520);
 }
 
+let routeSeq = 0;
+
 async function route() {
+  // Each navigation gets a number. A slow view checks it after its awaits;
+  // without this a late home page could overwrite the movies page the user
+  // opened meanwhile (the URL stayed #/movies but the content was the home).
+  const seq = ++routeSeq;
   // A previous grid's sentinel / lazy cards may still be observed after their
   // DOM is gone.
   if (listObserver) { listObserver.disconnect(); listObserver = null; }
@@ -60,7 +66,10 @@ async function route() {
   const params = new URLSearchParams(query || "");
   const parts = path.split("/").filter(Boolean);
   const name = parts[0] || "home";
-  // Non-home library pages inherit the home's light/dark appearance.
+  // Non-home library pages inherit the home's light/dark appearance; every
+  // other page (settings, the Emby source) follows ui.theme.
+  const localPage = source === "local" && (name === "home" || LOCAL_THEME_ROUTES.has(name));
+  if (!localPage) window.meowTheme?.clearTemporary?.();
   if (LOCAL_THEME_ROUTES.has(name)) await syncLocalAppearance();
   if (name !== "item") lastListRoute = location.hash || "#/home";
   document.querySelectorAll(".mainnav a, .nav-bottom a, #top-settings").forEach((a) => a.classList.toggle("active", a.dataset.route === name));
@@ -110,6 +119,12 @@ async function route() {
     default: viewDone = viewHome();
   }
   await viewDone;
+  if (seq !== routeSeq) {
+    // This view finished after a newer navigation started; its DOM writes are
+    // stale. Re-render the current route so they do not win.
+    route();
+    return;
+  }
   animateRoute(lastRouteName, name);
   lastRouteName = name;
 }
@@ -137,9 +152,13 @@ window.onStatus = (s) => {
   }
   renderNow(s.now_playing);
   if (!sourceChosen) {
+    const before = source;
     source = s.local && s.local_items > 0 ? "local" : "emby";
     sourceChosen = true;
     renderSourceButtons();
+    // The first status can arrive after the 4-second fallback already drew
+    // the page for the wrong source; redraw instead of leaving it wrong.
+    if (!firstRoute && source !== before) route();
   }
   // Land on the settings page only when there is nothing local to browse.
   if (firstRoute) {
@@ -244,7 +263,6 @@ window.meowToggleNav = () => setNavCollapsed(!document.body.classList.contains("
 // theme button uses it so the home and the rest of the UI stay in sync.
 window.meowHomeTheme = (theme) => {
   if (theme !== "light" && theme !== "dark") return;
-  try { sessionStorage.setItem("meowflix-home-scheme", theme); } catch { /* ignore */ }
   localAppearance = theme;
   applyLocalAppearance(theme);
   if (document.body.classList.contains("local-home") && source === "local") route();

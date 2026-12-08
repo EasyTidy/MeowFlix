@@ -92,12 +92,18 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 	}
 
 	h := &handle{cmd: cmd, canSeek: true, done: make(chan struct{})}
-	conn, err := dialWithRetry(ctx, dialAddr, p.dialTimeout)
+	// Reap the process even if the IPC handshake never succeeds, so a failed
+	// start does not leave a zombie and does not wait out the full timeout.
+	go h.watch()
+	conn, err := dialWithRetry(ctx, dialAddr, p.dialTimeout, h.done)
 	if err != nil {
 		_ = cmd.Process.Kill()
+		<-h.done
 		return nil, fmt.Errorf("connect mpv ipc: %w", err)
 	}
+	h.mu.Lock()
 	h.ipc = newIPCClient(conn, h.onEvent)
+	h.mu.Unlock()
 
 	// Observe playback properties for progress reporting.
 	obsCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -106,7 +112,6 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 	_ = h.ipc.observeProperty(obsCtx, obsDuration, "duration")
 	_ = h.ipc.observeProperty(obsCtx, obsPause, "pause")
 
-	go h.watch()
 	return h, nil
 }
 
@@ -160,7 +165,12 @@ func (h *handle) watch() {
 func (h *handle) signalDone() {
 	h.doneOnce.Do(func() {
 		close(h.done)
-		_ = h.ipc.Close()
+		h.mu.RLock()
+		ipc := h.ipc
+		h.mu.RUnlock()
+		if ipc != nil {
+			_ = ipc.Close()
+		}
 	})
 }
 

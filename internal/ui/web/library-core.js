@@ -23,12 +23,18 @@ const LOCAL_THEME_ROUTES = new Set(["recent", "movies", "tv", "genre", "collecti
 let localAppearance = "";
 let localNoTopFade = false; // library.top_fade == false: floating glass header
 let localSettingsLoaded = false;
-let appliedLocalAppearance = "";
 function applyLocalAppearance(mode) {
-  if (mode !== "light" && mode !== "dark") return;
-  if (appliedLocalAppearance === mode) return;
-  appliedLocalAppearance = mode;
-  if (window.meowTheme?.current?.() !== mode) window.meowTheme.set(mode);
+  // Apply the library's light/dark as a page-scoped scheme. It used to be
+  // written to the global theme override, so the settings page turned dark
+  // and ui.theme stopped mattering; and a stale "already applied" cache made
+  // the home stay dark after the override was cleared.
+  if (mode === "light" || mode === "dark") window.meowTheme?.setTemporary?.(mode);
+  else window.meowTheme?.clearTemporary?.();
+}
+// releaseLocalTheme restores the configured/app theme when leaving the local
+// library (settings, the Emby source).
+function releaseLocalTheme() {
+  if (source !== "local") window.meowTheme?.clearTemporary?.();
 }
 async function syncLocalAppearance() {
   if (source !== "local") return;
@@ -228,8 +234,12 @@ function notConnected(err) {
 let playChoice = { path: "", audio: 0 };
 
 async function play(itemId, fromStart, useChoice) {
-  if (source === "local") {
-    try {
+  // A double click fires two requests; for local playback that used to start
+  // two players (one of which was then untracked).
+  if (playLock) return;
+  playLock = true;
+  try {
+    if (source === "local") {
       const body = { id: Number(itemId), from_start: !!fromStart };
       if (useChoice && playChoice.path) {
         body.path = playChoice.path;
@@ -237,14 +247,8 @@ async function play(itemId, fromStart, useChoice) {
       }
       await api("POST", "api/local/play", body);
       toast(t("已在本机播放器中开始播放"));
-    } catch (e) {
-      toast(t("播放失败：") + e.message, true);
+      return;
     }
-    return;
-  }
-  if (playLock) return;
-  playLock = true;
-  try {
     const s = await api("POST", "api/play", { item_id: itemId, from_start: !!fromStart });
     toast(t("已在本机播放器中开始播放"));
     renderNow(s.now_playing);
@@ -278,6 +282,28 @@ function card(it, wide) {
   else if (it.played) art.append(el("span", { class: "badge-corner done" }, "✓"));
   if (!isCollection) art.append(playBadge());
   if (it.favorite) art.append(el("span", { class: "fav-mark", title: t("已收藏") }, "♥"));
+  // Hover quick actions for the local library: favorite and mark played.
+  if (source === "local" && !isCollection) {
+    const favLabel = t(it.favorite ? "取消收藏" : "收藏");
+    const favBtn = el("button", {
+      type: "button", class: "card-action fav" + (it.favorite ? " on" : ""),
+      title: favLabel, "aria-label": favLabel,
+    }, "♥");
+    favBtn.addEventListener("click", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      toggleFavorite(it);
+    });
+    const watchLabel = t(it.played ? "标记为未播放" : "标记为已播放");
+    const watchBtn = el("button", {
+      type: "button", class: "card-action watched" + (it.played ? " on" : ""),
+      title: watchLabel, "aria-label": watchLabel,
+    }, "✓");
+    watchBtn.addEventListener("click", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      toggleWatched(it);
+    });
+    art.append(el("div", { class: "card-actions" }, favBtn, watchBtn));
+  }
   // Hover menu for local movies/shows: favorite, identify, refresh, play.
   if (source === "local" && (it.type === "Movie" || it.type === "Series")) {
     const more = el("button", { type: "button", class: "card-more", title: t("更多操作"), "aria-label": t("更多操作") });
@@ -302,7 +328,8 @@ function card(it, wide) {
   const href = isCollection
     ? `#/collection/${encodeURIComponent(it.id)}`
     : `#/item/${encodeURIComponent(target)}`;
-  const a = el("a", { class: "card-item" + (wide ? " wide" : ""), href, title: it.name, "data-id": String(it.id) },
+  const a = el("a", { class: "card-item" + (wide ? " wide" : ""), href, title: it.name,
+    "data-id": String(it.id), "data-type": it.type || "" },
     art, el("div", { class: "title" }, title), el("div", { class: "sub" }, sub || " "));
   // The overlay plays directly; the rest of the card opens the detail page.
   art.querySelector(".play-overlay")?.addEventListener("click", (ev) => {
@@ -335,6 +362,13 @@ function updateCard(node, it) {
     };
     probe.src = url;
   }
+  const watchBtn = art.querySelector(".card-action.watched");
+  if (watchBtn) {
+    const label = t(it.played ? "标记为未播放" : "标记为已播放");
+    watchBtn.classList.toggle("on", !!it.played);
+    watchBtn.title = label;
+    watchBtn.setAttribute("aria-label", label);
+  }
   const title = node.querySelector(".title");
   if (title && title.textContent !== it.name) title.textContent = it.name;
   const sub = node.querySelector(".sub");
@@ -359,6 +393,7 @@ function openCardMenu(x, y, it) {
   const items = [
     action(t("播放"), "▶", () => play(it.id)),
     action(it.favorite ? t("取消收藏") : t("收藏"), "♥", () => toggleFavorite(it)),
+    action(it.played ? t("标记为未播放") : t("标记为已播放"), "✓", () => toggleWatched(it)),
     action(t("识别…"), "⌕", () => openMatch(it)),
   ];
   if (it.tmdb_id) items.push(action(t("刷新元数据"), "↻", () => refreshLocalItem(it)));
@@ -376,12 +411,60 @@ async function toggleFavorite(it) {
   try {
     await api("POST", "api/local/favorite", { id: Number(it.id), favorite });
     it.favorite = favorite;
-    document.querySelectorAll(`.card-item[data-id="${it.id}"] .art`).forEach((art) => {
+    // Collection cards share the TMDB-collection id space with item row ids;
+    // matching the type as well stops the same-numbered collection card from
+    // also getting the ♥.
+    document.querySelectorAll(`.card-item[data-id="${it.id}"][data-type="${it.type}"] .art`).forEach((art) => {
       const mark = art.querySelector(".fav-mark");
       if (favorite && !mark) art.append(el("span", { class: "fav-mark", title: t("已收藏") }, "♥"));
       else if (!favorite && mark) mark.remove();
+      const btn = art.querySelector(".card-action.fav");
+      if (btn) {
+        const label = t(favorite ? "取消收藏" : "收藏");
+        btn.classList.toggle("on", favorite);
+        btn.title = label;
+        btn.setAttribute("aria-label", label);
+      }
     });
     toast(t(favorite ? "已加入收藏" : "已取消收藏"));
+  } catch (e) {
+    toast(t("操作失败：") + e.message, true);
+  }
+}
+
+// toggleWatched marks a movie/episode played (a series: all its episodes) or
+// clears the progress again.
+async function toggleWatched(it) {
+  const watched = !it.played;
+  try {
+    await api("POST", "api/local/watched", { id: Number(it.id), watched });
+    it.played = watched;
+    if (watched) {
+      it.position = 0;
+      it.duration = 0;
+      it.played_percentage = 0;
+    }
+    document.querySelectorAll(`.card-item[data-id="${it.id}"][data-type="${it.type}"]`).forEach((node) => {
+      const art = node.querySelector(".art");
+      if (!art) return;
+      const btn = art.querySelector(".card-action.watched");
+      if (btn) {
+        const label = t(watched ? "标记为未播放" : "标记为已播放");
+        btn.classList.toggle("on", watched);
+        btn.title = label;
+        btn.setAttribute("aria-label", label);
+      }
+      if (watched) {
+        art.querySelector(".progress")?.remove();
+        art.querySelectorAll(".badge-corner").forEach((b) => b.remove());
+        if (!art.querySelector(".badge-corner.done")) art.append(el("span", { class: "badge-corner done" }, "✓"));
+        // A finished episode no longer belongs in the wide "continue" shelf.
+        if (node.classList.contains("wide")) node.remove();
+      } else {
+        art.querySelector(".badge-corner.done")?.remove();
+      }
+    });
+    toast(t(watched ? "已标记为已播放" : "已标记为未播放"));
   } catch (e) {
     toast(t("操作失败：") + e.message, true);
   }
@@ -390,10 +473,11 @@ async function toggleFavorite(it) {
 async function refreshLocalItem(it) {
   if (!it.tmdb_id) return;
   try {
-    toast(t("正在刷新元数据…"));
-    await api("POST", "api/scrape/match", { id: Number(it.id), tmdb_id: Number(it.tmdb_id) });
-    toast(t("元数据已刷新"));
-    window.meowLibraryRefresh?.(true);
+    // Queued in the daemon: the bubble shows progress and the page refreshes
+    // when it finishes, even if this window is closed meanwhile.
+    await api("POST", "api/scrape/refresh", { id: Number(it.id) });
+    toast(t("已转入后台识别"));
+    window.meowWatchIdentify?.();
   } catch (e) {
     toast(t("刷新失败：") + e.message, true);
   }

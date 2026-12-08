@@ -4,6 +4,10 @@ package instance
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -25,4 +29,24 @@ func Alive(pid int) bool {
 	}
 	const stillActive = 259
 	return code == stillActive
+}
+
+// SameImage reports whether pid still runs this executable. A reused pid
+// belongs to an unrelated process and must not block a new daemon.
+func SameImage(pid int) bool {
+	self, err := os.Executable()
+	if err != nil {
+		return true
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		// Access denied: assume it is still ours rather than start a duplicate.
+		return errors.Is(err, windows.ERROR_ACCESS_DENIED)
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, windows.MAX_PATH)
+	if err := windows.GetModuleFileNameEx(h, 0, unsafe.SliceData(buf), uint32(len(buf))); err != nil {
+		return true
+	}
+	return strings.EqualFold(filepath.Clean(windows.UTF16ToString(buf)), filepath.Clean(self))
 }

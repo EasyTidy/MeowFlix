@@ -144,6 +144,99 @@ func TestProgressContinue(t *testing.T) {
 	}
 }
 
+// TestMissingMetadataQueries: the repair pass only picks matched rows with a
+// missing core field, plus failed rows with paths.
+func TestMissingMetadataQueries(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/repair", "movies")
+	full := &Item{Key: "m:full", Kind: KindMovie, Title: "Full", Year: 2020,
+		TMDBID: 1, State: MatchAuto, Poster: "/p.jpg", Backdrop: "/b.jpg",
+		Overview: "x", Runtime: 100, Genres: []string{"动作"}, People: []Person{{Name: "Actor"}},
+		CollectionChecked: true, Paths: []string{"/m/full.mkv"}}
+	partial := &Item{Key: "m:partial", Kind: KindMovie, Title: "Partial", Year: 2021,
+		TMDBID: 2, State: MatchAuto, Paths: []string{"/m/partial.mkv"}}
+	failed := &Item{Key: "m:failed", Kind: KindMovie, Title: "Failed", Year: 2022,
+		State: MatchFailed, Paths: []string{"/m/failed.mkv"}}
+	// Series keep runtime=0 by design; that must not make them "missing".
+	series := &Item{Key: "s:full", Kind: KindSeries, Title: "Show", Year: 2020,
+		TMDBID: 3, State: MatchAuto, Poster: "/p.jpg", Backdrop: "/b.jpg",
+		Overview: "x", Genres: []string{"剧情"}, People: []Person{{Name: "Actor"}},
+		Paths: []string{"/m/show"}}
+	if err := st.ReplaceItems(lib.ID, []*Item{full, partial, failed, series}); err != nil {
+		t.Fatal(err)
+	}
+	missing, err := st.ItemsMissingMetadata(10)
+	if err != nil || len(missing) != 1 || missing[0].Key != "m:partial" {
+		t.Fatalf("missing = %+v (%v)", missing, err)
+	}
+	bad, err := st.ItemsFailed(10)
+	if err != nil || len(bad) != 1 || bad[0].Key != "m:failed" {
+		t.Fatalf("failed = %+v (%v)", bad, err)
+	}
+}
+
+func TestWatchedState(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/watched", "movies")
+	items := []*Item{
+		{Key: "m:movie", Kind: KindMovie, Title: "Movie", Runtime: 100},
+		{Key: "s:show", Kind: KindSeries, Title: "Show", SeriesKey: "s:show"},
+		{Key: "e:s:show:1:1", Kind: KindEpisode, Title: "E1", Season: 1, Episode: 1, SeriesKey: "s:show", Runtime: 40},
+		{Key: "e:s:show:1:2", Kind: KindEpisode, Title: "E2", Season: 1, Episode: 2, SeriesKey: "s:show", Runtime: 40},
+	}
+	if err := st.ReplaceItems(lib.ID, items); err != nil {
+		t.Fatal(err)
+	}
+	all, _, _ := st.ListItems(Query{})
+	byKey := map[string]Item{}
+	for _, it := range all {
+		byKey[it.Key] = it
+	}
+	movie, ep1 := byKey["m:movie"], byKey["e:s:show:1:1"]
+
+	if err := st.SetItemWatched(movie.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := st.ProgressBatch([]int64{movie.ID, ep1.ID})
+	if !info[movie.ID].Played() || info[movie.ID].Duration != 6000 {
+		t.Fatalf("movie watch info = %+v", info[movie.ID])
+	}
+	if _, ok := info[ep1.ID]; ok {
+		t.Fatal("unwatched episode has progress")
+	}
+	if err := st.SetItemWatched(movie.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := st.Progress(movie.ID); ok {
+		t.Fatal("unwatch left progress behind")
+	}
+
+	if err := st.SetSeriesWatched(lib.ID, "s:show", true); err != nil {
+		t.Fatal(err)
+	}
+	played, err := st.SeriesPlayed(lib.ID, []string{"s:show"})
+	if err != nil || !played["s:show"] {
+		t.Fatalf("series played = %v (%v)", played, err)
+	}
+	if cont, _ := st.Continue(lib.ID, 10); len(cont) != 0 {
+		t.Fatalf("watched series still in continue: %+v", cont)
+	}
+	if err := st.SetSeriesWatched(lib.ID, "s:show", false); err != nil {
+		t.Fatal(err)
+	}
+	if played, _ := st.SeriesPlayed(lib.ID, []string{"s:show"}); played["s:show"] {
+		t.Fatal("series still played after unwatch")
+	}
+}
+
 func TestStoreCollections(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {

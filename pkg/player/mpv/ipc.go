@@ -169,7 +169,7 @@ func jsonNumber(raw json.RawMessage, f *float64) error {
 
 // dialWithRetry repeatedly attempts to dial the IPC endpoint until it succeeds
 // or the deadline passes (mpv needs a moment after launch to create the socket).
-func dialWithRetry(ctx context.Context, addr string, timeout time.Duration) (net.Conn, error) {
+func dialWithRetry(ctx context.Context, addr string, timeout time.Duration, exited <-chan struct{}) (net.Conn, error) {
 	deadline := time.Now().Add(timeout)
 	var lastErr error
 	for time.Now().Before(deadline) {
@@ -182,6 +182,8 @@ func dialWithRetry(ctx context.Context, addr string, timeout time.Duration) (net
 		}
 		lastErr = err
 		select {
+		case <-exited:
+			return nil, fmt.Errorf("mpv exited before its IPC server came up")
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-time.After(50 * time.Millisecond):

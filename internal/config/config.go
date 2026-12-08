@@ -391,9 +391,11 @@ func (c *Config) applyEnvOverrides() {
 func (c *Config) Validate() error {
 	if c.Server.Enabled {
 		switch c.Server.Type {
-		case ServerEmby, ServerJellyfin, ServerPlex:
+		case ServerEmby, ServerJellyfin:
 		default:
-			return fmt.Errorf("server.type must be emby|jellyfin|plex, got %q", c.Server.Type)
+			// Plex is not implemented; accepting it only produced a retry
+			// loop with an error every 15 seconds.
+			return fmt.Errorf("server.type must be emby|jellyfin, got %q", c.Server.Type)
 		}
 		if strings.TrimSpace(c.Server.Address) == "" {
 			return fmt.Errorf("server.address is required")

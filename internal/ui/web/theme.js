@@ -10,8 +10,14 @@
   const TITLE_BAR = { light: "#ffffff", dark: "#18181d" };
   const media = window.matchMedia("(prefers-color-scheme: dark)");
   let configured = "auto";
+  // temporary is a page-scoped scheme (the local library's ambient setting).
+  // It is deliberately not persisted: the settings page must keep following
+  // ui.theme, and saving the config arms the "returning home re-applies the
+  // library look" path instead of a stale in-memory cache.
+  let temporary = null;
 
   function effective() {
+    if (temporary === "light" || temporary === "dark") return temporary;
     const pref = localStorage.getItem(KEY) || configured;
     if (pref === "light" || pref === "dark") return pref;
     return media.matches ? "dark" : "light";
@@ -52,11 +58,25 @@
     // set switches to an explicit light/dark and remembers it for this window.
     set(t) {
       if (t !== "light" && t !== "dark") return;
+      temporary = null;
       localStorage.setItem(KEY, t);
+      apply();
+    },
+    // setTemporary applies a page-scoped scheme without touching the stored
+    // override (the library page's ambient look).
+    setTemporary(t) {
+      if (t !== "light" && t !== "dark") return;
+      temporary = t;
+      apply();
+    },
+    clearTemporary() {
+      if (temporary === null) return;
+      temporary = null;
       apply();
     },
     // toggle flips light/dark and remembers it in this browser.
     toggle() {
+      temporary = null;
       const next = effective() === "dark" ? "light" : "dark";
       // Matching the configured/system choice needs no override.
       const base = configured === "auto" ? (media.matches ? "dark" : "light") : configured;
@@ -64,7 +84,7 @@
       apply();
     },
     // clearOverride drops the toggle's choice (after saving ui.theme).
-    clearOverride() { localStorage.removeItem(KEY); apply(); },
+    clearOverride() { temporary = null; localStorage.removeItem(KEY); apply(); },
     // setIcon / titleChanged keep the native window icon and title in sync.
     setIcon(style) { if (style && style !== icon) { icon = style; syncChrome(); } },
     titleChanged: syncChrome,

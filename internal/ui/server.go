@@ -10,7 +10,9 @@ package ui
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +22,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -147,12 +150,25 @@ type Backend interface {
 	// LocalPlay plays a local-library item; LocalStop stops it.
 	LocalPlay(itemID int64, opts LocalPlayOptions) error
 	LocalStop() error
+	// LocalWatched marks a local item (series = all episodes) played or
+	// unplayed.
+	LocalWatched(itemID int64, watched bool) error
+	// Trakt integration (local library -> Trakt, one way).
+	TraktStatus() TraktStatus
+	TraktSaveSettings(clientID, clientSecret string) error
+	TraktStartDevice() (*TraktDevice, error)
+	TraktPollDevice(deviceCode string) (TraktPoll, error)
+	TraktDisconnect() error
 	// Scraping management.
 	ScrapeStatus() ScrapeStatus
 	ScrapeStart(root string) error
 	ScrapeCancel()
 	ScrapeSearch(ctx context.Context, query, kind string) ([]ScrapeHit, error)
+	// ScrapeRepair refetches missing metadata and retries failed matches in
+	// the background.
+	ScrapeRepair() error
 	ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error
+	ScrapeRefresh(ctx context.Context, itemID int64) error
 	// Library management (stored in SQLite).
 	Libraries() ([]scrape.Library, error)
 	AddLibrary(name, path, kind string) (*scrape.Library, error)
@@ -186,11 +202,11 @@ func (s *Server) LoginURL() string {
 // URL is the page address, e.g. http://127.0.0.1:18096/.
 func (s *Server) URL() string { return s.url }
 
-// Close stops the server.
+// Close stops the server immediately. Graceful shutdown would wait for the
+// very request that changed ui.listen/ui.enabled (it triggered this close from
+// inside its own handler), blocking the settings page for the full timeout.
 func (s *Server) Close() {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	_ = s.srv.Shutdown(ctx)
+	_ = s.srv.Close()
 }
 
 // Start listens on listen (a loopback host:port) and serves the page. Access
@@ -212,7 +228,9 @@ func Start(listen string, b Backend, auth *Auth, log *slog.Logger) (*Server, err
 			Handler:           h.routes(),
 			ReadHeaderTimeout: 10 * time.Second,
 		},
-		url:  "http://" + displayHost(listen, addr.Port) + "/",
+		// Use the address the listener actually bound to: with ui.listen on
+		// [::1] the link must not point at 127.0.0.1 (nothing listens there).
+		url:  "http://" + net.JoinHostPort(addr.IP.String(), fmt.Sprint(addr.Port)) + "/",
 		auth: auth,
 	}
 	h.server = s
@@ -224,14 +242,6 @@ func Start(listen string, b Backend, auth *Auth, log *slog.Logger) (*Server, err
 	return s, nil
 }
 
-func displayHost(listen string, port int) string {
-	host, _, _ := net.SplitHostPort(listen)
-	if host == "" || host == "::1" {
-		host = "127.0.0.1"
-	}
-	return net.JoinHostPort(host, fmt.Sprint(port))
-}
-
 func allowedHosts(listen string, port int) map[string]bool {
 	p := fmt.Sprint(port)
 	hosts := map[string]bool{
@@ -239,10 +249,26 @@ func allowedHosts(listen string, port int) map[string]bool {
 		net.JoinHostPort("localhost", p): true,
 		net.JoinHostPort("::1", p):       true,
 	}
+	if port == 80 {
+		// Browsers omit the default port from the Host header.
+		hosts["127.0.0.1"], hosts["localhost"], hosts["[::1]"] = true, true, true
+	}
 	if host, _, err := net.SplitHostPort(listen); err == nil && host != "" {
 		hosts[net.JoinHostPort(host, p)] = true
+		if port == 80 {
+			hosts["["+host+"]"] = true
+		}
 	}
 	return hosts
+}
+
+// cleanPath unescapes and normalises a request path so that access checks see
+// the same path the file server will use ("/icons/%2e%2e/app.js").
+func cleanPath(p string) string {
+	if u, err := url.PathUnescape(p); err == nil {
+		p = u
+	}
+	return path.Clean("/" + p)
 }
 
 type handler struct {
@@ -250,14 +276,16 @@ type handler struct {
 	log    *slog.Logger
 	auth   *Auth
 	hosts  map[string]bool
-	cookie string // per-port name: cookies are shared across ports of a host
+	cookie string // per-port name; changing ui.listen requires a fresh login
 	server *Server
 
 	// Home billboard: drawn once per daemon run so it stays stable across
 	// navigation and reshuffles on restart.
-	featuredMu   sync.Mutex
-	featuredRaw  []scrape.Item
-	featuredDone bool
+	featuredMu      sync.Mutex
+	featuredRaw     []scrape.Item
+	featuredDone    bool
+	featuredCount   int
+	featuredUpdated int64
 }
 
 // noCachePage makes the WebView revalidate the app shell and assets so a new
@@ -290,21 +318,48 @@ func (h *handler) routes() http.Handler {
 	h.libraryRoutes(mux)
 	h.localRoutes(mux)
 	h.scrapeRoutes(mux)
+	h.traktRoutes(mux)
 	mux.HandleFunc("GET /login", h.login)
 	mux.HandleFunc("POST /api/launch", h.launch)
-	return h.guard(h.requireSession(mux))
+	return h.recoverer(h.guard(h.requireSession(mux)))
+}
+
+// recoverer turns a handler panic into a 500 instead of dropping the
+// connection (a nil config used to panic the server listing servers).
+func (h *handler) recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				h.log.Error("settings page panic", slog.Any("panic", rec), slog.String("path", r.URL.Path))
+				defer func() { _ = recover() }() // headers may already be written
+				writeErr(w, r, http.StatusInternalServerError, errors.New("internal error"))
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
 }
 
 // public paths work without a session: the login exchange and what the
-// "locked" page needs to render.
-func public(path string) bool {
-	return path == "/login" || path == "/api/launch" || path == "/style.css" || path == "/theme.js" || path == "/i18n.js" || path == "/manifest.webmanifest" || strings.HasPrefix(path, "/icons/")
+// "locked" page needs to render. The path is normalised first, so
+// "/icons/%2e%2e/app.js" is not treated as a public icon.
+func public(p string) bool {
+	p = cleanPath(p)
+	return p == "/login" || p == "/api/launch" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/")
 }
 
 // requireSession lets requests through only with a session cookie.
 func (h *handler) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if public(r.URL.Path) || h.validSession(r) {
+		if c, err := r.Cookie(h.cookie); err == nil && h.auth.validSession(c.Value) {
+			// Slide the session forward: a settings window left open for
+			// more than 12 hours should not force a re-login on every call.
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				h.setSessionCookie(w, c.Value)
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if public(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -321,6 +376,17 @@ func (h *handler) requireSession(next http.Handler) http.Handler {
 func (h *handler) validSession(r *http.Request) bool {
 	c, err := r.Cookie(h.cookie)
 	return err == nil && h.auth.validSession(c.Value)
+}
+
+func (h *handler) setSessionCookie(w http.ResponseWriter, value string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     h.cookie,
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   int(sessionTTL.Seconds()),
+	})
 }
 
 const lockedPage = `<!doctype html>
@@ -342,14 +408,7 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, lockedPage)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     h.cookie,
-		Value:    session,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   int(sessionTTL.Seconds()),
-	})
+	h.setSessionCookie(w, session)
 	http.Redirect(w, r, "/"+safeFragment(r.URL.Query().Get("next")), http.StatusSeeOther)
 }
 
@@ -445,6 +504,19 @@ type configDoc struct {
 	Config     *config.Config `json:"config"`
 	Exists     bool           `json:"exists"`
 	ParseError string         `json:"parse_error,omitempty"`
+	// Revision is a hash of the file the page loaded. A save that carries an
+	// outdated revision is rejected instead of silently overwriting changes
+	// made in another window / by the nav toggle.
+	Revision string `json:"revision,omitempty"`
+}
+
+func configRevision(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // getConfig returns the file's own values (no environment overrides, so
@@ -460,26 +532,101 @@ func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {
 		doc.Exists = true
 		doc.ParseError = err.Error()
 	}
+	doc.Revision = configRevision(h.b.ConfigPath())
 	writeJSON(w, http.StatusOK, doc)
 }
 
 func (h *handler) putConfig(w http.ResponseWriter, r *http.Request) {
-	cfg := &config.Config{}
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(cfg); err != nil {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
 		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
 		return
 	}
-	if err := cfg.WithEnv().Validate(); err != nil {
+	sections := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &sections); err != nil {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	// The page may echo the revision it loaded. If the file changed since
+	// then, saving would overwrite those changes (for example the nav toggle
+	// writing ui.nav while the form still held the old copy).
+	var revision string
+	if v, ok := sections["revision"]; ok {
+		_ = json.Unmarshal(v, &revision)
+		delete(sections, "revision")
+	}
+	if revision != "" {
+		if cur := configRevision(h.b.ConfigPath()); cur != "" && cur != revision {
+			writeErr(w, r, http.StatusConflict, errors.New("配置文件已被其他窗口修改，请刷新页面后再保存"))
+			return
+		}
+	}
+	// Merge into the file's current config, section by section: a request
+	// that omits a section must keep it, not zero it (a missing ui section
+	// used to disable the settings page itself).
+	base := config.Default()
+	if cfg, perr := config.Parse(h.b.ConfigPath(), false); perr == nil {
+		base = cfg
+	}
+	for key, val := range sections {
+		var derr error
+		switch key {
+		case "server":
+			derr = json.Unmarshal(val, &base.Server)
+		case "playback":
+			derr = json.Unmarshal(val, &base.Playback)
+		case "openlist":
+			derr = json.Unmarshal(val, &base.Openlist)
+		case "players":
+			derr = json.Unmarshal(val, &base.Players)
+		case "subtitle":
+			derr = json.Unmarshal(val, &base.Subtitle)
+		case "version":
+			derr = json.Unmarshal(val, &base.Version)
+		case "log":
+			derr = json.Unmarshal(val, &base.Log)
+		case "ui":
+			derr = json.Unmarshal(val, &base.UI)
+		case "tray":
+			derr = json.Unmarshal(val, &base.Tray)
+		case "update":
+			derr = json.Unmarshal(val, &base.Update)
+		case "scrape":
+			derr = json.Unmarshal(val, &base.Scrape)
+		case "library":
+			derr = json.Unmarshal(val, &base.Library)
+		default:
+			writeErr(w, r, http.StatusBadRequest, fmt.Errorf("unknown config section %q", key))
+			return
+		}
+		if derr != nil {
+			writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid section %s: %w", key, derr))
+			return
+		}
+	}
+	if err := base.WithEnv().Validate(); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
-	if err := config.Save(h.b.ConfigPath(), cfg); err != nil {
+	if err := config.Save(h.b.ConfigPath(), base); err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
 	}
 	h.log.Info("config saved from settings page")
+	// A save that changes ui.listen/ui.enabled closes this very server while
+	// the request is still open. Send the response first and reload after, so
+	// the page gets its confirmation instead of a network error (and does not
+	// stall 3 seconds on the closed connection).
+	old, _ := config.Parse(h.b.ConfigPath(), false)
+	uiRestart := old == nil || old.UI.Enabled != base.UI.Enabled || old.UI.Listen != base.UI.Listen
+	if uiRestart {
+		writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		go h.b.Reload()
+		return
+	}
 	h.b.Reload()
 	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
 }
@@ -516,6 +663,16 @@ func (h *handler) putRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.log.Info("config saved from settings page (YAML editor)")
+	old, _ := config.Parse(h.b.ConfigPath(), false)
+	uiRestart := old == nil || old.UI.Enabled != cfg.UI.Enabled || old.UI.Listen != cfg.UI.Listen
+	if uiRestart {
+		writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		go h.b.Reload()
+		return
+	}
 	h.b.Reload()
 	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
 }

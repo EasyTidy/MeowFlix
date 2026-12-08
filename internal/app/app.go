@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -57,7 +58,8 @@ type localSession struct {
 // PlayLocal plays a file from the local scraped library on this machine's
 // player. It reports progress to onProgress (every few seconds and once at
 // the end); the caller stores it.
-func (a *App) PlayLocal(paths []string, title string, startSec float64, audioTrack int, onProgress func(pos, dur float64)) error {
+func (a *App) PlayLocal(paths []string, title string, startSec float64, audioTrack int,
+	onProgress func(pos, dur float64), onDone func(pos, dur float64)) error {
 	if len(paths) == 0 {
 		return errors.New("no file to play")
 	}
@@ -84,17 +86,23 @@ func (a *App) PlayLocal(paths []string, title string, startSec float64, audioTra
 	a.localMu.Unlock()
 
 	exited := make(chan struct{})
-	go func() {
+	a.safeGo("local player wait", func() {
 		_, _ = h.Wait()
 		close(exited)
-	}()
-	go func() {
+	})
+	a.safeGo("local progress", func() {
+		var lastPos, lastDur float64
 		report := func() {
-			if onProgress == nil {
-				return
-			}
 			if pos, dur, ok := h.Progress(); ok {
-				onProgress(pos, dur)
+				lastPos, lastDur = pos, dur
+				if onProgress != nil {
+					onProgress(pos, dur)
+				}
+			}
+		}
+		finish := func() {
+			if onDone != nil {
+				onDone(lastPos, lastDur)
 			}
 		}
 		ticker := time.NewTicker(5 * time.Second)
@@ -103,18 +111,34 @@ func (a *App) PlayLocal(paths []string, title string, startSec float64, audioTra
 			select {
 			case <-ctx.Done():
 				report()
+				finish()
 				a.clearLocal(sess)
 				return
 			case <-exited:
 				report()
+				finish()
 				a.clearLocal(sess)
 				return
 			case <-ticker.C:
 				report()
 			}
 		}
-	}()
+	})
 	return nil
+}
+
+// safeGo runs fn in a goroutine, turning a panic into a log line instead of
+// taking down the daemon.
+func (a *App) safeGo(task string, fn func()) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				a.log.Error("background task panicked", slog.String("task", task),
+					slog.Any("panic", r), slog.String("stack", string(debug.Stack())))
+			}
+		}()
+		fn()
+	}()
 }
 
 // StopLocal stops local-library playback, if any.
@@ -179,10 +203,16 @@ func (a *App) NowPlaying() *playback.NowPlaying {
 	return nil
 }
 
-// Playing reports whether a cast is currently being played.
+// Playing reports whether anything is playing, including local-library
+// playback that is not reported to a media server. A config change must not
+// kill a local movie just because no cast session is active.
 func (a *App) Playing() bool {
-	c := a.ctrl.Load()
-	return c != nil && c.Active()
+	if c := a.ctrl.Load(); c != nil && c.Active() {
+		return true
+	}
+	a.localMu.Lock()
+	defer a.localMu.Unlock()
+	return a.localSess != nil
 }
 
 // New assembles an App from validated configuration. stateDir is where small
@@ -343,10 +373,10 @@ func (a *App) runRemote(ctx context.Context) error {
 
 	session := client.NewSession(a.log, defaultCapabilities())
 	consumed := make(chan struct{})
-	go func() {
+	a.safeGo("cast consumer", func() {
 		defer close(consumed)
 		controller.Consume(ctx, session.Commands())
-	}()
+	})
 
 	err = session.Run(ctx)
 	<-consumed

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -34,16 +35,27 @@ func InstallService(exe, cfg string) error {
 		s.Close()
 		return fmt.Errorf("service %q already installed", ServiceName)
 	}
+	// Run as the per-service virtual account, not LocalSystem. The binary and
+	// config live in a user-writable folder, and the config names the player
+	// executables to launch: under LocalSystem that was a one-step escalation
+	// to SYSTEM for any process of the same user.
+	account := `NT SERVICE\` + ServiceName
 	s, err := m.CreateService(ServiceName, exe, mgr.Config{
-		DisplayName:  serviceDisplay,
-		Description:  serviceDesc,
-		StartType:    mgr.StartAutomatic,
-		ErrorControl: mgr.ErrorNormal,
+		DisplayName:      serviceDisplay,
+		Description:      serviceDesc,
+		StartType:        mgr.StartAutomatic,
+		ErrorControl:     mgr.ErrorNormal,
+		ServiceStartName: account,
 	}, "-service", "run", "-config", cfg)
 	if err != nil {
 		return fmt.Errorf("create service: %w", err)
 	}
 	defer s.Close()
+	// The virtual account has a write-restricted token; grant it the two
+	// directories it must touch (the binary and the config/database/log).
+	for _, dir := range []string{filepath.Dir(exe), filepath.Dir(cfg)} {
+		grantDir(dir, account)
+	}
 
 	// Auto-restart on failure: 5s, 5s, then every 30s; reset window 1 day.
 	// The updater relies on this to come back on the new binary.
@@ -183,6 +195,20 @@ func StateString(s svc.State) string {
 		return "paused"
 	default:
 		return fmt.Sprintf("unknown(%d)", s)
+	}
+}
+
+// grantDir gives a service account modify rights on dir (recursively). icacls
+// is used because building the ACL for a virtual service SID by hand is far
+// more code; a failure only warns, since the service keeps the old
+// permissions if the grant does not apply.
+func grantDir(dir, account string) {
+	if dir == "" || dir == "." {
+		return
+	}
+	c := exec.Command("icacls", dir, "/grant", account+":(OI)(CI)M", "/T", "/C", "/Q")
+	if out, err := c.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: cannot grant %s access to %s: %v (%s)\n", account, dir, err, out)
 	}
 }
 

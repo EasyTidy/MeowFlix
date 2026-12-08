@@ -74,7 +74,9 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 	if err != nil {
 		return nil, fmt.Errorf("mpc: pick port: %w", err)
 	}
-	args := []string{req.MediaPath, "/play", "/new", "/webport", strconv.Itoa(port)}
+	// /close makes MPC-HC exit when playback stops, which next-episode
+	// chaining relies on (it waits for the process to end).
+	args := []string{req.MediaPath, "/play", "/new", "/close", "/webport", strconv.Itoa(port)}
 	if req.StartSec > 0 {
 		// MPC-HC /start takes milliseconds.
 		args = append(args, "/start", strconv.FormatInt(int64(req.StartSec*1000), 10))

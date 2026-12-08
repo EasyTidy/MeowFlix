@@ -62,14 +62,62 @@ function audioLabel(a) {
   return s || t("音轨 {0}", a.id);
 }
 
+// chapterClock is the H:MM:SS form used by the chapter cards.
+function chapterClock(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(h)}:${p(m)}:${p(s)}`;
+}
+
+// chapterSection renders a movie's chapter marks as a horizontal card strip
+// (title and time below a soft placeholder tile).
+function chapterSection(chapters) {
+  const cards = chapters.map((c, i) => {
+    const art = el("div", { class: "chapter-art" });
+    art.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 5.5c2.6-1 5.1-1 9 .7 3.9-1.7 6.4-1.7 9-.7v13c-2.6-1-5.1-1-9 .7-3.9-1.7-6.4-1.7-9-.7z"/><path d="M12 6.2v13"/><path d="M6.2 9.2c1.2-.3 2.4-.3 3.6.1M6.2 12.2c1.2-.3 2.4-.3 3.6.1M14.2 9.3c1.2-.4 2.4-.4 3.6-.1M14.2 12.3c1.2-.4 2.4-.4 3.6-.1"/></svg>';
+    return el("div", { class: "chapter-card" },
+      art,
+      el("div", { class: "chapter-name" }, c.title || t("章节 {0}", i + 1)),
+      el("div", { class: "chapter-time" }, chapterClock(c.start)));
+  });
+  return el("section", { class: "row chapters-row" },
+    el("h2", {}, t("章节")), strip(...cards));
+}
+
+// genreChips renders the "风格" pills. Local items link to the genre grid;
+// media-server items are labels only (that grid is a local-library view).
+function genreChips(genres, clickable) {
+  const box = el("div", { class: "style-chips" });
+  for (const g of genres || []) {
+    if (!g) continue;
+    box.append(clickable
+      ? el("a", { class: "style-chip", href: `#/genre/${encodeURIComponent(g)}` }, g)
+      : el("span", { class: "style-chip" }, g));
+  }
+  return box;
+}
+
 // attachMediaOptions adds the 版本 / 音频 selectors to the detail hero. The
 // list is probed with ffprobe; when it is unavailable the row simply stays
 // hidden, and playing falls back to the player's own defaults.
-async function attachMediaOptions(heroNode, itemId) {
+async function attachMediaOptions(heroNode, itemId, chaptersSlot) {
   const body = heroNode.querySelector(".hero-copy");
   if (!body) return;
+  // The slot stays in the DOM: ".chapters-slot:empty" hides it, and switching
+  // a movie's file version can add or remove chapters later.
+  const applyChapters = (list) => {
+    if (!chaptersSlot) return;
+    const chapters = list || [];
+    if (chapters.length) chaptersSlot.replaceChildren(chapterSection(chapters));
+    else chaptersSlot.replaceChildren();
+  };
   let data;
-  try { data = await api("GET", "api/local/media/" + encodeURIComponent(itemId)); } catch { return; }
+  try { data = await api("GET", "api/local/media/" + encodeURIComponent(itemId)); } catch {
+    applyChapters([]);
+    return;
+  }
+  applyChapters(data?.chapters);
   if (!data || (!(data.versions || []).length && !(data.audio || []).length)) return;
   const row = el("div", { class: "media-opts" });
   const audioField = el("label", { class: "media-field" }, t("音频"));
@@ -103,6 +151,7 @@ async function attachMediaOptions(heroNode, itemId) {
       try {
         const next = await api("GET", "api/local/media/" + encodeURIComponent(itemId) + "?path=" + encodeURIComponent(v.path));
         fillAudio(next.audio || []);
+        applyChapters(next.chapters);
         if (next.file) playChoice.path = next.file;
       } catch { /* keep the previous probe */ }
     };
@@ -127,9 +176,9 @@ async function viewLocalItem(id) {
   // navigation keeps the normal themed look (no local-home overrides).
   clearAmbient();
   document.body.classList.remove("local-home", "local-home-light");
-  document.body.classList.toggle("no-top-fade", source === "local" && localNoTopFade);
+  document.body.classList.toggle("no-top-fade", localNoTopFade);
   document.body.classList.add("detail-art");
-  document.body.classList.toggle("detail-light", source === "local" && localAppearance === "light");
+  document.body.classList.toggle("detail-light", localAppearance === "light");
   // Detail pages always paint white text; keep the fallback dark even when
   // the library theme is light (e.g. a missing backdrop would be unreadable).
   setAmbientColor("#15161b", "", false);
@@ -145,7 +194,13 @@ async function viewLocalItem(id) {
   const heroNode = hero(it, { detail: true });
   heroNode.append(detailBack(it.type === "Episode" && it.series_id ? `#/item/${it.series_id}` : ""));
   nodes.push(heroNode);
-  attachMediaOptions(heroNode, it.id);
+  // Movie chapters sit above the cast; the probe fills this slot async.
+  let chaptersSlot = null;
+  if (it.type === "Movie") {
+    chaptersSlot = el("div", { class: "chapters-slot" });
+    nodes.push(chaptersSlot);
+  }
+  attachMediaOptions(heroNode, it.id, chaptersSlot);
   const episodes = (doc.episodes || []).map((e) => ({
     ...e,
     season_number: e.season,
@@ -178,6 +233,10 @@ async function viewLocalItem(id) {
         el("div", { class: "sub" }, roleLabel(p.role) || " "));
     });
     nodes.push(el("section", { class: "row people" }, el("h2", {}, t("演职人员")), strip(...cards)));
+  }
+  const genres = it.genres || [];
+  if (genres.length) {
+    nodes.push(el("section", { class: "row style-row" }, el("h2", {}, t("风格")), genreChips(genres, true)));
   }
   // Disk location last. Movies can have several versions; episodes and series
   // show their file / folder.
@@ -213,10 +272,9 @@ async function viewItem(id) {
   const logo = it.logo_url || (it.logo ? img(it.logo, 800) : "");
   await Promise.all([preloadImage(backdrop), preloadImage(poster), preloadImage(logo)]);
   clearAmbient();
-  document.body.classList.remove("local-home", "local-home-light");
-  document.body.classList.toggle("no-top-fade", source === "local" && localNoTopFade);
+  // This is the Emby source; the local-library appearance must not leak in.
+  document.body.classList.remove("local-home", "local-home-light", "detail-light", "no-top-fade");
   document.body.classList.add("detail-art");
-  document.body.classList.toggle("detail-light", source === "local" && localAppearance === "light");
   // Detail pages always paint white text; keep the fallback dark even when
   // the library theme is light (e.g. a missing backdrop would be unreadable).
   setAmbientColor("#15161b", "", false);
@@ -261,6 +319,10 @@ async function viewItem(id) {
       return el("div", { class: "card-item" }, art, el("div", { class: "title" }, p.name), el("div", { class: "sub" }, p.role || " "));
     });
     nodes.push(el("section", { class: "row people" }, el("h2", {}, t("演职人员")), strip(...cards)));
+  }
+  const genres = it.genres || [];
+  if (genres.length) {
+    nodes.push(el("section", { class: "row style-row" }, el("h2", {}, t("风格")), genreChips(genres, false)));
   }
   if (it.studios?.length) nodes.push(el("p", { class: "lib-pad muted small" }, t("出品：") + it.studios.join(" / ")));
   lib.replaceChildren(...nodes);

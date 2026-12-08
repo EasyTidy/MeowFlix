@@ -39,7 +39,22 @@ var (
 	buildDate = "unknown"
 )
 
+// selfExe is the executable path captured at startup. Resolving it later
+// (after an in-place update) can point at a deleted ".old" file on Linux,
+// where os.Executable follows the renamed file.
+var selfExe string
+
+func captureSelfExe() {
+	if p, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			p = resolved
+		}
+		selfExe = p
+	}
+}
+
 func main() {
+	captureSelfExe()
 	// `meowflix scrape ...` indexes media folders without starting the daemon.
 	if len(os.Args) > 1 && os.Args[1] == "scrape" {
 		setupConsole(true)
@@ -234,14 +249,20 @@ func runConsole(cfgPath string, openSettings bool) error {
 // relaunched with an explicit -config so the update does not pop up the
 // settings page again.
 func relaunch(cfgPath string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("restart after update: %w", err)
+	exe := selfExe
+	if exe == "" {
+		var err error
+		if exe, err = os.Executable(); err != nil {
+			return fmt.Errorf("restart after update: %w", err)
+		}
 	}
 	args := os.Args[1:]
 	if len(args) == 0 {
 		args = []string{"-config", cfgPath}
 	}
+	// An update restart must not reopen the settings window; only a real
+	// double-click should do that.
+	args = append(args, "-settings=false")
 	cmd := exec.Command(exe, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
