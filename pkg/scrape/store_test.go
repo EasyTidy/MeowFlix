@@ -306,3 +306,48 @@ func TestUpsertItemsKeepsRowIDAndProgress(t *testing.T) {
 		t.Fatal("removed key still resolves by old id")
 	}
 }
+
+func TestStoreFavoritesSurviveRescan(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/favorites", "movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:one", Kind: KindMovie, Title: "One", Paths: []string{"/one.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list, _, _ := st.ListItems(Query{Kind: KindMovie})
+	if len(list) != 1 {
+		t.Fatalf("items = %+v", list)
+	}
+	id := list[0].ID
+	if err := st.SetItemFavorite(id, true); err != nil {
+		t.Fatal(err)
+	}
+	// A rescan upserts the same key; the favorite flag must survive.
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:one", Kind: KindMovie, Title: "One", Year: 2010, Paths: []string{"/one.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetItem(id)
+	if err != nil || !got.Favorite || got.Year != 2010 {
+		t.Fatalf("after rescan = %+v (err %v)", got, err)
+	}
+	favs, total, err := st.ListItems(Query{Kind: KindMovie, Favorite: true})
+	if err != nil || total != 1 || len(favs) != 1 {
+		t.Fatalf("favorites = %d/%d (err %v)", len(favs), total, err)
+	}
+	if err := st.SetItemFavorite(id, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, total, _ := st.ListItems(Query{Kind: KindMovie, Favorite: true}); total != 0 {
+		t.Fatalf("favorite not cleared: %d", total)
+	}
+}

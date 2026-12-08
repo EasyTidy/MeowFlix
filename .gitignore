@@ -25,3 +25,6 @@ meowflix.*.yaml
 /cmd/mpvprobe/
 /e2e_test.sh
 /gc_test.sh
+
+# local scratch dirs (builds, browser profiles)
+.tmp-*/

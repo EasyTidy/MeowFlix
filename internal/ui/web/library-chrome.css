@@ -1,0 +1,595 @@
+/* Appearance, navigation layouts and window chrome.
+   Loaded after library.css; these rules intentionally refine/override it. */
+
+/* Fixed light home background (library.ambient = light). The artwork fades
+   into a light colour, so the header and text switch to a light scheme while
+   the hero keeps a dark scrim for the title over the artwork. */
+body.local-home-light { background-color: var(--ambient, #f2f0eb); }
+body.local-home-light .library {
+  --text: #222;
+  --muted: #6b6b6b;
+  --border: #e3e3e7;
+  --card: #ffffff;
+  --placeholder: #e9e9ec;
+  --lib-bg: var(--ambient, #f2f0eb);
+  --lib-card: var(--card);
+  --lib-text: var(--text);
+  --lib-muted: var(--muted);
+  background-color: var(--ambient, #f2f0eb);
+  color: var(--text);
+}
+/* A light library appearance applies the same navigation styling on the
+   detail pages (body.detail-light), so they match the home. */
+body:is(.local-home-light, .detail-art.detail-light) .top { color: #141418; }
+body:is(.local-home-light, .detail-art.detail-light) .mainnav a { color: rgba(0,0,0,.72); text-shadow: none; }
+body:is(.local-home-light, .detail-art.detail-light) .mainnav a:hover { color: #000; background: rgba(0,0,0,.07); }
+body:is(.local-home-light, .detail-art.detail-light) .source-switch { background: rgba(255,255,255,.55); border-color: rgba(0,0,0,.14); }
+body:is(.local-home-light, .detail-art.detail-light) .source-switch button { color: rgba(0,0,0,.75); text-shadow: none; }
+body:is(.local-home-light, .detail-art.detail-light) .search input {
+  background: rgba(255,255,255,.65); border-color: rgba(0,0,0,.14); color: #111;
+}
+body:is(.local-home-light, .detail-art.detail-light) .search input::placeholder { color: rgba(0,0,0,.45); }
+body:is(.local-home-light, .detail-art.detail-light) .theme-toggle {
+  background: rgba(255,255,255,.55); border-color: rgba(0,0,0,.14); color: #111;
+}
+body.local-home-light .genres-bar button {
+  background: rgba(0,0,0,.55); border-color: rgba(255,255,255,.2); color: #fff;
+}
+body.local-home-light .page-bg-fade {
+  background:
+    linear-gradient(90deg,
+      color-mix(in srgb, var(--ambient, #f6f5f3) 70%, transparent) 0%,
+      color-mix(in srgb, var(--ambient, #f6f5f3) 28%, transparent) 38%,
+      transparent 68%),
+    linear-gradient(180deg,
+      transparent 0%,
+      color-mix(in srgb, var(--ambient, #f6f5f3) 4%, transparent) 35%,
+      color-mix(in srgb, var(--ambient, #f6f5f3) 28%, transparent) 55%,
+      color-mix(in srgb, var(--ambient, #f6f5f3) 62%, transparent) 74%,
+      color-mix(in srgb, var(--ambient, #f6f5f3) 88%, transparent) 90%,
+      var(--ambient, #f6f5f3) 100%);
+}
+body.local-home-light .hero h1 { color: #16161a; }
+body.local-home-light .hero .meta { color: rgba(0,0,0,.75); }
+body.local-home-light .hero p.overview { color: rgba(0,0,0,.8); }
+body.local-home-light .hero .btn-ghost {
+  color: #16161a; border-color: rgba(0,0,0,.22); background: rgba(255,255,255,.45);
+}
+body.local-home-light .hero .btn-ghost:hover { background: rgba(255,255,255,.68); }
+body.local-home-light .hero-slide .dots i { background: rgba(0,0,0,.28); }
+body.local-home-light .hero-slide .dots i.on { background: #16161a; }
+
+/* Side navigation (ui.nav = side). Without body.nav-side the original top
+   header is untouched. The media-library shortcut and genre links only exist
+   in this mode. */
+.nav-ico {
+  display: none; width: 20px; height: 20px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.mainnav .side-only, .nav-bottom, .nav-section, .side-genres { display: none; }
+.side-head { display: contents; }
+.nav-toggle {
+  display: none; align-items: center; justify-content: center;
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: inherit; cursor: pointer; flex: none;
+}
+.nav-toggle:hover { background: rgba(127,127,127,.12); }
+.nav-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+
+/* Search icon is shared by both layouts; the side rail puts the box higher. */
+.search { position: relative; }
+.search-ico {
+  position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+  width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; opacity: .55; pointer-events: none;
+}
+.search input { padding-left: 34px; }
+
+body.nav-side { --nav-w: 252px; }
+body.nav-side .top {
+  position: fixed; inset: 0 auto 0 0;
+  width: var(--nav-w); height: 100vh; max-height: 100vh;
+  display: flex; flex-direction: column; flex-wrap: nowrap;
+  align-items: stretch; gap: 10px; padding: 18px 14px;
+  overflow-y: auto; z-index: 30;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--header-bg) 97%, #fff), var(--header-bg));
+  border-right: 1px solid rgba(127,127,127,.2);
+  border-bottom: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body.nav-side.local-home .top {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--chrome, #15161b) 97%, #fff), var(--chrome, #15161b));
+}
+body.nav-side .top.scrolled { background: var(--header-bg); box-shadow: none; }
+body.nav-side.local-home .top.scrolled { background: var(--chrome, #15161b); }
+
+body.nav-side .side-head { order: 1; display: flex; align-items: center; gap: 10px; flex: none; }
+body.nav-side .nav-toggle { display: inline-flex; }
+body.nav-side .top .brand { padding: 2px 0; gap: 10px; font-size: 17px; }
+body.nav-side .top .brand .logo { width: 32px; height: 32px; }
+body.nav-side .top > .search { order: 2; margin: 4px 0 0; width: 100%; }
+body.nav-side .top > .source-switch { order: 3; width: 100%; margin-top: 2px; }
+body.nav-side .top > .mainnav {
+  order: 4; flex: 1; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px; width: 100%;
+}
+body.nav-side .top > .nav-bottom {
+  order: 5; display: flex; flex-direction: column; gap: 2px; width: 100%;
+  border-top: 1px solid rgba(127,127,127,.2); padding-top: 12px;
+}
+body.nav-side .top > #lang-toggle { order: 6; }
+body.nav-side .top > #theme-toggle { order: 7; }
+body.nav-side .top > #state { order: 8; }
+
+body.nav-side .search input {
+  width: 100%; height: 38px; border-radius: 10px;
+  background: rgba(127,127,127,.10); border: 1px solid rgba(127,127,127,.20);
+  color: inherit;
+}
+body.nav-side .search input::placeholder { color: inherit; opacity: .55; }
+
+body.nav-side .source-switch {
+  background: rgba(127,127,127,.10); border-color: rgba(127,127,127,.20);
+}
+body.nav-side .source-switch button {
+  flex: 1; text-align: center; color: inherit; opacity: .7; text-shadow: none;
+}
+body.nav-side .source-switch button.active { opacity: 1; color: #fff; }
+
+body.nav-side .nav-section {
+  display: block; padding: 10px 10px 4px;
+  font-size: 12px; font-weight: 600; color: inherit; opacity: .55;
+}
+body.nav-side .side-genres { display: flex; flex-direction: column; gap: 2px; }
+body.nav-side .side-genres:empty { display: none; }
+body.nav-side .mainnav .nav-ico { display: block; }
+body.nav-side .mainnav a {
+  display: flex; align-items: center; gap: 12px;
+  padding: 9px 10px; border-radius: 8px; color: inherit; opacity: .78;
+}
+body.nav-side .mainnav a:hover { background: rgba(127,127,127,.10); opacity: 1; }
+body.nav-side .mainnav a, body.nav-side .nav-bottom a { position: relative; }
+body.nav-side .mainnav a.active,
+body.nav-side .nav-bottom a.active {
+  background: transparent; color: inherit; opacity: 1; box-shadow: none;
+}
+body.nav-side .mainnav a.active::before,
+body.nav-side .nav-bottom a.active::before {
+  content: ""; position: absolute; left: 0; top: 22%; bottom: 22%;
+  width: 3px; border-radius: 2px; background: var(--accent2);
+}
+body.nav-side .mainnav .top-settings { display: none; }
+body.nav-side .nav-bottom a {
+  display: flex; align-items: center; gap: 12px;
+  padding: 9px 10px; border-radius: 8px; color: inherit; opacity: .78;
+  text-decoration: none;
+}
+body.nav-side .nav-bottom a:hover { background: rgba(127,127,127,.10); opacity: 1; }
+body.nav-side .nav-bottom a.active { background: transparent; opacity: 1; box-shadow: none; }
+body.nav-side .nav-bottom .nav-ico { display: block; }
+body.nav-side .top > #lang-toggle,
+body.nav-side .top > #theme-toggle {
+  width: 100%; height: 34px;
+  background: rgba(127,127,127,.10); border-color: rgba(127,127,127,.20); color: inherit;
+}
+body.nav-side #state { align-self: flex-start; }
+
+body.nav-side .library,
+body.nav-side #view-library { margin-left: var(--nav-w); }
+body.nav-side #view-settings { margin-left: var(--nav-w); margin-right: auto; }
+body.nav-side .nowbar { margin-left: var(--nav-w); top: 0; }
+
+@media (min-width: 901px) {
+  body.nav-side.nav-collapsed { --nav-w: 76px; }
+  body.nav-side.nav-collapsed .top { padding: 14px 8px; gap: 8px; }
+  body.nav-side.nav-collapsed .side-head { flex-direction: column; gap: 8px; }
+  body.nav-side.nav-collapsed .top .brand { justify-content: center; padding: 0; }
+  body.nav-side.nav-collapsed .top .brand span,
+  body.nav-side.nav-collapsed .source-switch,
+  body.nav-side.nav-collapsed .search,
+  body.nav-side.nav-collapsed .nav-section,
+  body.nav-side.nav-collapsed .side-genres,
+  body.nav-side.nav-collapsed .mainnav a span,
+  body.nav-side.nav-collapsed .nav-bottom a span,
+  body.nav-side.nav-collapsed #lang-toggle,
+  body.nav-side.nav-collapsed #theme-toggle { display: none; }
+  body.nav-side.nav-collapsed .mainnav a,
+  body.nav-side.nav-collapsed .nav-bottom a { justify-content: center; padding: 10px 0; }
+  body.nav-side.nav-collapsed .nav-bottom { padding-top: 8px; }
+}
+
+@media (max-width: 900px) {
+  body.nav-side .top {
+    position: sticky; inset: auto; width: auto; height: auto; max-height: none;
+    flex-direction: row; flex-wrap: wrap; align-items: center;
+    padding: 10px 20px; border-right: 0;
+  }
+  body.nav-side .top > .brand,
+  body.nav-side .top > .search,
+  body.nav-side .top > .source-switch,
+  body.nav-side .top > .mainnav,
+  body.nav-side .top > #lang-toggle,
+  body.nav-side .top > #theme-toggle,
+  body.nav-side .top > #state { order: initial; }
+  body.nav-side .top .brand { padding: 0; }
+  body.nav-side .top .source-switch { width: auto; }
+  body.nav-side .top .search { width: auto; margin: 0 0 0 auto; }
+  body.nav-side .top .search input { width: 170px; }
+  body.nav-side .top .mainnav {
+    flex-direction: row; flex: initial; overflow: visible; width: auto;
+  }
+  body.nav-side .mainnav a { display: inline-flex; padding: 6px 10px; gap: 6px; }
+  body.nav-side .mainnav .nav-ico { display: none; }
+  body.nav-side .nav-section,
+  body.nav-side .side-genres { display: none; }
+  body.nav-side .mainnav .top-settings { display: inline-flex; }
+  body.nav-side .nav-bottom { display: none; }
+  body.nav-side .top > #lang-toggle,
+  body.nav-side .top > #theme-toggle { width: auto; height: auto; }
+  body.nav-side .library,
+  body.nav-side #view-library,
+  body.nav-side #view-settings { margin-left: 0; }
+  body.nav-side .nowbar { margin-left: 0; top: 52px; }
+}
+
+
+.genre-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 4px 0; }
+.genre-checks label { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+
+/* Custom frameless title bar: the page draws the window buttons. */
+.window-controls {
+  display: none; position: fixed; top: 0; right: 0; z-index: 120;
+  height: 44px; align-items: stretch;
+}
+body.app-window .window-controls { display: flex; }
+.window-controls button {
+  width: 46px; height: 44px; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: inherit; cursor: pointer;
+  display: grid; place-items: center;
+}
+.window-controls button:hover { background: rgba(127,127,127,.22); }
+.window-controls #win-close:hover { background: #d13438; color: #fff; }
+.window-controls svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+
+body.app-window:not(.nav-side) .top { padding-right: 156px; }
+body.app-window:not(.nav-side) .window-controls { color: var(--header-text); }
+body.app-window:is(.local-home, .detail-art):not(.nav-side) .window-controls { color: #fff; }
+body.app-window:is(.local-home-light, .detail-art.detail-light):not(.nav-side) .window-controls { color: #16161a; }
+body.app-window.nav-side .window-controls {
+  color: #fff; background: rgba(0,0,0,.22);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+body.app-window.nav-side:is(.local-home-light, .detail-art.detail-light) .window-controls {
+  color: #16161a; background: rgba(255,255,255,.45);
+}
+body.app-window.nav-side:not(.local-home):not(.detail-art):not(.detail-light) .window-controls {
+  color: var(--header-text);
+  background: color-mix(in srgb, var(--header-bg) 72%, transparent);
+}
+@media (min-width: 901px) {
+  body.nav-side.nav-collapsed .side-head .brand { display: none; }
+}
+
+/* Full-width custom title bar strip (frameless app window, side rail). */
+.titlebar-strip { display: none; }
+body.app-window.nav-side .titlebar-strip {
+  display: block; position: fixed; top: 0; left: 0; right: 0; height: 40px;
+  z-index: 25; pointer-events: auto;
+  background: var(--header-bg);
+}
+body.app-window.nav-side:is(.local-home, .detail-art) .titlebar-strip { background: var(--chrome, #15161b); }
+body.app-window.nav-side:is(.local-home-light, .detail-art.detail-light) .titlebar-strip { background: var(--chrome, #f5f3ee); }
+
+/* Sidebar + content start below the strip; logo moves up to align with the
+   window buttons. */
+body.app-window.nav-side .top,
+body.app-window.nav-side .top.scrolled {
+  background: var(--header-bg); padding-top: 4px; border-right: 0;
+}
+body.app-window.nav-side .side-head { height: 32px; }
+body.app-window.nav-side .top .brand { height: 32px; padding: 0; }
+body.app-window.nav-side .top .brand .logo { width: 30px; height: 30px; }
+body.app-window.nav-side:is(.local-home, .detail-art) .top,
+body.app-window.nav-side:is(.local-home, .detail-art) .top.scrolled { background: var(--chrome, #15161b); }
+body.app-window.nav-side #view-library,
+body.app-window.nav-side .library { padding-top: 40px; }
+body.app-window.nav-side #view-settings { padding-top: 56px; }
+body.app-window.nav-side .nowbar { top: 40px; }
+
+body.app-window.nav-side .window-controls,
+body.app-window.nav-side:is(.local-home-light, .detail-art.detail-light) .window-controls {
+  height: 40px; background: transparent;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+body.app-window.nav-side .window-controls button { height: 40px; }
+body.app-window.nav-side .window-controls { color: #fff; }
+body.app-window.nav-side:is(.local-home-light, .detail-art.detail-light) .window-controls { color: #16161a; }
+body.app-window.nav-side:not(.local-home) .window-controls { color: var(--header-text); }
+
+/* Top-navigation layout in the app window. */
+body.app-window:not(.nav-side) .top {
+  min-height: 64px; padding: 0 28px; padding-right: 164px;
+  align-items: center;
+}
+body.app-window:not(.nav-side) .top .brand .logo { width: 34px; height: 34px; }
+body.app-window:not(.nav-side) .top .brand { font-size: 18px; }
+body.app-window:not(.nav-side) .mainnav .nav-ico { display: block; width: 18px; height: 18px; }
+body.app-window:not(.nav-side) .mainnav a { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; }
+body.app-window:not(.nav-side) .window-controls { height: 48px; }
+body.app-window:not(.nav-side) .window-controls button { height: 48px; width: 48px; }
+
+/* Top navigation: a small frosted search that expands on click. */
+.search-toggle {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 34px;
+  padding: 0; border: 0; background: transparent; color: inherit;
+  cursor: pointer; z-index: 2; display: grid; place-items: center;
+}
+.search-toggle .search-ico {
+  position: static; left: auto; top: auto; transform: none;
+  width: 16px; height: 16px; opacity: .68;
+}
+.search-toggle:hover .search-ico { opacity: 1; }
+body:not(.nav-side) .search {
+  width: 34px; height: 34px; border-radius: 99px; overflow: hidden;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  border: 0;
+  backdrop-filter: blur(16px) saturate(1.5);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow: 0 2px 8px rgba(0,0,0,.08), inset 0 1px 0 rgba(255,255,255,.25);
+  transition: width .3s cubic-bezier(.22,.61,.36,1), background .25s ease, border-color .25s ease;
+}
+body:not(.nav-side) .search.open {
+  width: 280px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+body:not(.nav-side) .search input {
+  width: 0; opacity: 0; padding: 0; border: 0; background: transparent;
+  color: inherit;
+  transition: width .3s cubic-bezier(.22,.61,.36,1), opacity .18s ease, padding .3s ease;
+}
+body:not(.nav-side) .search input::placeholder { color: inherit; opacity: .5; }
+body:not(.nav-side) .search.open input {
+  width: 100%; opacity: 1; padding: 0 14px 0 34px; height: 32px;
+}
+
+/* Trakt-like view transition. */
+#view-library.view-anim, #view-settings.view-anim { animation: view-fade .3s ease both; }
+#view-library.view-anim-right, #view-settings.view-anim-right { animation: view-slide-right .34s cubic-bezier(.22,.61,.36,1) both; }
+#view-library.view-anim-left, #view-settings.view-anim-left { animation: view-slide-left .34s cubic-bezier(.22,.61,.36,1) both; }
+@keyframes view-fade {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes view-slide-right {
+  from { opacity: 0; transform: translateX(22px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes view-slide-left {
+  from { opacity: 0; transform: translateX(-22px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #view-library.view-anim, #view-settings.view-anim,
+  #view-library.view-anim-right, #view-settings.view-anim-right,
+  #view-library.view-anim-left, #view-settings.view-anim-left { animation: none; }
+}
+
+/* Glass capsule navigation for the top layout. */
+body.app-window:not(.nav-side) .top .mainnav {
+  margin: 0 auto; padding: 3px; gap: 2px; border-radius: 99px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+}
+body.app-window:not(.nav-side) .top .mainnav a {
+  padding: 7px 14px; border-radius: 99px;
+  color: color-mix(in srgb, currentColor 78%, transparent);
+}
+body.app-window:not(.nav-side) .top .mainnav a:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+}
+body.app-window:not(.nav-side) .top .mainnav a.active {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  color: inherit;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 32%, transparent), 0 2px 8px rgba(0,0,0,.08);
+}
+
+/* Top-layout glass controls: source switch, language/theme and settings
+   share the same translucent capsule treatment as the navigation. */
+body:not(.nav-side) .top .source-switch {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+}
+body:not(.nav-side) .top .source-switch button {
+  color: color-mix(in srgb, currentColor 74%, transparent);
+  text-shadow: none;
+}
+body:not(.nav-side) .top .source-switch button.active {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  color: inherit;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent);
+}
+body:not(.nav-side) .top .theme-toggle {
+  border: 0;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 25%, transparent);
+  color: inherit; text-shadow: none;
+}
+body:not(.nav-side) .top .theme-toggle:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+body:not(.nav-side) .top #top-settings {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border-radius: 99px; text-decoration: none;
+}
+body:not(.nav-side) .top #top-settings svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor;
+  stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+body:not(.nav-side) .top #top-settings.active {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent);
+}
+body.nav-side #top-settings { display: none; }
+
+/* No header background when the user turns off the local-home top fade:
+   the artwork shows straight through the top bar. */
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top.scrolled {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+/* Window buttons show near the top-right corner and hide after leaving. */
+body.app-window .window-controls { transition: opacity .3s ease; }
+body.app-window.controls-hidden .window-controls { opacity: 0; pointer-events: none; }
+
+/* One consistent 36px control height across the top bar. */
+body:not(.nav-side) .top .source-switch,
+body:not(.nav-side) .top .mainnav,
+body:not(.nav-side) .top .search,
+body:not(.nav-side) .top .theme-toggle,
+body:not(.nav-side) .top #top-settings { height: 36px; box-sizing: border-box; }
+body:not(.nav-side) .top .source-switch button,
+body:not(.nav-side) .top .mainnav a {
+  height: 30px; padding: 0 14px; display: inline-flex; align-items: center;
+}
+body:not(.nav-side) .top .mainnav a { padding: 0 13px; }
+body:not(.nav-side) .top .theme-toggle { width: 36px; min-width: 36px; }
+body:not(.nav-side) .top .lang-toggle { width: 36px; min-width: 36px; padding: 0; }
+body:not(.nav-side) .top #top-settings { width: 36px; }
+body:not(.nav-side) .top .search { width: 36px; }
+body:not(.nav-side) .top .search-toggle { width: 36px; }
+body:not(.nav-side) .top .search.open { width: 280px; }
+body:not(.nav-side) .top .search.open input { height: 34px; padding-left: 36px; }
+
+/* Transparent top bar over artwork: dark frosted controls with white text
+   for readable labels on bright backdrops. Same 3px inner padding for the
+   source and navigation capsules. */
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top {
+  color: #fff;
+}
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .source-switch,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .mainnav,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .search,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .theme-toggle {
+  background: rgba(10, 14, 18, .38);
+  border: 1px solid rgba(255, 255, 255, .16);
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .14), inset 0 1px 0 rgba(255, 255, 255, .10);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+}
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .source-switch { padding: 3px; }
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .mainnav { padding: 3px; }
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .source-switch button,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .mainnav a {
+  color: rgba(255, 255, 255, .80);
+  text-shadow: inherit;
+}
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .source-switch button:hover,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .mainnav a:hover {
+  background: rgba(255, 255, 255, .10);
+  color: #fff;
+}
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .source-switch button.active,
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .mainnav a.active {
+  background: rgba(255, 255, 255, .18);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .theme-toggle { color: #fff; }
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .search-ico { color: #fff; opacity: .85; }
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .search input { color: #fff; }
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top .search input::placeholder { color: rgba(255, 255, 255, .65); }
+body.app-window:is(.local-home-light, .detail-art.detail-light).no-top-fade:not(.nav-side) .window-controls { color: #fff; }
+
+/* The brand logo is pinned to the window corner in the app's top layout,
+   independent of the scrolling header. The side-head keeps its footprint so
+   the source switch and navigation stay in place. */
+body.app-window:not(.nav-side) .side-head {
+  display: block; flex: none; height: 34px;
+  width: var(--brand-slot-width, 170px);
+}
+body.app-window:not(.nav-side) .side-head .brand {
+  position: fixed; top: 15px; left: 28px; z-index: 130; height: 34px;
+}
+
+/* With the top fade off the bar stays fully transparent at rest; once the
+   page is scrolled it gets a glass backing so artwork and title logos do not
+   slide through the fixed brand / controls. */
+body:is(.local-home, .detail-art).no-top-fade:not(.nav-side) .top.scrolled {
+  background: rgba(10, 14, 18, .55);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 10px 28px -16px rgba(0, 0, 0, .45);
+}
+
+/* Use the app theme colours for the window, with no hand-tuned tint. */
+body.app-window { background: var(--bg); }
+body.app-window.local-home,
+body.app-window.local-home-light { background-color: var(--ambient, var(--bg)); }
+body.app-window .library { background-color: var(--lib-bg, var(--bg)); }
+body.app-window #view-settings { background: var(--bg); }
+body.app-window #view-settings .card { background: var(--card); }
+
+/* Side rail: language and theme move into the title strip, left of the
+   window buttons (which stay visible in this layout). */
+body.app-window.nav-side #lang-toggle,
+body.app-window.nav-side #theme-toggle {
+  position: fixed; top: 0; height: 40px; z-index: 121;
+  display: grid; place-items: center;
+  width: 40px; min-width: 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: inherit;
+}
+body.app-window.nav-side #theme-toggle { right: 138px; }
+body.app-window.nav-side #lang-toggle { right: 182px; width: 40px; min-width: 0; padding: 0; }
+body.app-window.nav-side #lang-toggle:hover,
+body.app-window.nav-side #theme-toggle:hover { background: rgba(127,127,127,.22); }
+body.nav-side.nav-collapsed #lang-toggle,
+body.nav-side.nav-collapsed #theme-toggle { display: grid; }
+
+/* The content starts below the title strip with a natural rounded top-left
+   corner; the strip, side rail and content meet with a real radius. */
+body.app-window.nav-side .titlebar-strip { left: var(--nav-w); }
+body.app-window.nav-side #view-library,
+body.app-window.nav-side #view-settings {
+  margin-top: 40px;
+  border-top-left-radius: 10px;
+}
+body.app-window.nav-side #view-library { overflow: hidden; }
+body.app-window.nav-side #view-library { padding-top: 0; }
+body.app-window.nav-side #view-settings { padding-top: 16px; }
+
+/* Fixed corner mask: scrolling the content must not remove the rounded
+   junction. The strip's lower-left square is chrome-coloured with a
+   quarter-circle cut so the content shows through in a rounded corner. */
+body.app-window.nav-side .titlebar-strip::before {
+  content: ""; position: absolute; left: 0; top: 100%;
+  width: 10px; height: 10px; pointer-events: none;
+  background: var(--chrome, var(--header-bg));
+  -webkit-mask: radial-gradient(circle at 100% 100%, transparent 9.5px, #000 10px);
+  mask: radial-gradient(circle at 100% 100%, transparent 9.5px, #000 10px);
+}
+
+/* Language toggle uses the same circular size as the theme toggle. */
+.theme-toggle { display: grid; place-items: center; }
+.lang-toggle svg {
+  width: 18px; height: 18px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+body.app-window.nav-side #lang-toggle svg { width: 18px; height: 18px; }
+
+/* A little more breathing room above the side-rail logo. */
+body.app-window.nav-side .side-head { margin-top: 6px; }
+

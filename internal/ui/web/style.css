@@ -306,6 +306,25 @@ pre { white-space: pre-wrap; margin: 6px 0 0; font-size: 12px; }
   background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
   box-shadow: 0 30px 80px rgba(0,0,0,.4);
 }
+#match-modal input, #match-modal select {
+  padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); font: inherit;
+}
+/* Keep the search/ID rows on one line, even at 150% display scaling. */
+#match-modal .row-actions { display: flex; flex-wrap: nowrap; gap: 8px; align-items: center; }
+#match-modal .row-actions > input { flex: 1 1 0; min-width: 0; }
+#match-modal .row-actions > select { flex: 0 0 auto; }
+#match-modal .row-actions > button { flex: 0 0 auto; white-space: nowrap; }
+.match-path {
+  margin: 2px 0 12px; padding: 8px 10px; border-radius: 8px;
+  background: var(--bg); border: 1px solid var(--border);
+  font-size: 12px; color: var(--muted);
+  max-height: 120px; overflow: auto;
+}
+.match-path-line {
+  font-family: ui-monospace, Consolas, "Courier New", monospace;
+  overflow-wrap: anywhere; word-break: break-all; line-height: 1.5;
+}
 .match-results { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .match-hit { display: flex; gap: 12px; align-items: flex-start; padding: 8px; border-radius: 8px; cursor: pointer; border: 1px solid var(--border); }
 .match-hit:hover { border-color: var(--accent); }

@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 // ScanResult is one scan of a library root.
@@ -168,6 +170,18 @@ func ScanWithProgress(ctx context.Context, root string, progress func(scannedDir
 	series := map[string]*Item{}
 	episodes := map[string]*Item{}
 	for _, path := range videos {
+		// Blu-ray/DVD disc streams (BDMV/STREAM/00002.m2ts,
+		// VIDEO_TS/VTS_01_1.VOB) belong to one movie named after the disc
+		// folder; indexing them individually produced "00002" movies.
+		if dir, ok := discMovieDir(path); ok {
+			folder := ParseName(filepath.Base(dir))
+			title, year := folder.Title, folder.Year
+			if title == "" || genericName(title) || meaninglessTitle(title) {
+				title = filepath.Base(dir)
+			}
+			addMovieTitle(movies, path, title, year)
+			continue
+		}
 		p := ParseName(path)
 		if !p.HasEpisode {
 			p = episodeFromFolder(path, p)
@@ -216,8 +230,23 @@ func ScanWithProgress(ctx context.Context, root string, progress func(scannedDir
 		return a.Episode < b.Episode
 	})
 	for _, it := range res.Movies {
-		sort.Slice(it.Paths, func(i, j int) bool {
-			return qualityRank(it.Paths[i]) > qualityRank(it.Paths[j])
+		byDisc := false
+		for _, p := range it.Paths {
+			if _, ok := discMovieDir(p); ok {
+				byDisc = true
+				break
+			}
+		}
+		sort.SliceStable(it.Paths, func(i, j int) bool {
+			qi, qj := qualityRank(it.Paths[i]), qualityRank(it.Paths[j])
+			if qi != qj {
+				return qi > qj
+			}
+			if byDisc {
+				// The main feature is the largest stream; menus/extras are small.
+				return fileSize(it.Paths[i]) > fileSize(it.Paths[j])
+			}
+			return false
 		})
 	}
 	return res, nil
@@ -225,18 +254,22 @@ func ScanWithProgress(ctx context.Context, root string, progress func(scannedDir
 
 func addMovie(movies map[string]*Item, path string, p Parsed) {
 	title, year := p.Title, p.Year
-	if title == "" || genericName(title) {
+	if title == "" || genericName(title) || meaninglessTitle(title) {
 		parent := ParseName(filepath.Base(filepath.Dir(path)))
-		if parent.Title != "" && !genericName(parent.Title) {
+		if parent.Title != "" && !genericName(parent.Title) && !meaninglessTitle(parent.Title) {
 			title = parent.Title
 			if year == 0 {
 				year = parent.Year
 			}
 		}
 	}
-	if title == "" {
+	if title == "" || meaninglessTitle(title) {
 		title = filepath.Base(filepath.Dir(path))
 	}
+	addMovieTitle(movies, path, title, year)
+}
+
+func addMovieTitle(movies map[string]*Item, path, title string, year int) {
 	key := "m:" + NormKey(title) + ":" + itoa(year)
 	if it, ok := movies[key]; ok {
 		it.Paths = append(it.Paths, path)
@@ -246,6 +279,63 @@ func addMovie(movies map[string]*Item, path string, p Parsed) {
 		Key: key, Kind: KindMovie, Title: title, Year: year,
 		Paths: []string{path}, State: MatchUnmatched,
 	}
+}
+
+// meaninglessTitle reports titles that cannot identify a movie: bare stream
+// numbers ("00002"), punctuation, or single digits. Four-digit years such as
+// "1917"/"2012" are real titles and stay.
+func meaninglessTitle(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return true
+	}
+	digits := true
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			return false
+		}
+		if !unicode.IsDigit(r) {
+			digits = false
+		}
+	}
+	if !digits {
+		return true
+	}
+	if n, err := strconv.Atoi(s); err == nil && len(s) == 4 && n >= 1900 && n <= 2099 {
+		return false
+	}
+	return true
+}
+
+// discMovieDir maps a BDMV/VIDEO_TS stream to the folder that holds the
+// movie. It returns false for ordinary video files.
+func discMovieDir(path string) (string, bool) {
+	parts := strings.Split(filepath.ToSlash(filepath.Dir(path)), "/")
+	for i := len(parts) - 1; i >= 0; i-- {
+		name := strings.ToLower(parts[i])
+		if name != "bdmv" && name != "video_ts" {
+			continue
+		}
+		root := i - 1
+		if root >= 0 {
+			switch strings.ToLower(parts[root]) {
+			case "bd_video", "bdvideo", "video_ts", "bdmv":
+				root--
+			}
+		}
+		if root < 0 {
+			return "", false
+		}
+		return filepath.FromSlash(strings.Join(parts[:root+1], "/")), true
+	}
+	return "", false
+}
+
+func fileSize(path string) int64 {
+	if fi, err := os.Stat(path); err == nil {
+		return fi.Size()
+	}
+	return 0
 }
 
 // episodeFromFolder recovers the episode number when the file name itself has

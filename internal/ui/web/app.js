@@ -989,10 +989,40 @@ async function loadScrapeItems() {
   }));
 }
 
+let matchOpenToken = 0;
 function openMatch(item) {
   matchCtx = item;
+  const token = ++matchOpenToken;
   $("#match-title").textContent = t("手动匹配：{0}", item.name);
   $("#match-q").value = item.name;
+  const idInput = $("#match-id");
+  if (idInput) idInput.value = "";
+  const pathBox = $("#match-path");
+  if (pathBox) {
+    const paths = item.paths || [];
+    if (paths.length) {
+      // List responses now carry the files, so the dialog shows the path
+      // immediately (a separate detail fetch was queued behind image loads).
+      pathBox.hidden = false;
+      pathBox.replaceChildren(...paths.map((p) => el("div", { class: "match-path-line", title: p }, p)));
+    } else if (item.id) {
+      pathBox.hidden = false;
+      pathBox.replaceChildren(el("div", { class: "muted" }, t("正在读取文件路径…")));
+      api("GET", "api/local/item/" + encodeURIComponent(item.id))
+        .then((doc) => {
+          if (token !== matchOpenToken) return;
+          const list = (doc.item && doc.item.paths) || [];
+          pathBox.replaceChildren(...(list.length
+            ? list.map((p) => el("div", { class: "match-path-line", title: p }, p))
+            : [el("div", { class: "muted" }, t("没有可用的文件路径"))]));
+        })
+        .catch(() => {
+          if (token === matchOpenToken) pathBox.hidden = true;
+        });
+    } else {
+      pathBox.hidden = true;
+    }
+  }
   $("#match-kind").value = item.type === "Series" ? "tv" : "movie";
   $("#match-results").replaceChildren(el("div", { class: "muted small" }, t("输入片名搜索 TMDB")));
   $("#match-modal").hidden = false;
@@ -1029,13 +1059,21 @@ async function searchMatch(ev) {
 
 async function applyMatch(tmdbID) {
   if (!matchCtx) return;
+  $("#match-results").replaceChildren(el("div", { class: "muted small" }, t("识别中…")));
+  const idBtn = $("#match-apply-id");
+  if (idBtn) idBtn.disabled = true;
   try {
     await api("POST", "api/scrape/match", { id: matchCtx.id, tmdb_id: tmdbID });
     $("#match-modal").hidden = true;
     flash($("#scrape-msg"), t("匹配已更新。"), true);
     await loadScrape();
+    // The manual match may have been started from a library card.
+    window.meowLibraryRefresh?.(true);
   } catch (e) {
+    $("#match-results").replaceChildren(el("div", { class: "err" }, e.message));
     flash($("#scrape-msg"), e.message, false);
+  } finally {
+    if (idBtn) idBtn.disabled = false;
   }
 }
 
@@ -1052,6 +1090,30 @@ $("#scrape-cancel").addEventListener("click", async () => {
 });
 $("#scrape-filter").addEventListener("change", loadScrapeItems);
 $("#match-form").addEventListener("submit", searchMatch);
+$("#match-apply-id")?.addEventListener("click", () => {
+  const raw = ($("#match-id")?.value || "").trim();
+  const tmdbID = Number(raw);
+  if (!raw || !Number.isInteger(tmdbID) || tmdbID <= 0) {
+    $("#match-results").replaceChildren(el("div", { class: "err" }, t("请输入 TMDB 编号")));
+    $("#match-id")?.focus();
+    return;
+  }
+  applyMatch(tmdbID);
+});
+// Typing a new value must clear the previous validation error, otherwise it
+// looks as if the new click did nothing.
+$("#match-id")?.addEventListener("input", () => {
+  const box = $("#match-results");
+  if (box && box.querySelector(".err")) {
+    box.replaceChildren(el("div", { class: "muted small" }, t("输入片名搜索 TMDB")));
+  }
+});
+$("#match-id")?.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    $("#match-apply-id")?.click();
+  }
+});
 $("#match-close").addEventListener("click", () => { $("#match-modal").hidden = true; });
 $("#match-modal").addEventListener("click", (e) => { if (e.target.id === "match-modal") $("#match-modal").hidden = true; });
 $("#scan-bubble")?.addEventListener("click", () => {

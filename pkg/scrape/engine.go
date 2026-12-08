@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -278,11 +279,58 @@ send:
 	return matched, failed, messages
 }
 
+// alternativeTitles returns extra TMDB queries from the release name when the
+// parsed title does not match: Chinese names in brackets
+// ("[大话西游之月光宝盒].A.Chinese.Odyssey...") and, for movies, the folder name.
+func alternativeTitles(it *Item) []string {
+	if len(it.Paths) == 0 {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{NormKey(it.Title): true}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		k := NormKey(s)
+		if k == "" || seen[k] || genericName(s) || meaninglessTitle(s) {
+			return
+		}
+		seen[k] = true
+		out = append(out, s)
+	}
+	path := it.Paths[0]
+	for _, t := range BracketedTitles(path) {
+		add(t)
+	}
+	if it.Kind == KindMovie {
+		parent := filepath.Base(filepath.Dir(path))
+		if p := ParseName(parent); p.Title != "" {
+			add(p.Title)
+		}
+		for _, t := range BracketedTitles(parent) {
+			add(t)
+		}
+	}
+	if len(out) > 3 {
+		out = out[:3]
+	}
+	return out
+}
+
 func matchMovie(ctx context.Context, m Matcher, it *Item) error {
 	best, score, err := searchBest(ctx, m.SearchMovie, it.Title, it.Year, false)
 	if err != nil {
 		it.State = MatchFailed
 		return err
+	}
+	// Release names often keep only a mangled English title; the Chinese name
+	// in brackets or the movie's folder name is a better query.
+	for _, alt := range alternativeTitles(it) {
+		if score >= MatchThreshold {
+			break
+		}
+		if cand, s, aerr := searchBest(ctx, m.SearchMovie, alt, it.Year, false); aerr == nil && s > score {
+			best, score = cand, s
+		}
 	}
 	if best == nil || score < MatchThreshold {
 		it.State = MatchFailed
@@ -303,6 +351,14 @@ func matchSeries(ctx context.Context, m Matcher, it *Item) error {
 	if err != nil {
 		it.State = MatchFailed
 		return err
+	}
+	for _, alt := range alternativeTitles(it) {
+		if score >= MatchThreshold {
+			break
+		}
+		if cand, s, aerr := searchBest(ctx, m.SearchTV, alt, it.Year, true); aerr == nil && s > score {
+			best, score = cand, s
+		}
 	}
 	if best == nil || score < MatchThreshold {
 		it.State = MatchFailed

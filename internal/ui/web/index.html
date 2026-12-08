@@ -10,9 +10,15 @@
 <script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="library.css">
-  <link rel="stylesheet" href="settings.css">
+<link rel="stylesheet" href="library-chrome.css">
+<link rel="stylesheet" href="library-pages.css">
+<link rel="stylesheet" href="settings.css">
 <script src="app.js" defer></script>
-<script src="library.js" defer></script>
+<script src="library-core.js" defer></script>
+<script src="library-home.js" defer></script>
+<script src="library-browse.js" defer></script>
+<script src="library-detail.js" defer></script>
+<script src="library-router.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -381,24 +387,6 @@
     </div>
   </section>
 
-  <div id="match-modal" class="modal" hidden>
-    <div class="modal-box">
-      <div class="row-actions between">
-        <h3 id="match-title"></h3>
-        <button type="button" id="match-close">关闭</button>
-      </div>
-      <form id="match-form" class="row-actions">
-        <input id="match-q" type="text" placeholder="输入片名搜索 TMDB">
-        <select id="match-kind">
-          <option value="movie">电影</option>
-          <option value="tv">剧集</option>
-        </select>
-        <button type="submit" class="primary">搜索</button>
-      </form>
-      <div id="match-results" class="match-results"></div>
-    </div>
-  </div>
-
   <section id="yaml" class="tab" hidden>
     <p class="muted small">高级用户选项：直接编辑配置文件原文（保留注释）。保存前会校验，校验不通过不会写入。普通设置请使用「常规 / 媒体库 / 播放 / Emby 插件」页。</p>
     <textarea id="yaml-text" spellcheck="false"></textarea>
@@ -409,6 +397,30 @@
     </div>
   </section>
 </main>
+
+<div id="match-modal" class="modal" hidden>
+  <div class="modal-box">
+    <div class="row-actions between">
+      <h3 id="match-title"></h3>
+      <button type="button" id="match-close">关闭</button>
+    </div>
+    <div id="match-path" class="match-path" hidden></div>
+    <form id="match-form" class="row-actions">
+      <input id="match-q" type="text" placeholder="输入片名搜索 TMDB">
+      <select id="match-kind">
+        <option value="movie">电影</option>
+        <option value="tv">剧集</option>
+      </select>
+      <button type="submit" class="primary">搜索</button>
+    </form>
+    <div class="row-actions">
+      <input id="match-id" type="text" inputmode="numeric" placeholder="或直接输入 TMDB 编号">
+      <button type="button" id="match-apply-id" class="primary">按编号识别</button>
+    </div>
+    <p class="muted small">识别错误或未匹配时，可搜索正确片名，或填 TMDB 编号（类型需与上面的电影/剧集一致）。</p>
+    <div id="match-results" class="match-results"></div>
+  </div>
+</div>
 
 <button type="button" id="scan-bubble" class="scan-bubble" hidden aria-live="polite" title="查看扫描进度">
   <span class="scan-ring"><i></i></span>

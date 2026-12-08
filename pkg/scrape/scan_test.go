@@ -93,6 +93,39 @@ func TestScanExcludesDirectoriesWithoutVideo(t *testing.T) {
 	}
 }
 
+func TestScanGroupsDiscStreams(t *testing.T) {
+	root := t.TempDir()
+	// Blu-ray: streams under BD_VIDEO/BDMV/STREAM belong to one movie.
+	touch(t, filepath.Join(root, "Demon Slayer the Movie", "BD_VIDEO", "BDMV", "STREAM", "00001.m2ts"))
+	touch(t, filepath.Join(root, "Demon Slayer the Movie", "BD_VIDEO", "BDMV", "STREAM", "00002.m2ts"))
+	// DVD: VOBs under VIDEO_TS likewise.
+	touch(t, filepath.Join(root, "DVD Movie", "VIDEO_TS", "VTS_01_1.VOB"))
+	touch(t, filepath.Join(root, "DVD Movie", "VIDEO_TS", "VTS_01_2.VOB"))
+
+	res, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Movies) != 2 {
+		t.Fatalf("movies = %d, want 2 (%+v)", len(res.Movies), res.Movies)
+	}
+	byTitle := map[string]*Item{}
+	for _, it := range res.Movies {
+		byTitle[it.Title] = it
+	}
+	for _, want := range []string{"Demon Slayer the Movie", "DVD Movie"} {
+		it := byTitle[want]
+		if it == nil || len(it.Paths) != 2 {
+			t.Fatalf("disc movie %q = %+v", want, it)
+		}
+	}
+	for _, bad := range []string{"00001", "00002", "BDMV", "STREAM"} {
+		if byTitle[bad] != nil {
+			t.Fatalf("disc stream indexed as %q", bad)
+		}
+	}
+}
+
 func TestScanEpisodeFoldersAndBareNumbers(t *testing.T) {
 	root := t.TempDir()
 	touch(t, filepath.Join(root, "The.Planets.2019", "[行星.第一季.01].The.Planets.S1E01.mkv"))

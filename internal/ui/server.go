@@ -266,7 +266,9 @@ func noCachePage(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ext := path.Ext(r.URL.Path)
 		if r.URL.Path == "/" || ext == ".html" || ext == ".js" || ext == ".css" || ext == ".webmanifest" {
-			w.Header().Set("Cache-Control", "no-cache")
+			// no-store, not just no-cache: WebView2 otherwise kept serving an
+			// old index.html/JS pair after an in-place upgrade.
+			w.Header().Set("Cache-Control", "no-store, must-revalidate")
 		}
 		next.ServeHTTP(w, r)
 	})

@@ -15,7 +15,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 8
+const schemaVersion = 9
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS items (
 	collection_poster   TEXT NOT NULL DEFAULT '',
 	collection_backdrop TEXT NOT NULL DEFAULT '',
 	collection_checked  INTEGER NOT NULL DEFAULT 0,
+	favorite            INTEGER NOT NULL DEFAULT 0,
 	UNIQUE (library_id, key)
 );
 CREATE INDEX IF NOT EXISTS idx_items_kind   ON items (kind);
@@ -279,6 +280,7 @@ func Open(path string) (*Store, error) {
 		`ALTER TABLE items ADD COLUMN collection_poster TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE items ADD COLUMN collection_backdrop TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE items ADD COLUMN collection_checked INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE items ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			db.Close()
@@ -591,6 +593,9 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 		where = append(where, "match_state = ?")
 		args = append(args, string(q.State))
 	}
+	if q.Favorite {
+		where = append(where, "favorite = 1")
+	}
 	cond := strings.Join(where, " AND ")
 	var total int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM items WHERE `+cond, args...).Scan(&total); err != nil {
@@ -618,7 +623,7 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	args = append(args, limit, max(q.Start, 0))
 	rows, err := s.db.Query(`SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
 		paths, tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
-		collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at
+		collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite
 		FROM items WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
@@ -650,7 +655,7 @@ func (s *Store) GetItem(id int64) (*Item, error) {
 
 const itemColumns = `SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
 	paths, tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
-	collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at FROM items`
+	collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite FROM items`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -658,17 +663,18 @@ func scanItem(r rowScanner) (Item, error) {
 	var it Item
 	var kind, state, paths, genres, people string
 	var updated int64
-	var collectionChecked int
+	var collectionChecked, favorite int
 	err := r.Scan(&it.ID, &it.LibraryID, &it.Key, &kind, &it.Title, &it.Year, &it.EndYear, &it.Status, &it.Season, &it.Episode,
 		&it.SeriesKey, &paths, &it.TMDBID, &it.Overview, &it.Poster, &it.Backdrop, &it.Logo,
 		&it.CollectionID, &it.CollectionName, &it.CollectionPoster, &it.CollectionBackdrop, &collectionChecked,
-		&it.Rating, &it.Runtime, &genres, &people, &state, &it.Score, &updated)
+		&it.Rating, &it.Runtime, &genres, &people, &state, &it.Score, &updated, &favorite)
 	if err != nil {
 		return it, err
 	}
 	it.Kind = Kind(kind)
 	it.State = MatchState(state)
 	it.CollectionChecked = collectionChecked != 0
+	it.Favorite = favorite != 0
 	_ = json.Unmarshal([]byte(paths), &it.Paths)
 	_ = json.Unmarshal([]byte(genres), &it.Genres)
 	_ = json.Unmarshal([]byte(people), &it.People)
@@ -824,7 +830,7 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 	q := `SELECT e.id, e.library_id, e.key, e.kind, e.title, e.year, e.end_year, e.status, e.season, e.episode, e.series_key,
 		e.paths, e.tmdb_id, e.overview, e.poster, e.backdrop, e.logo, e.collection_id, e.collection_name,
 		e.collection_poster, e.collection_backdrop, e.collection_checked, e.rating, e.runtime, e.genres,
-		e.match_state, e.match_score, e.updated_at,
+		e.match_state, e.match_score, e.updated_at, e.favorite,
 		h.position, h.duration,
 		COALESCE(s.id, 0), COALESCE(s.title, ''), COALESCE(s.poster, ''), COALESCE(s.backdrop, '')
 		FROM play_history h
@@ -849,11 +855,11 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 		var c ContinueItem
 		var kind, state, paths, genres string
 		var updated int64
-		var collectionChecked int
+		var collectionChecked, favorite int
 		err := rows.Scan(&c.ID, &c.LibraryID, &c.Key, &kind, &c.Title, &c.Year, &c.EndYear, &c.Status, &c.Season, &c.Episode,
 			&c.SeriesKey, &paths, &c.TMDBID, &c.Overview, &c.Poster, &c.Backdrop, &c.Logo,
 			&c.CollectionID, &c.CollectionName, &c.CollectionPoster, &c.CollectionBackdrop, &collectionChecked,
-			&c.Rating, &c.Runtime, &genres, &state, &c.Score, &updated,
+			&c.Rating, &c.Runtime, &genres, &state, &c.Score, &updated, &favorite,
 			&c.Position, &c.Duration,
 			&c.SeriesID, &c.SeriesTitle, &c.SeriesPoster, &c.SeriesBackdrop)
 		if err != nil {
@@ -862,6 +868,7 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 		c.Kind = Kind(kind)
 		c.State = MatchState(state)
 		c.CollectionChecked = collectionChecked != 0
+		c.Favorite = favorite != 0
 		_ = json.Unmarshal([]byte(paths), &c.Paths)
 		_ = json.Unmarshal([]byte(genres), &c.Genres)
 		c.UpdatedAt = time.Unix(updated, 0)
@@ -988,6 +995,13 @@ func (s *Store) ItemsMissingPeople(limit int) ([]Item, error) {
 func (s *Store) SetItemPeople(id int64, people []Person) error {
 	raw, _ := json.Marshal(people)
 	_, err := s.db.Exec(`UPDATE items SET people=?, updated_at=? WHERE id=?`, string(raw), time.Now().Unix(), id)
+	return err
+}
+
+// SetItemFavorite marks or unmarks one item as a favorite. Rescans keep the
+// flag because upserts do not touch this column.
+func (s *Store) SetItemFavorite(id int64, favorite bool) error {
+	_, err := s.db.Exec(`UPDATE items SET favorite=? WHERE id=?`, boolInt(favorite), id)
 	return err
 }
 
