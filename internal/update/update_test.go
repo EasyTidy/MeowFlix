@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/EasyTidy/MeowFlix/internal/uidir"
 )
 
 func TestCompareVersions(t *testing.T) {
@@ -399,5 +401,78 @@ func TestCheckFallsBackToRedirect(t *testing.T) {
 	}
 	if want := "https://github.com/o/r/releases/download/v2.0.0/meowflix_v2.0.0_linux_arm64.tar.gz"; res.assetURL != want {
 		t.Fatalf("asset url %q want %q", res.assetURL, want)
+	}
+}
+
+func testExePath(dir string) string {
+	p := filepath.Join(dir, "meowflix")
+	if runtime.GOOS == "windows" {
+		p += ".exe"
+	}
+	return p
+}
+
+// TestShellInstalledRequiresBinary: a partially extracted ui-<version>/ (no
+// shell executable) must not count as installed, or self-heal would never run.
+func TestShellInstalledRequiresBinary(t *testing.T) {
+	dir := t.TempDir()
+	exe := testExePath(dir)
+	version := "v9.9.9-selftest"
+	ui := filepath.Join(dir, uidir.DirName(version))
+	if err := os.MkdirAll(filepath.Join(ui, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ShellInstalled(exe, version) {
+		t.Fatal("a directory without the shell binary must not count as installed")
+	}
+	binary := filepath.Join(ui, uidir.ExecutablePaths()[0])
+	if err := os.MkdirAll(filepath.Dir(binary), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, []byte("ui"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !ShellInstalled(exe, version) {
+		t.Fatal("a complete shell must count as installed")
+	}
+}
+
+// TestPruneShellDirsKeepsUnrelatedDirs: only directories that contain a shell
+// binary are shell builds; an unrelated ui-assets/ next to the executable is
+// left alone.
+func TestPruneShellDirsKeepsUnrelatedDirs(t *testing.T) {
+	dir := t.TempDir()
+	exe := testExePath(dir)
+	oldDir := filepath.Join(dir, "ui-v1.0.0")
+	binary := filepath.Join(oldDir, uidir.ExecutablePaths()[0])
+	if err := os.MkdirAll(filepath.Dir(binary), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, []byte("ui"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := filepath.Join(dir, "ui-assets")
+	if err := os.MkdirAll(unrelated, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unrelated, "style.css"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(dir, "ui-v2.0.0")
+	if err := os.MkdirAll(keep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := PruneShellDirs(exe, "v2.0.0"); n != 1 {
+		t.Fatalf("removed %d directories, want 1", n)
+	}
+	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+		t.Fatal("old shell directory should be removed")
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatal("unrelated ui-assets must be kept")
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatal("the current version must be kept")
 	}
 }

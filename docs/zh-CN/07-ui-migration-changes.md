@@ -690,3 +690,39 @@ func nonNil[T any](s []T) []T {
 - 新增 i18n：`detail.versions/audio/chapters/chapter/default/audioTrack`。
 - 验证：item 14000 实测 2 条音轨、32 个章节、probe ok；`flutter analyze` 无告警，`flutter test` 59/59（新增媒体信息解析、选项渲染、版本选择后播放参数的测试）。
 - 未做：章节点击跳转（需要给 `/api/local/play` 增加起始位置参数）；合集编辑仍缺后端接口。
+
+## 17. 代码审查修复：P0 发布链路与更新器安全（2026-12-09 续）
+
+对应 [11-ui-migration-code-review.md](11-ui-migration-code-review.md) 的 P0。
+
+### 17.1 发布产物（H1）
+
+- Flutter 任务先 `tar -czf ui-<os>-<arch>.tar.gz ui-<tag>` 再上传；`binaries` 下载后 `tar -xzf` 进压缩包。`upload-artifact` 会丢文件权限与符号链接，tar 包把可执行位和 macOS framework 链接完整带过去。
+- 最终 zip / tar.gz / .deb / .rpm / .pkg 都从带权限的目录生成；Linux / macOS 的 `meowflix_ui` 不再是 0644。
+
+### 17.2 macOS 架构（H2）
+
+- 不再声称通用界面：Flutter 任务只在 Apple Silicon 上构建 macOS 界面，`darwin/amd64` 包不再复用 arm64 界面（没有界面，回落内嵌网页）。
+- 通用 `.pkg` 仍包含两个架构的 Go 守护进程；postinstall 在 Intel Mac 上删除 `/usr/local/lib/meowflix/ui-*`，让回落行为明确。
+- 06 / 07 / `README-macOS.txt` 已同步说明「界面仅 Apple Silicon」。
+
+### 17.3 自愈与清理（H3、H4）
+
+- 新增 `internal/uidir`：`ui-<version>/` 的命名、平台可执行文件路径、系统安装目录只在这里定义，`instance` 与 `update` 都改用它（同时解决可维护性条目 12）。
+- `ShellInstalled` 改为确认目录里确实存在当前平台的界面可执行文件；残缺目录不再阻止自愈。
+- `installShellDir` 先复制到同目录的 `.tmp-*`，再删除旧目录并 `rename`，中断不会留下「看起来已安装」的半成品。
+- `PruneShellDirs` 只删除包含界面可执行文件的 `ui-*` 目录；`ui-assets/`、`ui-old/` 之类无关目录不会被碰。
+- `copyTree` 改为逐文件显式关闭句柄。
+
+### 17.4 闸门与打包细节（M2、M3、L6）
+
+- 打 tag 时 `release.yml` 的 Flutter 任务先跑 `flutter analyze` + `flutter test`，再构建。
+- Linux 包声明 GTK / lzma 依赖（deb：`libgtk-3-0`、`liblzma5`；rpm：`gtk3`、`xz-libs`）。
+- NSIS 卸载改为每次删除后重新 `FindFirst`，避免枚举中途删除导致旧 `ui-*` 残留，并加 50 次上限。
+- `release.yml` 顶层权限降为 `contents: read`，只有 `release` 任务持有 `contents: write`。
+- macOS 卸载说明补上 `/usr/local/lib/meowflix`。
+
+### 17.5 验证与未做
+
+- 新增 uidir 测试 3 个、更新器测试 2 个（残缺目录不算已安装、无关 `ui-assets` 不被删）；`go build ./...` / `go vet` / `go test ./...` 通过。
+- 未做：真实 tag 发版验证（需要推 tag 后在 Linux/macOS 上解包确认）；nfpm 对整棵树强制 0755 的低优先级问题仍保留。

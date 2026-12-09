@@ -27,6 +27,17 @@ description: |
   (mpv / VLC / MPC-HC / PotPlayer) and reports progress back to the server.
   No userscript and no server changes needed.
 
+# The Flutter shell needs GTK 3 at run time; without it the daemon silently
+# falls back to the embedded page. Package names differ between dpkg and rpm.
+depends:
+  - libgtk-3-0
+  - liblzma5
+overrides:
+  rpm:
+    depends:
+      - gtk3
+      - xz-libs
+
 contents:
   - src: dist/nfpm/meowflix
     dst: /usr/bin/meowflix

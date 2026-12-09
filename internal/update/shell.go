@@ -20,19 +20,25 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/EasyTidy/MeowFlix/internal/uidir"
 )
 
 // ShellDirName is the versioned directory name of one shell build.
-func ShellDirName(version string) string { return "ui-" + version }
+func ShellDirName(version string) string { return uidir.DirName(version) }
 
-// ShellInstalled reports whether ui-<version>/ exists next to the executable.
+// ShellInstalled reports whether the shell executable of version exists beside
+// the daemon executable or in the system install directory. Checking for the
+// binary (not just the directory) lets a partially extracted ui-<version>/ be
+// repaired instead of permanently blocking self-heal.
 func ShellInstalled(exePath, version string) bool {
 	exe, err := executablePath(exePath)
-	if err != nil || !validShellVersion(version) {
+	if err != nil {
 		return false
 	}
-	fi, err := os.Stat(filepath.Join(filepath.Dir(exe), ShellDirName(version)))
-	return err == nil && fi.IsDir()
+	_, ok := uidir.Executable(exe, version)
+	return ok
 }
 
 // ShellDirWritable reports whether a shell directory could be created next to
@@ -61,10 +67,16 @@ func PruneShellDirs(exePath, keepVersion string) int {
 	keep := ShellDirName(keepVersion)
 	removed := 0
 	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "ui-") || e.Name() == keep {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), uidir.Prefix) || e.Name() == keep {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err == nil {
+		target := filepath.Join(dir, e.Name())
+		// Only touch directories that really are shell builds. A user may
+		// unzip the daemon next to an unrelated ui-assets/ or ui-old/.
+		if _, ok := uidir.ExecutableInDir(target); !ok {
+			continue
+		}
+		if err := os.RemoveAll(target); err == nil {
 			removed++
 		}
 	}
@@ -317,19 +329,28 @@ func writeShellFile(dstRoot, version, rel string, mode os.FileMode, r io.Reader)
 	return nil
 }
 
-// installShellDir moves the staged ui-<version>/ next to the executable.
+// installShellDir moves the staged ui-<version>/ next to the executable. The
+// copy goes to a temporary sibling first and is renamed into place, so an
+// interrupted copy never leaves a partially populated directory that looks
+// installed (and would block self-heal forever).
 func installShellDir(stagedRoot, version, exeDir string) error {
 	src := filepath.Join(stagedRoot, ShellDirName(version))
 	if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
 		return fmt.Errorf("update: staged shell missing")
 	}
 	dst := filepath.Join(exeDir, ShellDirName(version))
-	// A leftover from an interrupted extraction would keep the old files.
+	tmp := fmt.Sprintf("%s.tmp-%d", dst, time.Now().UnixNano())
+	_ = os.RemoveAll(tmp)
+	if err := copyTree(src, tmp); err != nil {
+		_ = os.RemoveAll(tmp)
+		return fmt.Errorf("update: install shell: %w", err)
+	}
 	if err := os.RemoveAll(dst); err != nil {
+		_ = os.RemoveAll(tmp)
 		return fmt.Errorf("update: clear old shell: %w", err)
 	}
-	if err := copyTree(src, dst); err != nil {
-		_ = os.RemoveAll(dst)
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.RemoveAll(tmp)
 		return fmt.Errorf("update: install shell: %w", err)
 	}
 	return nil
@@ -368,19 +389,20 @@ func copyTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		defer in.Close()
 		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
 		if err != nil {
+			in.Close()
 			return err
 		}
 		if _, err := io.Copy(out, in); err != nil {
+			in.Close()
+			out.Close()
+			return err
+		}
+		if err := in.Close(); err != nil {
 			out.Close()
 			return err
 		}
 		return out.Close()
 	})
-}
-
-func validShellVersion(version string) bool {
-	return version != "" && !strings.ContainsAny(version, `/\`) && version != "." && version != ".."
 }

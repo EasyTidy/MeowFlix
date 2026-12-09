@@ -143,17 +143,26 @@ FunctionEnd
 ; Remove every ui-<version>/ directory. The updater keeps one per version so a
 ; running shell never blocks an upgrade; the uninstaller drops them all.
 Function un.RemoveShellDirs
-  FindFirst $0 $1 "$INSTDIR\ui-*"
-  loop:
-    StrCmp $1 "" done
-    StrCmp $1 "." next
-    StrCmp $1 ".." next
+  ; Re-run FindFirst after each deletion: mutating the directory during
+  ; FindNext can end the enumeration early and leave an old ui-<version>
+  ; behind. The counter turns an undeletable directory into a stop instead of
+  ; an endless loop.
+  StrCpy $2 0
+  again:
+    IntOp $2 $2 + 1
+    IntCmp $2 50 done
+    FindFirst $0 $1 "$INSTDIR\ui-*"
+    StrCmp $1 "" close
+    StrCmp $1 "." close
+    StrCmp $1 ".." close
+    ; Only directories: a stray file named ui-* is not ours to delete here.
+    IfFileExists "$INSTDIR\$1\*.*" 0 close
     RMDir /r "$INSTDIR\$1"
-  next:
-    FindNext $0 $1
-    Goto loop
+  close:
+    FindClose $0
+    Goto again
   done:
-  FindClose $0
+    FindClose $0
 FunctionEnd
 
 ; ---------------------------------------------------------------------------

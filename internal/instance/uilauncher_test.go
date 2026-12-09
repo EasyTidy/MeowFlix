@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/EasyTidy/MeowFlix/internal/uidir"
 )
 
 // TestUIExecutableRespectsShell covers the ui.shell switch: web never launches
@@ -19,8 +21,8 @@ func TestUIExecutableRespectsShell(t *testing.T) {
 	}
 	version := "v1.2.3"
 
-	uiDir := filepath.Join(dir, ShellDirName(version))
-	binary := filepath.Join(uiDir, shellExecutablePaths()[0])
+	uiDir := filepath.Join(dir, uidir.DirName(version))
+	binary := filepath.Join(uiDir, uidir.ExecutablePaths()[0])
 	if err := os.MkdirAll(filepath.Dir(binary), 0o755); err != nil {
 		t.Fatal(err)
 	}

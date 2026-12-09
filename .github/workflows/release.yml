@@ -7,7 +7,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write # needed to create the GitHub Release and upload assets
+  contents: read
 
 jobs:
   # Gate every release on the test suite: a tag must not publish a build that
@@ -29,9 +29,11 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Flutter desktop shell. Flutter cannot cross-compile, so each target is
-  # built on a native runner and uploaded as ui-<goos>-<goarch>/ui-<tag>/.
-  # Windows ARM64 package reuses the x64 shell (Windows emulates it); the
-  # macOS shell is one universal build shared by both architectures.
+  # built on a native runner and uploaded as ui-<goos>-<goarch>.tar.gz.
+  # Windows ARM64 reuses the x64 shell (Windows emulates it). macOS is built
+  # for Apple Silicon only; the Intel package intentionally carries no shell
+  # and uses the embedded page (Flutter cannot cross-build a universal app on
+  # a single runner).
   # ---------------------------------------------------------------------------
   flutter:
     name: Flutter (${{ matrix.goos }}/${{ matrix.goarch }})
@@ -60,11 +62,19 @@ jobs:
           flutter-version-file: app/.flutter-version
           cache: true
 
+      # A tag must not publish Dart that does not analyze or whose tests fail;
+      # ci.yml only runs on main/PR, so the release workflow gates itself.
+      - name: Analyze and test
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
       - name: Build shell
         shell: bash
         working-directory: app
         run: |
-          flutter pub get
           case "${{ matrix.goos }}" in
             windows) flutter build windows --release ;;
             linux)   flutter build linux --release ;;
@@ -76,6 +86,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: |
           set -euo pipefail
           UI="stage/ui-${TAG}"
@@ -91,12 +102,16 @@ jobs:
               cp -R "app/build/macos/Build/Products/Release/meowflix_ui.app" "$UI/"
               ;;
           esac
-          ls -la "$UI"
+          # upload-artifact does not preserve the executable bit or symlinks
+          # (its README says so). Ship a tar so the modes and the macOS
+          # framework links survive the artifact hop.
+          tar -C stage -czf "ui-${GOOS}-${GOARCH}.tar.gz" "ui-${TAG}"
+          ls -la "$UI" "ui-${GOOS}-${GOARCH}.tar.gz"
 
       - uses: actions/upload-artifact@v6
         with:
           name: ui-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: stage/
+          path: ui-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
           retention-days: 1
 
   # ---------------------------------------------------------------------------
@@ -158,16 +173,18 @@ jobs:
           mkdir -p "$STAGE"
           cp "meowflix${{ matrix.ext }}" "$STAGE/"
           # The Flutter shell built by the `flutter` job, when this target has
-          # one. Windows ARM64 reuses the x64 build (emulated by Windows) and
-          # macOS shares its universal build; other targets without a native
-          # builder ship without a shell and fall back to the browser page.
+          # one. Windows ARM64 reuses the x64 build (emulated by Windows).
+          # macOS ships the Apple Silicon shell only; the Intel package has no
+          # shell and falls back to the embedded page.
           UI_ART="ui-${GOOS}-${GOARCH}"
           case "${GOOS}/${GOARCH}" in
             windows/arm64) UI_ART="ui-windows-amd64" ;;
-            darwin/amd64)  UI_ART="ui-darwin-arm64" ;;
           esac
-          if [ -d "ui/${UI_ART}/ui-${TAG}" ]; then
-            cp -R "ui/${UI_ART}/ui-${TAG}" "$STAGE/"
+          UI_TAR="ui/${UI_ART}/${UI_ART}.tar.gz"
+          if [ -f "$UI_TAR" ]; then
+            # The tar keeps the executable bit and symlinks that the artifact
+            # upload strips.
+            tar -xzf "$UI_TAR" -C "$STAGE"
           else
             echo "::warning::no Flutter shell for ${GOOS}/${GOARCH}; this package uses the browser UI"
           fi
@@ -379,7 +396,9 @@ jobs:
           retention-days: 1
 
   # macOS .pkg (pkgbuild/productbuild only exist on macOS). One universal
-  # package: lipo merges the amd64 and arm64 binaries, so users need not pick.
+  # package: lipo merges the amd64 and arm64 daemon binaries. The Flutter shell
+  # inside is Apple Silicon only; postinstall removes it on Intel Macs so the
+  # browser fallback is explicit.
   installer-macos:
     name: Installer (darwin/universal)
     needs: binaries
@@ -442,6 +461,9 @@ jobs:
     name: Publish release
     needs: [binaries, ffi, installer-windows, installer-linux, installer-macos]
     runs-on: ubuntu-latest
+    # Only this job publishes; the build jobs keep the read-only default.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v6
 
