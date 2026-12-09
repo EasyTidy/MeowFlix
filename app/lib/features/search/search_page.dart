@@ -9,6 +9,7 @@ import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/media_card.dart';
+import '../../core/widgets/meow_grid.dart';
 import '../../core/widgets/message_view.dart';
 
 /// Keyword search over the active source. The query lives in the address
@@ -204,12 +205,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         }
         return GridView.builder(
           padding: const EdgeInsets.only(bottom: 24),
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 180,
-            mainAxisSpacing: 18,
-            crossAxisSpacing: 14,
-            childAspectRatio: 2 / 3.45,
-          ),
+          gridDelegate: meowGridDelegate,
           itemCount: items.length,
           itemBuilder: (context, index) => MediaCard(item: items[index]),
         );

@@ -18,9 +18,9 @@ class TopNav extends ConsumerWidget {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
     return Container(
-      height: 52,
+      height: MeowTokens.barH,
       color: tokens.headerBg,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
       child: Row(
         children: [
           for (final item in items) ...[
@@ -40,7 +40,7 @@ class TopNav extends ConsumerWidget {
   }
 }
 
-class _NavButton extends StatefulWidget {
+class _NavButton extends StatelessWidget {
   const _NavButton({
     required this.label,
     required this.icon,
@@ -54,44 +54,35 @@ class _NavButton extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_NavButton> createState() => _NavButtonState();
-}
-
-class _NavButtonState extends State<_NavButton> {
-  bool _hover = false;
-
-  @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final color = widget.active ? tokens.headerText : tokens.headerMuted;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: widget.active
-                ? tokens.chip
-                : (_hover ? tokens.chipHover : Colors.transparent),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Row(
-            children: [
-              Icon(widget.icon, size: 17, color: color),
-              const SizedBox(width: 6),
-              Text(
-                widget.label,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 13,
-                  fontWeight: widget.active ? FontWeight.w600 : FontWeight.w400,
-                ),
+    final color = active ? tokens.headerText : tokens.headerMuted;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
+      hoverColor: tokens.chipHover,
+      focusColor: tokens.focus.withValues(alpha: 0.18),
+      child: Container(
+        height: MeowTokens.controlH,
+        padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? tokens.chip : null,
+          borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 17, color: color),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: MeowTokens.textSm,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -112,12 +103,17 @@ class _SourceBadge extends ConsumerWidget {
     final label =
         local ? i18n.t('shell.localLibrary') : i18n.t('shell.mediaServer');
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: tokens.chip,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(999),
       ),
-      child: Text(label, style: TextStyle(color: tokens.headerMuted, fontSize: 12)),
+      child: Text(
+        label,
+        style: TextStyle(color: tokens.muted, fontSize: MeowTokens.textXs),
+      ),
     );
   }
 }

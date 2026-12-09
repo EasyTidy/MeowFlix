@@ -141,7 +141,10 @@ void main() {
     await _pump(tester);
 
     expect(find.text('示例剧'), findsOneWidget);
-    expect(find.text('2020 · 45 分钟 · Continuing · 剧情'), findsOneWidget);
+    expect(find.text('2020'), findsOneWidget);
+    expect(find.text('45 分钟'), findsOneWidget);
+    expect(find.text('Continuing'), findsOneWidget);
+    expect(find.text('剧情'), findsOneWidget);
     expect(find.text('一句简介'), findsOneWidget);
     // Cast and files sections come from the detail endpoint.
     expect(find.text('演职员'), findsOneWidget);

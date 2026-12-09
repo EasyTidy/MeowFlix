@@ -839,3 +839,18 @@ func nonNil[T any](s []T) []T {
   - `_MediaOptions` 在切换版本、探测尚未返回时保留上一次成功的信息，选项区不再整块闪没再出现。
 - **L5 的收敛**：收藏/已看现在都会触发 `library` 事件，详情页重新拉取后以服务端值为准。
 - 验证：Go 侧新增 `TestLocalFavoriteRoute`；`go test ./...`、`flutter analyze`、`flutter test` 81/81 通过。
+
+## 28. 按 12 组件设计文档优化界面（2026-12-09 续）
+
+- **令牌与主题**（`core/theme/tokens.dart`）：按 [12-ui-component-design.md](12-ui-component-design.md) 补齐页面组 / 舞台组 / 语义组颜色、字号 12–40、间距 4–64、圆角 6/10/14、控件高 36、顶栏 56、播放条 72、120/220ms 与 `Cubic(0.16,1,0.3,1)`；`copyWith` 从 `=> this` 改为真正的覆盖，`lerp` 覆盖所有字段。
+- **主题**：新增 `textTheme`（正文 15/1.6，标题 600）、按钮主题（36px、pill、1px 描边；主按钮 accent）、芯片主题（28px、paper-3、12px）、输入框主题（36px、1px muted 描边、6px 圆角、焦点 accent）、开关、分隔线、滚动条、页面切换；舞台颜色作为 `MeowTokens` 的独立字段，不随明暗变化。
+- **组件**：
+  - 海报卡：2:3、10px 圆角、标题 13/600、数字 12 灰色 + tabular-nums，悬浮上浮 2px（220ms ease-out），徽标 22px、进度 3px；元信息不再用 `·` 连接。
+  - 网格统一为 168px / 16 / 24（`core/widgets/meow_grid.dart`），浏览、搜索、合集共用。
+  - 空态 / 错误态：`MessageView` 改成 `.state` 面板（paper-2、14px 圆角、17px 标题、最大 48ch 说明）。
+  - 正在播放条：72px、paper-2、顶部 1px 分隔、标题 13/600、时间 12 tabular、滑块 accent；去掉「正在播放 · 标题」的点连接。
+  - 设置表单：字段标签 13/600、提示 12、输入/下拉 36px、保存条贴底并带顶部分隔。
+  - 详情页：标题 28/600、评分/年份/时长/状态用 12 间距的 Wrap（数字 tabular）、类型改为芯片；播放按钮走主题；剧集行按 `.list-row` 重排（160px 剧照、集号 44px 内联同色、标题 15/600、13px 简介、上下边框）；季节芯片 28px。
+  - 首页舞台：标题 40/600、舞台色 scrim / ink、元信息 12 间距；顶栏 56px、导航项 36px、来源徽标 28px。
+- 验证：`flutter analyze` 无告警，`flutter test` 83/83（新增令牌 `copyWith` 与主题测试；详情页元信息断言改为独立字段）。
+- 未做：局部间距仍有字面量；设置分类仍用侧栏列表而非 `.cat-row`；`docs/ui-preview/` 是设计源文件，未改动。

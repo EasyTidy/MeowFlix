@@ -33,7 +33,7 @@ class SettingsSection extends StatelessWidget {
             title,
             style: TextStyle(
               color: tokens.text,
-              fontSize: 14,
+              fontSize: MeowTokens.textBase,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -66,12 +66,26 @@ class SettingsField extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: TextStyle(color: tokens.muted, fontSize: 12)),
-          const SizedBox(height: 6),
+          Text(
+            label,
+            style: TextStyle(
+              color: tokens.text,
+              fontSize: MeowTokens.textSm,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: MeowTokens.space2xs),
           child,
           if (helper != null && helper!.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(helper!, style: TextStyle(color: tokens.muted, fontSize: 11)),
+            const SizedBox(height: MeowTokens.space2xs),
+            Text(
+              helper!,
+              style: TextStyle(
+                color: tokens.muted,
+                fontSize: MeowTokens.textXs,
+                height: 1.6,
+              ),
+            ),
           ],
         ],
       ),
@@ -129,18 +143,10 @@ class _SettingsTextFieldState extends State<SettingsTextField> {
       enableSuggestions: !widget.obscure,
       autocorrect: false,
       onChanged: widget.onChanged,
-      style: TextStyle(color: tokens.text, fontSize: 13),
+      style: TextStyle(color: tokens.text, fontSize: MeowTokens.textSm),
       decoration: InputDecoration(
         hintText: widget.hint,
-        hintStyle: TextStyle(color: tokens.muted, fontSize: 13),
         isDense: true,
-        filled: true,
-        fillColor: tokens.chip,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide.none,
-        ),
       ),
     );
   }
@@ -171,11 +177,20 @@ class SettingsToggle extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: TextStyle(color: tokens.text, fontSize: 13)),
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: tokens.text,
+                    fontSize: MeowTokens.textSm,
+                  ),
+                ),
                 if (helper != null && helper!.isNotEmpty)
                   Text(
                     helper!,
-                    style: TextStyle(color: tokens.muted, fontSize: 11),
+                    style: TextStyle(
+                      color: tokens.muted,
+                      fontSize: MeowTokens.textXs,
+                    ),
                   ),
               ],
             ),
@@ -206,10 +221,12 @@ class SettingsSelect<T> extends StatelessWidget {
     final values = options.map((o) => o.$1).toList();
     final current = values.contains(value) ? value : values.first;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      height: MeowTokens.controlH,
+      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
       decoration: BoxDecoration(
-        color: tokens.chip,
-        borderRadius: BorderRadius.circular(8),
+        color: tokens.bg,
+        borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
+        border: Border.all(color: tokens.muted),
       ),
       child: DropdownButton<T>(
         value: current,
@@ -217,7 +234,7 @@ class SettingsSelect<T> extends StatelessWidget {
         isDense: true,
         underline: const SizedBox.shrink(),
         dropdownColor: tokens.card,
-        style: TextStyle(color: tokens.text, fontSize: 13),
+        style: TextStyle(color: tokens.text, fontSize: MeowTokens.textSm),
         items: [
           for (final (option, label) in options)
             DropdownMenuItem(value: option, child: Text(label)),
@@ -252,7 +269,11 @@ class SettingsSaveBar extends ConsumerWidget {
     final i18n = ref.watch(i18nProvider);
     final tokens = context.tokens;
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.symmetric(vertical: MeowTokens.spaceSm),
+      decoration: BoxDecoration(
+        color: tokens.bg,
+        border: Border(top: BorderSide(color: tokens.border)),
+      ),
       child: Row(
         children: [
           if (error != null)

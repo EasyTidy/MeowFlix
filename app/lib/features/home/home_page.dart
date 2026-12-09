@@ -188,8 +188,8 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                                       begin: Alignment.topCenter,
                                       end: Alignment.bottomCenter,
                                       colors: [
-                                        tokens.bg.withValues(alpha: 0.75),
-                                        tokens.bg.withValues(alpha: 0),
+                                        tokens.stageScrim.withValues(alpha: 0.75),
+                                        tokens.stageScrim.withValues(alpha: 0),
                                       ],
                                     ),
                                   ),
@@ -262,9 +262,9 @@ class _Slide extends StatelessWidget {
               begin: Alignment.centerLeft,
               end: Alignment.centerRight,
               colors: [
-                tokens.bg.withValues(alpha: 0.92),
-                tokens.bg.withValues(alpha: 0.45),
-                tokens.bg.withValues(alpha: 0),
+                tokens.stageScrim.withValues(alpha: 0.92),
+                tokens.stageScrim.withValues(alpha: 0.45),
+                tokens.stageScrim.withValues(alpha: 0),
               ],
               stops: const [0, 0.45, 1],
             ),
@@ -297,19 +297,29 @@ class _Slide extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: tokens.text,
-                  fontSize: 34,
-                  fontWeight: FontWeight.w700,
+                  color: tokens.stageInk,
+                  fontSize: MeowTokens.text2xl,
+                  fontWeight: FontWeight.w600,
                   height: 1.1,
+                  letterSpacing: -0.4,
                 ),
               ),
               if (meta.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  meta.join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: tokens.muted, fontSize: 13),
+                const SizedBox(height: MeowTokens.spaceSm),
+                Wrap(
+                  spacing: MeowTokens.spaceSm,
+                  runSpacing: MeowTokens.space2xs,
+                  children: [
+                    for (final part in meta)
+                      Text(
+                        part,
+                        style: TextStyle(
+                          color: tokens.stageInk2,
+                          fontSize: MeowTokens.textSm,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
                 ),
               ],
               const SizedBox(height: 18),
@@ -317,14 +327,6 @@ class _Slide extends StatelessWidget {
                 children: [
                   FilledButton.icon(
                     onPressed: busy ? null : onPlay,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: MeowTokens.accent,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 22,
-                        vertical: 14,
-                      ),
-                    ),
                     icon: const Icon(Icons.play_arrow_rounded, size: 20),
                     label: Text(
                       item.resumable
@@ -336,12 +338,13 @@ class _Slide extends StatelessWidget {
                   OutlinedButton(
                     onPressed: () => context.go('/item/${item.id}'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: tokens.text,
-                      side: BorderSide(color: tokens.border),
+                      foregroundColor: tokens.stageInk,
+                      side: BorderSide(color: tokens.stageRule),
+                      minimumSize: const Size(0, MeowTokens.controlH),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 14,
+                        horizontal: MeowTokens.spaceMd,
                       ),
+                      shape: const StadiumBorder(),
                     ),
                     child: Text(i18n.t('page.detail')),
                   ),
@@ -373,7 +376,7 @@ class _Dots extends StatelessWidget {
             width: i == index ? 18 : 6,
             height: 6,
             decoration: BoxDecoration(
-              color: i == index ? MeowTokens.accent : tokens.chipHover,
+              color: i == index ? MeowTokens.accent : tokens.stageRule,
               borderRadius: BorderRadius.circular(3),
             ),
           ),

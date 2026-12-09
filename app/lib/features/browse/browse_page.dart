@@ -5,6 +5,7 @@ import '../../core/i18n/i18n.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/media_card.dart';
+import '../../core/widgets/meow_grid.dart';
 import '../collections/collection_page.dart';
 import 'grid_controller.dart';
 import '../../core/widgets/message_view.dart';
@@ -120,12 +121,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
     return GridView.builder(
       controller: _scroll,
       padding: const EdgeInsets.only(bottom: 24),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 180,
-        mainAxisSpacing: 18,
-        crossAxisSpacing: 14,
-        childAspectRatio: 2 / 3.45,
-      ),
+      gridDelegate: meowGridDelegate,
       itemCount: state.items.length + (state.loading ? 1 : 0),
       itemBuilder: (context, index) {
         if (index >= state.items.length) {

@@ -48,10 +48,19 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
     final shown = _dragging ?? position;
     final progress = duration > 0 ? (shown / duration).clamp(0.0, 1.0) : 0.0;
 
+    final clockStyle = TextStyle(
+      color: tokens.muted,
+      fontSize: MeowTokens.textXs,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+
     return Container(
-      height: 56,
-      color: tokens.card,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      height: MeowTokens.nowBarH,
+      decoration: BoxDecoration(
+        color: tokens.card,
+        border: Border(top: BorderSide(color: tokens.border)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
       child: Row(
         children: [
           IconButton(
@@ -63,22 +72,45 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
             ),
             onPressed: () => _control('PlayPause'),
           ),
+          const SizedBox(width: MeowTokens.spaceXs),
           Flexible(
-            child: Text(
-              '${i18n.t('shell.nowPlaying')} · $title',
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: tokens.text, fontSize: 13),
+            flex: 2,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.text,
+                    fontSize: MeowTokens.textSm,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  i18n.t('shell.nowPlaying'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.muted,
+                    fontSize: MeowTokens.textXs,
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 12),
-          Text(
-            _clock(shown),
-            style: TextStyle(color: tokens.muted, fontSize: 11),
-          ),
+          const SizedBox(width: MeowTokens.spaceMd),
+          Text(_clock(shown), style: clockStyle),
           Expanded(
+            flex: 3,
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 trackHeight: 3,
+                activeTrackColor: MeowTokens.accent,
+                inactiveTrackColor: tokens.chip,
+                thumbColor: MeowTokens.accent,
                 thumbShape:
                     const RoundSliderThumbShape(enabledThumbRadius: 5),
                 overlayShape:
@@ -98,10 +130,7 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
               ),
             ),
           ),
-          Text(
-            _clock(duration),
-            style: TextStyle(color: tokens.muted, fontSize: 11),
-          ),
+          Text(_clock(duration), style: clockStyle),
           IconButton(
             tooltip: i18n.t('shell.stop'),
             icon: Icon(Icons.stop, color: tokens.muted, size: 20),

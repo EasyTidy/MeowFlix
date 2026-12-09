@@ -260,11 +260,13 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                   onSelect: (season) => setState(() => _season = season),
                 ),
                 const SizedBox(height: 8),
-                for (final episode in episodes)
+                for (var i = 0; i < episodes.length; i++)
                   _EpisodeTile(
-                    episode: episode,
+                    episode: episodes[i],
                     fallback: backdrop,
-                    onTap: () => _play(episode, fromStart: !episode.resumable),
+                    isLast: i == episodes.length - 1,
+                    onTap: () =>
+                        _play(episodes[i], fromStart: !episodes[i].resumable),
                   ),
               ],
               if (item.people.isNotEmpty) ...[
@@ -360,21 +362,22 @@ class _Poster extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
     return Container(
       width: 150,
       height: 225,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(MeowTokens.radiusMd),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.35),
+            color: tokens.stageScrim.withValues(alpha: 0.35),
             blurRadius: 24,
             offset: const Offset(0, 10),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(MeowTokens.radiusMd),
         child: MeowImage(
           ref: item.poster ?? item.backdrop,
           width: 150,
@@ -413,13 +416,17 @@ class _Info extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final meta = [
+    final figures = <String>[
       if (item.year != null) '${item.year}',
       if (item.runtimeMinutes != null)
         i18n.t('detail.minutes', {'n': item.runtimeMinutes}),
-      if (item.status != null && item.status!.isNotEmpty) item.status!,
-      ...item.genres,
     ];
+    final status = item.status?.isNotEmpty == true ? item.status! : null;
+    final figureStyle = TextStyle(
+      color: tokens.overview,
+      fontSize: MeowTokens.textSm,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -430,53 +437,58 @@ class _Info extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: tokens.text,
-            fontSize: 30,
-            fontWeight: FontWeight.w700,
-            height: 1.15,
+            fontSize: MeowTokens.textXl,
+            fontWeight: FontWeight.w600,
+            height: 1.1,
+            letterSpacing: -0.3,
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: MeowTokens.spaceSm),
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 10,
-          runSpacing: 6,
+          spacing: MeowTokens.spaceSm,
+          runSpacing: MeowTokens.space2xs,
           children: [
             if (item.rating != null)
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.star_rounded, size: 17, color: tokens.star),
+                  Icon(Icons.star_rounded, size: 16, color: tokens.star),
                   const SizedBox(width: 3),
                   Text(
                     item.rating!.toStringAsFixed(1),
                     style: TextStyle(
                       color: tokens.star,
-                      fontSize: 13,
+                      fontSize: MeowTokens.textSm,
                       fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
               ),
-            if (meta.isNotEmpty)
+            for (final figure in figures) Text(figure, style: figureStyle),
+            if (status != null)
               Text(
-                meta.join(' · '),
-                style: TextStyle(color: tokens.muted, fontSize: 13),
+                status,
+                style: TextStyle(color: tokens.muted, fontSize: MeowTokens.textSm),
               ),
           ],
         ),
-        const SizedBox(height: 18),
+        if (item.genres.isNotEmpty) ...[
+          const SizedBox(height: MeowTokens.spaceSm),
+          Wrap(
+            spacing: MeowTokens.spaceXs,
+            runSpacing: MeowTokens.spaceXs,
+            children: [for (final genre in item.genres) _GenreChip(text: genre)],
+          ),
+        ],
+        const SizedBox(height: MeowTokens.spaceLg),
         Wrap(
-          spacing: 10,
-          runSpacing: 8,
+          spacing: MeowTokens.spaceSm,
+          runSpacing: MeowTokens.spaceXs,
           children: [
             FilledButton.icon(
               onPressed: busy ? null : onPlay,
-              style: FilledButton.styleFrom(
-                backgroundColor: MeowTokens.accent,
-                foregroundColor: Colors.white,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-              ),
               icon: const Icon(Icons.play_arrow_rounded, size: 20),
               label: Text(
                 item.resumable
@@ -486,12 +498,6 @@ class _Info extends StatelessWidget {
             ),
             OutlinedButton.icon(
               onPressed: flagBusy ? null : onToggleWatched,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: tokens.text,
-                side: BorderSide(color: tokens.chip),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              ),
               icon: Icon(
                 watched ? Icons.check_circle : Icons.check_circle_outline,
                 size: 18,
@@ -504,15 +510,10 @@ class _Info extends StatelessWidget {
             ),
             OutlinedButton.icon(
               onPressed: flagBusy ? null : onToggleFavorite,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: favorite ? MeowTokens.accent : tokens.text,
-                side: BorderSide(color: tokens.chip),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              ),
               icon: Icon(
                 favorite ? Icons.favorite : Icons.favorite_border,
                 size: 18,
+                color: favorite ? tokens.accentText : null,
               ),
               label: Text(
                 i18n.t(favorite ? 'detail.unfavorite' : 'detail.favorite'),
@@ -593,6 +594,7 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
     if (info == null) return const SizedBox.shrink();
 
     final i18n = ref.watch(i18nProvider);
+    final tokens = context.tokens;
     final selectedFile = _path ?? info.file;
     final selectedAudio = _audio > 0
         ? _audio
@@ -623,7 +625,14 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
                   for (final v in info.versions)
                     ChoiceChip(
                       label: Text(v.name),
+                      labelStyle: TextStyle(
+                        color: v.path == selectedFile
+                            ? tokens.text
+                            : tokens.muted,
+                        fontSize: MeowTokens.textXs,
+                      ),
                       selected: v.path == selectedFile,
+                      side: BorderSide.none,
                       onSelected: (_) => _pickVersion(v.path),
                     ),
                 ],
@@ -793,6 +802,30 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
   }
 }
 
+class _GenreChip extends StatelessWidget {
+  const _GenreChip({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Container(
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: tokens.chip,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(color: tokens.muted, fontSize: MeowTokens.textXs),
+      ),
+    );
+  }
+}
+
 class _SectionTitle extends StatelessWidget {
   const _SectionTitle({required this.text});
 
@@ -831,32 +864,34 @@ class _SeasonBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return SizedBox(
-      height: 34,
+      height: 28,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 32),
+        padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
         itemCount: seasons.length,
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
           final season = seasons[index];
           final active = season == selected;
           return InkWell(
-            borderRadius: BorderRadius.circular(17),
+            borderRadius: BorderRadius.circular(999),
             onTap: () => onSelect(season),
             child: Container(
               alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(
+                horizontal: MeowTokens.spaceSm,
+              ),
               decoration: BoxDecoration(
-                color: active ? MeowTokens.accent : tokens.chip,
-                borderRadius: BorderRadius.circular(17),
+                color: active ? tokens.card : tokens.chip,
+                borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
                 season == 0
                     ? i18n.t('detail.specials')
                     : i18n.t('detail.season', {'n': season}),
                 style: TextStyle(
-                  color: active ? Colors.white : tokens.text,
-                  fontSize: 13,
+                  color: active ? tokens.text : tokens.muted,
+                  fontSize: MeowTokens.textXs,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                 ),
               ),
@@ -872,29 +907,43 @@ class _EpisodeTile extends StatelessWidget {
   const _EpisodeTile({
     required this.episode,
     required this.fallback,
+    required this.isLast,
     required this.onTap,
   });
 
   final MediaItem episode;
   final ImageRef? fallback;
+  final bool isLast;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final label = [
-      if (episode.season != null && episode.episode != null)
-        'S${episode.season}E${episode.episode}',
-    ].join();
+    final label = episode.season != null && episode.episode != null
+        ? 'S${episode.season}E${episode.episode}'
+        : '';
+
     return InkWell(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(32, 6, 32, 6),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(
+          MeowTokens.spaceXl,
+          MeowTokens.spaceSm,
+          MeowTokens.spaceXl,
+          MeowTokens.spaceSm,
+        ),
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: tokens.border),
+            bottom:
+                isLast ? BorderSide(color: tokens.border) : BorderSide.none,
+          ),
+        ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(MeowTokens.radiusMd),
               child: SizedBox(
                 width: 160,
                 height: 90,
@@ -904,51 +953,62 @@ class _EpisodeTile extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: MeowTokens.spaceMd),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      if (label.isNotEmpty) ...[
-                        Text(
-                          label,
-                          style: TextStyle(
-                            color: tokens.muted,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                      if (label.isNotEmpty)
+                        SizedBox(
+                          width: 44,
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              color: tokens.text,
+                              fontSize: MeowTokens.textBase,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                      ],
                       Expanded(
                         child: Text(
                           episode.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: tokens.text, fontSize: 14),
+                          style: TextStyle(
+                            color: tokens.text,
+                            fontSize: MeowTokens.textBase,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       if (episode.played)
-                        Icon(Icons.check_circle,
-                            size: 15, color: tokens.ok),
+                        Icon(Icons.check_circle, size: 15, color: tokens.ok),
                     ],
                   ),
                   if (episode.overview != null &&
                       episode.overview!.isNotEmpty) ...[
-                    const SizedBox(height: 4),
+                    const SizedBox(height: MeowTokens.space2xs),
                     Text(
                       episode.overview!,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: tokens.muted, fontSize: 12),
+                      style: TextStyle(
+                        color: tokens.muted,
+                        fontSize: MeowTokens.textSm,
+                        height: 1.6,
+                      ),
                     ),
                   ],
                   if (episode.progress > 0) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: MeowTokens.spaceXs),
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(2),
+                      borderRadius:
+                          BorderRadius.circular(MeowTokens.radiusSm),
                       child: LinearProgressIndicator(
                         value: episode.progress,
                         minHeight: 3,
@@ -962,14 +1022,19 @@ class _EpisodeTile extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 12),
-            Icon(Icons.play_circle_outline, size: 22, color: tokens.muted),
+            const SizedBox(width: MeowTokens.spaceSm),
+            Icon(
+              Icons.play_circle_outline,
+              size: 22,
+              color: tokens.muted,
+            ),
           ],
         ),
       ),
     );
   }
 }
+
 
 class _CastRow extends StatelessWidget {
   const _CastRow({required this.people});

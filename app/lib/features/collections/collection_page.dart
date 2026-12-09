@@ -6,14 +6,8 @@ import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/media_card.dart';
+import '../../core/widgets/meow_grid.dart';
 import '../../core/widgets/message_view.dart';
-
-const _gridDelegate = SliverGridDelegateWithMaxCrossAxisExtent(
-  maxCrossAxisExtent: 180,
-  mainAxisSpacing: 18,
-  crossAxisSpacing: 14,
-  childAspectRatio: 2 / 3.45,
-);
 
 /// The Collections grid. Collections are pseudo items (a name and artwork);
 /// tapping one opens its own page.
@@ -144,7 +138,7 @@ class CollectionPage extends ConsumerWidget {
 Widget _grid(List<MediaItem> items, {void Function(MediaItem)? onTap}) {
   return GridView.builder(
     padding: const EdgeInsets.only(bottom: 24),
-    gridDelegate: _gridDelegate,
+    gridDelegate: meowGridDelegate,
     itemCount: items.length,
     itemBuilder: (context, index) {
       final item = items[index];

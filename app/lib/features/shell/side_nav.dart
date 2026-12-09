@@ -39,7 +39,7 @@ class SideNav extends ConsumerWidget {
   }
 }
 
-class _SideItem extends StatefulWidget {
+class _SideItem extends StatelessWidget {
   const _SideItem({
     required this.label,
     required this.icon,
@@ -53,44 +53,35 @@ class _SideItem extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_SideItem> createState() => _SideItemState();
-}
-
-class _SideItemState extends State<_SideItem> {
-  bool _hover = false;
-
-  @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final color = widget.active ? tokens.headerText : tokens.headerMuted;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: widget.active
-                ? tokens.chip
-                : (_hover ? tokens.chipHover : Colors.transparent),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Row(
-            children: [
-              Icon(widget.icon, size: 18, color: color),
-              const SizedBox(width: 10),
-              Text(
-                widget.label,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 13,
-                  fontWeight: widget.active ? FontWeight.w600 : FontWeight.w400,
-                ),
+    final color = active ? tokens.headerText : tokens.headerMuted;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
+      hoverColor: tokens.chipHover,
+      focusColor: tokens.focus.withValues(alpha: 0.18),
+      child: Container(
+        height: MeowTokens.controlH,
+        padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
+        alignment: Alignment.centerLeft,
+        decoration: BoxDecoration(
+          color: active ? tokens.chip : null,
+          borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 10),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: MeowTokens.textSm,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

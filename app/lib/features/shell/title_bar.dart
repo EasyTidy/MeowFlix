@@ -125,7 +125,7 @@ class _ButtonState extends State<_Button> {
           child: Icon(
             widget.icon,
             size: 15,
-            color: _hover && widget.isClose ? Colors.white : widget.color,
+            color: _hover && widget.isClose ? tokens.accentInk : widget.color,
           ),
         ),
       ),
