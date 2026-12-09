@@ -25,6 +25,10 @@ const Map<String, String> zhMessages = {
   'page.genre': '类型',
   'page.detail': '详情',
   'page.search': '搜索',
+  'search.hint': '搜索标题、演员…',
+  'search.prompt': '输入关键词开始搜索',
+  'search.empty': '没有找到匹配的内容',
+  'search.emptyHint': '换个关键词试试',
 
   // Shell: title bar, status banner, now-playing strip, startup.
   'shell.nowPlaying': '正在播放',

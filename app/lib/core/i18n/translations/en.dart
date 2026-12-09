@@ -24,6 +24,10 @@ const Map<String, String> enMessages = {
   'page.genre': 'Genre',
   'page.detail': 'Details',
   'page.search': 'Search',
+  'search.hint': 'Search titles, cast…',
+  'search.prompt': 'Type a keyword to search',
+  'search.empty': 'No matches',
+  'search.emptyHint': 'Try a different keyword',
 
   // Shell: title bar, status banner, now-playing strip, startup.
   'shell.nowPlaying': 'Now playing',
