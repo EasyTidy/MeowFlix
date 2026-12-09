@@ -133,6 +133,60 @@ class ScrapeSettings {
       };
 }
 
+/// One movie/series that still needs a manual TMDB match
+/// (`GET /api/scrape/items?state=unmatched|failed`).
+class UnmatchedItem {
+  const UnmatchedItem({
+    required this.id,
+    required this.title,
+    this.year,
+    this.poster,
+    this.state = 'unmatched',
+    this.kind = '',
+  });
+
+  final int id;
+  final String title;
+  final int? year;
+  final String? poster; // image proxy URL
+  final String state;
+  final String kind;
+
+  factory UnmatchedItem.fromJson(Map<String, dynamic> json) => UnmatchedItem(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        title: json['name'] as String? ?? json['title'] as String? ?? '',
+        year: (json['year'] as num?)?.toInt(),
+        poster: json['primary_url'] as String?,
+        state: json['match_state'] as String? ?? 'unmatched',
+        kind: json['type'] as String? ?? '',
+      );
+}
+
+/// One TMDB search result for the manual match dialog.
+class ScrapeHit {
+  const ScrapeHit({
+    required this.id,
+    required this.title,
+    this.year = 0,
+    this.overview = '',
+    this.poster,
+  });
+
+  final int id;
+  final String title;
+  final int year;
+  final String overview;
+  final String? poster;
+
+  factory ScrapeHit.fromJson(Map<String, dynamic> json) => ScrapeHit(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        title: json['title'] as String? ?? '',
+        year: (json['year'] as num?)?.toInt() ?? 0,
+        overview: json['overview'] as String? ?? '',
+        poster: json['poster'] as String?,
+      );
+}
+
 /// One folder indexed by the scraper (`GET /api/libraries`).
 class LibraryFolder {
   const LibraryFolder({

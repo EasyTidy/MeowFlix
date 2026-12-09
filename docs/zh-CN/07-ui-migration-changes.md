@@ -813,3 +813,11 @@ func nonNil[T any](s []T) []T {
 - 配置热重载冲突提示此前已完成（`revision` 409 + 提示条），至此批次 E 的「日志查看、配置热重载冲突提示」两项都齐了。
 - 验证：Go 侧新增 `TestLogTailRoute`；本机 `GET /api/log?lines=5` 返回 640 字符；`flutter analyze` 无告警，`flutter test` 78/78（新增 About 页状态 + 日志组件测试）。
 - 批次 E 剩余：刮削页的未匹配列表 / 手动匹配；`config` 事件仍只做 invalidate（M8 的 config 部分）。
+
+## 25. 批次 E：未匹配条目与手动匹配（2026-12-09 续）
+
+- 新增 `UnmatchedItem` / `ScrapeHit` 模型；`unmatchedProvider` 并行拉取 `state=unmatched` 与 `state=failed` 两类条目（各上限 80），`scrapeSearchProvider` 走 `/api/scrape/search`。
+- 刮削页新增「未匹配条目」卡片：海报缩略图、标题、年份与状态（未匹配 / 匹配失败）、「匹配」按钮；列表为空时显示「没有待匹配条目」。
+- 「匹配」弹窗：预填条目标题，回车或点搜索查 TMDB，结果列表带海报/年份/简介；选中后 `POST /api/scrape/match {id, tmdb_id}` 把工作交给后台识别队列，弹窗关闭并提示「已加入识别队列」。
+- `library` 事件会失效未匹配列表和媒体库列表，扫描/识别结束后无需手动刷新；识别进度继续显示在扫描卡里。
+- 验证：`flutter analyze` 无告警，`flutter test` 79/79（UnmatchedItem/ScrapeHit 解析、刮削页未匹配卡片组件测试）。本机媒体库当前 0 个未匹配/失败条目，因此弹窗的真实 TMDB 搜索未在实例上走一遍。

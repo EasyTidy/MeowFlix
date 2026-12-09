@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
+import '../../core/image/image_cache.dart';
+import '../../core/models/media.dart';
 import '../../core/models/scrape.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
@@ -169,7 +171,12 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     final i18n = ref.watch(i18nProvider);
     final settingsAsync = ref.watch(scrapeSettingsProvider);
     final librariesAsync = ref.watch(librariesProvider);
+    final unmatchedAsync = ref.watch(unmatchedProvider);
     final status = ref.watch(scrapeStatusProvider);
+    ref.listen<int>(libraryRevisionProvider, (_, __) {
+      ref.invalidate(unmatchedProvider);
+      ref.invalidate(librariesProvider);
+    });
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 16),
@@ -199,6 +206,103 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
           data: (libraries) => _librariesCard(i18n, libraries, status),
         ),
         _scanCard(i18n, status),
+        unmatchedAsync.when(
+          loading: () => const SizedBox.shrink(),
+          error: (error, _) => SettingsNotice(text: '$error', error: true),
+          data: (items) => _unmatchedCard(i18n, items),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openMatch(UnmatchedItem item) async {
+    final hit = await showDialog<ScrapeHit>(
+      context: context,
+      builder: (_) => _MatchDialog(item: item),
+    );
+    if (hit == null) return;
+    try {
+      await ref.read(apiClientProvider).post<void>(
+            'api/scrape/match',
+            body: {'id': item.id, 'tmdb_id': hit.id},
+          );
+      ref.invalidate(unmatchedProvider);
+      _toast(ref.read(i18nProvider).t('settings.matchQueued'));
+    } on Object catch (error) {
+      _toast('$error');
+    }
+  }
+
+  String _stateLabel(I18n i18n, String state) =>
+      state == 'failed' ? i18n.t('settings.stateFailed') : i18n.t('settings.stateUnmatched');
+
+  Widget _unmatchedCard(I18n i18n, List<UnmatchedItem> items) {
+    final tokens = context.tokens;
+    return SettingsSection(
+      title: i18n.t('settings.unmatched'),
+      children: [
+        if (items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              i18n.t('settings.unmatchedEmpty'),
+              style: TextStyle(color: tokens.muted, fontSize: 12),
+            ),
+          ),
+        for (final item in items)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: SizedBox(
+                    width: 36,
+                    height: 54,
+                    child: MeowImage(
+                      ref: item.poster == null || item.poster!.isEmpty
+                          ? null
+                          : ImageRef(path: item.poster!),
+                      width: 72,
+                      icon: Icons.movie_outlined,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: tokens.text, fontSize: 13),
+                      ),
+                      Text(
+                        [
+                          if (item.year != null) '${item.year}',
+                          _stateLabel(i18n, item.state),
+                        ].join(' · '),
+                        style: TextStyle(color: tokens.muted, fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _openMatch(item),
+                  child: Text(i18n.t('settings.match')),
+                ),
+              ],
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () => ref.invalidate(unmatchedProvider),
+            child: Text(i18n.t('common.reload')),
+          ),
+        ),
       ],
     );
   }
@@ -486,6 +590,166 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
               child: Text(i18n.t('settings.repair')),
             ),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+/// TMDB search dialog for one unmatched item. Picking a result returns it to
+/// the caller, which posts the manual match.
+class _MatchDialog extends ConsumerStatefulWidget {
+  const _MatchDialog({required this.item});
+
+  final UnmatchedItem item;
+
+  @override
+  ConsumerState<_MatchDialog> createState() => _MatchDialogState();
+}
+
+class _MatchDialogState extends ConsumerState<_MatchDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.item.title);
+  late String _query = widget.item.title.trim();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _search() {
+    final query = _controller.text.trim();
+    if (query != _query) setState(() => _query = query);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final i18n = ref.watch(i18nProvider);
+    final tokens = context.tokens;
+    final results = ref.watch(scrapeSearchProvider(_query));
+
+    return AlertDialog(
+      title: Text(i18n.t('settings.match')),
+      content: SizedBox(
+        width: 560,
+        height: 480,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _controller,
+                    onSubmitted: (_) => _search(),
+                    style: TextStyle(color: tokens.text, fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: i18n.t('settings.searchTMDB'),
+                      hintStyle: TextStyle(color: tokens.muted, fontSize: 13),
+                      isDense: true,
+                      filled: true,
+                      fillColor: tokens.chip,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 10,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: i18n.t('settings.search'),
+                  icon: const Icon(Icons.search),
+                  onPressed: _search,
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: results.when(
+                loading: () => const Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+                error: (error, _) => Center(
+                  child: Text(
+                    '$error',
+                    style: TextStyle(color: tokens.err, fontSize: 12),
+                  ),
+                ),
+                data: (hits) {
+                  if (hits.isEmpty) {
+                    return Center(
+                      child: Text(
+                        i18n.t('settings.noResults'),
+                        style: TextStyle(color: tokens.muted, fontSize: 12),
+                      ),
+                    );
+                  }
+                  return ListView.separated(
+                    itemCount: hits.length,
+                    separatorBuilder: (_, __) =>
+                        Divider(height: 1, color: tokens.border),
+                    itemBuilder: (context, index) {
+                      final hit = hits[index];
+                      final subtitle = [
+                        if (hit.year > 0) '${hit.year}',
+                        if (hit.overview.isNotEmpty) hit.overview,
+                      ].join(' · ');
+                      return ListTile(
+                        leading: ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: SizedBox(
+                            width: 40,
+                            height: 60,
+                            child: MeowImage(
+                              ref: hit.poster == null || hit.poster!.isEmpty
+                                  ? null
+                                  : ImageRef(path: hit.poster!),
+                              width: 80,
+                              icon: Icons.movie_outlined,
+                            ),
+                          ),
+                        ),
+                        title: Text(
+                          hit.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: tokens.text, fontSize: 13),
+                        ),
+                        subtitle: subtitle.isEmpty
+                            ? null
+                            : Text(
+                                subtitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: tokens.muted,
+                                  fontSize: 11,
+                                ),
+                              ),
+                        onTap: () => Navigator.of(context).pop(hit),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(i18n.t('common.cancel')),
         ),
       ],
     );

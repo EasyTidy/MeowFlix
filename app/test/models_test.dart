@@ -128,6 +128,36 @@ void main() {
     });
   });
 
+  group('UnmatchedItem and ScrapeHit', () {
+    test('parses a pending item and a TMDB hit', () {
+      final item = UnmatchedItem.fromJson(const {
+        'id': 9,
+        'name': '未识别',
+        'year': 2020,
+        'primary_url': '/api/local/image?x',
+        'match_state': 'failed',
+        'type': 'Series',
+      });
+      expect(item.id, 9);
+      expect(item.title, '未识别');
+      expect(item.year, 2020);
+      expect(item.state, 'failed');
+      expect(item.kind, 'Series');
+
+      final hit = ScrapeHit.fromJson(const {
+        'id': 42,
+        'title': '示例',
+        'year': 2019,
+        'overview': '简介',
+        'poster': '/p.jpg',
+      });
+      expect(hit.id, 42);
+      expect(hit.title, '示例');
+      expect(hit.year, 2019);
+      expect(hit.poster, '/p.jpg');
+    });
+  });
+
   group('TraktStatus', () {
     test('parses connection and a pending device challenge', () {
       final status = TraktStatus.fromJson(const {

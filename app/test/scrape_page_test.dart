@@ -45,6 +45,11 @@ void main() {
               ),
             ],
           ),
+          unmatchedProvider.overrideWith(
+            (ref) async => const [
+              UnmatchedItem(id: 5, title: '未识别影片', year: 2020),
+            ],
+          ),
           scrapeStatusProvider.overrideWith(
             () => _FixedScrapeStatus(const ScrapeStatus(
               tmdb: true,
@@ -69,5 +74,7 @@ void main() {
     expect(find.text('Movies'), findsOneWidget);
     expect(find.textContaining('电影 10'), findsOneWidget);
     expect(find.text('扫描全部'), findsOneWidget);
+    expect(find.text('未匹配条目'), findsOneWidget);
+    expect(find.text('未识别影片'), findsOneWidget);
   });
 }

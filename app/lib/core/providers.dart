@@ -282,6 +282,43 @@ final logProvider = FutureProvider.autoDispose<String>((ref) async {
   return json['text'] as String? ?? '';
 }, dependencies: [apiClientProvider, sessionProvider]);
 
+/// Movies/series that still need a manual TMDB match (unmatched + failed).
+final unmatchedProvider =
+    FutureProvider.autoDispose<List<UnmatchedItem>>((ref) async {
+  final client = ref.watch(apiClientProvider);
+  Future<List<UnmatchedItem>> fetch(String state) async {
+    final json = await client.get<Map<String, dynamic>>(
+      'api/scrape/items',
+      query: {'state': state, 'limit': 80},
+    );
+    final raw = json['items'];
+    return raw is List
+        ? raw
+            .whereType<Map<String, dynamic>>()
+            .map(UnmatchedItem.fromJson)
+            .where((item) => item.id > 0)
+            .toList()
+        : const [];
+  }
+
+  return [...await fetch('unmatched'), ...await fetch('failed')];
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// TMDB search results for the manual match dialog.
+final scrapeSearchProvider = FutureProvider.autoDispose
+    .family<List<ScrapeHit>, String>((ref, query) async {
+  final q = query.trim();
+  if (q.isEmpty) return const [];
+  final json = await ref.watch(apiClientProvider).get<Map<String, dynamic>>(
+    'api/scrape/search',
+    query: {'q': q},
+  );
+  final raw = json['items'];
+  return raw is List
+      ? raw.whereType<Map<String, dynamic>>().map(ScrapeHit.fromJson).toList()
+      : const [];
+}, dependencies: [apiClientProvider, sessionProvider]);
+
 /// Folders indexed by the scraper.
 final librariesProvider =
     FutureProvider.autoDispose<List<LibraryFolder>>((ref) async {
