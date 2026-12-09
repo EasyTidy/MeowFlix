@@ -194,6 +194,16 @@ class EventStreamController {
             .read(traktStatusProvider.notifier)
             .apply(TraktStatus.fromJson(ev.data));
       case 'config':
+        // A snapshot carries the full document; a reload notice is an empty
+        // object. Adopt the pushed document instead of fetching it again.
+        final data = ev.data;
+        if (data['config'] is Map) {
+          _ref
+              .read(configDocProvider.notifier)
+              .apply(ConfigDocument.fromJson(data));
+        } else {
+          _ref.read(configDocProvider.notifier).apply(null);
+        }
         _ref.invalidate(configProvider);
       case 'library':
         // The server owns the revision. Adopt it when it changes (including a
@@ -348,8 +358,23 @@ class TraktStatusNotifier extends Notifier<TraktStatus?> {
 /// Bumped by `library` events so list pages refresh in place.
 final libraryRevisionProvider = StateProvider<int>((ref) => 0);
 
-/// The config document from `GET /api/config`.
+/// A config document pushed on the snapshot `config` event. When present the
+/// settings page uses it directly; a reload notice clears it so the next read
+/// fetches the file once.
+final configDocProvider =
+    NotifierProvider<ConfigDocNotifier, ConfigDocument?>(ConfigDocNotifier.new);
+
+class ConfigDocNotifier extends Notifier<ConfigDocument?> {
+  @override
+  ConfigDocument? build() => null;
+
+  void apply(ConfigDocument? value) => state = value;
+}
+
+/// The config document from `GET /api/config`, or the event snapshot.
 final configProvider = FutureProvider.autoDispose<ConfigDocument>((ref) async {
+  final pushed = ref.watch(configDocProvider);
+  if (pushed != null) return pushed;
   final client = ref.watch(apiClientProvider);
   final json = await client.get<Map<String, dynamic>>('api/config');
   return ConfigDocument.fromJson(json);

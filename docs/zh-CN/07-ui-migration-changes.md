@@ -821,3 +821,11 @@ func nonNil[T any](s []T) []T {
 - 「匹配」弹窗：预填条目标题，回车或点搜索查 TMDB，结果列表带海报/年份/简介；选中后 `POST /api/scrape/match {id, tmdb_id}` 把工作交给后台识别队列，弹窗关闭并提示「已加入识别队列」。
 - `library` 事件会失效未匹配列表和媒体库列表，扫描/识别结束后无需手动刷新；识别进度继续显示在扫描卡里。
 - 验证：`flutter analyze` 无告警，`flutter test` 79/79（UnmatchedItem/ScrapeHit 解析、刮削页未匹配卡片组件测试）。本机媒体库当前 0 个未匹配/失败条目，因此弹窗的真实 TMDB 搜索未在实例上走一遍。
+
+## 26. 审查 M8 收口：消费 `config` 事件负载（2026-12-09 续）
+
+- 新增 `configDocProvider`：连接快照里的 `config` 事件带完整 `configDoc`，现在被解析并保存；`configProvider` 优先返回这份推送文档，不再额外发一次 `GET /api/config`。
+- 配置重载的 `config` 事件是空对象：清除推送文档并让 `configProvider` 重新读一次文件，保证设置页看到的是刚应用的配置。
+- 设置页保存/手动重新加载后会主动清掉推送文档再拉取，避免「保存后读到旧快照」。
+- 至此 M8 的三个事件消费者都齐了：`scrape`（扫描/识别进度）、`trakt`（设备授权与连接状态）、`config`（配置文档）。
+- 验证：`flutter analyze` 无告警，`flutter test` 81/81（新增 ConfigDocument 解析与「推送文档跳过 HTTP」测试）。

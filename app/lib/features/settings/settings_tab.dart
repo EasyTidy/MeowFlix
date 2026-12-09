@@ -105,6 +105,8 @@ abstract class SettingsTabState<T extends SettingsTab>
           );
       draft.markSaved();
       if (mounted) setState(() {});
+      // The saved file is newer than any snapshot we hold; drop it and fetch.
+      ref.read(configDocProvider.notifier).apply(null);
       ref.invalidate(configProvider);
     } on ApiException catch (e) {
       if (mounted) {
@@ -126,6 +128,7 @@ abstract class SettingsTabState<T extends SettingsTab>
       _draft = null;
       _saveError = null;
     });
+    ref.read(configDocProvider.notifier).apply(null);
     ref.invalidate(configProvider);
   }
 }
