@@ -660,4 +660,11 @@ func nonNil[T any](s []T) []T {
 | `flutter analyze` | No issues found |
 | `flutter test` | 53 / 53 通过 |
 | `POST /api/local/playstate` 空闲 | 503（nothing is playing locally），白名单外命令 400，合法命令 200（新增 `TestLocalPlaystateRoute`） |
-| 真实播放 | 未在自动测试中启动播放器；界面与播放器联动由用户实际播放验证 |
+| 真实播放 | 用户实测通过：播放条正常出现，暂停/继续同步，拖动 Seek 正常 |
+
+### 14.4 详情页：已看与收藏
+
+- 详情页播放按钮旁新增「标记已看/标记未看」和「收藏/取消收藏」两个按钮，复用 `MediaSource.setWatched` / `setFavorite`（`POST /api/local/watched`、`/api/local/favorite`）。
+- 点击后先乐观更新按钮文案与图标，请求失败回滚并弹出错误；守护进程的 `library` 事件会让详情页重新拉取，服务端状态最终覆盖本地状态。
+- 新增 i18n：`detail.markWatched` / `detail.markUnwatched` / `detail.favorite` / `detail.unfavorite`。
+- 组件测试覆盖：点击后调用 `setWatched('7', true)`、文案变为「标记未看」；收藏同理变为「取消收藏」。`flutter test` 54/54。

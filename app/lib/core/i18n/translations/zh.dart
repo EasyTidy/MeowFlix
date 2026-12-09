@@ -63,6 +63,10 @@ const Map<String, String> zhMessages = {
   'detail.cast': '演职员',
   'detail.notFound': '这个条目已经不存在',
   'detail.minutes': '{n} 分钟',
+  'detail.markWatched': '标记已看',
+  'detail.markUnwatched': '标记未看',
+  'detail.favorite': '收藏',
+  'detail.unfavorite': '取消收藏',
 
   // Not-yet-migrated pages.
   'placeholder.underConstruction': '此页面正在建设中',

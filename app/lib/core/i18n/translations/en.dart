@@ -62,6 +62,10 @@ const Map<String, String> enMessages = {
   'detail.cast': 'Cast & crew',
   'detail.notFound': 'This item no longer exists',
   'detail.minutes': '{n} min',
+  'detail.markWatched': 'Mark watched',
+  'detail.markUnwatched': 'Mark unwatched',
+  'detail.favorite': 'Favorite',
+  'detail.unfavorite': 'Unfavorite',
 
   // Not-yet-migrated pages.
   'placeholder.underConstruction': 'This page is under construction',

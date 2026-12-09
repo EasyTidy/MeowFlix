@@ -67,11 +67,16 @@ class _DetailView extends ConsumerStatefulWidget {
 class _DetailViewState extends ConsumerState<_DetailView> {
   int? _season;
   bool _busy = false;
+  bool _flagBusy = false;
+  late bool _watched;
+  late bool _favorite;
 
   @override
   void initState() {
     super.initState();
     _season = _pickSeason(widget.detail);
+    _watched = widget.detail.item.played;
+    _favorite = widget.detail.item.favorite;
   }
 
   @override
@@ -81,6 +86,57 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     final seasons = widget.detail.seasons;
     if (_season == null || !seasons.contains(_season)) {
       setState(() => _season = _pickSeason(widget.detail));
+    }
+    // A library event refetches the item; adopt the server's flags. While a
+    // toggle is in flight the optimistic value is kept.
+    if (!_flagBusy) {
+      final item = widget.detail.item;
+      if (item.played != _watched || item.favorite != _favorite) {
+        setState(() {
+          _watched = item.played;
+          _favorite = item.favorite;
+        });
+      }
+    }
+  }
+
+  Future<void> _toggleWatched(MediaItem item) async {
+    if (_flagBusy) return;
+    final next = !_watched;
+    setState(() {
+      _watched = next;
+      _flagBusy = true;
+    });
+    try {
+      await ref.read(mediaSourceProvider).setWatched(item.id, next);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _watched = !next);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _flagBusy = false);
+    }
+  }
+
+  Future<void> _toggleFavorite(MediaItem item) async {
+    if (_flagBusy) return;
+    final next = !_favorite;
+    setState(() {
+      _favorite = next;
+      _flagBusy = true;
+    });
+    try {
+      await ref.read(mediaSourceProvider).setFavorite(item.id, next);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _favorite = !next);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _flagBusy = false);
     }
   }
 
@@ -153,8 +209,13 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                         item: item,
                         i18n: i18n,
                         busy: _busy,
+                        watched: _watched,
+                        favorite: _favorite,
+                        flagBusy: _flagBusy,
                         onPlay: () =>
                             _play(item, fromStart: !item.resumable),
+                        onToggleWatched: () => _toggleWatched(item),
+                        onToggleFavorite: () => _toggleFavorite(item),
                       ),
                     ),
                   ],
@@ -300,13 +361,23 @@ class _Info extends StatelessWidget {
     required this.item,
     required this.i18n,
     required this.busy,
+    required this.watched,
+    required this.favorite,
+    required this.flagBusy,
     required this.onPlay,
+    required this.onToggleWatched,
+    required this.onToggleFavorite,
   });
 
   final MediaItem item;
   final I18n i18n;
   final bool busy;
+  final bool watched;
+  final bool favorite;
+  final bool flagBusy;
   final VoidCallback onPlay;
+  final VoidCallback onToggleWatched;
+  final VoidCallback onToggleFavorite;
 
   @override
   Widget build(BuildContext context) {
@@ -363,7 +434,9 @@ class _Info extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 18),
-        Row(
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
           children: [
             FilledButton.icon(
               onPressed: busy ? null : onPlay,
@@ -378,6 +451,40 @@ class _Info extends StatelessWidget {
                 item.resumable
                     ? i18n.t('common.resume')
                     : i18n.t('common.play'),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: flagBusy ? null : onToggleWatched,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: tokens.text,
+                side: BorderSide(color: tokens.chip),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              ),
+              icon: Icon(
+                watched ? Icons.check_circle : Icons.check_circle_outline,
+                size: 18,
+              ),
+              label: Text(
+                i18n.t(
+                  watched ? 'detail.markUnwatched' : 'detail.markWatched',
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: flagBusy ? null : onToggleFavorite,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: favorite ? MeowTokens.accent : tokens.text,
+                side: BorderSide(color: tokens.chip),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              ),
+              icon: Icon(
+                favorite ? Icons.favorite : Icons.favorite_border,
+                size: 18,
+              ),
+              label: Text(
+                i18n.t(favorite ? 'detail.unfavorite' : 'detail.favorite'),
               ),
             ),
           ],

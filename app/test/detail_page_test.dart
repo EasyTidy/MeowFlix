@@ -53,6 +53,8 @@ class _DetailSource extends EmptyMediaSource {
 
   final MediaDetail? result;
   final List<String> played = [];
+  final List<String> watched = [];
+  final List<String> favorites = [];
 
   @override
   Future<MediaDetail?> detail(String id) async => result;
@@ -60,6 +62,16 @@ class _DetailSource extends EmptyMediaSource {
   @override
   Future<void> play(String id, {bool fromStart = false}) async {
     played.add('$id/$fromStart');
+  }
+
+  @override
+  Future<void> setWatched(String id, bool watched) async {
+    this.watched.add('$id/$watched');
+  }
+
+  @override
+  Future<void> setFavorite(String id, bool favorite) async {
+    favorites.add('$id/$favorite');
   }
 
   @override
@@ -135,6 +147,21 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(source.played, ['7/true']);
+  });
+
+  testWidgets('watched and favorite buttons update optimistically',
+      (tester) async {
+    final source = await _pump(tester);
+
+    await tester.tap(find.text('标记已看'));
+    await tester.pumpAndSettle();
+    expect(source.watched, ['7/true']);
+    expect(find.text('标记未看'), findsOneWidget);
+
+    await tester.tap(find.text('收藏'));
+    await tester.pumpAndSettle();
+    expect(source.favorites, ['7/true']);
+    expect(find.text('取消收藏'), findsOneWidget);
   });
 
   testWidgets('a missing item shows the not-found message', (tester) async {
