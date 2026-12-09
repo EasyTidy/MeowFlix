@@ -38,6 +38,7 @@ class SettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
+    final mica = ref.watch(micaEnabledProvider);
     final current = tab ?? categories.first.$1;
     var title = current;
     for (final (id, label) in categories) {
@@ -52,7 +53,7 @@ class SettingsPage extends ConsumerWidget {
       children: [
         Container(
           width: 180,
-          color: tokens.card,
+          color: mica ? tokens.card.withValues(alpha: 0.72) : tokens.card,
           child: ListView(
             padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
             children: [

@@ -854,3 +854,26 @@ func nonNil[T any](s []T) []T {
   - 首页舞台：标题 40/600、舞台色 scrim / ink、元信息 12 间距；顶栏 56px、导航项 36px、来源徽标 28px。
 - 验证：`flutter analyze` 无告警，`flutter test` 83/83（新增令牌 `copyWith` 与主题测试；详情页元信息断言改为独立字段）。
 - 未做：局部间距仍有字面量；设置分类仍用侧栏列表而非 `.cat-row`；`docs/ui-preview/` 是设计源文件，未改动。
+
+## 29. 可选云母材质与沉浸式顶栏（2026-12-09 续）
+
+### 29.1 `ui.backdrop: off | mica`
+
+- 配置新增 `ui.backdrop`（默认 `off`）；`GET /api/status` 增加 `backdrop` 字段，设置页「常规」增加「窗口材质」下拉，保存后热重载即可切换。
+- Flutter 侧引入 `flutter_acrylic`（1.1.4）：
+  - `main()` 调 `Window.initialize()`；握手后根据 `status.backdrop` 和系统版本应用效果。
+  - `WindowBackdrop.isSupported` 要求 Windows 且 build ≥ 22621（Windows 11 22H2）；Windows 10 和其他平台自动保持纯色。
+  - 主题明暗变化时同步 Mica 的 dark 参数。
+- 启用 Mica 时：
+  - Scaffold 背景透明；标题栏、顶栏、侧栏、设置侧栏改为 72% 不透明度的 surface；首页与详情页的页面底色改为 62% 不透明度，Mica 从内容缝隙透出。
+  - 普通页面/卡片保持实心纸张，保证可读性。
+- 本机测试实例已写入 `ui.backdrop: mica`（Windows 11 26300），设置页可随时切回「纯色」。
+- 测试：新增 `supportsMicaVersion` 单测；`flutter analyze` 无告警，`flutter test` 84/84。
+
+### 29.2 首页 / 详情页的沉浸式顶栏
+
+- 首页和详情页在顶部时，作品图延伸到窗口顶端，标题栏和顶栏叠在图上：
+  - 顶栏背景为 `stageScrim` → 透明的渐变，文字/图标使用 `stageInk` / `stageInk2`，当前项与悬浮态用 `stageChip`；
+  - 滚动超过 4px 后顶栏恢复实心纸面（`stageOverlayProvider` 由页面自带的 ScrollController 驱动）；
+  - 两种状态都用 Stack 叠放，页面内容始终从 y=0 开始，切换实心/透明不会让内容跳动。
+- 侧栏导航模式不套用沉浸式顶栏（保持原有布局）。

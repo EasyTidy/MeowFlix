@@ -83,6 +83,18 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
               onChanged: (v) => setState(() => draft.set('ui', 'shell', v)),
             ),
           ),
+          SettingsField(
+            label: i18n.t('settings.backdrop'),
+            helper: i18n.t('settings.backdropHint'),
+            child: SettingsSelect<String>(
+              value: draft.get('ui', 'backdrop', 'off'),
+              options: [
+                ('off', i18n.t('option.off')),
+                ('mica', i18n.t('option.mica')),
+              ],
+              onChanged: (v) => setState(() => draft.set('ui', 'backdrop', v)),
+            ),
+          ),
         ],
       ),
       SettingsSection(

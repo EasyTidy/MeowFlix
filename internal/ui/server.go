@@ -65,6 +65,7 @@ type Status struct {
 	Theme          string               `json:"theme"`    // ui.theme: auto | light | dark
 	Language       string               `json:"language"` // ui.language: auto | zh | en
 	Nav            string               `json:"nav"`      // ui.nav: top | side
+	Backdrop       string               `json:"backdrop,omitempty"` // ui.backdrop: off | mica
 	Emby           *EmbyStatus          `json:"emby,omitempty"`
 	Connected      bool                 `json:"connected"` // authenticated with the media server
 	Local          bool                 `json:"local"`     // scraped local library available

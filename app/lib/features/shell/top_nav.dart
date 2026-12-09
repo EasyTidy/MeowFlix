@@ -6,20 +6,30 @@ import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import 'nav_items.dart';
 
-/// Horizontal navigation bar (`ui.nav: top`, the default).
+/// Horizontal navigation bar (`ui.nav: top`, the default). [overStage] makes
+/// it transparent so the home/detail artwork shows behind it.
 class TopNav extends ConsumerWidget {
-  const TopNav({super.key, required this.items, required this.location});
+  const TopNav({
+    super.key,
+    required this.items,
+    required this.location,
+    this.overStage = false,
+  });
 
   final List<NavItem> items;
   final String location;
+  final bool overStage;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
+    final mica = ref.watch(micaEnabledProvider);
     return Container(
       height: MeowTokens.barH,
-      color: tokens.headerBg,
+      color: overStage
+          ? Colors.transparent
+          : (mica ? tokens.headerBg.withValues(alpha: 0.72) : tokens.headerBg),
       padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
       child: Row(
         children: [
@@ -28,12 +38,13 @@ class TopNav extends ConsumerWidget {
               label: i18n.t(item.labelKey),
               icon: item.icon,
               active: item.isActive(location),
+              overStage: overStage,
               onTap: () => context.go(item.path),
             ),
             const SizedBox(width: 4),
           ],
           const Spacer(),
-          const _SourceBadge(),
+          _SourceBadge(overStage: overStage),
         ],
       ),
     );
@@ -45,29 +56,35 @@ class _NavButton extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.active,
+    required this.overStage,
     required this.onTap,
   });
 
   final String label;
   final IconData icon;
   final bool active;
+  final bool overStage;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final color = active ? tokens.headerText : tokens.headerMuted;
+    final color = active
+        ? (overStage ? tokens.stageInk : tokens.headerText)
+        : (overStage ? tokens.stageInk2 : tokens.headerMuted);
+    final activeBg = overStage ? tokens.stageChip : tokens.chip;
+    final hoverBg = overStage ? tokens.stageChip : tokens.chipHover;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
-      hoverColor: tokens.chipHover,
+      hoverColor: hoverBg,
       focusColor: tokens.focus.withValues(alpha: 0.18),
       child: Container(
         height: MeowTokens.controlH,
         padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: active ? tokens.chip : null,
+          color: active ? activeBg : null,
           borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
         ),
         child: Row(
@@ -92,7 +109,9 @@ class _NavButton extends StatelessWidget {
 /// Shows which library is active. Switching lives in the settings page until
 /// the source picker lands.
 class _SourceBadge extends ConsumerWidget {
-  const _SourceBadge();
+  const _SourceBadge({required this.overStage});
+
+  final bool overStage;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -107,12 +126,15 @@ class _SourceBadge extends ConsumerWidget {
       padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: tokens.chip,
+        color: overStage ? tokens.stageChip : tokens.chip,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         label,
-        style: TextStyle(color: tokens.muted, fontSize: MeowTokens.textXs),
+        style: TextStyle(
+          color: overStage ? tokens.stageInk2 : tokens.muted,
+          fontSize: MeowTokens.textXs,
+        ),
       ),
     );
   }

@@ -68,6 +68,8 @@ class _DetailView extends ConsumerStatefulWidget {
 class _DetailViewState extends ConsumerState<_DetailView> {
   int? _season;
   bool _busy = false;
+  final ScrollController _scroll = ScrollController();
+  StateController<bool>? _overlay;
   bool _flagBusy = false;
   late bool _watched;
   late bool _favorite;
@@ -83,6 +85,26 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     _season = _pickSeason(widget.detail);
     _watched = widget.detail.item.played;
     _favorite = widget.detail.item.favorite;
+    _overlay = ref.read(stageOverlayProvider.notifier);
+    _scroll.addListener(_onScroll);
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _setOverlay(_atTop));
+  }
+
+  bool get _atTop => !_scroll.hasClients || _scroll.offset < 4;
+
+  void _onScroll() => _setOverlay(_atTop);
+
+  void _setOverlay(bool over) {
+    if (_overlay?.state != over) _overlay?.state = over;
+  }
+
+  @override
+  void dispose() {
+    _setOverlay(false);
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    super.dispose();
   }
 
   @override
@@ -196,6 +218,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
+    final mica = ref.watch(micaEnabledProvider);
     final detail = widget.detail;
     final item = detail.item;
     final backdrop = item.backdrop;
@@ -207,7 +230,11 @@ class _DetailViewState extends ConsumerState<_DetailView> {
 
     return Stack(
       children: [
-        Positioned.fill(child: ColoredBox(color: tokens.bg)),
+        Positioned.fill(
+          child: ColoredBox(
+            color: mica ? tokens.bg.withValues(alpha: 0.62) : tokens.bg,
+          ),
+        ),
         if (backdrop != null)
           Positioned(
             top: 0,
@@ -217,6 +244,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
             child: _Hero(backdrop: backdrop, ambient: ambient),
           ),
         SingleChildScrollView(
+          controller: _scroll,
           padding: const EdgeInsets.only(bottom: 40),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

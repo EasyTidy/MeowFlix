@@ -65,6 +65,8 @@ class _HomeView extends ConsumerStatefulWidget {
 
 class _HomeViewState extends ConsumerState<_HomeView> {
   final PageController _pages = PageController();
+  final ScrollController _scroll = ScrollController();
+  StateController<bool>? _overlay;
   Timer? _timer;
   int _index = 0;
   bool _busy = false;
@@ -72,11 +74,27 @@ class _HomeViewState extends ConsumerState<_HomeView> {
   @override
   void initState() {
     super.initState();
+    _overlay = ref.read(stageOverlayProvider.notifier);
+    _scroll.addListener(_onScroll);
+    // The billboard starts at the window top, behind the transparent top bar.
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _setOverlay(_atTop));
     _schedule();
+  }
+
+  bool get _atTop => !_scroll.hasClients || _scroll.offset < 4;
+
+  void _onScroll() => _setOverlay(_atTop);
+
+  void _setOverlay(bool over) {
+    if (_overlay?.state != over) _overlay?.state = over;
   }
 
   @override
   void dispose() {
+    _setOverlay(false);
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
     _timer?.cancel();
     _pages.dispose();
     super.dispose();
@@ -118,6 +136,7 @@ class _HomeViewState extends ConsumerState<_HomeView> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final mica = ref.watch(micaEnabledProvider);
     final feed = widget.feed;
     final featured = feed.featured;
     final current = featured.isEmpty
@@ -134,7 +153,11 @@ class _HomeViewState extends ConsumerState<_HomeView> {
         final billboard = (constraints.maxHeight * 0.6).clamp(300.0, 560.0);
         return Stack(
           children: [
-            Positioned.fill(child: ColoredBox(color: tokens.bg)),
+            Positioned.fill(
+              child: ColoredBox(
+                color: mica ? tokens.bg.withValues(alpha: 0.62) : tokens.bg,
+              ),
+            ),
             if (tint != null)
               Positioned.fill(
                 child: IgnorePointer(
@@ -154,6 +177,7 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                 ),
               ),
             CustomScrollView(
+              controller: _scroll,
               slivers: [
                 if (featured.isNotEmpty)
                   SliverToBoxAdapter(

@@ -17,6 +17,7 @@ import 'models/status.dart';
 import 'source/local_source.dart';
 import 'source/media_source.dart';
 import 'theme/page_chrome.dart';
+import 'window/backdrop.dart';
 import 'window/window_shell.dart';
 import 'window/window_shell_impl.dart';
 
@@ -427,6 +428,26 @@ final effectiveThemeProvider = Provider<Brightness>((ref) {
     _ => PlatformDispatcher.instance.platformBrightness,
   };
 });
+
+/// The window material state: (mica active, dark). Mica only counts when the
+/// config asks for it and the OS supports it, so every surface can fall back
+/// to solid paper on one condition.
+final windowBackdropProvider = Provider<(bool, bool)>((ref) {
+  final status = ref.watch(statusProvider);
+  final mica = status?.backdrop == 'mica' && WindowBackdrop.isSupported;
+  final dark = ref.watch(effectiveThemeProvider) == Brightness.dark;
+  return (mica, dark);
+});
+
+/// Whether the shell should draw translucent surfaces over the system
+/// backdrop. False on Windows 10 and every other platform.
+final micaEnabledProvider =
+    Provider<bool>((ref) => ref.watch(windowBackdropProvider).$1);
+
+/// True when a stage page (home/detail) is scrolled to the top, so the shell
+/// can let the artwork show through a transparent top bar. Pages own the
+/// scroll controller and update this; the shell only reads it.
+final stageOverlayProvider = StateProvider<bool>((ref) => false);
 
 /// The frame description, derived from the route and the config.
 final pageChromeProvider = Provider.family<PageChrome, String>((ref, location) {

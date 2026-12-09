@@ -265,6 +265,8 @@ node "C:\Users\tao99\.claude\skills\hallmark\scripts\sloplint.mjs" docs/ui-previ
 
 > **2026-12-09 已落地**：`MeowTokens` 按本文档扩展（页面组 / 舞台组 / 语义组、字号、间距、圆角、控件高度、动效常量），`copyWith` 与 `lerp` 补全；主题补 `textTheme`、`scrollbarTheme`、`pageTransitionsTheme`、按钮 / 芯片 / 输入框 / 开关主题。已按第 4 节调整：卡片（2:3、10px 圆角、悬浮上浮 2px/220ms）、网格（168/16/24）、状态块、正在播放条（72px）、表单（36px 控件、1px 描边、6px 圆角）、顶栏（56px/36px 项）、详情页元信息（无 `·` 连接、数字 tabular）、剧集列表行（160px 剧照 + 15px 标题 + 集号 44px 内联）、季节芯片与舞台配色。仍有部分局部间距使用字面量，后续清理。
 
+> **追加**：首页与详情页的顶栏已改为沉浸式——作品图延伸到窗口顶端，顶栏用 `stageScrim` 渐变 + `stageInk` 文字，滚动 4px 后恢复实心纸面；侧栏模式不套用。新增可选窗口材质 `ui.backdrop: mica`（Windows 11 22H2+，`flutter_acrylic`），启用时顶层表面半透明、内容区留出 Mica；Windows 10 与其他平台自动回落实心。
+
 ## 9. 已知缺口
 
 - 列表行（剧集行、设置分类行）**没有悬浮态**，只有全局焦点环。

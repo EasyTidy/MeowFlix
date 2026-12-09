@@ -196,6 +196,7 @@ type Daemon struct {
 		theme          string
 		lang           string // ui.language as configured
 		nav            string // ui.nav: top | side
+		backdrop       string // ui.backdrop: off | mica
 		updateCfg      config.UpdateConfig
 	}
 }
@@ -494,7 +495,10 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	d.shell = cfg
 	d.configureLog(cfg.Log)
 	i18n.SetDefault(cfg.UI.Language)
-	d.setStatus(func() { d.st.theme, d.st.lang, d.st.nav = cfg.UI.Theme, cfg.UI.Language, cfg.UI.Nav })
+	d.setStatus(func() {
+		d.st.theme, d.st.lang, d.st.nav = cfg.UI.Theme, cfg.UI.Language, cfg.UI.Nav
+		d.st.backdrop = cfg.UI.Backdrop
+	})
 	d.relabelTray()
 	if old == nil || old.UI != cfg.UI {
 		d.configureUI(cfg.UI)
@@ -1248,6 +1252,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 		Icon:           d.iconStyle(),
 		Theme:          d.st.theme,
 		Nav:            d.st.nav,
+		Backdrop:       d.st.backdrop,
 		Emby:           embyStatus(d.curApp.Load()),
 		Connected:      a != nil && a.Library() != nil,
 		Local:          d.local.Load() != nil,

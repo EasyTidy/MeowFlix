@@ -8,6 +8,7 @@ import 'bootstrap/bootstrap.dart';
 import 'core/i18n/i18n.dart';
 import 'core/providers.dart';
 import 'core/theme/tokens.dart';
+import 'core/window/backdrop.dart';
 import 'core/window/window_shell_impl.dart';
 import 'features/connecting/connecting_page.dart';
 import 'router.dart';
@@ -20,6 +21,9 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final launch = LaunchArgs.parse(args);
   await WindowManagerShell.initialize();
+  // Registers the platform channel; the actual material is applied once the
+  // daemon reports ui.backdrop.
+  await WindowBackdrop.initialize();
 
   runApp(
     ProviderScope(
@@ -132,6 +136,15 @@ class _App extends ConsumerWidget {
     ref.watch(eventStreamProvider(session));
     final router = ref.watch(routerProvider);
     final brightness = ref.watch(effectiveThemeProvider);
+    // Apply the optional Mica material when ui.backdrop or the theme changes;
+    // the post-frame call covers the value that already exists on first build.
+    final backdrop = ref.watch(windowBackdropProvider);
+    ref.listen<(bool, bool)>(windowBackdropProvider, (_, next) {
+      WindowBackdrop.apply(mica: next.$1, dark: next.$2);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      WindowBackdrop.apply(mica: backdrop.$1, dark: backdrop.$2);
+    });
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
       title: 'MeowFlix',

@@ -17,9 +17,10 @@ class SideNav extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
+    final mica = ref.watch(micaEnabledProvider);
     return Container(
       width: 200,
-      color: tokens.headerBg,
+      color: mica ? tokens.headerBg.withValues(alpha: 0.72) : tokens.headerBg,
       child: ListView(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
         children: [
