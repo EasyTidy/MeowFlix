@@ -11,6 +11,7 @@ import 'events/event_stream.dart';
 import 'i18n/i18n.dart';
 import 'models/config_doc.dart';
 import 'models/media.dart';
+import 'models/scrape.dart';
 import 'models/status.dart';
 import 'source/local_source.dart';
 import 'source/media_source.dart';
@@ -184,7 +185,9 @@ class EventStreamController {
             .read(nowPlayingProvider.notifier)
             .apply(idle ? null : NowPlaying.fromJson(data));
       case 'scrape':
-        _ref.read(scrapeStatusProvider.notifier).apply(ev.data);
+        _ref
+            .read(scrapeStatusProvider.notifier)
+            .apply(ScrapeStatus.fromJson(ev.data));
       case 'trakt':
         _ref.read(traktStatusProvider.notifier).apply(ev.data);
       case 'config':
@@ -248,7 +251,37 @@ class NowPlayingNotifier extends Notifier<NowPlaying?> {
 }
 
 final scrapeStatusProvider =
-    NotifierProvider<RawMapNotifier, Map<String, dynamic>?>(RawMapNotifier.new);
+    NotifierProvider<ScrapeStatusNotifier, ScrapeStatus?>(
+  ScrapeStatusNotifier.new,
+);
+
+class ScrapeStatusNotifier extends Notifier<ScrapeStatus?> {
+  @override
+  ScrapeStatus? build() => null;
+
+  void apply(ScrapeStatus? value) => state = value;
+}
+
+/// Library/scraper settings (TMDB key presence, paths, NFO options).
+final scrapeSettingsProvider =
+    FutureProvider.autoDispose<ScrapeSettings>((ref) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/library/settings');
+  return ScrapeSettings.fromJson(json);
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Folders indexed by the scraper.
+final librariesProvider =
+    FutureProvider.autoDispose<List<LibraryFolder>>((ref) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/libraries');
+  final raw = json['items'];
+  return raw is List
+      ? raw.whereType<Map<String, dynamic>>().map(LibraryFolder.fromJson).toList()
+      : const [];
+}, dependencies: [apiClientProvider, sessionProvider]);
 
 /// Trakt authorization state, fed by `trakt` events (the settings page no
 /// longer polls the device endpoint itself).

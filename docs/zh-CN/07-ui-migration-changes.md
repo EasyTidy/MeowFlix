@@ -778,3 +778,15 @@ func nonNil[T any](s []T) []T {
 - 编辑 `ui.listen` 保存后，守护进程会先返回响应再关闭旧服务；界面用事件流重连续航（13.1）。
 - 验证：`flutter analyze` 无告警，`flutter test` 69/69（`SettingsDraft` 3 个单测 + 通用页组件测试）。
 - 未做：刮削分类与进度、Trakt 设备授权、日志查看；`config` / `scrape` / `trakt` 事件仍未作为数据源消费（M8），随后续设置页补。
+
+## 22. 批次 E：刮削分类与扫描进度（2026-12-09 续）
+
+- 新增类型化模型 `ScrapeStatus` / `ScrapeSettings` / `LibraryFolder`；`scrapeStatusProvider` 从 `Map` 改为类型化 Notifier，`scrape` 事件现在真正被解析消费（审查 M8 的 scrape 部分），不再只是写进一个没人读的 map。
+- 新增 `scrapeSettingsProvider`（`GET /api/library/settings`）与 `librariesProvider`（`GET /api/libraries`）。
+- 刮削分类页 `scrape_page.dart`：
+  - **TMDB**：API Key（留空保留现有，显示已配置/未配置）、API 地址、图片地址、元数据语言、写 NFO、下载图片；保存走 `PUT /api/library/settings`。
+  - **媒体库目录**：列出 5 个现有目录（名称/路径/类型/启用开关），支持扫描单个目录、删除（带确认）和新增目录（名称/路径/类型）。
+  - **扫描**：扫描全部、取消、修复元数据；显示索引计数（电影/剧集/分集）、阶段（扫描目录/匹配/写入）、进度条、已匹配/失败、当前文件，以及识别/修复后台任务的进度；TMDB 未配置时给出提示。
+  - 进度完全来自 `scrape` 事件（守护进程每 2 秒节流 + 开始/结束/识别/修复发布），页面不轮询。
+- 验证：`flutter analyze` 无告警，`flutter test` 74/74（新增 ScrapeStatus/ScrapeSettings/LibraryFolder 解析测试与刮削页组件测试）。
+- 未做：未匹配列表与手动匹配界面、目录选择器（当前手输路径）、Trakt 设备授权、日志查看；`config` / `trakt` 事件的消费者仍待补。

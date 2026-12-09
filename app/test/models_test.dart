@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowflix_ui/core/models/media.dart';
+import 'package:meowflix_ui/core/models/scrape.dart';
 import 'package:meowflix_ui/core/models/status.dart';
 
 void main() {
@@ -65,6 +66,64 @@ void main() {
       expect(playing.paused, isTrue);
       expect(playing.progress, closeTo(0.25, 1e-9));
       expect(NowPlaying.fromJson(const {}).progress, 0);
+    });
+  });
+
+  group('ScrapeStatus', () {
+    test('parses counts, progress and background tasks', () {
+      final status = ScrapeStatus.fromJson(const {
+        'running': true,
+        'phase': 'match',
+        'total': 10,
+        'done': 4,
+        'matched': 3,
+        'failed': 1,
+        'counts': {'movie': 12, 'series': 2, 'episode': 80},
+        'tmdb': true,
+        'identify_running': true,
+        'identify_done': 1,
+        'identify_total': 3,
+        'repair_running': false,
+      });
+      expect(status.active, isTrue);
+      expect(status.progress, closeTo(0.4, 1e-9));
+      expect(status.count('movie'), 12);
+      expect(status.count('missing'), 0);
+      expect(status.identifyRunning, isTrue);
+      expect(status.phase, 'match');
+    });
+
+    test('missing fields fall back to idle defaults', () {
+      final status = ScrapeStatus.fromJson(const {});
+      expect(status.active, isFalse);
+      expect(status.progress, 0);
+      expect(status.counts, isEmpty);
+    });
+  });
+
+  group('ScrapeSettings and LibraryFolder', () {
+    test('only sends a new TMDB key when one was entered', () {
+      const settings = ScrapeSettings(
+        keySet: true,
+        tmdbApi: 'https://tmdb/3',
+        tmdbLanguage: 'zh-CN',
+      );
+      expect(settings.toJson()['tmdb_key'], isNull);
+      expect(settings.toJson(tmdbKey: 'k')['tmdb_key'], 'k');
+      expect(settings.toJson()['tmdb_api'], 'https://tmdb/3');
+    });
+
+    test('parses a library folder', () {
+      final library = LibraryFolder.fromJson(const {
+        'id': 3,
+        'name': 'Movies',
+        'root': 'Z:\\Movies',
+        'kind': 'movies',
+        'enabled': true,
+      });
+      expect(library.id, 3);
+      expect(library.root, 'Z:\\Movies');
+      expect(library.enabled, isTrue);
     });
   });
 

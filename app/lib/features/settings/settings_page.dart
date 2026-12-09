@@ -10,6 +10,7 @@ import 'about_page.dart';
 import 'general_page.dart';
 import 'library_page.dart';
 import 'playback_page.dart';
+import 'scrape_page.dart';
 import 'server_page.dart';
 import 'update_page.dart';
 
@@ -109,6 +110,7 @@ class SettingsPage extends ConsumerWidget {
         'general' => const GeneralSettingsPage(),
         'playback' => const PlaybackSettingsPage(),
         'emby' => const ServerSettingsPage(),
+        'scrape' => const ScrapeSettingsPage(),
         'library' => const LibrarySettingsPage(),
         'update' => const UpdateSettingsPage(),
         'about' => const AboutSettingsPage(),

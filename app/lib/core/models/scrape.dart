@@ -1,0 +1,159 @@
+/// Scraper state from `GET /api/scrape/status` and the `scrape` event.
+class ScrapeStatus {
+  const ScrapeStatus({
+    this.roots = const [],
+    this.counts = const {},
+    this.running = false,
+    this.phase = '',
+    this.total = 0,
+    this.done = 0,
+    this.matched = 0,
+    this.failed = 0,
+    this.current = '',
+    this.error = '',
+    this.tmdb = false,
+    this.db = '',
+    this.dirs = 0,
+    this.emptyDirs = 0,
+    this.identifyRunning = false,
+    this.identifyCurrent = '',
+    this.identifyDone = 0,
+    this.identifyTotal = 0,
+    this.repairRunning = false,
+    this.repairCurrent = '',
+    this.repairDone = 0,
+    this.repairTotal = 0,
+    this.repairFixed = 0,
+  });
+
+  final List<String> roots;
+  final Map<String, int> counts;
+  final bool running;
+  final String phase;
+  final int total;
+  final int done;
+  final int matched;
+  final int failed;
+  final String current;
+  final String error;
+  final bool tmdb;
+  final String db;
+  final int dirs;
+  final int emptyDirs;
+
+  final bool identifyRunning;
+  final String identifyCurrent;
+  final int identifyDone;
+  final int identifyTotal;
+  final bool repairRunning;
+  final String repairCurrent;
+  final int repairDone;
+  final int repairTotal;
+  final int repairFixed;
+
+  bool get active => running || identifyRunning || repairRunning;
+  double get progress => total > 0 ? (done / total).clamp(0.0, 1.0) : 0.0;
+
+  int count(String kind) => counts[kind] ?? 0;
+
+  factory ScrapeStatus.fromJson(Map<String, dynamic> json) {
+    final rawCounts = json['counts'];
+    final counts = <String, int>{};
+    if (rawCounts is Map) {
+      rawCounts.forEach((key, value) {
+        if (value is num) counts['$key'] = value.toInt();
+      });
+    }
+    int intOf(String key) => (json[key] as num?)?.toInt() ?? 0;
+    String strOf(String key) => json[key] as String? ?? '';
+    bool boolOf(String key) => json[key] as bool? ?? false;
+    final rawRoots = json['roots'];
+    return ScrapeStatus(
+      roots: rawRoots is List ? rawRoots.whereType<String>().toList() : const [],
+      counts: counts,
+      running: boolOf('running'),
+      phase: strOf('phase'),
+      total: intOf('total'),
+      done: intOf('done'),
+      matched: intOf('matched'),
+      failed: intOf('failed'),
+      current: strOf('current'),
+      error: strOf('error'),
+      tmdb: boolOf('tmdb'),
+      db: strOf('db'),
+      dirs: intOf('dirs'),
+      emptyDirs: intOf('empty_dirs'),
+      identifyRunning: boolOf('identify_running'),
+      identifyCurrent: strOf('identify_current'),
+      identifyDone: intOf('identify_done'),
+      identifyTotal: intOf('identify_total'),
+      repairRunning: boolOf('repair_running'),
+      repairCurrent: strOf('repair_current'),
+      repairDone: intOf('repair_done'),
+      repairTotal: intOf('repair_total'),
+      repairFixed: intOf('repair_fixed'),
+    );
+  }
+}
+
+/// Library/scraper settings stored in SQLite (`GET /api/library/settings`).
+class ScrapeSettings {
+  const ScrapeSettings({
+    this.keySet = false,
+    this.tmdbApi = '',
+    this.tmdbImage = '',
+    this.tmdbLanguage = '',
+    this.writeNfo = false,
+    this.downloadImages = false,
+  });
+
+  final bool keySet;
+  final String tmdbApi;
+  final String tmdbImage;
+  final String tmdbLanguage;
+  final bool writeNfo;
+  final bool downloadImages;
+
+  factory ScrapeSettings.fromJson(Map<String, dynamic> json) => ScrapeSettings(
+        keySet: json['key_set'] as bool? ?? false,
+        tmdbApi: json['tmdb_api'] as String? ?? '',
+        tmdbImage: json['tmdb_image'] as String? ?? '',
+        tmdbLanguage: json['tmdb_language'] as String? ?? '',
+        writeNfo: json['write_nfo'] as bool? ?? false,
+        downloadImages: json['download_images'] as bool? ?? false,
+      );
+
+  Map<String, dynamic> toJson({String tmdbKey = ''}) => {
+        if (tmdbKey.isNotEmpty) 'tmdb_key': tmdbKey,
+        'tmdb_api': tmdbApi,
+        'tmdb_image': tmdbImage,
+        'tmdb_language': tmdbLanguage,
+        'write_nfo': writeNfo,
+        'download_images': downloadImages,
+      };
+}
+
+/// One folder indexed by the scraper (`GET /api/libraries`).
+class LibraryFolder {
+  const LibraryFolder({
+    required this.id,
+    required this.name,
+    required this.root,
+    required this.kind,
+    required this.enabled,
+  });
+
+  final int id;
+  final String name;
+  final String root;
+  final String kind; // auto | movies | tv
+  final bool enabled;
+
+  factory LibraryFolder.fromJson(Map<String, dynamic> json) => LibraryFolder(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        name: json['name'] as String? ?? '',
+        root: json['root'] as String? ?? '',
+        kind: json['kind'] as String? ?? 'auto',
+        enabled: json['enabled'] as bool? ?? true,
+      );
+}
