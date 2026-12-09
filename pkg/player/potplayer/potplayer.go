@@ -79,6 +79,10 @@ func (h *handle) Progress() (posSec, durSec float64, ok bool) {
 	return 0, 0, false
 }
 
+// Paused reports ok=false: this launch-only integration cannot read the
+// player's transport state.
+func (h *handle) Paused() (paused, ok bool) { return false, false }
+
 // Control supports only Stop (process termination); other commands are
 // unsupported for PotPlayer's launch-only integration.
 func (h *handle) Control(c player.Control) error {

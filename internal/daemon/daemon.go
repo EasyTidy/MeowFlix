@@ -758,13 +758,15 @@ func (d *Daemon) publishNowPlaying() {
 // affected items; an empty list means "reload everything" (a scan, a repair
 // pass, or a library being added/removed).
 func (d *Daemon) publishLibrary(ids ...int64) {
-	if d.events == nil || d.events.Len() == 0 {
-		return
-	}
+	// The revision advances even with no subscribers, so the reconnect
+	// snapshot is always newer than anything a client saw before.
 	d.mu.Lock()
 	d.libraryRev++
 	rev := d.libraryRev
 	d.mu.Unlock()
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
 	if ids == nil {
 		ids = []int64{}
 	}

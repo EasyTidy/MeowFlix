@@ -148,6 +148,14 @@ func (a *App) LocalNowPlaying() *playback.NowPlaying {
 		return nil
 	}
 	sess.mu.Lock()
+	paused := sess.paused
+	sess.mu.Unlock()
+	// Prefer the player's own state: pausing with mpv/VLC's hotkeys must show
+	// up in the shell instead of being overwritten by the last command.
+	if p, ok := sess.handle.Paused(); ok {
+		paused = p
+	}
+	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	return &playback.NowPlaying{
 		ItemID:   sess.itemID,
@@ -155,7 +163,7 @@ func (a *App) LocalNowPlaying() *playback.NowPlaying {
 		Player:   sess.player,
 		Position: sess.pos,
 		Duration: sess.dur,
-		Paused:   sess.paused,
+		Paused:   paused,
 	}
 }
 
@@ -171,25 +179,41 @@ func (a *App) LocalPlaystate(command string, position float64) error {
 	}
 	switch command {
 	case "PlayPause":
+		// Ask the player first; a pause made with its own hotkeys would make
+		// an optimistic toggle send the opposite command.
 		sess.mu.Lock()
-		pause := !sess.paused
-		sess.paused = pause
+		paused := sess.paused
 		sess.mu.Unlock()
+		if p, ok := sess.handle.Paused(); ok {
+			paused = p
+		}
 		cmd := player.CtrlPause
-		if !pause {
+		if paused {
 			cmd = player.CtrlUnpause
 		}
-		return sess.handle.Control(player.Control{Cmd: cmd})
+		if err := sess.handle.Control(player.Control{Cmd: cmd}); err != nil {
+			return err
+		}
+		sess.mu.Lock()
+		sess.paused = !paused
+		sess.mu.Unlock()
+		return nil
 	case "Pause":
+		if err := sess.handle.Control(player.Control{Cmd: player.CtrlPause}); err != nil {
+			return err
+		}
 		sess.mu.Lock()
 		sess.paused = true
 		sess.mu.Unlock()
-		return sess.handle.Control(player.Control{Cmd: player.CtrlPause})
+		return nil
 	case "Resume":
+		if err := sess.handle.Control(player.Control{Cmd: player.CtrlUnpause}); err != nil {
+			return err
+		}
 		sess.mu.Lock()
 		sess.paused = false
 		sess.mu.Unlock()
-		return sess.handle.Control(player.Control{Cmd: player.CtrlUnpause})
+		return nil
 	case "Stop":
 		a.StopLocal()
 		return nil

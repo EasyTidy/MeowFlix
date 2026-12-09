@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show exit;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,7 +58,7 @@ class StatusNotifier extends Notifier<DaemonStatus?> {
 }
 
 /// Connection state of the event stream, for the shell's status banner.
-enum StreamState { connecting, live, lost }
+enum StreamState { connecting, live, lost, versionMismatch }
 
 final connectionProvider = NotifierProvider<ConnectionNotifier, StreamState>(
   ConnectionNotifier.new,
@@ -94,6 +95,11 @@ class EventStreamController {
   bool _disposed = false;
   int _generation = 0;
 
+  /// When the instance record disappeared. On Unix there is no kill-on-close
+  /// job, so after the daemon has been gone for 45 seconds the window exits
+  /// instead of retrying forever.
+  DateTime? _missingSince;
+
   void start() => _connect();
 
   /// (Re)connects using a fresh read of the instance record.
@@ -109,17 +115,35 @@ class EventStreamController {
     try {
       final record = InstanceRecord.read(_session.configPath);
       if (record == null || !record.hasEndpoint) {
+        // The daemon removes the record when it shuts down. Give it 45
+        // seconds to come back (restart/update), then close the window.
+        _missingSince ??= DateTime.now();
+        if (DateTime.now().difference(_missingSince!) >=
+            const Duration(seconds: 45)) {
+          exit(0);
+        }
         _scheduleReconnect();
         return;
       }
+      _missingSince = null;
       if (record.url != _session.baseUrl) {
         _session.baseUrl = record.url;
         _session.client.setBaseUrl(record.url);
       }
-      await _session.client
+      final level = await _session.client
           .createSession(record.key)
           .timeout(const Duration(seconds: 5));
       if (_disposed || generation != _generation) return;
+      if (level != _session.apiLevel) {
+        // The daemon was upgraded under a running shell. Do not send old
+        // requests to the new API; the banner explains the mismatch.
+        _client?.close();
+        await _sub?.cancel();
+        _ref
+            .read(connectionProvider.notifier)
+            .set(StreamState.versionMismatch);
+        return;
+      }
 
       final client = EventStreamClient(
         baseUrl: _session.baseUrl,
@@ -163,12 +187,30 @@ class EventStreamController {
       case 'config':
         _ref.invalidate(configProvider);
       case 'library':
-        _ref.read(libraryRevisionProvider.notifier).state++;
+        // The server owns the revision. Adopt it when it changes (including a
+        // reset to 0 after a daemon restart, which still triggers listeners).
+        final data = ev.data;
+        final revision = (data['revision'] as num?)?.toInt();
+        final current = _ref.read(libraryRevisionProvider);
+        if (revision == null) {
+          _ref.read(libraryRevisionProvider.notifier).state = current + 1;
+        } else if (revision != current) {
+          _ref.read(libraryRevisionProvider.notifier).state = revision;
+        }
+        // Specific changed ids only need their detail page refetched; the
+        // lists still follow the revision above.
+        final ids = data['ids'];
+        if (ids is List && ids.isNotEmpty) {
+          for (final id in ids) {
+            if (id is num) {
+              _ref.invalidate(detailProvider(id.toInt().toString()));
+            }
+          }
+        }
       case 'resync':
-        // The daemon fell behind and is about to resend the snapshot; drop
-        // cached derived state so the refresh starts from a clean slate.
+        // The daemon is about to resend the snapshot; its library event
+        // carries the authoritative revision, so only cached config is stale.
         _ref.invalidate(configProvider);
-        _ref.read(libraryRevisionProvider.notifier).state++;
     }
   }
 

@@ -1,4 +1,5 @@
 import '../api/api_client.dart';
+import '../models/api_error.dart';
 import '../models/media.dart';
 import 'media_source.dart';
 
@@ -124,14 +125,21 @@ class LocalSource implements MediaSource {
 
   @override
   Future<MediaCollection?> collection(String id) async {
-    final json = await _client
-        .get<Map<String, dynamic>>('api/local/collection/$id');
-    final raw = json['collection'];
-    if (raw is! Map<String, dynamic>) return null;
-    return MediaCollection(
-      collection: fromJson(raw),
-      items: _items(json['items']),
-    );
+    try {
+      final json = await _client
+          .get<Map<String, dynamic>>('api/local/collection/$id');
+      final raw = json['collection'];
+      if (raw is! Map<String, dynamic>) return null;
+      return MediaCollection(
+        collection: fromJson(raw),
+        items: _items(json['items']),
+      );
+    } on ApiException catch (e) {
+      // The daemon answers 404 for a collection that disappeared; that is a
+      // "not found" page, not a load failure.
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
   }
 
   @override
@@ -153,7 +161,7 @@ class LocalSource implements MediaSource {
     await _client.post<void>(
       'api/local/play',
       body: {
-        'id': int.tryParse(id),
+        'id': _requireId(id),
         'from_start': fromStart,
         if (path != null && path.isNotEmpty) 'path': path,
         if (audio > 0) 'audio': audio,
@@ -173,7 +181,7 @@ class LocalSource implements MediaSource {
   Future<void> setWatched(String id, bool watched) async {
     await _client.post<void>(
       'api/local/watched',
-      body: {'id': int.tryParse(id), 'watched': watched},
+      body: {'id': _requireId(id), 'watched': watched},
     );
   }
 
@@ -181,7 +189,7 @@ class LocalSource implements MediaSource {
   Future<void> setFavorite(String id, bool favorite) async {
     await _client.post<void>(
       'api/local/favorite',
-      body: {'id': int.tryParse(id), 'favorite': favorite},
+      body: {'id': _requireId(id), 'favorite': favorite},
     );
   }
 
@@ -316,6 +324,21 @@ class LocalSource implements MediaSource {
   static List<Map<String, dynamic>> _maps(Object? raw) => raw is List
       ? raw.whereType<Map<String, dynamic>>().toList()
       : const [];
+
+  /// Local endpoints take a numeric item id. Failing loudly beats sending
+  /// `{"id": null}` and getting an opaque 400; a source with string ids (an
+  /// Emby implementation) needs its own endpoint anyway.
+  static int _requireId(String id) {
+    final n = int.tryParse(id);
+    if (n == null || n <= 0) {
+      throw ApiException(
+        statusCode: 400,
+        code: 'bad_id',
+        message: 'local item id is not numeric: $id',
+      );
+    }
+    return n;
+  }
 
   static List<String> _strings(Object? raw) => raw is List
       ? raw.whereType<String>().where((s) => s.isNotEmpty).toList()

@@ -25,8 +25,12 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
       await ref
           .read(mediaSourceProvider)
           .playstate(command, position: position);
-    } on Object {
-      // The next now_playing event restores the real state.
+    } on Object catch (error) {
+      // The daemon explains why (nothing playing, local library disabled,
+      // player does not support the command); do not swallow it.
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('$error')));
     }
   }
 

@@ -739,3 +739,15 @@ func nonNil[T any](s []T) []T {
 
 - `GridNotifier.refresh()` 在 `_busy` 时不再直接返回，而是记 `_pendingRefresh`；在途的 `loadMore()` 结束后补跑一次刷新，并用刷新后的 state 覆盖旧数据。
 - 测试：用一个受控的 `_SlowSource` 在请求未完成时触发 refresh，确认会再发一次请求且最终显示新数据。
+
+## 19. 代码审查修复：P2 契约对齐（2026-12-09 续）
+
+- **M4 重连校验 `api_level`**：`ApiClient.createSession` 现在返回 `api_level`；事件流重连发现与 `Session.apiLevel` 不一致时不再发送旧请求，状态变为 `versionMismatch`，状态条显示「版本不匹配」。
+- **M5 Unix 孤儿界面**：实例记录消失（守护进程退出或更新）超过 45 秒时界面进程 `exit(0)`；Windows 仍由 kill-on-close 作业负责。
+- **M6 `library` revision / ids 对齐**：界面采纳服务端 revision（服务端重启归零也会触发刷新），并按事件里的 `ids` 只失效对应的详情页；`resync` 不再手动加 revision，等快照里的权威值。守护进程的 revision 在没有订阅者时也递增（L1）。
+- **M7 合集 404**：`LocalSource.collection` 把 404 映射成 `null`，页面显示「条目不存在」而不是「加载失败」。
+- **M9 播放条错误**：暂停/停止/拖动失败时弹出 SnackBar，不再静默吞掉。
+- **M10 暂停状态对账**：`player.Handle` 增加 `Paused()`。mpv 读取观察到的 `pause` 属性，VLC 读取 status.xml 的 `state`；`LocalPlaystate` 先问播放器真实状态再决定 Pause/Unpause，用户用播放器快捷键暂停后不会发反方向命令。MPC/PotPlayer/generic 仍报 unknown，退回最后命令的乐观值。
+- **M11 id 解析**：本地接口要求数字 id；非数字 id 在发请求前抛 `ApiException`，不再发送 `{"id": null}` 换一个 400。
+- 测试：VLC 暂停状态测试、合集 404 与非数字 id 测试；`go test ./...`、`flutter test` 64/64 通过。
+- 未做：**M8**（`scrape` / `trakt` / `config` 事件的消费者）随批次 E 的设置页一起补；L2/L3/L4/L5 等低优先级项留待后续。

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowflix_ui/core/api/api_client.dart';
+import 'package:meowflix_ui/core/models/api_error.dart';
 import 'package:meowflix_ui/core/models/media.dart';
 import 'package:meowflix_ui/core/source/local_source.dart';
 
@@ -131,6 +132,17 @@ void main() {
       final page = await _source().items(const ItemQuery(genre: '科幻'));
       expect(page.total, 2);
       expect(page.items.map((i) => i.id), ['2', '1']);
+    });
+
+    test('a missing collection maps 404 to null', () async {
+      expect(await _source().collection('404'), isNull);
+    });
+
+    test('a non-numeric id fails before hitting the API', () async {
+      await expectLater(
+        _source().setWatched('series-key', true),
+        throwsA(isA<ApiException>()),
+      );
     });
   });
 

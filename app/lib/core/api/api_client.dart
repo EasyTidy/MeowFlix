@@ -35,8 +35,9 @@ class ApiClient {
     _baseUrl = url.endsWith('/') ? url : '$url/';
   }
 
-  /// Exchanges the launch key for a Bearer token.
-  Future<String> createSession(String launchKey) async {
+  /// Exchanges the launch key for a Bearer token and returns the daemon's
+  /// interface level, so a reconnect can refuse an incompatible daemon.
+  Future<int> createSession(String launchKey) async {
     final resp = await _dio.post<Map<String, dynamic>>(
       '${_baseUrl}api/session',
       // The daemon rejects body-carrying methods without a JSON content type
@@ -59,7 +60,7 @@ class ApiClient {
       );
     }
     _token = token;
-    return token;
+    return (resp.data?['api_level'] as num?)?.toInt() ?? 0;
   }
 
   Future<T> get<T>(String path, {Map<String, dynamic>? query}) =>
