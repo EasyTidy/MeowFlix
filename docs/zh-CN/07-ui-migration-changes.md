@@ -790,3 +790,18 @@ func nonNil[T any](s []T) []T {
   - 进度完全来自 `scrape` 事件（守护进程每 2 秒节流 + 开始/结束/识别/修复发布），页面不轮询。
 - 验证：`flutter analyze` 无告警，`flutter test` 74/74（新增 ScrapeStatus/ScrapeSettings/LibraryFolder 解析测试与刮削页组件测试）。
 - 未做：未匹配列表与手动匹配界面、目录选择器（当前手输路径）、Trakt 设备授权、日志查看；`config` / `trakt` 事件的消费者仍待补。
+
+## 23. 批次 E：Trakt 设备授权（2026-12-09 续）
+
+- **轮询下沉到守护进程**：`TraktStartDevice` 拿到 device code 后启动后台轮询（按 Trakt 给的 interval，`slow_down` 时退避），授权成功/过期/拒绝都通过 `trakt` 事件发布；界面不再调用 `/api/trakt/device/poll`（旧网页仍可用该端点）。
+- `ui.TraktStatus` 增加 `device_code / user_code / verification_url`：授权进行中时状态里带出挑战，页面刷新或重新打开都能继续显示，不需要重新申请。
+- 更换 Trakt 凭据或断开连接会清掉进行中的挑战。
+- Flutter 新增类型化 `TraktStatus`，`traktStatusProvider` 改为解析 `trakt` 事件（审查 M8 的 trakt 部分）。
+- 设置页新增 **Trakt** 分类：
+  - 填写并保存 Client ID / Client Secret（Secret 已设置时留空保留）；
+  - 「开始授权」→ 显示等待提示、授权码（大字）、「打开授权页面」（`url_launcher` 外部浏览器）；
+  - 授权成功后事件把状态改为已连接，页面显示「断开连接」；
+  - 未配置时提示先保存凭据，错误通过提示条显示。
+- 验证：`flutter analyze` 无告警，`flutter test` 77/77（TraktStatus 解析、等待授权页、已连接页组件测试）。
+- 本机 Trakt 未配置凭据，因此没有发起真实授权；真实 Trakt 授权需要用户填写 Client ID / Secret 后走一遍。
+- 未做：日志查看；`config` 事件的负载消费（仍在每次事件后 `invalidate` 重新拉取）；未匹配列表与手动匹配。

@@ -25,6 +25,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/tray"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/internal/update"
@@ -150,6 +151,7 @@ type Daemon struct {
 	traktMu      sync.Mutex
 	traktErr     string
 	traktCurrent *traktScrobble
+	traktDevice  *trakt.DeviceCode // pending OAuth device challenge
 
 	// Owned by the Run goroutine.
 	cfg        *config.Config                // last valid config (env applied)

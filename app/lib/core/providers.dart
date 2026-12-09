@@ -12,6 +12,7 @@ import 'i18n/i18n.dart';
 import 'models/config_doc.dart';
 import 'models/media.dart';
 import 'models/scrape.dart';
+import 'models/trakt.dart';
 import 'models/status.dart';
 import 'source/local_source.dart';
 import 'source/media_source.dart';
@@ -189,7 +190,9 @@ class EventStreamController {
             .read(scrapeStatusProvider.notifier)
             .apply(ScrapeStatus.fromJson(ev.data));
       case 'trakt':
-        _ref.read(traktStatusProvider.notifier).apply(ev.data);
+        _ref
+            .read(traktStatusProvider.notifier)
+            .apply(TraktStatus.fromJson(ev.data));
       case 'config':
         _ref.invalidate(configProvider);
       case 'library':
@@ -283,16 +286,18 @@ final librariesProvider =
       : const [];
 }, dependencies: [apiClientProvider, sessionProvider]);
 
-/// Trakt authorization state, fed by `trakt` events (the settings page no
-/// longer polls the device endpoint itself).
+/// Trakt authorization state, fed by `trakt` events. The daemon owns the
+/// device-code poll, so the shell only shows the pending code/URL and waits.
 final traktStatusProvider =
-    NotifierProvider<RawMapNotifier, Map<String, dynamic>?>(RawMapNotifier.new);
+    NotifierProvider<TraktStatusNotifier, TraktStatus?>(
+  TraktStatusNotifier.new,
+);
 
-class RawMapNotifier extends Notifier<Map<String, dynamic>?> {
+class TraktStatusNotifier extends Notifier<TraktStatus?> {
   @override
-  Map<String, dynamic>? build() => null;
+  TraktStatus? build() => null;
 
-  void apply(Map<String, dynamic>? value) => state = value;
+  void apply(TraktStatus? value) => state = value;
 }
 
 /// Bumped by `library` events so list pages refresh in place.

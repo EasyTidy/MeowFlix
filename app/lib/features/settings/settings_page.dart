@@ -12,6 +12,7 @@ import 'library_page.dart';
 import 'playback_page.dart';
 import 'scrape_page.dart';
 import 'server_page.dart';
+import 'trakt_page.dart';
 import 'update_page.dart';
 
 /// Settings shell: the category list plus the selected category. The tab is a
@@ -27,6 +28,7 @@ class SettingsPage extends ConsumerWidget {
     ('playback', 'settings.playback'),
     ('emby', 'settings.server'),
     ('scrape', 'settings.scrape'),
+    ('trakt', 'settings.trakt'),
     ('library', 'settings.library'),
     ('update', 'settings.update'),
     ('about', 'settings.about'),
@@ -111,6 +113,7 @@ class SettingsPage extends ConsumerWidget {
         'playback' => const PlaybackSettingsPage(),
         'emby' => const ServerSettingsPage(),
         'scrape' => const ScrapeSettingsPage(),
+        'trakt' => const TraktSettingsPage(),
         'library' => const LibrarySettingsPage(),
         'update' => const UpdateSettingsPage(),
         'about' => const AboutSettingsPage(),

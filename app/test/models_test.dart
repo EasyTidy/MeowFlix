@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meowflix_ui/core/models/media.dart';
 import 'package:meowflix_ui/core/models/scrape.dart';
 import 'package:meowflix_ui/core/models/status.dart';
+import 'package:meowflix_ui/core/models/trakt.dart';
 
 void main() {
   group('DaemonStatus', () {
@@ -124,6 +125,25 @@ void main() {
       expect(library.id, 3);
       expect(library.root, 'Z:\\Movies');
       expect(library.enabled, isTrue);
+    });
+  });
+
+  group('TraktStatus', () {
+    test('parses connection and a pending device challenge', () {
+      final status = TraktStatus.fromJson(const {
+        'configured': true,
+        'connected': false,
+        'client_id': 'cid',
+        'client_secret_set': true,
+        'device_code': 'dev',
+        'user_code': 'ABCD',
+        'verification_url': 'https://trakt.tv/activate',
+      });
+      expect(status.configured, isTrue);
+      expect(status.connected, isFalse);
+      expect(status.pending, isTrue);
+      expect(status.userCode, 'ABCD');
+      expect(status.verificationUrl, 'https://trakt.tv/activate');
     });
   });
 
