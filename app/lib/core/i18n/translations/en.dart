@@ -31,6 +31,9 @@ const Map<String, String> enMessages = {
 
   // Shell: title bar, status banner, now-playing strip, startup.
   'shell.nowPlaying': 'Now playing',
+  'shell.pause': 'Pause',
+  'shell.resume': 'Resume',
+  'shell.stop': 'Stop',
   'shell.connecting': 'Connecting',
   'shell.connectionLost': 'Connection lost, reconnecting',
   'shell.waitingDaemon': 'Waiting for MeowFlix to start',

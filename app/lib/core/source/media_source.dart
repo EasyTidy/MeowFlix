@@ -21,6 +21,16 @@ abstract class MediaSource {
 
   Future<void> play(String id, {bool fromStart = false});
 
+  /// Transport control for the active playback: PlayPause | Pause | Resume |
+  /// Stop | Seek (position in seconds).
+  Future<void> playstate(String command, {double position = 0});
+
+  /// Marks one item (a series marks every episode) watched or unwatched.
+  Future<void> setWatched(String id, bool watched);
+
+  /// Toggles the favorite flag of one item.
+  Future<void> setFavorite(String id, bool favorite);
+
   /// Absolute URL for [ref], including the auth header needed to fetch it.
   Uri imageUrl(ImageRef ref, {int? width});
 }
@@ -52,6 +62,15 @@ class EmptyMediaSource implements MediaSource {
 
   @override
   Future<void> play(String id, {bool fromStart = false}) async {}
+
+  @override
+  Future<void> playstate(String command, {double position = 0}) async {}
+
+  @override
+  Future<void> setWatched(String id, bool watched) async {}
+
+  @override
+  Future<void> setFavorite(String id, bool favorite) async {}
 
   @override
   Uri imageUrl(ImageRef ref, {int? width}) => Uri.parse(

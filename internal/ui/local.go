@@ -6,6 +6,7 @@ package ui
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -112,6 +113,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/image", h.localImage)
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
+	mux.HandleFunc("POST /api/local/playstate", h.localPlaystate)
 	mux.HandleFunc("POST /api/local/stop", h.localStop)
 }
 
@@ -757,6 +759,30 @@ func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "playing"})
+}
+
+// localPlaystate drives local-library playback: pause/resume, stop and seek.
+// The shell receives the new state through the now_playing event.
+func (h *handler) localPlaystate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Command  string  `json:"command"`
+		Position float64 `json:"position"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	switch req.Command {
+	case "PlayPause", "Pause", "Resume", "Stop", "Seek":
+	default:
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("unsupported command %q", req.Command))
+		return
+	}
+	if err := h.b.LocalPlaystate(req.Command, req.Position); err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
 }
 
 func (h *handler) localStop(w http.ResponseWriter, r *http.Request) {

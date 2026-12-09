@@ -149,7 +149,13 @@ class EventStreamController {
             .read(statusProvider.notifier)
             .apply(DaemonStatus.fromJson(ev.data));
       case 'now_playing':
-        _ref.read(nowPlayingProvider.notifier).apply(ev.data);
+        // A finished playback is published as JSON null. The SSE parser wraps
+        // non-object data as {'value': ...}; turn that back into "idle".
+        final data = ev.data;
+        final idle = data.length == 1 &&
+            data.containsKey('value') &&
+            data['value'] == null;
+        _ref.read(nowPlayingProvider.notifier).apply(idle ? null : data);
       case 'scrape':
         _ref.read(scrapeStatusProvider.notifier).apply(ev.data);
       case 'trakt':
@@ -202,7 +208,7 @@ class RawMapNotifier extends Notifier<Map<String, dynamic>?> {
   @override
   Map<String, dynamic>? build() => null;
 
-  void apply(Map<String, dynamic> value) => state = value;
+  void apply(Map<String, dynamic>? value) => state = value;
 }
 
 /// Bumped by `library` events so list pages refresh in place.

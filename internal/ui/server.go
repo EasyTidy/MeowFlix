@@ -156,6 +156,9 @@ type Backend interface {
 	// LocalPlay plays a local-library item; LocalStop stops it.
 	LocalPlay(itemID int64, opts LocalPlayOptions) error
 	LocalStop() error
+	// LocalPlaystate applies a transport command to local playback:
+	// PlayPause | Pause | Resume | Stop | Seek (position in seconds).
+	LocalPlaystate(command string, position float64) error
 	// LocalWatched marks a local item (series = all episodes) played or
 	// unplayed.
 	LocalWatched(itemID int64, watched bool) error

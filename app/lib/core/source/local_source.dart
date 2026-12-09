@@ -88,6 +88,30 @@ class LocalSource implements MediaSource {
   }
 
   @override
+  Future<void> playstate(String command, {double position = 0}) async {
+    await _client.post<void>(
+      'api/local/playstate',
+      body: {'command': command, 'position': position},
+    );
+  }
+
+  @override
+  Future<void> setWatched(String id, bool watched) async {
+    await _client.post<void>(
+      'api/local/watched',
+      body: {'id': int.tryParse(id), 'watched': watched},
+    );
+  }
+
+  @override
+  Future<void> setFavorite(String id, bool favorite) async {
+    await _client.post<void>(
+      'api/local/favorite',
+      body: {'id': int.tryParse(id), 'favorite': favorite},
+    );
+  }
+
+  @override
   Uri imageUrl(ImageRef ref, {int? width}) {
     final path = ref.path;
     // The daemon already hands out a ready proxy URL for posters and

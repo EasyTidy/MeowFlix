@@ -744,6 +744,16 @@ func (d *Daemon) publishTrakt() {
 	d.events.Publish(ui.EventTrakt, d.TraktStatus())
 }
 
+// publishNowPlaying pushes the current local/cast playback state. Local
+// progress ticks call it a few times a second at most, so the bar follows the
+// player without polling.
+func (d *Daemon) publishNowPlaying() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	d.events.Publish(ui.EventNowPlaying, nowPlaying(d.curApp.Load()))
+}
+
 // publishLibrary tells the shell that the local library changed. ids lists the
 // affected items; an empty list means "reload everything" (a scan, a repair
 // pass, or a library being added/removed).
@@ -814,7 +824,12 @@ func nowPlaying(a *app.App) *playback.NowPlaying {
 	if a == nil {
 		return nil
 	}
-	return a.NowPlaying()
+	// A cast session wins, but local-library playback is not tracked by the
+	// cast controller and needs its own snapshot for the now-playing bar.
+	if np := a.NowPlaying(); np != nil {
+		return np
+	}
+	return a.LocalNowPlaying()
 }
 
 // configureScrape opens (or closes) the local scraped-library database.
@@ -981,23 +996,40 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	scr := d.startTraktScrobble(st, target, start)
 	d.setScrobble(scr)
 	last := time.Now()
-	err = a.PlayLocal(paths, title, start, opts.Audio, func(pos, dur float64) {
+	err = a.PlayLocal(fmt.Sprint(target.ID), paths, title, start, opts.Audio, func(pos, dur float64) {
 		if scr != nil {
 			scr.progress(pos, dur)
 		}
 		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
 			_ = st.SetProgress(target.ID, pos, dur)
 			last = time.Now()
+			d.publishNowPlaying()
 		}
 	}, func(pos, dur float64) {
 		if scr != nil {
 			scr.progress(pos, dur)
 			scr.finish()
 		}
+		// The session is already cleared, so this tells the bar to hide.
+		d.publishNowPlaying()
 	})
 	if err != nil {
 		d.stopScrobble()
+	} else {
+		d.publishNowPlaying()
 	}
+	return err
+}
+
+// LocalPlaystate implements ui.Backend: transport controls for local playback
+// (PlayPause | Pause | Resume | Stop | Seek).
+func (d *Daemon) LocalPlaystate(command string, position float64) error {
+	a := d.curApp.Load()
+	if a == nil {
+		return app.ErrNotConnected
+	}
+	err := a.LocalPlaystate(command, position)
+	d.publishNowPlaying()
 	return err
 }
 
@@ -1034,6 +1066,7 @@ func (d *Daemon) LocalStop() error {
 	if a := d.curApp.Load(); a != nil {
 		a.StopLocal()
 	}
+	d.publishNowPlaying()
 	return nil
 }
 

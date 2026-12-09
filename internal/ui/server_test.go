@@ -72,6 +72,7 @@ func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 }
 func (f *fakeBackend) LocalPlay(int64, LocalPlayOptions) error { return nil }
 func (f *fakeBackend) LocalStop() error                        { return nil }
+func (f *fakeBackend) LocalPlaystate(string, float64) error    { return nil }
 func (f *fakeBackend) LocalWatched(int64, bool) error          { return nil }
 func (f *fakeBackend) TraktStatus() TraktStatus                { return TraktStatus{} }
 func (f *fakeBackend) TraktSaveSettings(string, string) error  { return nil }
@@ -257,6 +258,27 @@ func TestTraktRoutes(t *testing.T) {
 	}
 	if code, _ := do(t, "POST", s.URL()+"api/trakt/device/poll", "{}", hdr); code != 400 {
 		t.Fatalf("poll without device_code: %d, want 400", code)
+	}
+}
+
+// TestLocalPlaystateRoute: the shell's transport controls are validated before
+// reaching the player, and a valid command answers with the fresh status.
+func TestLocalPlaystateRoute(t *testing.T) {
+	s, _ := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, body := do(t, "POST", s.URL()+"api/local/playstate", `{"command":"Fly"}`, hdr); code != 400 {
+		t.Fatalf("unsupported command: %d %s", code, body)
+	}
+	for _, body := range []string{
+		`{"command":"PlayPause"}`,
+		`{"command":"Pause"}`,
+		`{"command":"Resume"}`,
+		`{"command":"Seek","position":42.5}`,
+		`{"command":"Stop"}`,
+	} {
+		if code, resp := do(t, "POST", s.URL()+"api/local/playstate", body, hdr); code != 200 {
+			t.Fatalf("%s: %d %s", body, code, resp)
+		}
 	}
 }
 

@@ -32,6 +32,9 @@ const Map<String, String> zhMessages = {
 
   // Shell: title bar, status banner, now-playing strip, startup.
   'shell.nowPlaying': '正在播放',
+  'shell.pause': '暂停',
+  'shell.resume': '继续',
+  'shell.stop': '停止',
   'shell.connecting': '正在连接',
   'shell.connectionLost': '连接已断开，正在重连',
   'shell.waitingDaemon': '正在等待 MeowFlix 启动',

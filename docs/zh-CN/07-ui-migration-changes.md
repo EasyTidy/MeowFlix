@@ -633,3 +633,31 @@ func nonNil[T any](s []T) []T {
 | 多显示器不同缩放 | 通过：窗口从 144 DPI 移到 120 DPI 显示器再移回，DPI 与布局都正常，无溢出 |
 
 中文字体的“无日文字形、粗细一致”仍需逐字目视；macOS / Linux / ARM64 仍按用户要求暂不验证。
+
+## 14. 批次 D：本地播放控制与正在播放进度（2026-12-09 续）
+
+### 14.1 后端
+
+- `playback.NowPlaying` 增加 `paused`，本地播放与投屏共用同一种状态结构。
+- `app.PlayLocal` 现在记录 `itemID / title / player / position / duration / paused`；进度协程每 5 秒读取播放器位置并更新快照，结束前先清空本地会话，再回调 `onDone`，事件里就是“空闲”。
+- `App.LocalNowPlaying()` 返回本地播放快照；`App.LocalPlaystate()` 支持 `PlayPause | Pause | Resume | Stop | Seek`，转成 `player.Control` 发给 mpv/VLC 等。
+- `Daemon.nowPlaying()` 优先投屏会话，否则回退本地播放；`publishNowPlaying()` 在开播、每 3 秒保存进度和结束时推送 `now_playing` 事件。
+- 新接口 `POST /api/local/playstate`，body `{command, position}`；命令白名单校验，成功返回最新 `Status`。
+
+### 14.2 Flutter
+
+- `MediaSource` 增加 `playstate(command, position)`、`setWatched(id, watched)`、`setFavorite(id, favorite)`；`LocalSource` 分别调用 `/api/local/playstate`、`/api/local/watched`、`/api/local/favorite`。
+- `NowPlayingBar` 改为有状态组件：播放/暂停、停止、拖动进度（拖动中先本地预览，松手才发 Seek），显示当前位置与总时长；`now_playing` 为 `null` 时整条隐藏。
+- `_dispatch` 把 SSE 对 `null` 的包装（`{"value": null}`）还原为空闲状态，避免播放结束后留下一条空标题的播放条。
+- 新增 i18n：`shell.pause` / `shell.resume` / `shell.stop`。
+
+### 14.3 验证
+
+| 检查 | 结果 |
+|---|---|
+| `go vet -unsafeptr=false ./...` | 通过 |
+| `go test -count=1 ./...` | 全部包通过 |
+| `flutter analyze` | No issues found |
+| `flutter test` | 53 / 53 通过 |
+| `POST /api/local/playstate` 空闲 | 503（nothing is playing locally），白名单外命令 400，合法命令 200（新增 `TestLocalPlaystateRoute`） |
+| 真实播放 | 未在自动测试中启动播放器；界面与播放器联动由用户实际播放验证 |

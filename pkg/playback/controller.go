@@ -217,6 +217,7 @@ type NowPlaying struct {
 	Player     string  `json:"player"`
 	Position   float64 `json:"position"` // seconds
 	Duration   float64 `json:"duration"` // seconds
+	Paused     bool    `json:"paused,omitempty"`
 	QueueIndex int     `json:"queue_index"`
 	QueueLen   int     `json:"queue_len"`
 }

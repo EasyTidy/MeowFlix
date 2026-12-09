@@ -50,6 +50,15 @@ class _FakeSource implements MediaSource {
   Future<void> play(String id, {bool fromStart = false}) async {}
 
   @override
+  Future<void> playstate(String command, {double position = 0}) async {}
+
+  @override
+  Future<void> setWatched(String id, bool watched) async {}
+
+  @override
+  Future<void> setFavorite(String id, bool favorite) async {}
+
+  @override
   Uri imageUrl(ImageRef ref, {int? width}) => Uri.parse('http://localhost/x');
 }
 
