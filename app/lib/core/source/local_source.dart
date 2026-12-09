@@ -77,6 +77,25 @@ class LocalSource implements MediaSource {
   }
 
   @override
+  Future<List<MediaItem>> collections() async {
+    final json =
+        await _client.get<Map<String, dynamic>>('api/local/collections');
+    return _items(json['items']);
+  }
+
+  @override
+  Future<MediaCollection?> collection(String id) async {
+    final json = await _client
+        .get<Map<String, dynamic>>('api/local/collection/$id');
+    final raw = json['collection'];
+    if (raw is! Map<String, dynamic>) return null;
+    return MediaCollection(
+      collection: fromJson(raw),
+      items: _items(json['items']),
+    );
+  }
+
+  @override
   Future<void> play(String id, {bool fromStart = false}) async {
     await _client.post<void>(
       'api/local/play',
@@ -230,7 +249,8 @@ class LocalSource implements MediaSource {
   }
 
   static String? _type(String? raw) => switch (raw?.toLowerCase()) {
-        'movie' || 'collection' => 'movie',
+        'movie' => 'movie',
+        'collection' => 'collection',
         'series' => 'series',
         'episode' => 'episode',
         _ => null,

@@ -151,6 +151,15 @@ class MediaDetail {
       episodes.where((e) => e.season == season).toList();
 }
 
+/// A movie collection and its indexed movies, from
+/// `/api/local/collection/{id}`.
+class MediaCollection {
+  const MediaCollection({required this.collection, this.items = const []});
+
+  final MediaItem collection;
+  final List<MediaItem> items;
+}
+
 /// One row on the home page. The title is localised by the daemon, so the page
 /// never needs a per-kind translation table.
 class HomeShelf {

@@ -19,6 +19,13 @@ abstract class MediaSource {
 
   Future<List<MediaItem>> episodes(String seriesId, {String? seasonId});
 
+  /// Movie collections in the library; sources without them return an empty
+  /// list.
+  Future<List<MediaItem>> collections();
+
+  /// One collection and its movies, or null when it no longer exists.
+  Future<MediaCollection?> collection(String id);
+
   Future<void> play(String id, {bool fromStart = false});
 
   /// Transport control for the active playback: PlayPause | Pause | Resume |
@@ -59,6 +66,12 @@ class EmptyMediaSource implements MediaSource {
   @override
   Future<List<MediaItem>> episodes(String seriesId, {String? seasonId}) async =>
       const [];
+
+  @override
+  Future<List<MediaItem>> collections() async => const [];
+
+  @override
+  Future<MediaCollection?> collection(String id) async => null;
 
   @override
   Future<void> play(String id, {bool fromStart = false}) async {}

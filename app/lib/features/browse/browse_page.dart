@@ -5,6 +5,7 @@ import '../../core/i18n/i18n.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/media_card.dart';
+import '../collections/collection_page.dart';
 import 'grid_controller.dart';
 
 /// Grid pages: recently added, movies, TV, genre and collections. Items load
@@ -63,6 +64,9 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.kind == 'collections') {
+      return const CollectionsView();
+    }
     final i18n = ref.watch(i18nProvider);
 
     // A scan finished or the library changed: re-fetch the first page.

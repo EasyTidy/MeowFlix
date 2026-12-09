@@ -668,3 +668,13 @@ func nonNil[T any](s []T) []T {
 - 点击后先乐观更新按钮文案与图标，请求失败回滚并弹出错误；守护进程的 `library` 事件会让详情页重新拉取，服务端状态最终覆盖本地状态。
 - 新增 i18n：`detail.markWatched` / `detail.markUnwatched` / `detail.favorite` / `detail.unfavorite`。
 - 组件测试覆盖：点击后调用 `setWatched('7', true)`、文案变为「标记未看」；收藏同理变为「取消收藏」。`flutter test` 54/54。
+
+## 15. 批次 D：合集视图（2026-12-09 续）
+
+- `MediaSource` 增加 `collections()` 与 `collection(id)`；`LocalSource` 接 `/api/local/collections` 与 `/api/local/collection/{id}`，新增 `MediaCollection` 模型（合集 + 电影列表）。
+- 合集伪条目的 type 保留为 `collection`（此前被映射成 `movie`），便于界面区分；`MediaCard` 仍按海报渲染。
+- `/collections` 不再复用普通网格（以前会落到默认查询，显示整个媒体库），现在走 `collectionsProvider`，显示合集网格；点击进入 `/collection/:id`。
+- `CollectionPage` 显示合集名与其中的电影，复用 `MediaCard`，点击电影进详情；`library` 事件会让网格和合集页原地刷新。
+- 路由新增 `/collection/:id`；首页合集货架仍跳到合集网格。
+- 验证：API 实测 77 个合集，首个合集 2 部电影；`flutter analyze` 无告警，`flutter test` 56/56（新增合集解析与页面组件测试）。
+- 未做：合集编辑（改名、排序、增删成员）还没有后端接口，留到后续批次。

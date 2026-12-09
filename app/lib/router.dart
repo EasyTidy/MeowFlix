@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'features/browse/browse_page.dart';
+import 'features/collections/collection_page.dart';
 import 'features/detail/detail_page.dart';
 import 'features/home/home_page.dart';
 import 'features/search/search_page.dart';
@@ -53,6 +54,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: '/item/:id',
             builder: (_, state) =>
                 DetailPage(id: state.pathParameters['id'] ?? ''),
+          ),
+          GoRoute(
+            path: '/collection/:id',
+            builder: (_, state) =>
+                CollectionPage(id: state.pathParameters['id'] ?? ''),
           ),
           GoRoute(
             path: '/search',

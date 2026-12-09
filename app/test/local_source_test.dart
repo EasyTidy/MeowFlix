@@ -28,6 +28,19 @@ void main() {
       expect(item.progress, closeTo(0.25, 1e-9));
     });
 
+    test('keeps collection pseudo items distinguishable', () {
+      final item = LocalSource.fromJson(const {
+        'id': 9,
+        'type': 'Collection',
+        'name': '速度与激情',
+        'year': 2001,
+        'item_count': 9,
+      });
+      expect(item.id, '9');
+      expect(item.type, 'collection');
+      expect(item.title, '速度与激情');
+    });
+
     test('falls back to title and series key when id or name are missing', () {
       final item = LocalSource.fromJson(const {
         'series_key': 'series-1',

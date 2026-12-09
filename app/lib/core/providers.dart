@@ -231,6 +231,18 @@ final homeFeedProvider = FutureProvider<HomeFeed>((ref) {
   return ref.watch(mediaSourceProvider).home();
 }, dependencies: [mediaSourceProvider, sessionProvider]);
 
+/// Movie collections in the library.
+final collectionsProvider =
+    FutureProvider.autoDispose<List<MediaItem>>((ref) {
+  return ref.watch(mediaSourceProvider).collections();
+}, dependencies: [mediaSourceProvider, sessionProvider]);
+
+/// One collection and its movies.
+final collectionProvider = FutureProvider.autoDispose
+    .family<MediaCollection?, String>((ref, id) {
+  return ref.watch(mediaSourceProvider).collection(id);
+}, dependencies: [mediaSourceProvider, sessionProvider]);
+
 /// Item plus episodes for one detail page.
 final detailProvider =
     FutureProvider.family<MediaDetail?, String>((ref, id) {

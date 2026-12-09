@@ -47,6 +47,12 @@ class _FakeSource implements MediaSource {
       const [];
 
   @override
+  Future<List<MediaItem>> collections() async => const [];
+
+  @override
+  Future<MediaCollection?> collection(String id) async => null;
+
+  @override
   Future<void> play(String id, {bool fromStart = false}) async {}
 
   @override
