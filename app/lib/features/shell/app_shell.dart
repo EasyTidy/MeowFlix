@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -34,16 +36,17 @@ class AppShell extends ConsumerWidget {
     final overStage =
         hasStage && !chrome.isSide && ref.watch(stageOverlayProvider);
 
-    Widget strip({required bool overStage}) => Column(
+    Widget strip({required bool overStage, required bool frosted}) => Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TitleBar(overStage: overStage),
+            TitleBar(overStage: overStage, frosted: frosted),
             const StatusBanner(),
             if (!chrome.isSide)
               TopNav(
                 items: items,
                 location: location,
                 overStage: overStage,
+                frosted: frosted,
               ),
           ],
         );
@@ -66,8 +69,8 @@ class AppShell extends ConsumerWidget {
       );
     } else if (hasStage) {
       // Keep the artwork at y=0 in both states so scrolling does not shift the
-      // page when the bar turns solid; the opaque bar covers it instead.
-      final bar = strip(overStage: overStage);
+      // page when the bar turns solid; the bar covers it instead.
+      final bar = strip(overStage: overStage, frosted: !overStage);
       body = Stack(
         children: [
           Positioned.fill(child: _content(chrome, child)),
@@ -89,14 +92,21 @@ class AppShell extends ConsumerWidget {
                     ),
                     child: bar,
                   )
-                : bar,
+                // Once scrolled, the artwork passing underneath is frosted
+                // instead of hidden, so the bar keeps the page's colour.
+                : ClipRect(
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                      child: bar,
+                    ),
+                  ),
           ),
         ],
       );
     } else {
       body = Column(
         children: [
-          strip(overStage: false),
+          strip(overStage: false, frosted: false),
           Expanded(child: _content(chrome, child)),
         ],
       );

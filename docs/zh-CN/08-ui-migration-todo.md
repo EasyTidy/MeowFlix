@@ -147,7 +147,7 @@
 | 未匹配/手动匹配（批次 E） | 通过：未匹配卡片组件测试与模型解析；本机当前 0 个未匹配/失败条目，真实 TMDB 搜索待有数据时验证；`flutter test` 79/79 |
 | 审查 M8：事件消费者 | 通过：`scrape` 进度、`trakt` 授权、`config` 快照文档均被解析；推送的 config 文档跳过 HTTP 拉取有测试；`flutter test` 81/81 |
 | 组件设计落地（12 文档） | 通过：令牌/主题/卡片/网格/状态块/播放条/表单/顶栏按设计调整；`copyWith` 修复；`flutter test` 83/83 |
-| 可选云母 + 沉浸式顶栏 | 通过：`flutter_acrylic` 加载无错误；本机 Windows 11 26300 启用 `ui.backdrop: mica`；首页/详情顶部图延伸到顶栏、滚动 4px 后恢复实心；`flutter test` 84/84 |
+| 可选云母 + 沉浸式顶栏 | 通过：`flutter_acrylic` 加载无错误；本机 Windows 11 26300 启用 `ui.backdrop: mica`；首页/详情顶部图延伸到顶栏、滚动 4px 后变为毛玻璃（`BackdropFilter` 模糊 18、72% 纸面色）；`flutter test` 84/84 |
 | 实际安装目录部署 | 通过：`D:\ProgramData\meowflix` 换上新 exe + `ui-v0.0.0-local/`，旧 exe 备份为 `.bak-20261209-195441`；启动后监听 18096、界面自动拉起并连上事件流、Emby 会话恢复 |
 | `go build ./...` / `go vet` / `go test ./...` | 全部通过（新增 12 个 Go 用例） |
 

@@ -10,11 +10,13 @@ import '../../core/theme/tokens.dart';
 ///
 /// [overStage] makes the strip transparent so the page's artwork shows through
 /// the top bar (the shell draws the scrim gradient for the whole strip).
+/// [frosted] keeps the bar translucent on top of the shell's backdrop blur.
 class TitleBar extends ConsumerWidget {
-  const TitleBar({super.key, this.overStage = false});
+  const TitleBar({super.key, this.overStage = false, this.frosted = false});
 
   static const height = 34.0;
   final bool overStage;
+  final bool frosted;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -72,7 +74,9 @@ class TitleBar extends ConsumerWidget {
       height: height,
       color: overStage
           ? Colors.transparent
-          : (mica ? tokens.headerBg.withValues(alpha: 0.72) : tokens.headerBg),
+          : (mica || frosted
+              ? tokens.headerBg.withValues(alpha: 0.72)
+              : tokens.headerBg),
       child: shell.dragArea(child: row),
     );
   }

@@ -7,18 +7,21 @@ import '../../core/theme/tokens.dart';
 import 'nav_items.dart';
 
 /// Horizontal navigation bar (`ui.nav: top`, the default). [overStage] makes
-/// it transparent so the home/detail artwork shows behind it.
+/// it transparent so the home/detail artwork shows behind it; [frosted] keeps
+/// it translucent on top of the shell's backdrop blur once the page scrolls.
 class TopNav extends ConsumerWidget {
   const TopNav({
     super.key,
     required this.items,
     required this.location,
     this.overStage = false,
+    this.frosted = false,
   });
 
   final List<NavItem> items;
   final String location;
   final bool overStage;
+  final bool frosted;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -29,7 +32,9 @@ class TopNav extends ConsumerWidget {
       height: MeowTokens.barH,
       color: overStage
           ? Colors.transparent
-          : (mica ? tokens.headerBg.withValues(alpha: 0.72) : tokens.headerBg),
+          : (mica || frosted
+              ? tokens.headerBg.withValues(alpha: 0.72)
+              : tokens.headerBg),
       padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
       child: Row(
         children: [
