@@ -45,6 +45,10 @@ class _BootstrapState extends State<_Bootstrap> {
   String? _reason;
   bool _failed = false;
 
+  /// Language of the waiting / error pages. `auto` follows the platform until
+  /// the handshake learns the daemon's ui.language, which then wins.
+  String _language = 'auto';
+
   @override
   void initState() {
     super.initState();
@@ -59,7 +63,10 @@ class _BootstrapState extends State<_Bootstrap> {
     final bootstrapper = Bootstrapper(
       configPath: widget.configPath,
       expectedApiLevel: expectedApiLevel,
-      language: 'zh',
+      language: _language,
+      onLanguage: (language) {
+        if (mounted) setState(() => _language = language);
+      },
     );
     try {
       final session = await bootstrapper.connect(
@@ -72,7 +79,7 @@ class _BootstrapState extends State<_Bootstrap> {
       if (mounted) {
         setState(() {
           _failed = true;
-          _reason = '${I18n('zh').t('shell.versionMismatch')} ($e)';
+          _reason = '${I18n(_language).t('shell.versionMismatch')} ($e)';
         });
       }
     } on TimeoutException catch (e) {
@@ -96,7 +103,7 @@ class _BootstrapState extends State<_Bootstrap> {
         debugShowCheckedModeBanner: false,
         theme: meowTheme(Brightness.dark),
         home: ConnectingPage(
-          language: 'zh',
+          language: _language,
           reason: _reason,
           failed: _failed,
           onRetry: _connect,

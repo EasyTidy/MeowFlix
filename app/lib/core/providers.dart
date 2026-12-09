@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bootstrap/bootstrap.dart';
+import '../bootstrap/instance_record.dart';
 import 'api/api_client.dart';
 import 'events/event_stream.dart';
 import 'i18n/i18n.dart';
@@ -91,25 +92,53 @@ class EventStreamController {
   StreamSubscription<DaemonEvent>? _sub;
   Timer? _retry;
   bool _disposed = false;
+  int _generation = 0;
 
   void start() => _connect();
 
-  void _connect() {
+  /// (Re)connects using a fresh read of the instance record.
+  ///
+  /// Every reconnect re-authenticates: after a daemon restart the old token no
+  /// longer exists, and after `ui.listen` changes the base URL has moved. Both
+  /// are visible in `.meowflix-instance.json`, so the shell follows them
+  /// instead of dialing the old port forever.
+  Future<void> _connect() async {
     if (_disposed) return;
-    final session = _session;
+    final generation = ++_generation;
     _ref.read(connectionProvider.notifier).set(StreamState.connecting);
-    final client = EventStreamClient(
-      baseUrl: session.baseUrl,
-      token: session.client.token ?? '',
-      language: session.client.language,
-    );
-    _client = client;
-    _sub = client.connect().listen(
-      _dispatch,
-      onError: (_) => _scheduleReconnect(),
-      onDone: _scheduleReconnect,
-      cancelOnError: true,
-    );
+    try {
+      final record = InstanceRecord.read(_session.configPath);
+      if (record == null || !record.hasEndpoint) {
+        _scheduleReconnect();
+        return;
+      }
+      if (record.url != _session.baseUrl) {
+        _session.baseUrl = record.url;
+        _session.client.setBaseUrl(record.url);
+      }
+      await _session.client
+          .createSession(record.key)
+          .timeout(const Duration(seconds: 5));
+      if (_disposed || generation != _generation) return;
+
+      final client = EventStreamClient(
+        baseUrl: _session.baseUrl,
+        token: _session.client.token ?? '',
+        language: _session.client.language,
+      );
+      _client?.close();
+      await _sub?.cancel();
+      if (_disposed || generation != _generation) return;
+      _client = client;
+      _sub = client.connect().listen(
+        _dispatch,
+        onError: (_) => _scheduleReconnect(),
+        onDone: _scheduleReconnect,
+        cancelOnError: true,
+      );
+    } on Object {
+      if (!_disposed) _scheduleReconnect();
+    }
   }
 
   void _dispatch(DaemonEvent ev) {
@@ -123,10 +152,17 @@ class EventStreamController {
         _ref.read(nowPlayingProvider.notifier).apply(ev.data);
       case 'scrape':
         _ref.read(scrapeStatusProvider.notifier).apply(ev.data);
+      case 'trakt':
+        _ref.read(traktStatusProvider.notifier).apply(ev.data);
       case 'config':
         _ref.invalidate(configProvider);
       case 'library':
-        _ref.invalidate(libraryRevisionProvider);
+        _ref.read(libraryRevisionProvider.notifier).state++;
+      case 'resync':
+        // The daemon fell behind and is about to resend the snapshot; drop
+        // cached derived state so the refresh starts from a clean slate.
+        _ref.invalidate(configProvider);
+        _ref.read(libraryRevisionProvider.notifier).state++;
     }
   }
 
@@ -142,6 +178,7 @@ class EventStreamController {
 
   void dispose() {
     _disposed = true;
+    _generation++;
     _retry?.cancel();
     _sub?.cancel();
     _client?.close();
@@ -154,6 +191,11 @@ final nowPlayingProvider =
     NotifierProvider<RawMapNotifier, Map<String, dynamic>?>(RawMapNotifier.new);
 
 final scrapeStatusProvider =
+    NotifierProvider<RawMapNotifier, Map<String, dynamic>?>(RawMapNotifier.new);
+
+/// Trakt authorization state, fed by `trakt` events (the settings page no
+/// longer polls the device endpoint itself).
+final traktStatusProvider =
     NotifierProvider<RawMapNotifier, Map<String, dynamic>?>(RawMapNotifier.new);
 
 class RawMapNotifier extends Notifier<Map<String, dynamic>?> {

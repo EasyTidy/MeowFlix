@@ -20,7 +20,7 @@ class ApiClient {
         _baseUrl = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
 
   final Dio _dio;
-  final String _baseUrl;
+  String _baseUrl;
   String language;
   String? _token;
 
@@ -28,6 +28,12 @@ class ApiClient {
   bool get hasToken => _token != null;
 
   void setToken(String? token) => _token = token;
+
+  /// Points the client at a new loopback address after the daemon moved
+  /// (`ui.listen` changed). The session token and language are kept.
+  void setBaseUrl(String url) {
+    _baseUrl = url.endsWith('/') ? url : '$url/';
+  }
 
   /// Exchanges the launch key for a Bearer token.
   Future<String> createSession(String launchKey) async {
