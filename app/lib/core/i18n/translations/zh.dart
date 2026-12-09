@@ -104,6 +104,7 @@ const Map<String, String> zhMessages = {
   'settings.language': '语言',
   'settings.nav': '导航布局',
   'settings.shell': '桌面界面',
+  'settings.recentLog': '最近日志',
   'settings.logging': '日志',
   'settings.logLevel': '日志级别',
   'settings.logFile': '日志文件',

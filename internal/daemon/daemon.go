@@ -11,12 +11,14 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime/debug"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -566,6 +568,51 @@ func (d *Daemon) executable() string {
 // config returns the current config for goroutines outside the supervisor
 // loop (HTTP handlers), or nil before the first valid config was loaded.
 func (d *Daemon) config() *config.Config { return d.cfgAtomic.Load() }
+
+// LogTail implements ui.Backend: the last lines of the log file, reading at
+// most the trailing 256 KiB so a rotated-away giant file cannot be loaded
+// into the shell.
+func (d *Daemon) LogTail(lines int) (string, error) {
+	d.mu.Lock()
+	file := d.st.logFile
+	d.mu.Unlock()
+	if file == "" {
+		return "", errors.New("no log file configured (set log.file)")
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	const maxBytes = 256 << 10
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	start := fi.Size() - maxBytes
+	if start < 0 {
+		start = 0
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return "", err
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return "", err
+	}
+	text := string(data)
+	if start > 0 {
+		// The window may begin mid-line; drop the partial first line.
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = text[i+1:]
+		}
+	}
+	all := strings.Split(strings.TrimRight(text, "\r\n"), "\n")
+	if lines > 0 && len(all) > lines {
+		all = all[len(all)-lines:]
+	}
+	return strings.Join(all, "\n"), nil
+}
 
 // ---- app lifecycle ------------------------------------------------------------
 

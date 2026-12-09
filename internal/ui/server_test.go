@@ -73,6 +73,7 @@ func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 func (f *fakeBackend) LocalPlay(int64, LocalPlayOptions) error { return nil }
 func (f *fakeBackend) LocalStop() error                        { return nil }
 func (f *fakeBackend) LocalPlaystate(string, float64) error    { return nil }
+func (f *fakeBackend) LogTail(int) (string, error)             { return "line1\nline2", nil }
 func (f *fakeBackend) LocalWatched(int64, bool) error          { return nil }
 func (f *fakeBackend) TraktStatus() TraktStatus                { return TraktStatus{} }
 func (f *fakeBackend) TraktSaveSettings(string, string) error  { return nil }
@@ -279,6 +280,18 @@ func TestLocalPlaystateRoute(t *testing.T) {
 		if code, resp := do(t, "POST", s.URL()+"api/local/playstate", body, hdr); code != 200 {
 			t.Fatalf("%s: %d %s", body, code, resp)
 		}
+	}
+}
+
+// TestLogTailRoute: the About page's log viewer gets the log text as JSON.
+func TestLogTailRoute(t *testing.T) {
+	s, _ := startTest(t)
+	code, body := do(t, "GET", s.URL()+"api/log?lines=2", "", nil)
+	if code != 200 {
+		t.Fatalf("log tail: %d %s", code, body)
+	}
+	if !strings.Contains(body, `"text":"line1\nline2"`) {
+		t.Fatalf("log tail body = %s", body)
 	}
 }
 

@@ -104,6 +104,7 @@ const Map<String, String> enMessages = {
   'settings.language': 'Language',
   'settings.nav': 'Navigation',
   'settings.shell': 'Desktop shell',
+  'settings.recentLog': 'Recent log',
   'settings.logging': 'Logging',
   'settings.logLevel': 'Log level',
   'settings.logFile': 'Log file',

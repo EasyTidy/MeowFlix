@@ -805,3 +805,11 @@ func nonNil[T any](s []T) []T {
 - 验证：`flutter analyze` 无告警，`flutter test` 77/77（TraktStatus 解析、等待授权页、已连接页组件测试）。
 - 本机 Trakt 未配置凭据，因此没有发起真实授权；真实 Trakt 授权需要用户填写 Client ID / Secret 后走一遍。
 - 未做：日志查看；`config` 事件的负载消费（仍在每次事件后 `invalidate` 重新拉取）；未匹配列表与手动匹配。
+
+## 24. 批次 E：日志查看（2026-12-09 续）
+
+- `ui.Backend` 增加 `LogTail(lines)`；新路由 `GET /api/log?lines=N`（默认 200，上限 2000）返回 `{text}`。实现只读取日志文件末尾最多 256 KiB 并丢弃不完整的第一行，避免大日志把整个文件读进界面；日志走控制台（未配置 `log.file`）时返回 503 并说明原因。
+- Flutter 新增 `logProvider`（autoDispose），「关于」页增加「最近日志」卡片：等宽字体、可选中复制、240px 高可滚动区域，带「重新加载」。
+- 配置热重载冲突提示此前已完成（`revision` 409 + 提示条），至此批次 E 的「日志查看、配置热重载冲突提示」两项都齐了。
+- 验证：Go 侧新增 `TestLogTailRoute`；本机 `GET /api/log?lines=5` 返回 640 字符；`flutter analyze` 无告警，`flutter test` 78/78（新增 About 页状态 + 日志组件测试）。
+- 批次 E 剩余：刮削页的未匹配列表 / 手动匹配；`config` 事件仍只做 invalidate（M8 的 config 部分）。

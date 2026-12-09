@@ -274,6 +274,14 @@ final scrapeSettingsProvider =
   return ScrapeSettings.fromJson(json);
 }, dependencies: [apiClientProvider, sessionProvider]);
 
+/// The tail of the daemon log for the About page.
+final logProvider = FutureProvider.autoDispose<String>((ref) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/log?lines=200');
+  return json['text'] as String? ?? '';
+}, dependencies: [apiClientProvider, sessionProvider]);
+
 /// Folders indexed by the scraper.
 final librariesProvider =
     FutureProvider.autoDispose<List<LibraryFolder>>((ref) async {

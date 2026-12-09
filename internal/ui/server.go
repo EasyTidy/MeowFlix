@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -159,6 +160,9 @@ type Backend interface {
 	// LocalPlaystate applies a transport command to local playback:
 	// PlayPause | Pause | Resume | Stop | Seek (position in seconds).
 	LocalPlaystate(command string, position float64) error
+	// LogTail returns the last lines of the daemon log file. It fails when
+	// logging goes to the console (no log.file configured).
+	LogTail(lines int) (string, error)
 	// LocalWatched marks a local item (series = all episodes) played or
 	// unplayed.
 	LocalWatched(itemID int64, watched bool) error
@@ -342,6 +346,7 @@ func (h *handler) routes() http.Handler {
 	mux.HandleFunc("GET /api/config/raw", h.getRaw)
 	mux.HandleFunc("PUT /api/config/raw", h.putRaw)
 	mux.HandleFunc("POST /api/reload", h.reload)
+	mux.HandleFunc("GET /api/log", h.logTail)
 	mux.HandleFunc("POST /api/update/check", h.checkUpdate)
 	mux.HandleFunc("POST /api/update/install", h.installUpdate)
 	h.libraryRoutes(mux)
@@ -601,6 +606,25 @@ func errorCode(status int) string {
 
 func (h *handler) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
+}
+
+// logTail returns the last lines of the daemon's log file for the About page.
+// The file is already on this machine; the handler only saves the page from
+// opening it through the OS.
+func (h *handler) logTail(w http.ResponseWriter, r *http.Request) {
+	lines, _ := strconv.Atoi(r.URL.Query().Get("lines"))
+	if lines <= 0 {
+		lines = 200
+	}
+	if lines > 2000 {
+		lines = 2000
+	}
+	text, err := h.b.LogTail(lines)
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"text": text})
 }
 
 type configDoc struct {
