@@ -1,7 +1,7 @@
 # MeowFlix — Flutter UI 迁移：本次改动记录
 
 > 对应方案：[06-flutter-ui-migration.md](06-flutter-ui-migration.md)
-> 覆盖范围：阶段 0（契约与 PoC 的接口部分）、阶段 1（后端接口，除更新器与启动器）、阶段 2（Flutter 基座骨架）、阶段 3 第一批（本地库网格）、国际化 key 改造与可插拔结构、接口契约样例、详情页与首页
+> 覆盖范围：阶段 0（契约与 PoC 的接口部分）、阶段 1（后端接口）、阶段 2（Flutter 基座骨架）、阶段 3 第一批（本地库网格）、国际化 key 改造与可插拔结构、接口契约样例、详情页与首页、批次 A+B（安全网与可交付闭环）
 > 记录日期：2026-12-09
 
 ## 0. 一句话概括
@@ -480,3 +480,156 @@ func nonNil[T any](s []T) []T {
 | 取色 | 真实 PNG 解码后取样，纯绿图取到的绿色分量最大 |
 
 演示库的限制：5,000 条种子只有电影，海报路径是 `/demo/*` 占位文件，所以截图里看不到图片，也看不到分季分集与演职员；这两块由组件测试与解析测试覆盖。
+
+## 12. 批次 A + B：安全网与可交付闭环（2026-12-09 续）
+
+对应 [10-ui-migration-review-and-plan.md](10-ui-migration-review-and-plan.md) 第 2 节的批次 A、B。目标是先把闸门和交付链路补齐，再继续铺阶段 3/4 的页面。
+
+### 12.1 批次 A：安全网与契约收口
+
+**CI 与版本固定**
+
+- `.github/workflows/ci.yml` 新增 `flutter` 任务（Windows）：`flutter pub get` → `flutter analyze` → `flutter test`。Dart 改动从此能让 PR 变红。
+- 新增 `app/.flutter-version`（`3.50.2`，对应 Dart 3.14），CI 与本地用同一份版本文件；`release.yml` 的三平台 Flutter 构建也读它。
+- 三个平台的 `flutter build` 放在 `release.yml`（PR 只跑 Windows 的分析与测试，避免每次 PR 都下载三套工具链）。
+
+**Go 契约测试**
+
+新增 `internal/ui/events_test.go`：
+
+| 用例 | 覆盖 |
+|---|---|
+| `TestSessionExchange` | 错误 launch key 403；正确 key 换到 `{token, api_level}`；Bearer 令牌无需 Cookie 访问 API |
+| `TestSnapshotEvents` | 快照包含 6 种事件（status / now_playing / scrape / trakt / library / config）；`Status` 只取一次；library 携带 revision |
+| `TestEventsStreamPush` | 真实 SSE 端点先收快照，再收到 backend 发布的事件，payload 原样到达 |
+| `TestEventHubOverflowSignalsResync` | 队列满后不再静默丢弃，`resync` 信号到达，已排队事件保留 |
+| `TestSubscribeFuncForwardsResync` | 守护进程 hub → 服务端 hub 的 `SubscribeFunc` 桥接保留 `resync` 语义 |
+
+**事件发布点补齐**
+
+- `library` 事件：扫描结束、扫描进度（2 秒节流）、手动识别完成、元数据修复结束、标记已看/未看、影库增删改。载荷为 `{revision, ids}`，revision 单调递增，空 ids 表示整体重载。
+- `config` 事件：配置文件重载并应用后发布，界面据此重新拉取 `GET /api/config`。
+- 连接快照补齐 `trakt` / `library` / `config`，并且 `Status` 只调用一次，避免 status 与 now_playing 取自两个时刻。
+- 队列溢出改为 `resync`：订阅者自己的队列满时发 `resync` 并立即重发快照；守护进程 hub 溢出时经桥接把 `resync` 送到 SSE 处理器，同样重发快照，不再有静默缺口。
+
+**Flutter 侧**
+
+- `providers.dart` 的 `_dispatch` 补 `trakt`（新增 `traktStatusProvider`）与 `resync`（使 config 与 library 缓存失效）；`library` 事件改为自增 `libraryRevisionProvider`，不再用 `invalidate` 重置为 0。
+- `main.dart` 去掉三处硬编码 `'zh'`：等待页、版本不匹配页、超时页统一使用 `_language`，初始为 `auto`（跟随系统），握手后用 `Bootstrap.onLanguage` 采纳守护进程的 `ui.language`；版本检查移到语言采纳之后，错误页也跟随守护进程语言。
+- `app/README.md` 重写：构建、联调、首次构建的开发者模式/管理员权限、版本固定、`ui-<tag>/` 产物布局。
+
+### 12.2 批次 B：可交付闭环
+
+**三平台启动器**
+
+- `internal/instance/uilauncher.go`：`UIExecutable(exePath, shell, version)` 按 `ui.shell` 解析：`web` 永远返回空（旧网页行为不变）；`auto`/空 与 `flutter` 在 `ui-<tag>/` 存在时返回界面程序，否则回落浏览器；查找顺序为可执行文件旁 → 系统安装位置（Linux `/usr/lib/meowflix`，macOS `/usr/local/lib/meowflix`）。
+- 平台程序名：Windows `meowflix_ui.exe`；Linux `meowflix_ui`；macOS `meowflix_ui.app/Contents/MacOS/meowflix_ui`（与 `AppInfo.xcconfig` 的 `PRODUCT_NAME` 一致）。
+- `spawnui_windows.go` / `spawnui_other.go`：以 `--config <绝对路径> --route /settings` 启动；Windows 加入按配置命名的 kill-on-close 作业。
+- 实例记录新增 `version` / `shell` / `exe` 字段，双击 `meowflix.exe` 时无需再问守护进程即可解析界面目录；旧记录没有这些字段时保持原有网页路径。
+- 守护进程 `openSettings` 与托盘菜单优先走 Flutter；启动失败或目录缺失时回落到现有 WebView2 / 浏览器路径。
+
+**更新器**
+
+- `internal/update/shell.go`（新增）：
+  - `Install` 同一次下载里把 `ui-<tag>/` 解到可执行文件旁（zip 与 tar.gz），并防止路径穿越与符号链接；老版本压缩包没有该目录时跳过，不报错。
+  - `EnsureShell`：启动时发现 `ui-<tag>/` 缺失且安装目录可写，就下载本版本压缩包补齐（覆盖“旧更新器只解出单个二进制”的升级路径）。
+  - `PruneShellDirs`：启动时删除版本不匹配的 `ui-*/`；仍被占用的目录留到下次启动。
+  - `ShellInstalled` / `ShellDirWritable`：判断自愈是否需要执行。
+- 守护进程 `Run` 在首次配置加载后执行清理与后台自愈；`ui.shell: web` 时不做自愈。
+
+**发版与安装包**
+
+- `release.yml` 新增 `flutter` 任务：Windows x64、Linux amd64/arm64（`ubuntu-24.04-arm`）、macOS 各自原生构建，产物上传为 `ui-<goos>-<goarch>/ui-<tag>/`。
+- `binaries` 任务下载界面产物并放进每个压缩包；Windows ARM64 复用 x64 界面（系统模拟），macOS 两个架构共用通用包。
+- Windows NSIS：安装 `ui-*`，卸载经 `FindFirst/FindNext` 删除所有 `ui-*` 目录。
+- Linux nfpm：新增 `dist/nfpm/ui` 树，安装到 `/usr/lib/meowflix/`。
+- macOS pkg：界面装到 `/usr/local/lib/meowflix/ui-<tag>/`。
+
+### 12.3 验证
+
+| 检查 | 结果 |
+|---|---|
+| `go build ./...` | 通过 |
+| `go vet -unsafeptr=false ./...` | 通过 |
+| `go test -count=1 ./...` | 全部包通过（新增 12 个 Go 用例：ui 5、instance 2、update 5） |
+| `flutter analyze` | No issues found（Flutter 3.50.2 / Dart 3.14.2） |
+| `flutter test` | 51 / 51 通过 |
+| `ui.shell: web` 行为不变 | `TestUIExecutableRespectsShell`：即使 `ui-<tag>/` 存在也返回空，走原网页路径 |
+| 事件溢出收敛 | `TestEventHubOverflowSignalsResync` + `TestSubscribeFuncForwardsResync` |
+| 更新器解界面 | `TestInstallExtractsShell`、`TestInstallRejectsShellTraversal`、`TestEnsureShellDownloadsCurrentVersion`、`TestExtractShellPreservesSymlinks`、`TestExtractShellRejectsEscapingSymlink` |
+
+### 12.4 未验证与已知限制
+
+- 本机完成了 `flutter analyze` / `flutter test`，但没有在三个平台实际执行 `flutter build` 和发版流程；`release.yml` 的三平台构建要等第一个 tag 才能实测。本机尝试 `flutter build windows --release` 时 Flutter 要求启用 Windows 开发者模式（插件符号链接），因此没有生成本地产物；CI 的 `windows-latest` 与 `app/README.md` 已覆盖这一前提。
+- `ubuntu-24.04-arm` runner 与 macOS 通用二进制按当前 Flutter 默认行为选择，若 runner 标签或产物布局有变，需要按实际调整。
+- Windows ARM64 依赖系统模拟运行 x64 界面；ARM64 原生 Flutter 构建仍按 06 文档的结论留待阶段 0 判据确认。
+- 阶段 0 的其余判据（中文字体、输入法、窗口行为、事件流恢复实测、体积、macOS/Linux PoC）仍未执行，属于批次 C。
+
+## 13. 批次 C（进行中）：事件流恢复与体积实测（2026-12-09 续）
+
+批次 C 是阶段 0 的技术风险闸门。先把本机能自动验证的两项做完，其余需要目视/其他平台的项目列入待办。
+
+### 13.1 事件流恢复：发现并修复
+
+**复现**：在隔离实例（`dist/local/meowflix.yaml`）上把 `ui.listen` 从 `127.0.0.1:18197` 改成 `18198`。守护进程正常热重载并在 18198 监听，实例记录也更新为 18198，但界面进程仍停留在 `SynSent 127.0.0.1:18197`，永远不会恢复——它只用握手时的固定 `Session.baseUrl` 重连，令牌也是旧的。
+
+**根因**：`EventStreamController._connect` 只重建 SSE 客户端，不重读 `.meowflix-instance.json`；`ui.listen` 改端口、守护进程重启换新令牌/启动密钥这两种情况都恢复不了。
+
+**修复**（`app/lib/core/providers.dart`、`bootstrap/bootstrap.dart`、`core/api/api_client.dart`）：
+
+- `Session` 增加 `configPath`，`baseUrl` 改为可变；`ApiClient` 增加 `setBaseUrl`。
+- 每次（重）连都重新读取实例记录：URL 变了就更新客户端地址，再用新的启动密钥调用 `POST /api/session` 换令牌（5 秒超时），最后建立 SSE。
+- 用 `_generation` 序号丢弃过期的异步连接，防止旧请求覆盖新连接；`dispose` 时递增序号。
+
+**验证**：同一个界面进程 `PID 38496`，把监听端口 18197 → 18198 → 18197 来回切换，连接依次变为 `Established → 18198`、`Established → 18197`，界面无需重启。
+
+**Windows 说明**：守护进程退出时，kill-on-close 作业会关闭界面进程，所以“守护进程重启后界面自己重连”在 Windows 上不会发生（这是设计行为）；上述修复覆盖 `ui.listen` 改端口，以及 Linux/macOS 上界面存活时的守护进程重启。
+
+### 13.2 压缩包体积
+
+| 项 | 数值 |
+|---|---|
+| 界面目录文件数 | 15 |
+| 未压缩 | 28.0 MB |
+| zip（Optimal） | 11.6 MB |
+
+在 06 文档预估的“十几到二十几 MB（压缩后）”范围内，偏小。
+
+### 13.3 部署到实际安装目录
+
+- 备份旧程序：`D:\ProgramData\meowflix\meowflix.exe.bak-20261209-195441`
+- 新程序：`D:\ProgramData\meowflix\meowflix.exe`（`v0.0.0-local`，SHA256 `4c15cd26…`）
+- 界面：`D:\ProgramData\meowflix\ui-v0.0.0-local\`（`data/app.so` 与构建产物一致）
+- 以该目录的 `meowflix.yaml` 启动后：监听 `127.0.0.1:18096`，界面进程自动拉起并建立事件流连接，Emby 会话恢复（同一设备 ID）。
+- 注意：构建版本是 `v0.0.0-local`，更新检查会提示 `v1.5.21.1207` 可用；`auto_install` 未开启，不会自动替换。
+
+### 13.4 批次 C 剩余（未完成）
+
+- 中文字体（无日文字形、粗细一致）、中文输入法：需要目视/输入实测。
+- 窗口行为：拖拽、缩放、最大化到工作区、Snap、多显示器不同缩放。
+- macOS、Linux PoC 构建与启动；Windows ARM64 可行性。
+- 守护进程重启后的事件流恢复（Linux/macOS 上界面存活时的路径），需要在对应平台实测。
+
+### 13.5 Windows 输入法与窗口行为实测（2026-12-09 续）
+
+为了让输入法有真实的输入目标，这一轮先落地了批次 D 的第一项：搜索页。
+
+- `app/lib/features/search/search_page.dart`：`/search?q=` 关键词搜索，300ms 防抖；输入法组合期间（`composing` 有效）不触发搜索，避免替换路由打断候选框；回车提交；结果网格复用 `MediaCard`。
+- `onEditingComplete: () {}` 与 `selectAllOnFocus: false`：Flutter 在 Windows 上默认会在 `TextInputAction.search` 时失焦，并在重新聚焦时全选文本；这两项让回车后光标留在原位、可以继续改词。
+- 新增 `test/search_page_test.dart` 两个组件测试；`flutter test` 53/53。
+
+实测结果（Windows 11，微软拼音，双显示器 150% / 125%）：
+
+| 项 | 结果 |
+|---|---|
+| 输入法组词与候选 | 通过：候选框跟随光标，选词后只插入一次，无乱码 |
+| 中英切换、退格、中文标点 | 通过 |
+| 回车提交 | 通过：结果正常，光标保留，不再全选 |
+| 搜索数据 | `星际` 5 条、`星际穿越` 2 条、`的` 478 条（直连 API 核对） |
+| 窗口拖拽 | 通过：标题栏拖拽移动约 +108,+53 |
+| 窗口缩放与最小尺寸 | 通过：请求 400×300 被夹到 960×600（代码里的 `minimumSize`） |
+| 最大化 / 还原 | 通过：最大化铺满工作区，还原回 1280×800 |
+| Snap | 通过：Win+← / Win+→ 分别贴左/右半屏；Snap Assist 会短暂抢焦点，属系统行为 |
+| 多显示器不同缩放 | 通过：窗口从 144 DPI 移到 120 DPI 显示器再移回，DPI 与布局都正常，无溢出 |
+
+中文字体的“无日文字形、粗细一致”仍需逐字目视；macOS / Linux / ARM64 仍按用户要求暂不验证。

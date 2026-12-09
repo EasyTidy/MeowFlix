@@ -2,7 +2,7 @@
 
 > 依据：[06-flutter-ui-migration.md](06-flutter-ui-migration.md) 的第 7 节阶段划分
 > 本次改动明细：[07-ui-migration-changes.md](07-ui-migration-changes.md)
-> 更新日期：2026-12-09　状态：阶段 0－2 基本完成、阶段 3 进行中（本地库网格已完成）
+> 更新日期：2026-12-09　状态：阶段 0 接口完成、阶段 1 完成、阶段 2 基本完成、阶段 3 进行中（本地库网格已完成）；批次 A+B（CI 安全网、事件收口、启动器、更新器、发版）已完成，见 07 文档第 12 节
 
 图例：`[x]` 已完成　`[~]` 部分完成　`[ ]` 未开始
 
@@ -12,7 +12,7 @@
 
 - [x] `POST /api/session`：launch key 换 Bearer 令牌（复用现有会话表）
 - [x] `requireSession` 同时接受 Cookie 与 Bearer
-- [x] `GET /api/events`：SSE，连接后先发 status / now_playing / scrape 快照，15s 心跳
+- [x] `GET /api/events`：SSE，连接后先发 6 种事件快照（status / now_playing / scrape / trakt / library / config），15s 心跳；队列溢出发 `resync` 并重发快照
 - [x] `Status` 增加 `api_level`
 - [x] 错误体统一为 `{error, code}`
 - [x] 契约样例 `testdata/api/*.json` 与对应 handler 测试（替换 `fakeBackend`）——9 个端点，见 07 文档第 10 节
@@ -24,29 +24,29 @@
 - [x] 无边框窗口外壳（Windows 自绘标题栏与按钮，macOS 红绿灯留白）
 - [x] 首页轮播 + 背板取色
 - [x] 5,000 条海报网格（滚动流畅度、内存稳定性）——5,000 条种子数据实测，见 07 文档 7.3
-- [ ] 中文字体检查（无日文字形、粗细一致）
-- [ ] 中文输入法检查（搜索框、设置输入框）
-- [ ] 窗口行为实测（拖拽、缩放、最大化到工作区、Snap、多显示器不同缩放）
-- [ ] 事件流恢复实测（守护进程重启、`ui.listen` 改端口）
-- [ ] 压缩包体积增量评估
+- [~] 中文字体检查：界面中文（导航、搜索框提示）正常渲染，输入法实测无豆腐块；日文字形与逐级字重仍需目视核对
+- [x] 中文输入法检查（Windows 微软拼音，搜索框）：组词、候选选择、中英切换、退格、回车提交均正常；回车后光标保持、不再全选
+- [x] 窗口行为实测（Windows）：拖拽移动、边缘缩放、最小尺寸 960×600、最大化/还原、左右 Snap 均通过；双显示器 DPI 144↔120 切换正常，布局无溢出
+- [x] 事件流恢复：`ui.listen` 改端口已修复并实测（客户端重读实例记录、重新换令牌）；Windows 上守护进程退出会由 kill-on-close 关闭界面，属设计行为，Linux/macOS 的重启路径待实测
+- [x] 压缩包体积增量评估：界面目录 28.0 MB 未压缩 / 11.6 MB zip
 - [ ] macOS、Linux PoC 构建并显示窗口
 - [ ] Windows ARM64 构建可行性确认
 
 ## 阶段 1：后端接口
 
 - [x] Bearer 令牌认证
-- [x] 事件流 6 种事件（`status` / `now_playing` / `scrape` / `library` / `config` / `trakt`）
+- [x] 事件流 6 种事件（`status` / `now_playing` / `scrape` / `library` / `config` / `trakt`）+ 溢出 `resync`
 - [x] `api_level` 契约版本
-- [x] 事件发布点：`setStatus`、刮削开始 / 进度 / 结束、Trakt 轮询结果
+- [x] 事件发布点：`setStatus`、刮削开始 / 进度（2s 节流）/ 结束、手动识别、修复结束、标记已看、影库增删改、Trakt 轮询与设置变更、配置重载
 - [x] 错误体 `{error, code}`（`writeErr` + `errorCode`）
 - [x] 配置项 `ui.shell: auto | flutter | web`（解析 + 校验）
 - [~] Trakt 设备授权轮询下沉：结果已发事件，但轮询仍由界面调用
-- [ ] 错误体覆盖 `library.go`、图片接口、守卫层的手写纯文本响应
-- [ ] 列表接口返回 `[]`
-- [ ] 三平台界面启动器支持 Flutter（`spawn_windows.go`、`spawn_other.go`、`features.go`、`cmd/meowflix/main.go`），找不到 UI 目录则回落浏览器
-- [ ] 启动器读取并消费 `ui.shell`
-- [ ] 更新器解出 UI 目录、自愈、清理（`internal/update/install.go`）
-- [ ] Go 测试：`POST /api/session`、`GET /api/events`、事件桥接、`ui.shell: web` 行为不变
+- [x] 错误体覆盖 `library.go`、图片接口、守卫层的手写纯文本响应（契约样例 9 个端点）
+- [x] 列表接口返回 `[]`
+- [x] 三平台界面启动器支持 Flutter（`internal/instance/uilauncher.go`、`spawnui_*.go`、`features.go`、`cmd/meowflix/main.go`），找不到 UI 目录则回落浏览器
+- [x] 启动器读取并消费 `ui.shell`（`ui.shell: web` 有测试保证行为不变）
+- [x] 更新器解出 UI 目录、自愈、清理（`internal/update/shell.go`）
+- [x] Go 测试：`POST /api/session`、`GET /api/events`、事件桥接、`ui.shell: web` 行为不变
 
 ## 阶段 2：Flutter 基座
 
@@ -66,16 +66,17 @@
 - [ ] 来源切换、服务器切换（目前只显示当前来源徽标）
 - [x] 图片加载与缓存层（含 Bearer 头，256 条 LRU + 并发去重）
 - [ ] 四种组合（明 / 暗 × 顶栏 / 侧栏）截图对比测试
-- [ ] CI 三平台 `flutter build` 绿灯
+- [~] CI：PR 上 Windows 的 `flutter analyze` + `flutter test` 已接入；三平台 `flutter build` 在 `release.yml`，待首个 tag 实测
+- [x] Flutter SDK 版本固定（`app/.flutter-version` = 3.50.2），CI 与本地一致
 
 ## 阶段 3：媒体库浏览
 
 - [~] 网格、最近观看、类型、合集：分页网格与三类列表已完成，合集专用视图待做
 - [~] 详情页：分季分集、演职员、文件路径已完成；版本 / 音轨 / 章节待做
-- [ ] 搜索（关键词、演职员搜索，`q` 入地址）
+- [~] 搜索：关键词搜索页已完成（`q` 入地址、300ms 防抖、结果网格、输入法组合期不触发搜索）；演职员搜索待本地 API 支持
 - [ ] 播放与播放控制、正在播放条接真实进度
 - [ ] 收藏、已看标记、合集编辑
-- [ ] 扫描中原地刷新（消费 `library` 事件）
+- [x] 扫描中原地刷新（后端扫描进度按 2s 节流发布 `library`，首页 / 网格 / 详情页监听 revision）
 
 ## 阶段 4：设置与管理
 
@@ -87,10 +88,10 @@
 
 ## 阶段 5：打包、更新、CI
 
-- [ ] 产物布局（UI 目录与守护进程同级）
-- [ ] 三平台构建任务
-- [ ] 更新器解包 UI 目录并自愈
-- [ ] 安装包（Windows 安装器、macOS app/dmg、Linux 包）
+- [x] 产物布局（`ui-<tag>/` 与守护进程同级）
+- [x] 三平台构建任务（`release.yml` 的 `flutter` 任务；Windows ARM64 复用 x64 界面，macOS 共用通用包）
+- [x] 更新器解包 UI 目录并自愈（`Install` 解界面、`EnsureShell` 启动自愈、`PruneShellDirs` 清理）
+- [~] 安装包：Windows NSIS 与 Linux nfpm / macOS pkg 已带 UI 目录，待真实发版验证
 
 ## 阶段 6：其他平台验证
 
@@ -123,10 +124,23 @@
 | 空列表返回 `[]` | 通过：9 处列表归一化，运行时 `/api/local/search?q=`、`/api/emby/servers` 均返回 `[]` |
 | 详情页 | 通过：分季分集、演职员、文件路径；4 个组件测试，真机截图（演示库无剧集数据） |
 | 首页轮播与背板取色 | 通过：8 秒自动切换实测（标题与圆点同步变化），取色经真实 PNG 解码测试 |
+| 批次 A：CI 安全网 | 通过：`ci.yml` 新增 Windows Flutter 任务；`app/.flutter-version` 固定 3.50.2 |
+| 批次 A：事件收口 | 通过：快照 6 种事件、library/config 发布点、溢出 `resync`；新增 5 个 ui 测试 |
+| 批次 A：Flutter 语言与 trakt | 通过：`flutter analyze` 无告警、`flutter test` 51/51；去掉了等待页/错误页的 `'zh'` 硬编码 |
+| 批次 B：启动器 | 通过：`ui.shell: web` 不启动 Flutter 有测试；`auto`/`flutter` 解析 `ui-<tag>/` |
+| 批次 B：更新器 | 通过：解出界面、路径穿越拒绝、自愈下载三个 Go 测试 |
+| 批次 C：事件流恢复 | 发现并修复：`ui.listen` 改端口后客户端仍连旧地址。修复后同一界面进程 18197↔18198 自动跟随，无需重启 |
+| 批次 C：体积 | 界面目录 28.0 MB / zip 11.6 MB（15 个文件） |
+| 批次 C：Windows 输入法 | 通过：微软拼音组词与候选正常；修复了回车后失焦（`onEditingComplete`）与全选（`selectAllOnFocus: false`） |
+| 批次 C：Windows 窗口行为 | 通过：拖拽 +108,+53；400×300 被夹到最小 960×600；左右 Snap 与最大化/还原正常；144↔120 DPI 切换后布局正常 |
+| 搜索页（批次 D 首项） | 通过：`q` 入地址、防抖、结果网格；API 实测 `星际` 5 条、`星际穿越` 2 条 |
+| 实际安装目录部署 | 通过：`D:\ProgramData\meowflix` 换上新 exe + `ui-v0.0.0-local/`，旧 exe 备份为 `.bak-20261209-195441`；启动后监听 18096、界面自动拉起并连上事件流、Emby 会话恢复 |
+| `go build ./...` / `go vet` / `go test ./...` | 全部通过（新增 12 个 Go 用例） |
 
 ## 建议的下一步顺序
 
 1. ~~详情页（`/item/:id`）：接 `/api/local/item/{id}`，做分季分集与演职员~~——已完成，版本 / 音轨 / 章节待做。
 2. ~~首页轮播与取色~~——已完成；无边框窗口实测、中文字体与输入法检查仍待做。
-3. 启动器接 `ui.shell` + 三平台构建任务，让 CI 从阶段 2 起持续保证可编译。
-4. 补 `POST /api/session` 与 `GET /api/events` 的 Go 测试，稳定契约后再铺开页面。
+3. ~~启动器接 `ui.shell` + 三平台构建任务~~——已完成（批次 B）；首个 tag 发版时验证三个平台的产物。
+4. ~~补 `POST /api/session` 与 `GET /api/events` 的 Go 测试~~——已完成（批次 A）。
+5. 进入批次 C（阶段 0 判据实测）或批次 D（阶段 3 剩余页面），两者可并行；见 10 文档第 4 节的顺序取舍。

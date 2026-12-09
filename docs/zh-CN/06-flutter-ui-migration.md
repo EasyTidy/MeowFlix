@@ -144,6 +144,7 @@ meowflix_ui --config <配置绝对路径>
   6. 连不上且记录里的 pid 已不存在 → 显示"正在等待 MeowFlix 启动"，最多 45 秒，然后退出
 ```
 
+- 2026-12-09：第 5 步已实现——每次重连都重读实例记录并重新用启动密钥换令牌，`ui.listen` 改端口后界面可自动跟随（07 文档 13.1）。Windows 上守护进程退出会由 kill-on-close 作业关闭界面，这是设计行为。
 - 启动密钥不经过命令行参数，界面进程自己读记录文件。信任边界和现在一样：能读这个文件的人本来就能读配置。
 - 令牌复用现有的会话表（12 小时滑动过期，[auth.go:20-25](../../internal/ui/auth.go#L20-L25)）。会话存在 `Auth` 对象里，比单个 HTTP 服务活得久，`ui.listen` 改端口后令牌继续有效，只需要重读地址。
 - Cookie 和 `/login` 跳转继续存在，只给浏览器里的内嵌页面用。
@@ -163,6 +164,8 @@ meowflix_ui --config <配置绝对路径>
 | 窗口启动器支持 Flutter，且三个平台都实现 | [spawn_windows.go](../../internal/instance/spawn_windows.go)、[spawn_other.go](../../internal/instance/spawn_other.go)、[features.go:189-213](../../internal/daemon/features.go#L189-L213)、[main.go:149-184](../../cmd/meowflix/main.go#L149-L184) | 找不到 UI 目录就开浏览器 |
 | 配置项 `ui.shell: auto \| flutter \| web` | [config.go:130-138](../../internal/config/config.go#L130-L138) | 灰度开关 |
 | 更新器解出 UI 目录、自愈、清理 | [install.go:84-102](../../internal/update/install.go#L84-L102) | 见 6.3 |
+
+> 2026-12-09：启动器（`internal/instance/uilauncher.go`、`spawnui_*.go`）、`ui.shell` 消费、更新器（`internal/update/shell.go`）与三平台发版任务已实现，明细见 [07 文档第 12 节](07-ui-migration-changes.md)。
 
 ### 3.5 多平台策略
 
@@ -441,13 +444,13 @@ Linux     meowflix_<tag>_linux_<arch>.tar.gz
 macOS     meowflix_<tag>_darwin_<arch>.tar.gz
           ├─ meowflix
           └─ ui-<tag>/
-             └─ MeowFlix.app/
+             └─ meowflix_ui.app/
 ```
 
 - **查找顺序**：可执行文件旁边的 `ui-<tag>/` → 系统安装位置（Linux `/usr/lib/meowflix/`，macOS `/usr/local/lib/meowflix/`）。都没有就开浏览器。
 - **版本锁定**：界面和接口总是同一个版本，不存在兼容矩阵。
 - **目录名带版本**是为了避开文件占用：界面开着的时候它的文件不能改名或覆盖。新版本解到新目录，旧目录在下次启动时清理。
-- macOS 上直接执行 `MeowFlix.app/Contents/MacOS/` 里的程序并传参 **[待 PoC 核实]**；未签名应用在 Apple 芯片上能否直接运行也要验证 **[待 PoC 核实]**。
+- macOS 上直接执行 `meowflix_ui.app/Contents/MacOS/meowflix_ui` 并传参 **[待 PoC 核实]**；未签名应用在 Apple 芯片上能否直接运行也要验证 **[待 PoC 核实]**。
 - 体积预计每个包增加十几到二十几 MB（压缩后）**[待 PoC 核实]**。
 
 ### 6.2 CI
@@ -482,7 +485,7 @@ macOS     meowflix_<tag>_darwin_<arch>.tar.gz
 |---|---|
 | Windows（NSIS） | 带上 UI 目录；卸载时删除所有 `ui-*` |
 | Linux（nfpm） | 界面装到 `/usr/lib/meowflix/ui-<tag>/`，声明 GTK 依赖 |
-| macOS（pkg） | 界面装到 `/usr/local/lib/meowflix/ui-<tag>/MeowFlix.app`，命令行程序位置不变 |
+| macOS（pkg） | 界面装到 `/usr/local/lib/meowflix/ui-<tag>/meowflix_ui.app`，命令行程序位置不变 |
 
 ## 7. 迁移流程
 
