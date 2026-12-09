@@ -1,9 +1,7 @@
 import 'dart:async';
 
 import 'package:go_router/go_router.dart';
-// Flutter also exports a `Page` (Navigator); the media model's Page is the one
-// used here.
-import 'package:material_ui/material_ui.dart' hide Page;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
@@ -14,13 +12,15 @@ import '../../core/widgets/media_card.dart';
 
 /// Keyword search over the active source. The query lives in the address
 /// (`/search?q=`) so a search is linkable and survives a reload.
+///
+/// Uses the source's search endpoint rather than the item list: the latter
+/// takes a single kind and defaults to movies, which silently dropped series
+/// and episodes from results.
 final searchResultsProvider =
-    FutureProvider.autoDispose.family<Page<MediaItem>, String>((ref, query) {
+    FutureProvider.autoDispose.family<List<MediaItem>, String>((ref, query) {
   final q = query.trim();
-  if (q.isEmpty) return const Page<MediaItem>(items: []);
-  return ref
-      .watch(mediaSourceProvider)
-      .items(ItemQuery(search: q, limit: 60));
+  if (q.isEmpty) return const <MediaItem>[];
+  return ref.watch(mediaSourceProvider).search(q);
 }, dependencies: [mediaSourceProvider, sessionProvider]);
 
 class SearchPage extends ConsumerStatefulWidget {
@@ -168,7 +168,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
-  Widget _results(AsyncValue<Page<MediaItem>>? results, I18n i18n) {
+  Widget _results(AsyncValue<List<MediaItem>>? results, I18n i18n) {
     if (results == null) {
       return _Message(
         icon: Icons.search,
@@ -193,8 +193,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           child: Text(i18n.t('common.retry')),
         ),
       ),
-      data: (page) {
-        if (page.items.isEmpty) {
+      data: (items) {
+        if (items.isEmpty) {
           return _Message(
             icon: Icons.search_off,
             text: i18n.t('search.empty'),
@@ -209,9 +209,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             crossAxisSpacing: 14,
             childAspectRatio: 2 / 3.45,
           ),
-          itemCount: page.items.length,
-          itemBuilder: (context, index) =>
-              MediaCard(item: page.items[index]),
+          itemCount: items.length,
+          itemBuilder: (context, index) => MediaCard(item: items[index]),
         );
       },
     );

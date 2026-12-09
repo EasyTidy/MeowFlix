@@ -44,11 +44,50 @@ class LocalSource implements MediaSource {
 
   @override
   Future<Page<MediaItem>> items(ItemQuery query) async {
+    // A genre page spans movies and series; the daemon takes one kind per
+    // request, so merge both and sort by rating like the old web page.
+    if (query.kind == null && query.genre != null) {
+      return _genrePage(query);
+    }
     final json = await _client.get<Map<String, dynamic>>(
       'api/local/items',
       query: apiQuery(query),
     );
     return _page(json, query.offset);
+  }
+
+  Future<Page<MediaItem>> _genrePage(ItemQuery query) async {
+    Future<List<MediaItem>> fetch(String kind) async {
+      final json = await _client.get<Map<String, dynamic>>(
+        'api/local/items',
+        query: {
+          ...apiQuery(query),
+          'kind': kind,
+          'start': 0,
+          'limit': 5000,
+        },
+      );
+      return _items(json['items']);
+    }
+
+    final merged = [...await fetch('movie'), ...await fetch('series')]
+      ..sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0));
+    return Page(
+      items: merged.skip(query.offset).take(query.limit).toList(),
+      total: merged.length,
+      offset: query.offset,
+    );
+  }
+
+  @override
+  Future<List<MediaItem>> search(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final json = await _client.get<Map<String, dynamic>>(
+      'api/local/search',
+      query: {'q': q},
+    );
+    return _items(json['items']);
   }
 
   @override

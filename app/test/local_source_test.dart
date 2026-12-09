@@ -1,7 +1,70 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowflix_ui/core/api/api_client.dart';
 import 'package:meowflix_ui/core/models/media.dart';
 import 'package:meowflix_ui/core/source/local_source.dart';
+
+/// Answers the two list/search endpoints with fixed JSON so the client-side
+/// kind handling can be tested without a daemon.
+class _RouteAdapter implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final uri = options.uri;
+    if (uri.path == '/api/local/search') {
+      return _json({
+        'items': [
+          {'id': 7, 'type': 'Series', 'name': '示例剧'},
+        ],
+        'total': 1,
+      });
+    }
+    if (uri.path == '/api/local/items') {
+      final kind = uri.queryParameters['kind'];
+      if (kind == 'movie') {
+        return _json({
+          'items': [
+            {'id': 1, 'type': 'Movie', 'name': '电影', 'rating': 5.0},
+          ],
+          'total': 1,
+        });
+      }
+      if (kind == 'series') {
+        return _json({
+          'items': [
+            {'id': 2, 'type': 'Series', 'name': '剧集', 'rating': 8.0},
+          ],
+          'total': 1,
+        });
+      }
+    }
+    return _json({'error': 'not found', 'code': 'not_found'}, status: 404);
+  }
+
+  static ResponseBody _json(Object body, {int status = 200}) =>
+      ResponseBody.fromString(
+        jsonEncode(body),
+        status,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+
+  @override
+  void close({bool force = false}) {}
+}
+
+LocalSource _source() => LocalSource(ApiClient(
+      baseUrl: 'http://test/',
+      language: 'zh',
+      dio: Dio()..httpClientAdapter = _RouteAdapter(),
+    ));
 
 void main() {
   group('LocalSource.fromJson', () {
@@ -53,6 +116,21 @@ void main() {
       expect(item.year, isNull);
       expect(item.type, 'series');
       expect(item.poster, isNull);
+    });
+  });
+
+  group('LocalSource requests', () {
+    test('search uses the all-kinds endpoint', () async {
+      final items = await _source().search('示例');
+      expect(items, hasLength(1));
+      expect(items.single.type, 'series');
+      expect(items.single.title, '示例剧');
+    });
+
+    test('a genre page merges movies and series by rating', () async {
+      final page = await _source().items(const ItemQuery(genre: '科幻'));
+      expect(page.total, 2);
+      expect(page.items.map((i) => i.id), ['2', '1']);
     });
   });
 

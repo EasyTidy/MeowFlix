@@ -71,6 +71,11 @@ class GridNotifier extends FamilyNotifier<GridState, BrowseQuery> {
 
   bool _busy = false;
 
+  /// A library event arrived while a page request was in flight. The request
+  /// captured the pre-refresh list, so a refresh is queued instead of being
+  /// dropped (which used to leave the grid on stale data).
+  bool _pendingRefresh = false;
+
   @override
   GridState build(BrowseQuery arg) {
     Future.microtask(loadMore);
@@ -106,12 +111,22 @@ class GridNotifier extends FamilyNotifier<GridState, BrowseQuery> {
       );
     } finally {
       _busy = false;
+      if (_pendingRefresh) {
+        _pendingRefresh = false;
+        // The queued refresh must run after the in-flight request has written
+        // its (now stale) result, so it starts from a clean state.
+        await refresh();
+      }
     }
   }
 
-  /// Drops everything and loads the first page again (library events).
+  /// Drops everything and loads the first page again (library events). When a
+  /// page request is in flight the refresh is queued for its completion.
   Future<void> refresh() async {
-    if (_busy) return;
+    if (_busy) {
+      _pendingRefresh = true;
+      return;
+    }
     state = const GridState(loading: true);
     await loadMore();
   }

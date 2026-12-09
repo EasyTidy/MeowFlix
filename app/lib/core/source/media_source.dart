@@ -30,6 +30,10 @@ abstract class MediaSource {
   /// version to probe; empty probes the first version.
   Future<MediaInfo> mediaInfo(String id, {String? path});
 
+  /// Keyword search across every kind the source indexes (movies, series and
+  /// episodes for the local library).
+  Future<List<MediaItem>> search(String query);
+
   /// Plays [id]. [path] picks a file version and [audio] a 1-based audio
   /// ordinal (0 = player default).
   Future<void> play(
@@ -87,6 +91,9 @@ class EmptyMediaSource implements MediaSource {
   @override
   Future<MediaInfo> mediaInfo(String id, {String? path}) async =>
       const MediaInfo();
+
+  @override
+  Future<List<MediaItem>> search(String query) async => const [];
 
   @override
   Future<void> play(

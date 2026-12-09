@@ -16,14 +16,11 @@ class _SearchSource extends EmptyMediaSource {
   final List<String> queries = [];
 
   @override
-  Future<Page<MediaItem>> items(ItemQuery query) async {
-    queries.add(query.search ?? '');
-    return const Page<MediaItem>(
-      items: [
-        MediaItem(id: '1', title: '星际穿越', type: 'movie', year: 2014),
-      ],
-      total: 1,
-    );
+  Future<List<MediaItem>> search(String query) async {
+    queries.add(query);
+    return const [
+      MediaItem(id: '1', title: '星际穿越', type: 'movie', year: 2014),
+    ];
   }
 
   @override

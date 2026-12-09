@@ -726,3 +726,16 @@ func nonNil[T any](s []T) []T {
 
 - 新增 uidir 测试 3 个、更新器测试 2 个（残缺目录不算已安装、无关 `ui-assets` 不被删）；`go build ./...` / `go vet` / `go test ./...` 通过。
 - 未做：真实 tag 发版验证（需要推 tag 后在 Linux/macOS 上解包确认）；nfpm 对整棵树强制 0755 的低优先级问题仍保留。
+
+## 18. 代码审查修复：P1 功能回退（2026-12-09 续）
+
+### 18.1 搜索覆盖所有类型（H5）
+
+- `MediaSource` 新增 `search(query)`，`LocalSource` 改打 `/api/local/search?q=`，该接口同时查电影、剧集和分集（旧网页用的就是它）。搜索页不再走 `/api/local/items?search=`（那个接口缺省只查电影）。
+- 类型页（`/genre/:name`）此前也只有电影：`LocalSource.items` 在「kind 为空 + genre 非空」时分两次请求 movie / series，合并后按评分排序再分页，和旧网页一致。
+- 测试：新增一个 JSON 适配器，验证搜索返回剧集、类型页合并两种类型并按评分排序。
+
+### 18.2 滚动中刷新不再丢（H6）
+
+- `GridNotifier.refresh()` 在 `_busy` 时不再直接返回，而是记 `_pendingRefresh`；在途的 `loadMore()` 结束后补跑一次刷新，并用刷新后的 state 覆盖旧数据。
+- 测试：用一个受控的 `_SlowSource` 在请求未完成时触发 refresh，确认会再发一次请求且最终显示新数据。
