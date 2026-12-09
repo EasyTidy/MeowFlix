@@ -9,6 +9,7 @@ import '../bootstrap/instance_record.dart';
 import 'api/api_client.dart';
 import 'events/event_stream.dart';
 import 'i18n/i18n.dart';
+import 'models/config_doc.dart';
 import 'models/media.dart';
 import 'models/status.dart';
 import 'source/local_source.dart';
@@ -265,9 +266,10 @@ class RawMapNotifier extends Notifier<Map<String, dynamic>?> {
 final libraryRevisionProvider = StateProvider<int>((ref) => 0);
 
 /// The config document from `GET /api/config`.
-final configProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+final configProvider = FutureProvider.autoDispose<ConfigDocument>((ref) async {
   final client = ref.watch(apiClientProvider);
-  return client.get<Map<String, dynamic>>('api/config');
+  final json = await client.get<Map<String, dynamic>>('api/config');
+  return ConfigDocument.fromJson(json);
 }, dependencies: [apiClientProvider, sessionProvider]);
 
 /// The media source for the active library. The local scraped library is the

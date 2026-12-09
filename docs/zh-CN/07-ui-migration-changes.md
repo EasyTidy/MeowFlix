@@ -761,3 +761,20 @@ func nonNil[T any](s []T) []T {
 - **网格注释**（P3-15）：`GridNotifier` 的注释不再声称「只保留可见单元格」，改为如实说明列表在 provider 生命周期内驻留、海报由图片缓存 LRU 管理。`autoDispose` 本次未改（会牵动分页状态与现有测试），留作后续。
 - **未做**：`detail_page.dart` 拆分、音频语言表移出 widget 并进 i18n、07 文档按批次重构；这些不影响功能，留待单独整理。
 - 验证：`flutter analyze` 无告警，`flutter test` 65/65 通过。
+
+## 21. 批次 E：设置表单（2026-12-09 续）
+
+- 新增 `ConfigDocument`（`GET /api/config` 的 config/exists/parse_error/revision），`configProvider` 改为类型化且 autoDispose。
+- 新增 `SettingsTab` 基类与 `SettingsDraft`：按分类只克隆自己负责的 section，记录基线判断 dirty；保存时把 section 连同加载时的 `revision` 发给 `PUT /api/config`，409 显示「配置文件已被其他窗口修改」，未保存时收到新配置只提示、不覆盖用户编辑。
+- 新增通用控件：`SettingsSection` / `SettingsField` / `SettingsTextField` / `SettingsToggle` / `SettingsSelect` / `SettingsSaveBar` / `SettingsNotice`。
+- 已实现分类：
+  - **常规**：`ui.enabled/listen/theme/language/nav/shell`，`log.level/file/mask_sensitive`，`tray.enabled/icon`；
+  - **播放**：`players.default/fullscreen/exe`（mpv/VLC/MPC-HP/PotPlayer/generic 路径），`playback.path_check/one_instance`；
+  - **媒体服务器**：`server.enabled/type/address/username/password/api_key/device_name/skip_tls_verify`；
+  - **媒体库**：`library.genre_shelves/ambient/top_fade/genre_rows/nav_genres`（列表用逗号编辑）；
+  - **更新**：`update.*` 字段 + 当前版本/最新版本/可安装/说明 + 「检查更新」「安装更新」按钮；
+  - **关于**：状态、版本、commit、构建时间、配置路径、API 级别、本地条目、连接状态、提示与错误，以及「重新加载配置」。
+- 设置页右侧不再每题都显示状态卡；状态卡只属于「关于」。刮削分类暂显示占位提示。
+- 编辑 `ui.listen` 保存后，守护进程会先返回响应再关闭旧服务；界面用事件流重连续航（13.1）。
+- 验证：`flutter analyze` 无告警，`flutter test` 69/69（`SettingsDraft` 3 个单测 + 通用页组件测试）。
+- 未做：刮削分类与进度、Trakt 设备授权、日志查看；`config` / `scrape` / `trakt` 事件仍未作为数据源消费（M8），随后续设置页补。
