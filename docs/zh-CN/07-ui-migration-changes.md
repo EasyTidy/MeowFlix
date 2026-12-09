@@ -751,3 +751,13 @@ func nonNil[T any](s []T) []T {
 - **M11 id 解析**：本地接口要求数字 id；非数字 id 在发请求前抛 `ApiException`，不再发送 `{"id": null}` 换一个 400。
 - 测试：VLC 暂停状态测试、合集 404 与非数字 id 测试；`go test ./...`、`flutter test` 64/64 通过。
 - 未做：**M8**（`scrape` / `trakt` / `config` 事件的消费者）随批次 E 的设置页一起补；L2/L3/L4/L5 等低优先级项留待后续。
+
+## 20. 代码审查修复：P3 可维护性（2026-12-09 续）
+
+- **目录规则收敛**（P3-12，已在 17.3 落地）：`internal/uidir` 是 `ui-<version>/`、平台可执行文件名和系统安装目录的唯一来源，`instance` 与 `update` 不再各写一份。
+- **能力位改读来源**（P3-13）：`sourceCapsProvider` 改为 `ref.watch(mediaSourceProvider).caps`，不再从 `status.local` 猜；`LocalSource.caps` 从死代码变成入口开关的依据。
+- **`_Message` 去重**（P3-13）：五个页面里的同一份空态/错误组件提取为 `core/widgets/message_view.dart`，页面改为 `MessageView`。
+- **播放状态模型化**（P3-14）：新增 `NowPlaying`（`item_id/title/player/position/duration/paused`）及 `fromJson` 测试；`nowPlayingProvider` 从 `Map<String, dynamic>?` 改为类型化 Notifier，播放条不再按字符串取字段，字段改名会在解析测试里报错。
+- **网格注释**（P3-15）：`GridNotifier` 的注释不再声称「只保留可见单元格」，改为如实说明列表在 provider 生命周期内驻留、海报由图片缓存 LRU 管理。`autoDispose` 本次未改（会牵动分页状态与现有测试），留作后续。
+- **未做**：`detail_page.dart` 拆分、音频语言表移出 widget 并进 i18n、07 文档按批次重构；这些不影响功能，留待单独整理。
+- 验证：`flutter analyze` 无告警，`flutter test` 65/65 通过。

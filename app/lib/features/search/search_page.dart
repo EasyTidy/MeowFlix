@@ -9,6 +9,7 @@ import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/media_card.dart';
+import '../../core/widgets/message_view.dart';
 
 /// Keyword search over the active source. The query lives in the address
 /// (`/search?q=`) so a search is linkable and survives a reload.
@@ -170,7 +171,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   Widget _results(AsyncValue<List<MediaItem>>? results, I18n i18n) {
     if (results == null) {
-      return _Message(
+      return MessageView(
         icon: Icons.search,
         text: i18n.t('search.prompt'),
       );
@@ -183,7 +184,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           child: CircularProgressIndicator(strokeWidth: 2),
         ),
       ),
-      error: (error, _) => _Message(
+      error: (error, _) => MessageView(
         icon: Icons.cloud_off_outlined,
         text: i18n.t('common.loadFailed'),
         detail: error.toString(),
@@ -195,7 +196,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       ),
       data: (items) {
         if (items.isEmpty) {
-          return _Message(
+          return MessageView(
             icon: Icons.search_off,
             text: i18n.t('search.empty'),
             detail: i18n.t('search.emptyHint'),
@@ -217,42 +218,3 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 }
 
-class _Message extends StatelessWidget {
-  const _Message({
-    required this.icon,
-    required this.text,
-    this.detail,
-    this.action,
-  });
-
-  final IconData icon;
-  final String text;
-  final String? detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 40, color: tokens.muted),
-          const SizedBox(height: 12),
-          Text(text, style: TextStyle(color: tokens.text, fontSize: 15)),
-          if (detail != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              detail!,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: tokens.muted, fontSize: 12),
-            ),
-          ],
-          if (action != null) ...[const SizedBox(height: 8), action!],
-        ],
-      ),
-    );
-  }
-}

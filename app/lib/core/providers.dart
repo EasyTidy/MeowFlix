@@ -179,7 +179,9 @@ class EventStreamController {
         final idle = data.length == 1 &&
             data.containsKey('value') &&
             data['value'] == null;
-        _ref.read(nowPlayingProvider.notifier).apply(idle ? null : data);
+        _ref
+            .read(nowPlayingProvider.notifier)
+            .apply(idle ? null : NowPlaying.fromJson(data));
       case 'scrape':
         _ref.read(scrapeStatusProvider.notifier).apply(ev.data);
       case 'trakt':
@@ -233,10 +235,16 @@ class EventStreamController {
   }
 }
 
-/// The current playback, or null. Kept as a raw map: the player bar only needs
-/// title and progress, and the daemon owns the full shape.
+/// The current playback, or null.
 final nowPlayingProvider =
-    NotifierProvider<RawMapNotifier, Map<String, dynamic>?>(RawMapNotifier.new);
+    NotifierProvider<NowPlayingNotifier, NowPlaying?>(NowPlayingNotifier.new);
+
+class NowPlayingNotifier extends Notifier<NowPlaying?> {
+  @override
+  NowPlaying? build() => null;
+
+  void apply(NowPlaying? value) => state = value;
+}
 
 final scrapeStatusProvider =
     NotifierProvider<RawMapNotifier, Map<String, dynamic>?>(RawMapNotifier.new);
@@ -321,15 +329,8 @@ final pageChromeProvider = Provider.family<PageChrome, String>((ref, location) {
 });
 
 /// Source capabilities of the active library, used to show or hide entries.
+/// Read from the source itself so an Emby/Jellyfin implementation can express
+/// a different feature set instead of being inferred from `status.local`.
 final sourceCapsProvider = Provider<SourceCapabilities>((ref) {
-  final status = ref.watch(statusProvider);
-  if (status == null) return const SourceCapabilities();
-  return SourceCapabilities(
-    collections: status.local,
-    favorites: status.local,
-    genres: status.local,
-    versions: status.local,
-    seasons: true,
-    libraryFilter: status.local,
-  );
-});
+  return ref.watch(mediaSourceProvider).caps;
+}, dependencies: [mediaSourceProvider, sessionProvider]);

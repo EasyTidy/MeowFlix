@@ -151,6 +151,37 @@ class MediaDetail {
       episodes.where((e) => e.season == season).toList();
 }
 
+/// The daemon's current playback, from the `now_playing` event.
+class NowPlaying {
+  const NowPlaying({
+    this.itemId = '',
+    this.title = '',
+    this.player = '',
+    this.position = 0,
+    this.duration = 0,
+    this.paused = false,
+  });
+
+  final String itemId;
+  final String title;
+  final String player;
+  final double position; // seconds
+  final double duration; // seconds
+  final bool paused;
+
+  double get progress =>
+      duration > 0 ? (position / duration).clamp(0.0, 1.0) : 0.0;
+
+  factory NowPlaying.fromJson(Map<String, dynamic> json) => NowPlaying(
+        itemId: json['item_id']?.toString() ?? '',
+        title: json['title'] as String? ?? '',
+        player: json['player'] as String? ?? '',
+        position: (json['position'] as num?)?.toDouble() ?? 0,
+        duration: (json['duration'] as num?)?.toDouble() ?? 0,
+        paused: json['paused'] as bool? ?? false,
+      );
+}
+
 /// A movie collection and its indexed movies, from
 /// `/api/local/collection/{id}`.
 class MediaCollection {

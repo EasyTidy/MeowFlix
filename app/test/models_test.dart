@@ -50,6 +50,24 @@ void main() {
     });
   });
 
+  group('NowPlaying', () {
+    test('parses the daemon payload and clamps progress', () {
+      final playing = NowPlaying.fromJson(const {
+        'item_id': '42',
+        'title': '示例',
+        'player': 'mpv',
+        'position': 30.0,
+        'duration': 120.0,
+        'paused': true,
+      });
+      expect(playing.itemId, '42');
+      expect(playing.title, '示例');
+      expect(playing.paused, isTrue);
+      expect(playing.progress, closeTo(0.25, 1e-9));
+      expect(NowPlaying.fromJson(const {}).progress, 0);
+    });
+  });
+
   group('ItemQuery', () {
     test('omits unset filters', () {
       const q = ItemQuery(kind: 'movies');

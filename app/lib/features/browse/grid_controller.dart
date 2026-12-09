@@ -64,8 +64,9 @@ class GridState {
 }
 
 /// Appends pages of items until the endpoint runs out. One page is 60 items,
-/// so a 5,000-item library costs 84 requests while only keeping the visible
-/// cells and the cached posters in memory.
+/// so a 5,000-item library costs 84 requests. The provider lives for the app's
+/// lifetime, so those MediaItem rows stay in memory (posters are loaded
+/// lazily and held by the image cache's LRU, not by this list).
 class GridNotifier extends FamilyNotifier<GridState, BrowseQuery> {
   static const int pageSize = 60;
 

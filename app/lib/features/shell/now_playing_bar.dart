@@ -41,10 +41,10 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
 
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
-    final title = (playing['title'] as String?) ?? '';
-    final position = (playing['position'] as num?)?.toDouble() ?? 0;
-    final duration = (playing['duration'] as num?)?.toDouble() ?? 0;
-    final paused = playing['paused'] == true;
+    final title = playing.title;
+    final position = playing.position;
+    final duration = playing.duration;
+    final paused = playing.paused;
     final shown = _dragging ?? position;
     final progress = duration > 0 ? (shown / duration).clamp(0.0, 1.0) : 0.0;
 

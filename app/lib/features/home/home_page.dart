@@ -11,6 +11,7 @@ import '../../core/providers.dart';
 import '../../core/theme/ambient.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/media_card.dart';
+import '../../core/widgets/message_view.dart';
 
 /// The home page: a billboard that cycles through the featured items, the
 /// colour sampled from the current backdrop, and the daemon-built shelves.
@@ -33,7 +34,7 @@ class HomePage extends ConsumerWidget {
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
           ),
-          error: (error, _) => _Message(
+          error: (error, _) => MessageView(
             icon: Icons.cloud_off_outlined,
             text: i18n.t('common.loadFailed'),
             detail: '$error',
@@ -43,7 +44,7 @@ class HomePage extends ConsumerWidget {
             ),
           ),
           data: (feed) => feed.isEmpty
-              ? _Message(
+              ? MessageView(
                   icon: Icons.movie_filter_outlined,
                   text: i18n.t('home.empty'),
                   detail: i18n.t('home.emptyHint'),
@@ -432,42 +433,3 @@ class _Shelf extends StatelessWidget {
   }
 }
 
-class _Message extends StatelessWidget {
-  const _Message({
-    required this.icon,
-    required this.text,
-    this.detail,
-    this.action,
-  });
-
-  final IconData icon;
-  final String text;
-  final String? detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 40, color: tokens.muted),
-          const SizedBox(height: 12),
-          Text(text, style: TextStyle(color: tokens.text, fontSize: 15)),
-          if (detail != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              detail!,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: tokens.muted, fontSize: 12),
-            ),
-          ],
-          if (action != null) ...[const SizedBox(height: 8), action!],
-        ],
-      ),
-    );
-  }
-}
