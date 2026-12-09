@@ -88,6 +88,11 @@ class _DetailViewState extends ConsumerState<_DetailView> {
   @override
   void didUpdateWidget(_DetailView old) {
     super.didUpdateWidget(old);
+    if (old.detail.item.id != widget.detail.item.id) {
+      // A different item must not inherit the previous file/audio choice.
+      _versionPath = null;
+      _audio = 0;
+    }
     // Keep the chosen season while it still exists; otherwise pick a fresh one.
     final seasons = widget.detail.seasons;
     if (_season == null || !seasons.contains(_season)) {
@@ -552,6 +557,21 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
   String? _path;
   int _audio = 0;
 
+  /// The last successfully probed document. While a new version is being
+  /// probed the provider has no value yet; keeping the old one avoids the
+  /// option block flashing away and back.
+  MediaInfo? _lastInfo;
+
+  @override
+  void didUpdateWidget(covariant _MediaOptions oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.itemId != widget.itemId) {
+      _path = null;
+      _audio = 0;
+      _lastInfo = null;
+    }
+  }
+
   void _pickVersion(String path) {
     setState(() {
       _path = path;
@@ -567,8 +587,9 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
 
   @override
   Widget build(BuildContext context) {
-    final info =
-        ref.watch(mediaInfoProvider((widget.itemId, _path))).valueOrNull;
+    final async = ref.watch(mediaInfoProvider((widget.itemId, _path)));
+    if (async.hasValue) _lastInfo = async.value;
+    final info = async.valueOrNull ?? _lastInfo;
     if (info == null) return const SizedBox.shrink();
 
     final i18n = ref.watch(i18nProvider);

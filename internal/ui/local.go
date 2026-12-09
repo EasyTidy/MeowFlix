@@ -535,13 +535,10 @@ func (h *handler) localWatched(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID, "watched": req.Watched})
 }
 
-// localFavorite toggles the favorite flag of one item.
+// localFavorite toggles the favorite flag of one item. It goes through the
+// backend (not the store directly) so the daemon can publish a library event
+// and every connected shell refreshes the card/detail state.
 func (h *handler) localFavorite(w http.ResponseWriter, r *http.Request) {
-	st := h.b.LocalLibrary()
-	if st == nil {
-		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
-		return
-	}
 	var req struct {
 		ID       int64 `json:"id"`
 		Favorite bool  `json:"favorite"`
@@ -550,7 +547,7 @@ func (h *handler) localFavorite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
 		return
 	}
-	if err := st.SetItemFavorite(req.ID, req.Favorite); err != nil {
+	if err := h.b.LocalFavorite(req.ID, req.Favorite); err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
 	}

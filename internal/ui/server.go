@@ -166,6 +166,8 @@ type Backend interface {
 	// LocalWatched marks a local item (series = all episodes) played or
 	// unplayed.
 	LocalWatched(itemID int64, watched bool) error
+	// LocalFavorite sets the favorite flag of a local item.
+	LocalFavorite(itemID int64, favorite bool) error
 	// Trakt integration (local library -> Trakt, one way).
 	TraktStatus() TraktStatus
 	TraktSaveSettings(clientID, clientSecret string) error

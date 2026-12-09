@@ -75,6 +75,7 @@ func (f *fakeBackend) LocalStop() error                        { return nil }
 func (f *fakeBackend) LocalPlaystate(string, float64) error    { return nil }
 func (f *fakeBackend) LogTail(int) (string, error)             { return "line1\nline2", nil }
 func (f *fakeBackend) LocalWatched(int64, bool) error          { return nil }
+func (f *fakeBackend) LocalFavorite(int64, bool) error         { return nil }
 func (f *fakeBackend) TraktStatus() TraktStatus                { return TraktStatus{} }
 func (f *fakeBackend) TraktSaveSettings(string, string) error  { return nil }
 func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error) { return &TraktDevice{}, nil }
@@ -280,6 +281,20 @@ func TestLocalPlaystateRoute(t *testing.T) {
 		if code, resp := do(t, "POST", s.URL()+"api/local/playstate", body, hdr); code != 200 {
 			t.Fatalf("%s: %d %s", body, code, resp)
 		}
+	}
+}
+
+// TestLocalFavoriteRoute: the favorite toggle is validated and answers with
+// the new flag (the daemon publishes a library event for other shells).
+func TestLocalFavoriteRoute(t *testing.T) {
+	s, _ := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, _ := do(t, "POST", s.URL()+"api/local/favorite", `{"id":0,"favorite":true}`, hdr); code != 400 {
+		t.Fatalf("invalid id: %d, want 400", code)
+	}
+	code, body := do(t, "POST", s.URL()+"api/local/favorite", `{"id":7,"favorite":true}`, hdr)
+	if code != 200 || !strings.Contains(body, `"favorite":true`) {
+		t.Fatalf("favorite: %d %s", code, body)
 	}
 }
 

@@ -829,3 +829,13 @@ func nonNil[T any](s []T) []T {
 - 设置页保存/手动重新加载后会主动清掉推送文档再拉取，避免「保存后读到旧快照」。
 - 至此 M8 的三个事件消费者都齐了：`scrape`（扫描/识别进度）、`trakt`（设备授权与连接状态）、`config`（配置文档）。
 - 验证：`flutter analyze` 无告警，`flutter test` 81/81（新增 ConfigDocument 解析与「推送文档跳过 HTTP」测试）。
+
+## 27. 审查收尾：favorite 事件、SSE 写超时、详情选择复位（2026-12-09 续）
+
+- **收藏走 Backend（补齐事件发布）**：`localFavorite` 不再直接写 store，改为 `Backend.LocalFavorite`；守护进程保存后 `publishLibrary(itemID)`，详情页的乐观状态和列表里的收藏货架都会被 `library` 事件纠正/刷新（与 `LocalWatched` 一致）。
+- **SSE 写超时（L3）**：事件流在每次发送事件/心跳前 `http.NewResponseController(w).SetWriteDeadline(30s)`；不读数据的客户端不会再让发送 goroutine 永久阻塞。
+- **详情选择复位（L4）**：
+  - 切换到另一个条目时清空 `_versionPath` / `_audio`，不会把上一部片的版本/音轨带到新条目；
+  - `_MediaOptions` 在切换版本、探测尚未返回时保留上一次成功的信息，选项区不再整块闪没再出现。
+- **L5 的收敛**：收藏/已看现在都会触发 `library` 事件，详情页重新拉取后以服务端值为准。
+- 验证：Go 侧新增 `TestLocalFavoriteRoute`；`go test ./...`、`flutter analyze`、`flutter test` 81/81 通过。

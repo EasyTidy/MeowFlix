@@ -1111,6 +1111,20 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 	return err
 }
 
+// LocalFavorite implements ui.Backend: persist the flag and tell connected
+// shells, so the detail page and the lists settle on the server value.
+func (d *Daemon) LocalFavorite(itemID int64, favorite bool) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if err := st.SetItemFavorite(itemID, favorite); err != nil {
+		return err
+	}
+	d.publishLibrary(itemID)
+	return nil
+}
+
 // LocalStop implements ui.Backend.
 func (d *Daemon) LocalStop() error {
 	d.stopScrobble()
