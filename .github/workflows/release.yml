@@ -28,11 +28,83 @@ jobs:
       - run: go test -count=1 ./...
 
   # ---------------------------------------------------------------------------
+  # Flutter desktop shell. Flutter cannot cross-compile, so each target is
+  # built on a native runner and uploaded as ui-<goos>-<goarch>/ui-<tag>/.
+  # Windows ARM64 package reuses the x64 shell (Windows emulates it); the
+  # macOS shell is one universal build shared by both architectures.
+  # ---------------------------------------------------------------------------
+  flutter:
+    name: Flutter (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, goos: windows, goarch: amd64 }
+          - { os: ubuntu-latest, goos: linux, goarch: amd64 }
+          - { os: ubuntu-24.04-arm, goos: linux, goarch: arm64 }
+          - { os: macos-latest, goos: darwin, goarch: arm64 }
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Linux build dependencies
+        if: matrix.goos == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: app/.flutter-version
+          cache: true
+
+      - name: Build shell
+        shell: bash
+        working-directory: app
+        run: |
+          flutter pub get
+          case "${{ matrix.goos }}" in
+            windows) flutter build windows --release ;;
+            linux)   flutter build linux --release ;;
+            darwin)  flutter build macos --release ;;
+          esac
+
+      - name: Stage ui-<tag>/
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          GOOS: ${{ matrix.goos }}
+        run: |
+          set -euo pipefail
+          UI="stage/ui-${TAG}"
+          mkdir -p "$UI"
+          case "$GOOS" in
+            windows)
+              cp -r app/build/windows/x64/runner/Release/. "$UI/"
+              ;;
+            linux)
+              cp -r app/build/linux/*/release/bundle/. "$UI/"
+              ;;
+            darwin)
+              cp -R "app/build/macos/Build/Products/Release/meowflix_ui.app" "$UI/"
+              ;;
+          esac
+          ls -la "$UI"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ui-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: stage/
+          retention-days: 1
+
+  # ---------------------------------------------------------------------------
   # Pure-Go binaries: cross-compiled for every OS/arch on a single runner
   # (CGO disabled, so no per-platform toolchain needed).
   # ---------------------------------------------------------------------------
   binaries:
-    needs: test
+    needs: [test, flutter]
     name: Binaries (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ubuntu-latest
     strategy:
@@ -54,6 +126,12 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # One artifact per Flutter build; its content is ui-<tag>/.
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: ui-*
+          path: ui
+
       - name: Build binary
         env:
           GOOS: ${{ matrix.goos }}
@@ -69,11 +147,30 @@ jobs:
 
       - name: Package
         id: pkg
+        env:
+          TAG: ${{ github.ref_name }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: |
-          NAME="meowflix_${{ github.ref_name }}_${{ matrix.goos }}_${{ matrix.goarch }}"
+          set -euo pipefail
+          NAME="meowflix_${TAG}_${GOOS}_${GOARCH}"
           STAGE="stage/${NAME}"
           mkdir -p "$STAGE"
           cp "meowflix${{ matrix.ext }}" "$STAGE/"
+          # The Flutter shell built by the `flutter` job, when this target has
+          # one. Windows ARM64 reuses the x64 build (emulated by Windows) and
+          # macOS shares its universal build; other targets without a native
+          # builder ship without a shell and fall back to the browser page.
+          UI_ART="ui-${GOOS}-${GOARCH}"
+          case "${GOOS}/${GOARCH}" in
+            windows/arm64) UI_ART="ui-windows-amd64" ;;
+            darwin/amd64)  UI_ART="ui-darwin-arm64" ;;
+          esac
+          if [ -d "ui/${UI_ART}/ui-${TAG}" ]; then
+            cp -R "ui/${UI_ART}/ui-${TAG}" "$STAGE/"
+          else
+            echo "::warning::no Flutter shell for ${GOOS}/${GOARCH}; this package uses the browser UI"
+          fi
           cp configs/meowflix.example.yaml "$STAGE/"
           cp README.md CHANGELOG.md "$STAGE/"
           # Bundle the platform-relevant autostart assets.
@@ -257,10 +354,17 @@ jobs:
           TAG: ${{ github.ref_name }}
           ARCH: ${{ matrix.goarch }}
         run: |
+          set -euo pipefail
           NAME="meowflix_${TAG}_linux_${ARCH}"
           mkdir -p stage out
           tar -xzf "dl/${NAME}.tar.gz" -C stage
           mkdir -p dist/nfpm && cp "stage/${NAME}/meowflix" dist/nfpm/meowflix
+          # The package installs the shell to /usr/lib/meowflix/ui-<tag>/
+          # (migration plan 6.4); nfpm copies the tree as-is.
+          mkdir -p dist/nfpm/ui
+          if [ -d "stage/${NAME}/ui-${TAG}" ]; then
+            cp -R "stage/${NAME}/ui-${TAG}" dist/nfpm/ui/
+          fi
           export PKG_ARCH="$ARCH"
           # dpkg/rpm versions: drop the "v"; "~" marks a pre-release (sorts first).
           export PKG_VERSION=$(echo "${TAG#v}" | tr '-' '~')
@@ -302,6 +406,13 @@ jobs:
             "stage/meowflix_${TAG}_darwin_arm64/meowflix"
           lipo -info root/usr/local/bin/meowflix
           chmod 0755 root/usr/local/bin/meowflix
+          # Shell directory from the (universal) macOS Flutter build.
+          for d in stage/meowflix_${TAG}_darwin_*/ui-${TAG}; do
+            [ -d "$d" ] || continue
+            mkdir -p root/usr/local/lib/meowflix
+            cp -R "$d" root/usr/local/lib/meowflix/
+            break
+          done
           cp configs/meowflix.example.yaml README.md CHANGELOG.md LICENSE \
              deploy/launchd/com.easytidy.meowflix.plist \
              packaging/macos/README-macOS.txt \

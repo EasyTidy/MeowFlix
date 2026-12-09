@@ -28,6 +28,9 @@ func (d *Daemon) configureUI(c config.UIConfig) {
 		d.publish(i18n.M(i18n.KeyDaemonUIDisabled))
 		return
 	case d.uiSrv != nil:
+		// The listener is unchanged, but ui.shell may have: refresh the
+		// instance record so a later double-click launches the new shell.
+		d.publish(i18n.Msg{})
 		return
 	}
 	srv, err := ui.Start(c.Listen, d, d.auth, d.log)
@@ -48,11 +51,18 @@ func (d *Daemon) configureUI(c config.UIConfig) {
 // (internal/instance). uiErr explains a missing settings page. A record of
 // another live daemon on the same config is left alone.
 func (d *Daemon) publish(uiErr i18n.Msg) {
+	shell := ""
+	if d.shell != nil {
+		shell = d.shell.UI.Shell
+	}
 	rec := instance.Record{
 		PID:     os.Getpid(),
 		UIError: uiErr.In(i18n.Default()),
 		Config:  d.opts.ConfigPath,
 		Started: d.started,
+		Version: d.opts.Build.Version,
+		Shell:   shell,
+		Exe:     d.executable(),
 	}
 	if d.uiSrv != nil {
 		rec.URL, rec.Key = d.uiSrv.URL(), d.auth.Key()
@@ -192,6 +202,11 @@ func (d *Daemon) openSettings() {
 	d.mu.Unlock()
 	if srv == nil {
 		d.log.Warn("settings page is not available (disabled by ui.enabled, or failed to start)")
+		return
+	}
+	// The Flutter shell is its own process and talks to the loopback API with
+	// the launch key from the instance record; it needs no login link.
+	if d.openUIShell() {
 		return
 	}
 	// Our own window process (WebView2); it asks us for a login link. The

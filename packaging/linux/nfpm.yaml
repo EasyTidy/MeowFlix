@@ -32,6 +32,13 @@ contents:
     dst: /usr/bin/meowflix
     file_info:
       mode: 0755
+  # Flutter shell: dist/nfpm/ui/ui-<tag>/ is laid down next to the binary's
+  # system install directory so the launcher finds it (migration plan 6.1).
+  - src: dist/nfpm/ui
+    dst: /usr/lib/meowflix
+    type: tree
+    file_info:
+      mode: 0755
   - src: packaging/linux/meowflix.service
     dst: /usr/lib/systemd/user/meowflix.service
     file_info:

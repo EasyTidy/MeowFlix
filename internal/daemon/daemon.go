@@ -171,8 +171,9 @@ type Daemon struct {
 	// events fans state changes out to the desktop shell (ui.EventPublisher).
 	events *ui.EventHub
 
-	mu    sync.Mutex // guards trayT and st
-	trayT tray.Tray
+	mu         sync.Mutex // guards trayT, st and libraryRev
+	trayT      tray.Tray
+	libraryRev int64 // bumped on library changes; part of the event snapshot
 
 	windowJobMu sync.Mutex
 	windowJob   *killJob
@@ -263,6 +264,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.windowJobMu.Unlock()
 	d.reload(true)
+	d.cleanupShellDirs()
+	d.maybeHealShell()
 	if d.opts.OpenSettings {
 		d.openSettings()
 	}
@@ -446,6 +449,7 @@ func (d *Daemon) apply(cfg *config.Config) {
 	d.cfg = cfg
 	d.cfgAtomic.Store(cfg)
 	d.applyShell(cfg)
+	d.publishConfig()
 	d.setStatus(func() { d.st.err = i18n.Msg{} })
 
 	switch {
@@ -740,6 +744,39 @@ func (d *Daemon) publishTrakt() {
 	d.events.Publish(ui.EventTrakt, d.TraktStatus())
 }
 
+// publishLibrary tells the shell that the local library changed. ids lists the
+// affected items; an empty list means "reload everything" (a scan, a repair
+// pass, or a library being added/removed).
+func (d *Daemon) publishLibrary(ids ...int64) {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	d.mu.Lock()
+	d.libraryRev++
+	rev := d.libraryRev
+	d.mu.Unlock()
+	if ids == nil {
+		ids = []int64{}
+	}
+	d.events.Publish(ui.EventLibrary, ui.LibrarySnapshot{Revision: rev, IDs: ids})
+}
+
+// LibraryRevision implements ui.LibraryRevisioner for the reconnect snapshot.
+func (d *Daemon) LibraryRevision() int64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.libraryRev
+}
+
+// publishConfig tells the shell that the config file was reloaded. The shell
+// refetches GET /api/config; the event carries no data.
+func (d *Daemon) publishConfig() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	d.events.Publish(ui.EventConfig, map[string]any{})
+}
+
 // SubscribeEvents implements ui.EventPublisher.
 func (d *Daemon) SubscribeEvents(fn func(ui.Event)) (cancel func()) {
 	if d.events == nil {
@@ -982,6 +1019,11 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 	}
 	if err == nil {
 		d.traktPushWatched(st, it, watched)
+		if it.Kind == scrape.KindSeries {
+			d.publishLibrary() // all episodes changed
+		} else {
+			d.publishLibrary(itemID)
+		}
 	}
 	return err
 }

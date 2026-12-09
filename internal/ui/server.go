@@ -619,9 +619,9 @@ func configRevision(path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// getConfig returns the file's own values (no environment overrides, so
+// configDoc returns the file's own values (no environment overrides, so
 // saving never copies secrets from the environment into the file).
-func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {
+func (h *handler) configDoc() configDoc {
 	doc := configDoc{Config: config.Default()}
 	cfg, err := config.Parse(h.b.ConfigPath(), false)
 	switch {
@@ -633,7 +633,11 @@ func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {
 		doc.ParseError = err.Error()
 	}
 	doc.Revision = configRevision(h.b.ConfigPath())
-	writeJSON(w, http.StatusOK, doc)
+	return doc
+}
+
+func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, h.configDoc())
 }
 
 func (h *handler) putConfig(w http.ResponseWriter, r *http.Request) {

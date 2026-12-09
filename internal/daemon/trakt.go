@@ -105,7 +105,11 @@ func (d *Daemon) TraktSaveSettings(clientID, clientSecret string) error {
 		updates[keyTraktRefresh] = ""
 		updates[keyTraktExpires] = ""
 	}
-	return st.SetSettings(updates)
+	if err := st.SetSettings(updates); err != nil {
+		return err
+	}
+	d.publishTrakt()
+	return nil
 }
 
 // TraktStartDevice begins the OAuth device flow with the saved credentials.
@@ -155,9 +159,13 @@ func (d *Daemon) TraktDisconnect() error {
 		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	d.stopScrobble()
-	return st.SetSettings(map[string]string{
+	if err := st.SetSettings(map[string]string{
 		keyTraktAccess: "", keyTraktRefresh: "", keyTraktExpires: "",
-	})
+	}); err != nil {
+		return err
+	}
+	d.publishTrakt()
+	return nil
 }
 
 func (d *Daemon) setTraktError(err error) {

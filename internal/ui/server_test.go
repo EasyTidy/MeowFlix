@@ -21,20 +21,34 @@ import (
 )
 
 type fakeBackend struct {
-	path      string
-	imageBase string
-	local     LocalLibrary // nil keeps /api/local/* answering 503
-	reloads   atomic.Int32
+	path        string
+	imageBase   string
+	local       LocalLibrary // nil keeps /api/local/* answering 503
+	reloads     atomic.Int32
+	hub         *EventHub
+	statusCalls atomic.Int32
 }
 
 func (f *fakeBackend) Status(string) Status {
+	f.statusCalls.Add(1)
 	return Status{
 		APIVersion: APIVersion, Version: "1.2.3", State: "running",
 		Icon: "default", Theme: "dark", Language: "zh", Nav: "top",
 	}
 }
-func (f *fakeBackend) ConfigPath() string { return f.path }
-func (f *fakeBackend) Reload()            { f.reloads.Add(1) }
+
+// SubscribeEvents makes the fake an EventPublisher for the /api/events tests.
+func (f *fakeBackend) SubscribeEvents(fn func(Event)) func() {
+	if f.hub == nil {
+		return func() {}
+	}
+	return f.hub.SubscribeFunc(fn)
+}
+
+// LibraryRevision implements LibraryRevisioner for the event snapshot.
+func (f *fakeBackend) LibraryRevision() int64 { return 7 }
+func (f *fakeBackend) ConfigPath() string     { return f.path }
+func (f *fakeBackend) Reload()                { f.reloads.Add(1) }
 func (f *fakeBackend) CheckUpdate(context.Context) (*update.Result, error) {
 	return &update.Result{}, nil
 }

@@ -140,6 +140,22 @@ Function OpenInstallDir
   ExecShell "open" "$INSTDIR"
 FunctionEnd
 
+; Remove every ui-<version>/ directory. The updater keeps one per version so a
+; running shell never blocks an upgrade; the uninstaller drops them all.
+Function un.RemoveShellDirs
+  FindFirst $0 $1 "$INSTDIR\ui-*"
+  loop:
+    StrCmp $1 "" done
+    StrCmp $1 "." next
+    StrCmp $1 ".." next
+    RMDir /r "$INSTDIR\$1"
+  next:
+    FindNext $0 $1
+    Goto loop
+  done:
+  FindClose $0
+FunctionEnd
+
 ; ---------------------------------------------------------------------------
 ; Sections
 ; ---------------------------------------------------------------------------
@@ -160,6 +176,11 @@ Section "MeowFlix（必需）" SecMain
   SetOutPath "$INSTDIR\deploy\windows"
   File "${SRCDIR}/deploy/windows/*.bat"
   File "${SRCDIR}/deploy/windows/*.ps1"
+  ; Flutter shell: one versioned directory (ui-<tag>/), replaced by the
+  ; updater. VERSION is the release tag, the same value used for the
+  ; directory name in the archive.
+  SetOutPath "$INSTDIR\ui-${VERSION}"
+  File /r "${SRCDIR}/ui-${VERSION}/*.*"
   SetOutPath "$INSTDIR"
   ; meowflix.yaml is never shipped, so an existing config is never touched.
   ; Remove the updater's leftover backup of a previous version, if any.
@@ -228,6 +249,7 @@ Section "Uninstall"
   Delete "$INSTDIR\Getting-Started-Windows.md"
   Delete "$INSTDIR\THIRD_PARTY_NOTICES.txt"
   Delete "$INSTDIR\*.bat"
+  Call un.RemoveShellDirs
   ; Downloaded ffprobe (optional, third-party) lives in the app data folder.
   RMDir /r "$LOCALAPPDATA\${APPNAME}\ffprobe"
   Delete "$INSTDIR\.meowflix-instance.json"

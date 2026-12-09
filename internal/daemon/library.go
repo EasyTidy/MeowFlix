@@ -166,6 +166,7 @@ func (d *Daemon) AddLibrary(name, path, kind string) (*scrape.Library, error) {
 		return nil, err
 	}
 	d.refreshScrapeConfig()
+	d.publishLibrary()
 	return lib, nil
 }
 
@@ -179,6 +180,7 @@ func (d *Daemon) UpdateLibrary(id int64, name, path, kind string, enabled bool) 
 		return err
 	}
 	d.refreshScrapeConfig()
+	d.publishLibrary()
 	return nil
 }
 
@@ -192,6 +194,7 @@ func (d *Daemon) DeleteLibrary(id int64) error {
 		return err
 	}
 	d.refreshScrapeConfig()
+	d.publishLibrary()
 	return nil
 }
 

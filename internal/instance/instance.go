@@ -37,6 +37,13 @@ type Record struct {
 	UIError string    `json:"ui_error,omitempty"` // why the settings page is unavailable
 	Config  string    `json:"config"`
 	Started time.Time `json:"started"`
+	// Version, Shell and Exe let a later double-click resolve the Flutter
+	// shell directory without asking the daemon (a download may have completed
+	// after the record was written). Older records leave these empty, which
+	// keeps the embedded web page as the only entry point.
+	Version string `json:"version,omitempty"`
+	Shell   string `json:"shell,omitempty"` // ui.shell: auto | flutter | web
+	Exe     string `json:"exe,omitempty"`   // daemon executable path
 }
 
 // Path returns the record path for a config file.
@@ -164,6 +171,13 @@ func OpenSettings(ctx context.Context, cfgPath string) error {
 	if rec.URL == "" {
 		_, err := LoginLink(ctx, cfgPath) // explains why there is no page
 		return err
+	}
+	// Prefer the Flutter shell when this daemon build has one. ui.shell: web
+	// makes UIExecutable return "", so the embedded page path is unchanged.
+	if uiExe := UIExecutable(rec.Exe, rec.Shell, rec.Version); uiExe != "" {
+		if _, err := SpawnUI(uiExe, cfgPath, "/settings"); err == nil {
+			return nil
+		}
 	}
 	if exe, err := os.Executable(); err == nil {
 		if _, err := SpawnWindow(exe, cfgPath); err == nil {
