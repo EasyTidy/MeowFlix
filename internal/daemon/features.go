@@ -163,6 +163,20 @@ func (d *Daemon) refreshTray() {
 		installable = upd.Latest
 	}
 	d.mu.Unlock()
+	// Background identification is long enough to be worth the tray tooltip;
+	// the settings window's bubble is gone when every window is closed.
+	d.identifyMu.Lock()
+	identifying, idDone, idTotal := d.identifyRunning, d.identifyDone, d.identifyTotal
+	d.identifyMu.Unlock()
+	if identifying {
+		text += i18n.T(lang, " · 正在识别元数据 %d/%d", idDone, idTotal)
+	}
+	d.repairMu.Lock()
+	repairing, repairDone, repairTotal := d.repairRunning, d.repairDone, d.repairTotal
+	d.repairMu.Unlock()
+	if repairing {
+		text += i18n.T(lang, " · 正在修复缺失数据 %d/%d", repairDone, repairTotal)
+	}
 	if t == nil {
 		return
 	}
@@ -236,7 +250,7 @@ func (d *Daemon) scheduledUpdateCheck() {
 	c := d.st.updateCfg
 	d.mu.Unlock()
 	d.configureUpdate(c) // schedule the next one
-	go func() {
+	d.safeGo("update check", func() {
 		ctx, cancel := context.WithTimeout(d.ctx, time.Minute)
 		defer cancel()
 		res, err := d.CheckUpdate(ctx)
@@ -247,19 +261,22 @@ func (d *Daemon) scheduledUpdateCheck() {
 		ictx, icancel := context.WithTimeout(d.ctx, 15*time.Minute)
 		defer icancel()
 		_ = d.InstallUpdate(ictx)
-	}()
+	})
 }
 
 func (d *Daemon) updateOptions() update.Options {
 	d.mu.Lock()
 	c := d.st.updateCfg
 	d.mu.Unlock()
+	buildDate, _ := time.Parse(time.RFC3339, d.opts.Build.Date)
 	return update.Options{
-		Repo:           c.Repo,
-		APIBase:        c.APIBase,
-		Mirror:         c.Mirror,
-		Prerelease:     c.Prerelease,
-		CurrentVersion: d.opts.Build.Version,
+		Repo:             c.Repo,
+		APIBase:          c.APIBase,
+		Mirror:           c.Mirror,
+		Prerelease:       c.Prerelease,
+		CurrentVersion:   d.opts.Build.Version,
+		CurrentBuildDate: buildDate,
+		ExePath:          d.executable(),
 	}
 }
 

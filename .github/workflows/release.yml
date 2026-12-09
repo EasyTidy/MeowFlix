@@ -10,11 +10,29 @@ permissions:
   contents: write # needed to create the GitHub Release and upload assets
 
 jobs:
+  # Gate every release on the test suite: a tag must not publish a build that
+  # does not even compile or whose tests fail.
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go vet -unsafeptr=false ./...
+      - run: go test -count=1 ./...
+
   # ---------------------------------------------------------------------------
   # Pure-Go binaries: cross-compiled for every OS/arch on a single runner
   # (CGO disabled, so no per-platform toolchain needed).
   # ---------------------------------------------------------------------------
   binaries:
+    needs: test
     name: Binaries (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ubuntu-latest
     strategy:
@@ -42,12 +60,12 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
           VERSION: ${{ github.ref_name }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
         run: |
-          COMMIT=$(git rev-parse --short HEAD)
-          BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          LDFLAGS="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}"
-          OUT="meowflix${{ matrix.ext }}"
-          go build -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/meowflix
+          # Reuse the one build script so release builds carry the same flags
+          # as local ones (notably -H=windowsgui for the console-less daemon).
+          scripts/build.sh
+          cp "dist/meowflix-${GOOS}-${GOARCH}${{ matrix.ext }}" "meowflix${{ matrix.ext }}"
 
       - name: Package
         id: pkg
@@ -97,6 +115,7 @@ jobs:
   # ---------------------------------------------------------------------------
   ffi:
     name: FFI (${{ matrix.os }})
+    needs: test
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -327,6 +346,23 @@ jobs:
             -o -name '*_setup.exe' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg' \) -exec cp {} release/ \;
           (cd release && sha256sum * > SHA256SUMS.txt)
           ls -la release
+
+      # Sign the checksum file so a compromised mirror cannot replace it.
+      # Configure the UPDATE_SIGNING_KEY secret (PEM Ed25519 private key) to
+      # enable; builds without it still verify the checksums only.
+      - name: Sign checksums (optional)
+        env:
+          SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -n "${SIGNING_KEY:-}" ]; then
+            printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/signing_key.pem"
+            openssl pkeyutl -sign -inkey "$RUNNER_TEMP/signing_key.pem" -rawin \
+              -in release/SHA256SUMS.txt | base64 -w0 > release/SHA256SUMS.txt.sig
+            rm -f "$RUNNER_TEMP/signing_key.pem"
+            echo "signed checksums"
+          else
+            echo "UPDATE_SIGNING_KEY not set; skipping signature"
+          fi
 
       - name: Create release
         uses: softprops/action-gh-release@v3

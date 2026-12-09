@@ -3,6 +3,7 @@ package emby
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -33,6 +34,29 @@ func (c *Client) wsURL() string {
 	}
 	q := url.Values{"api_key": {c.token}, "deviceId": {c.opts.DeviceID}}
 	return fmt.Sprintf("%s://%s%s?%s", scheme, rest, c.socketPath(), q.Encode())
+}
+
+// ErrAuthExpired means the server rejected the access token (device removed,
+// password changed). Run returns it so the caller re-authenticates instead of
+// retrying the same dead token forever.
+var ErrAuthExpired = errors.New("emby: access token rejected; re-authentication required")
+
+// redactToken removes an access token (and the api_key query value) from a
+// message before it is logged.
+func redactToken(msg, token string) string {
+	if token == "" {
+		return msg
+	}
+	msg = strings.ReplaceAll(msg, token, "***")
+	msg = strings.ReplaceAll(msg, url.QueryEscape(token), "***")
+	if i := strings.Index(msg, "api_key="); i >= 0 {
+		end := i + len("api_key=")
+		for end < len(msg) && !strings.ContainsRune(" &\t\r\n\"", rune(msg[end])) {
+			end++
+		}
+		msg = msg[:i] + "api_key=***" + msg[end:]
+	}
+	return msg
 }
 
 // Session is the Emby WebSocket remote-control channel. It satisfies
@@ -83,6 +107,9 @@ func (s *Session) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		if errors.Is(err, ErrAuthExpired) {
+			return err
+		}
 		// A connection that lived a while resets backoff.
 		if time.Since(start) > 30*time.Second {
 			backoff = s.reconnectMin
@@ -107,11 +134,20 @@ func (s *Session) connectOnce(ctx context.Context) error {
 	if err := s.client.AnnounceCapabilities(ctx, s.caps); err != nil {
 		return fmt.Errorf("announce: %w", err)
 	}
-	conn, _, err := websocket.Dial(ctx, s.client.wsURL(), &websocket.DialOptions{
+	// A dial must not hang forever when the server accepts TCP but never
+	// answers the handshake. Use the client's HTTP client so a self-signed
+	// certificate with skip_tls_verify also works here.
+	dialCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	conn, resp, err := websocket.Dial(dialCtx, s.client.wsURL(), &websocket.DialOptions{
+		HTTPClient: s.client.http,
 		HTTPHeader: http.Header{"X-Emby-Authorization": {s.client.authHeader()}},
 	})
 	if err != nil {
-		return fmt.Errorf("dial: %w", err)
+		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+			return ErrAuthExpired
+		}
+		return fmt.Errorf("dial: %s", redactToken(err.Error(), s.client.token))
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 	conn.SetReadLimit(1 << 20)
@@ -142,7 +178,17 @@ func (s *Session) readLoop(ctx context.Context, conn *websocket.Conn) error {
 			s.log.Debug("ws frame", slog.String("type", env.MessageType), slog.Int("bytes", len(data)))
 		}
 		switch env.MessageType {
-		case "KeepAlive", "ForceKeepAlive":
+		case "KeepAlive":
+			// Jellyfin answers every client KeepAlive with another one; echoing
+			// them creates an endless ping-pong. Only ForceKeepAlive needs a
+			// reply there.
+			if s.client.opts.Flavor == FlavorJellyfin {
+				continue
+			}
+			if e := conn.Write(ctx, websocket.MessageText, []byte(`{"MessageType":"KeepAlive"}`)); e != nil {
+				return e
+			}
+		case "ForceKeepAlive":
 			if e := conn.Write(ctx, websocket.MessageText, []byte(`{"MessageType":"KeepAlive"}`)); e != nil {
 				return e
 			}

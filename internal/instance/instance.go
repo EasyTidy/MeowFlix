@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
@@ -78,9 +79,21 @@ func Read(cfgPath string) (*Record, error) {
 	return &rec, nil
 }
 
-// Remove deletes the record if it still belongs to pid.
+// forConfig reports whether rec describes the daemon for cfgPath. Two config
+// files in one directory share the record file; the config path inside the
+// record tells them apart.
+func forConfig(rec *Record, cfgPath string) bool {
+	if rec.Config == "" {
+		return true // records written by older versions did not carry it
+	}
+	a, _ := filepath.Abs(rec.Config)
+	b, _ := filepath.Abs(cfgPath)
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+// Remove deletes the record if it still belongs to pid and this config.
 func Remove(cfgPath string, pid int) {
-	if rec, err := Read(cfgPath); err == nil && rec.PID == pid {
+	if rec, err := Read(cfgPath); err == nil && rec.PID == pid && forConfig(rec, cfgPath) {
 		_ = os.Remove(Path(cfgPath))
 	}
 }
@@ -90,7 +103,7 @@ func Remove(cfgPath string, pid int) {
 // (the pid was reused after a crash).
 func Running(cfgPath string) *Record {
 	rec, err := Read(cfgPath)
-	if err != nil || rec.PID == os.Getpid() || !Alive(rec.PID) {
+	if err != nil || !forConfig(rec, cfgPath) || rec.PID == os.Getpid() || !Alive(rec.PID) || !SameImage(rec.PID) {
 		return nil
 	}
 	if rec.URL != "" {
@@ -118,7 +131,7 @@ func LoginLink(ctx context.Context, cfgPath string) (string, error) {
 	if err != nil {
 		return "", ErrNotRunning
 	}
-	if rec.PID == os.Getpid() || !Alive(rec.PID) {
+	if !forConfig(rec, cfgPath) || rec.PID == os.Getpid() || !Alive(rec.PID) || !SameImage(rec.PID) {
 		return "", ErrNotRunning
 	}
 	if rec.URL == "" {

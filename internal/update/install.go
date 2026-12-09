@@ -4,9 +4,12 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -29,6 +32,9 @@ const maxDownload = 256 << 20
 // new version runs after the process restarts.
 func Install(ctx context.Context, opts Options, res *Result) error {
 	opts.defaults()
+	if err := requireSecureTransport(opts.APIBase, opts.Mirror); err != nil {
+		return err
+	}
 	if res == nil || !res.Installable {
 		reason := "no installable update"
 		if res != nil && res.Reason != "" {
@@ -47,9 +53,19 @@ func Install(ctx context.Context, opts Options, res *Result) error {
 	}
 	defer os.RemoveAll(tmp)
 
-	sums, err := fetchChecksums(ctx, opts, MirrorURL(opts.Mirror, res.checksumsURL))
+	sums, rawSums, err := fetchChecksums(ctx, opts, MirrorURL(opts.Mirror, res.checksumsURL))
 	if err != nil {
 		return err
+	}
+	// A checksum file from the same mirror is not trustworthy on its own;
+	// when a signing key is embedded, its signature must match.
+	if TrustedPublicKeyHex != "" {
+		if res.signatureURL == "" {
+			return fmt.Errorf("update: release %s has no %s", res.Latest, SignatureAsset)
+		}
+		if err := verifySignature(ctx, opts, res.signatureURL, rawSums); err != nil {
+			return err
+		}
 	}
 	want, ok := sums[res.AssetName]
 	if !ok {
@@ -107,14 +123,18 @@ func executablePath(p string) (string, error) {
 	return filepath.Abs(p)
 }
 
-func fetchChecksums(ctx context.Context, opts Options, u string) (map[string]string, error) {
+func fetchChecksums(ctx context.Context, opts Options, u string) (map[string]string, []byte, error) {
 	body, err := get(ctx, opts.Client, u)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer body.Close()
+	raw, err := io.ReadAll(io.LimitReader(body, 1<<20))
+	if err != nil {
+		return nil, nil, fmt.Errorf("update: read %s: %w", ChecksumsAsset, err)
+	}
 	sums := map[string]string{}
-	sc := bufio.NewScanner(io.LimitReader(body, 1<<20))
+	sc := bufio.NewScanner(bytes.NewReader(raw))
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
 		if len(fields) != 2 || len(fields[0]) != sha256.Size*2 {
@@ -123,9 +143,38 @@ func fetchChecksums(ctx context.Context, opts Options, u string) (map[string]str
 		sums[strings.TrimPrefix(fields[1], "*")] = fields[0] // "*name" = sha256sum binary mode
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("update: read %s: %w", ChecksumsAsset, err)
+		return nil, nil, fmt.Errorf("update: read %s: %w", ChecksumsAsset, err)
 	}
-	return sums, nil
+	return sums, raw, nil
+}
+
+// verifySignature checks an Ed25519 signature over the raw checksum file. The
+// signature is accepted as base64 or hex text.
+func verifySignature(ctx context.Context, opts Options, u string, data []byte) error {
+	key, err := hex.DecodeString(strings.TrimSpace(TrustedPublicKeyHex))
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return errors.New("update: embedded signing key is invalid")
+	}
+	body, err := get(ctx, opts.Client, MirrorURL(opts.Mirror, u))
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	text, err := io.ReadAll(io.LimitReader(body, 4096))
+	if err != nil {
+		return fmt.Errorf("update: read %s: %w", SignatureAsset, err)
+	}
+	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(text)))
+	if err != nil {
+		sig, err = hex.DecodeString(strings.TrimSpace(string(text)))
+	}
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return fmt.Errorf("update: %s is not a valid ed25519 signature", SignatureAsset)
+	}
+	if !ed25519.Verify(ed25519.PublicKey(key), data, sig) {
+		return fmt.Errorf("update: signature of %s does not match", ChecksumsAsset)
+	}
+	return nil
 }
 
 func get(ctx context.Context, client *http.Client, u string) (io.ReadCloser, error) {

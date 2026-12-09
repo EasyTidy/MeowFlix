@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +24,11 @@ type ScanResult struct {
 	// had no video file anywhere below them; such subtrees produced no items.
 	Dirs      int
 	EmptyDirs int
+	// Incomplete is set when the walk did not cover the whole tree: the root
+	// could not be read, a subtree could not be read, or the context was
+	// cancelled. Callers must not delete rows that are missing from an
+	// incomplete result.
+	Incomplete bool
 }
 
 // All returns movies, series and episodes in a stable order.
@@ -50,11 +56,19 @@ func Scan(root string) (*ScanResult, error) {
 // been read so far (throttled), and cancellation through ctx. It is used for
 // the scan-phase progress bar and for the Cancel button.
 func ScanWithProgress(ctx context.Context, root string, progress func(scannedDirs int)) (*ScanResult, error) {
+	return ScanWithProgressKind(ctx, root, "auto", progress)
+}
+
+// ScanWithProgressKind is ScanWithProgress with the library type honoured:
+// "movies" treats every video file as a movie (a movie named "Show.S01E02"
+// stays a movie), "tv" keeps episode grouping, "auto" infers from names.
+func ScanWithProgressKind(ctx context.Context, root, kind string, progress func(scannedDirs int)) (*ScanResult, error) {
 	root = filepath.Clean(root)
 	res := &ScanResult{}
 
 	var videos []string
 	var scanned, skipped int64
+	var incomplete int32
 	var reportMu sync.Mutex
 	var lastReport time.Time
 	report := func(force bool) {
@@ -72,10 +86,11 @@ func ScanWithProgress(ctx context.Context, root string, progress func(scannedDir
 
 	info, err := os.Stat(root)
 	if err != nil {
-		// Match filepath.WalkDir's lenient behaviour: an unreadable root is
-		// counted as skipped instead of failing the whole scan.
-		res.Skipped = 1
-		return res, nil
+		// An unreadable root is a failed scan, not an empty library: reporting
+		// "no files" here used to wipe the whole index when the disk was
+		// offline or the folder had been renamed.
+		res.Incomplete = true
+		return res, fmt.Errorf("scrape: cannot read root %s: %w", root, err)
 	}
 	if !info.IsDir() {
 		if IsVideoFile(info.Name()) && !isJunkFile(info.Name()) {
@@ -107,6 +122,9 @@ func ScanWithProgress(ctx context.Context, root string, progress func(scannedDir
 						}
 						entries, rerr := os.ReadDir(dir)
 						if rerr != nil {
+							// A subtree we could not read may still contain
+							// files; the result is incomplete.
+							atomic.StoreInt32(&incomplete, 1)
 							atomic.AddInt64(&skipped, 1)
 							atomic.AddInt64(&scanned, 1)
 							report(false)
@@ -156,12 +174,17 @@ func ScanWithProgress(ctx context.Context, root string, progress func(scannedDir
 			close(jobs)
 			wg.Wait()
 			if cancelled {
+				atomic.StoreInt32(&incomplete, 1)
 				break
 			}
 			frontier = next
 		}
 	}
+	if ctx.Err() != nil {
+		atomic.StoreInt32(&incomplete, 1)
+	}
 	report(true)
+	res.Incomplete = atomic.LoadInt32(&incomplete) != 0
 
 	res.Skipped = int(atomic.LoadInt64(&skipped))
 	res.Dirs = int(atomic.LoadInt64(&scanned))
@@ -183,6 +206,12 @@ func ScanWithProgress(ctx context.Context, root string, progress func(scannedDir
 			continue
 		}
 		p := ParseName(path)
+		if kind == "movies" {
+			// The library is explicitly movies: an episode-looking name is
+			// just a title (e.g. "Star.Wars.Episode.4.mkv").
+			addMovie(movies, path, p)
+			continue
+		}
 		if !p.HasEpisode {
 			p = episodeFromFolder(path, p)
 		}
@@ -271,14 +300,35 @@ func addMovie(movies map[string]*Item, path string, p Parsed) {
 
 func addMovieTitle(movies map[string]*Item, path, title string, year int) {
 	key := "m:" + NormKey(title) + ":" + itoa(year)
+	hint := nameHint(path)
 	if it, ok := movies[key]; ok {
 		it.Paths = append(it.Paths, path)
+		if it.TMDBHint == 0 {
+			it.TMDBHint = hint
+		}
 		return
 	}
 	movies[key] = &Item{
-		Key: key, Kind: KindMovie, Title: title, Year: year,
+		Key: key, Kind: KindMovie, Title: title, Year: year, TMDBHint: hint,
 		Paths: []string{path}, State: MatchUnmatched,
 	}
+}
+
+// nameHint finds an explicit "{tmdb-123}" annotation on the file name or one
+// of its parent folders (Emby/Jellyfin convention).
+func nameHint(path string) int64 {
+	dir := path
+	for depth := 0; depth < 3; depth++ {
+		if id := TMDBHint(filepath.Base(dir)); id > 0 {
+			return id
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return 0
 }
 
 // meaninglessTitle reports titles that cannot identify a movie: bare stream
@@ -360,8 +410,14 @@ func episodeFromFolder(path string, p Parsed) Parsed {
 
 func addEpisode(episodes, series map[string]*Item, path string, p Parsed) {
 	seriesDir := filepath.Dir(path)
-	if _, ok := SeasonOfDir(filepath.Base(seriesDir)); ok {
-		seriesDir = filepath.Dir(seriesDir)
+	// Walk out of season/special folders. The lenient check also catches
+	// spellings SeasonOfDir does not know ("Season 5 - 2160p", "Special").
+	for depth := 0; depth < 4 && looksLikeSeasonDir(filepath.Base(seriesDir)); depth++ {
+		parent := filepath.Dir(seriesDir)
+		if parent == seriesDir {
+			break
+		}
+		seriesDir = parent
 	}
 	dirName := filepath.Base(seriesDir)
 	sp := ParseName(dirName)
@@ -374,6 +430,14 @@ func addEpisode(episodes, series map[string]*Item, path string, p Parsed) {
 	if title == "" || genericName(title) {
 		title = dirName
 	}
+	// Files scattered directly in a downloads/TV folder ("Show.A.S01E01.mkv"
+	// next to "Show.B.S01E01.mkv") carry the show name themselves; using the
+	// shared folder name merged unrelated shows. Only container folders get
+	// this treatment: inside a real show folder the file name often carries
+	// the episode title ("Show.S01E01.The.Title") and must not split the show.
+	if p.Title != "" && containerDir(dirName) && !genericName(p.Title) && !meaninglessTitle(p.Title) {
+		title = p.Title
+	}
 	year := sp.Year
 	if year == 0 {
 		year = p.Year
@@ -381,17 +445,34 @@ func addEpisode(episodes, series map[string]*Item, path string, p Parsed) {
 	// Key without the year: season packs of one show often differ only by a
 	// year in the folder name (S01 without, S02 with 2024).
 	seriesKey := "s:" + NormKey(title)
+	hint := nameHint(seriesDir)
 	if s, ok := series[seriesKey]; !ok {
 		series[seriesKey] = &Item{
-			Key: seriesKey, Kind: KindSeries, Title: title, Year: year,
+			Key: seriesKey, Kind: KindSeries, Title: title, Year: year, TMDBHint: hint,
 			SeriesKey: seriesKey, Paths: []string{seriesDir}, State: MatchUnmatched,
 		}
-	} else if s.Year == 0 && year > 0 {
-		s.Year = year
+	} else {
+		if s.Year == 0 && year > 0 {
+			s.Year = year
+		}
+		if s.TMDBHint == 0 {
+			s.TMDBHint = hint
+		}
 	}
 	key := "e:" + seriesKey + ":" + itoa(p.Season) + ":" + itoa(p.Episode)
-	if _, ok := episodes[key]; ok {
-		return // duplicate episode numbers: first wins
+	if ep, ok := episodes[key]; ok {
+		// Same episode in several versions. Keep every file and order them
+		// by quality (then name), so the result does not depend on which
+		// worker happened to read the directory first.
+		ep.Paths = append(ep.Paths, path)
+		sort.SliceStable(ep.Paths, func(i, j int) bool {
+			qi, qj := qualityRank(ep.Paths[i]), qualityRank(ep.Paths[j])
+			if qi != qj {
+				return qi > qj
+			}
+			return ep.Paths[i] < ep.Paths[j]
+		})
+		return
 	}
 	episodes[key] = &Item{
 		Key: key, Kind: KindEpisode, Title: p.Title, Year: year,
@@ -409,14 +490,50 @@ func sortedItems(m map[string]*Item) []*Item {
 	return out
 }
 
+// isJunkFile reports sample/extra files. Only a token that stands alone or
+// ends the name counts: "Trailer.Park.Boys.S01E01.mkv" is an episode, not a
+// trailer, while "Show.S01E01.sample.mkv" and "trailer.mkv" are junk.
 func isJunkFile(name string) bool {
 	l := strings.ToLower(name)
-	for _, bad := range []string{"sample", "trailer", "featurette"} {
-		if strings.Contains(l, bad) {
+	if strings.HasPrefix(l, ".") {
+		return true
+	}
+	base := strings.TrimSuffix(l, filepath.Ext(l))
+	tokens := strings.FieldsFunc(base, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r >= 0x4e00 && r <= 0x9fff)
+	})
+	for i, tok := range tokens {
+		switch tok {
+		case "sample", "featurette":
 			return true
+		case "trailer":
+			if i == len(tokens)-1 || (i == 0 && !hasReleaseStructure(base)) {
+				return true
+			}
 		}
 	}
-	return strings.HasPrefix(l, ".")
+	return false
+}
+
+// hasReleaseStructure reports whether the name carries an episode marker or a
+// release year, i.e. it looks like a real feature rather than an extra.
+func hasReleaseStructure(base string) bool {
+	if HasSeasonMarker(base) {
+		return true
+	}
+	return len(findYearTokens(base)) > 0
+}
+
+// containerDir reports whether a directory is a generic container (downloads,
+// TV shows, a library root) rather than one specific show.
+func containerDir(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "downloads", "download", "tv", "tv shows", "tvshows", "series", "shows", "show",
+		"videos", "video", "media", "movies", "movie", "television", "anime", "complete",
+		"剧集", "电视剧", "连续剧", "动漫", "影视", "电影":
+		return true
+	}
+	return false
 }
 
 func genericName(s string) bool {

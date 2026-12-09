@@ -126,6 +126,68 @@ func TestScanGroupsDiscStreams(t *testing.T) {
 	}
 }
 
+// TestScanScatteredEpisodes: two shows dropped into one downloads folder stay
+// separate, while episode titles inside a real show folder do not split it.
+func TestScanScatteredEpisodes(t *testing.T) {
+	root := t.TempDir()
+	touch(t, filepath.Join(root, "Downloads", "Show.A.S01E01.mkv"))
+	touch(t, filepath.Join(root, "Downloads", "Show.B.S01E01.mkv"))
+	touch(t, filepath.Join(root, "TV", "Slow Horses", "Slow.Horses.S01E01.Strange.Games.mkv"))
+
+	res, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles := map[string]bool{}
+	for _, s := range res.Series {
+		titles[s.Title] = true
+	}
+	for _, want := range []string{"Show A", "Show B", "Slow Horses"} {
+		if !titles[want] {
+			t.Errorf("series titles %v missing %q", titles, want)
+		}
+	}
+	if len(res.Series) != 3 || len(res.Episodes) != 3 {
+		t.Errorf("series=%d episodes=%d (%+v)", len(res.Series), len(res.Episodes), titles)
+	}
+}
+
+// TestScanSingularSpecialFolder: "Special" (not "Specials") is a season-0
+// folder of the show above it, not a show named "Special".
+func TestScanSingularSpecialFolder(t *testing.T) {
+	root := t.TempDir()
+	touch(t, filepath.Join(root, "灵笼 (2019)", "Special", "灵笼.INCARNATION.2025.前瞻PV.S00E01.WEB-DL.H265.AAC.mp4"))
+	touch(t, filepath.Join(root, "医者 (2017) {tmdb-71712}", "Season 5 - 2160p", "医者.S05E01.2160p.mkv"))
+
+	res, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Series) != 2 {
+		t.Fatalf("series = %d (%+v)", len(res.Series), res.Series)
+	}
+	byTitle := map[string]*Item{}
+	for _, s := range res.Series {
+		byTitle[s.Title] = s
+	}
+	if byTitle["Special"] != nil || byTitle["灵笼"] == nil {
+		t.Errorf("Special folder became a series: %v", byTitle)
+	}
+	if s := byTitle["灵笼"]; s != nil {
+		for _, ep := range res.Episodes {
+			if ep.SeriesKey == s.Key && (ep.Season != 0 || ep.Episode != 1) {
+				t.Errorf("special episode = %+v", ep)
+			}
+		}
+	}
+	if s := byTitle["医者"]; s == nil || s.TMDBHint != 71712 {
+		t.Errorf("tmdb hint series = %+v (series %v)", s, byTitle)
+	}
+	if byTitle["Season 5 - 2160p"] != nil {
+		t.Errorf("season folder became a series: %v", byTitle)
+	}
+}
+
 func TestScanEpisodeFoldersAndBareNumbers(t *testing.T) {
 	root := t.TempDir()
 	touch(t, filepath.Join(root, "The.Planets.2019", "[行星.第一季.01].The.Planets.S1E01.mkv"))

@@ -67,6 +67,32 @@ func TestSearchRetriesWithoutYear(t *testing.T) {
 	}
 }
 
+// TestSearchMovieYearAndEnglish: movies filter with primary_release_year
+// (the "year" parameter was ignored by the configured mirror), and the
+// English fallback searches with language=en-US.
+func TestSearchMovieYearAndEnglish(t *testing.T) {
+	var lang, primary, year string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		lang, primary, year = q.Get("language"), q.Get("primary_release_year"), q.Get("year")
+		w.Write([]byte(`{"results":[{"id":1,"title":"x","release_date":"2019-01-01"}]}`))
+	}))
+	defer srv.Close()
+	c, _ := NewTMDB(TMDBOptions{APIKey: "k", APIBase: srv.URL, Language: "zh-CN", Delay: time.Millisecond})
+	if _, err := c.SearchMovie(context.Background(), "The Captain", 2019); err != nil {
+		t.Fatal(err)
+	}
+	if primary != "2019" || year != "" || lang != "zh-CN" {
+		t.Fatalf("movie search: primary=%q year=%q lang=%q", primary, year, lang)
+	}
+	if _, err := c.SearchMovieEnglish(context.Background(), "The Captain", 2019); err != nil {
+		t.Fatal(err)
+	}
+	if lang != "en-US" {
+		t.Fatalf("English search language = %q", lang)
+	}
+}
+
 func TestTMDBClientV4Token(t *testing.T) {
 	var auth, key string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

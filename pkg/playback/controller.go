@@ -45,6 +45,10 @@ type Controller struct {
 	mu      sync.Mutex
 	current *session
 	ctx     context.Context // set by Consume; parent of local Play sessions
+	// playMu serialises "stop the old session and install the new one".
+	// Concurrent Play commands come from the UI and the remote-control
+	// goroutine; without it two players could start and only one be tracked.
+	playMu sync.Mutex
 }
 
 // New builds a Controller.
@@ -83,6 +87,13 @@ func (c *Controller) dispatch(ctx context.Context, cmd remote.Command) {
 	switch cmd.Type {
 	case remote.CmdPlay:
 		if cmd.Play != nil {
+			// PlayNext/PlayLast append to the running queue ("add to queue")
+			// instead of replacing what is playing now.
+			if s := c.currentSession(); s != nil &&
+				(cmd.Play.Command == remote.PlayNext || cmd.Play.Command == remote.PlayLast) {
+				s.enqueue(cmd.Play.ItemIDs, cmd.Play.Command == remote.PlayLast)
+				return
+			}
 			c.startPlay(ctx, cmd.Play)
 		}
 	case remote.CmdPlaystate:
@@ -102,7 +113,9 @@ func (c *Controller) startPlay(ctx context.Context, req *remote.PlayRequest) {
 		c.log.Warn("play command with no items")
 		return
 	}
-	c.stopCurrent()
+	c.playMu.Lock()
+	defer c.playMu.Unlock()
+	c.stopCurrentLocked()
 
 	sctx, cancel := context.WithCancel(ctx)
 	s := &session{
@@ -231,6 +244,13 @@ func (c *Controller) currentSession() *session {
 
 // stopCurrent tears down the active session, if any.
 func (c *Controller) stopCurrent() {
+	c.playMu.Lock()
+	defer c.playMu.Unlock()
+	c.stopCurrentLocked()
+}
+
+// stopCurrentLocked is stopCurrent for callers already holding playMu.
+func (c *Controller) stopCurrentLocked() {
 	c.mu.Lock()
 	s := c.current
 	c.current = nil

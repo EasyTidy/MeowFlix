@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -106,6 +107,7 @@ type Daemon struct {
 	// 0 means the config file's server. It resets when the daemon restarts.
 	currentServer atomic.Int64
 	local         atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
+	scrapeDBPath  string                       // database currently open in local
 	imageBase     atomic.Value                 // string: TMDB image base for the image proxy
 	libCfg        atomic.Value                 // config.LibraryConfig for the UI
 	scrapeCfg     atomic.Value                 // config.ScrapeConfig for the scraper UI
@@ -124,9 +126,37 @@ type Daemon struct {
 	scrapeCancel  context.CancelFunc
 	logoOnce      sync.Once
 
+	// Background manual identification (see enqueueIdentify).
+	identifyMu       sync.Mutex
+	identifyQueue    chan identifyTask
+	identifyRunning  bool
+	identifyCurrent  string
+	identifyDone     int
+	identifyTotal    int
+	identifyErr      string
+	identifyFinished int
+
+	// Background "repair missing metadata" pass.
+	repairMu       sync.Mutex
+	repairRunning  bool
+	repairCurrent  string
+	repairDone     int
+	repairTotal    int
+	repairFixed    int
+	repairErr      string
+	repairFinished int
+
+	// Trakt integration state.
+	traktMu      sync.Mutex
+	traktErr     string
+	traktCurrent *traktScrobble
+
 	// Owned by the Run goroutine.
-	cfg        *config.Config // last valid config (env applied)
-	shell      *config.Config // last config whose log/ui/tray/update parts were applied
+	cfg        *config.Config                // last valid config (env applied)
+	cfgAtomic  atomic.Pointer[config.Config] // same value, readable from HTTP handlers
+	shell      *config.Config                // last config whose log/ui/tray/update parts were applied
+	exeOnce    sync.Once
+	exePath    string // executable path resolved once, before any in-place update
 	run        *appRun
 	stamp      fileStamp
 	seen       fileStamp
@@ -194,6 +224,28 @@ func (d *Daemon) Run(ctx context.Context) error {
 	update.CleanupOld()
 	d.log.Info("MeowFlix supervisor starting",
 		slog.String("version", d.opts.Build.Version), slog.String("config", d.opts.ConfigPath))
+	// The instance lock is the atomic half of the single-instance check: two
+	// starts racing through the PID record (autostart and a shortcut) would
+	// both pass it and run two daemons with the same device id.
+	release, locked := instance.Lock(d.opts.ConfigPath)
+	if !locked {
+		if d.opts.Mode == ModeConsole {
+			d.log.Error("already running; double-click meowflix.exe to open its settings")
+			return ErrAlreadyRunning
+		}
+		d.log.Info("waiting for the running instance to exit")
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for !locked {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-t.C:
+			}
+			release, locked = instance.Lock(d.opts.ConfigPath)
+		}
+	}
+	defer release()
 	if err := d.awaitSingleInstance(ctx); err != nil {
 		return err
 	}
@@ -388,6 +440,7 @@ func sanitizeShell(cfg *config.Config) *config.Config {
 func (d *Daemon) apply(cfg *config.Config) {
 	old := d.cfg
 	d.cfg = cfg
+	d.cfgAtomic.Store(cfg)
 	d.applyShell(cfg)
 	d.setStatus(func() { d.st.err = i18n.Msg{} })
 
@@ -415,6 +468,10 @@ func coreEqual(a, b *config.Config) bool {
 	strip := func(c *config.Config) string {
 		cp := c.Clone()
 		cp.Log, cp.UI, cp.Tray, cp.Update = config.LogConfig{}, config.UIConfig{}, config.TrayConfig{}, config.UpdateConfig{}
+		// Scrape and library settings are applied live (configureScrape /
+		// libCfg), not by the app instance, so changing them must not restart
+		// the cast session or kill local playback.
+		cp.Scrape, cp.Library = config.ScrapeConfig{}, config.LibraryConfig{}
 		return fmt.Sprintf("%+v", *cp)
 	}
 	return strip(a) == strip(b)
@@ -447,6 +504,7 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 
 func (d *Daemon) configureLog(c config.LogConfig) {
 	d.level.Set(ParseLevel(c.Level))
+	d.sink.setMask(c.MaskSensitive)
 	file := c.File
 	if file != "" {
 		// Relative to the config file, not the working directory: the
@@ -465,6 +523,39 @@ func (d *Daemon) configureLog(c config.LogConfig) {
 	}
 	d.setStatus(func() { d.st.logFile = file })
 }
+
+// safeGo runs fn in a goroutine with a recover, so a panic in a background
+// task (scan, backfill, update check) logs instead of killing the daemon.
+func (d *Daemon) safeGo(task string, fn func()) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				d.log.Error("background task panicked", slog.String("task", task),
+					slog.Any("panic", r), slog.String("stack", string(debug.Stack())))
+			}
+		}()
+		fn()
+	}()
+}
+
+// executable returns the path of this binary, resolved once at startup.
+// After an in-place update os.Executable can resolve to the renamed/deleted
+// ".old" file on Linux.
+func (d *Daemon) executable() string {
+	d.exeOnce.Do(func() {
+		if p, err := os.Executable(); err == nil {
+			if resolved, err := filepath.EvalSymlinks(p); err == nil {
+				p = resolved
+			}
+			d.exePath = p
+		}
+	})
+	return d.exePath
+}
+
+// config returns the current config for goroutines outside the supervisor
+// loop (HTTP handlers), or nil before the first valid config was loaded.
+func (d *Daemon) config() *config.Config { return d.cfgAtomic.Load() }
 
 // ---- app lifecycle ------------------------------------------------------------
 
@@ -490,7 +581,15 @@ func (d *Daemon) startApp() {
 	a := app.New(&cfg, d.log, filepath.Dir(d.opts.ConfigPath))
 	ctx, cancel := context.WithCancel(d.ctx)
 	r := &appRun{app: a, cancel: cancel, done: make(chan error, 1), started: time.Now()}
-	go func() { r.done <- a.Run(ctx) }()
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				d.log.Error("app panicked", slog.Any("panic", rec), slog.String("stack", string(debug.Stack())))
+				r.done <- fmt.Errorf("app panic: %v", rec)
+			}
+		}()
+		r.done <- a.Run(ctx)
+	}()
 	d.run = r
 	d.curApp.Store(a)
 	d.setStatus(func() {
@@ -642,11 +741,12 @@ func nowPlaying(a *app.App) *playback.NowPlaying {
 
 // configureScrape opens (or closes) the local scraped-library database.
 func (d *Daemon) configureScrape(c config.ScrapeConfig) {
-	if old := d.local.Swap(nil); old != nil {
-		_ = old.Close()
-	}
 	d.setNote("scrape", i18n.Msg{})
 	if !c.Enabled {
+		if old := d.local.Swap(nil); old != nil {
+			_ = old.Close()
+		}
+		d.scrapeDBPath = ""
 		if c.TMDB.ImageBase == "" {
 			c.TMDB.ImageBase = config.DefaultTMDBImages
 		}
@@ -661,19 +761,32 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 	if !filepath.IsAbs(db) {
 		db = filepath.Join(filepath.Dir(d.opts.ConfigPath), db)
 	}
+	// Same database already open: this is a settings-only change. Closing and
+	// reopening it made a running scan (and the page's own reads) use a closed
+	// handle, and restarted the cast session for no reason.
+	if st := d.local.Load(); st != nil && db == d.scrapeDBPath {
+		c = d.mergeScrapeSettings(st, c)
+		d.imageBase.Store(orDefaultStr(c.TMDB.ImageBase, config.DefaultTMDBImages))
+		d.scrapeCfg.Store(c)
+		return
+	}
+	if old := d.local.Swap(nil); old != nil {
+		_ = old.Close()
+	}
 	st, err := scrape.Open(db)
 	if err != nil {
 		d.log.Error("local library unavailable", slog.String("path", db), slog.String("err", err.Error()))
 		d.setNote("scrape", i18n.M("本地刮削库不可用：%s", err))
 		return
 	}
+	d.scrapeDBPath = db
 	d.local.Store(st)
 	c = d.mergeScrapeSettings(st, c)
 	d.imageBase.Store(orDefaultStr(c.TMDB.ImageBase, config.DefaultTMDBImages))
 	d.scrapeCfg.Store(c)
 	d.log.Info("local library ready", slog.String("db", db))
 	if c.TMDB.APIKey != "" {
-		d.logoOnce.Do(func() { go d.backfillLogos(st) })
+		d.logoOnce.Do(func() { d.safeGo("logo backfill", func() { d.backfillLogos(st) }) })
 	}
 }
 
@@ -748,7 +861,7 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	title := it.Title
 	if it.Kind == scrape.KindSeries {
 		eps, _, err := st.ListItems(scrape.Query{
-			Kind: scrape.KindEpisode, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500,
+			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 5000,
 		})
 		if err != nil {
 			return err
@@ -757,7 +870,7 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 			return i18n.Errorf("该剧集没有可用剧集")
 		}
 		target = &eps[0]
-		if ep, _, _, ok, err := st.ResumeEpisode(it.Key); err == nil && ok {
+		if ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
 			target = &ep
 		}
 		if target.Title != "" {
@@ -787,17 +900,54 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 			start = pos
 		}
 	}
+	scr := d.startTraktScrobble(st, target, start)
+	d.setScrobble(scr)
 	last := time.Now()
-	return a.PlayLocal(paths, title, start, opts.Audio, func(pos, dur float64) {
+	err = a.PlayLocal(paths, title, start, opts.Audio, func(pos, dur float64) {
+		if scr != nil {
+			scr.progress(pos, dur)
+		}
 		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
 			_ = st.SetProgress(target.ID, pos, dur)
 			last = time.Now()
 		}
+	}, func(pos, dur float64) {
+		if scr != nil {
+			scr.progress(pos, dur)
+			scr.finish()
+		}
 	})
+	if err != nil {
+		d.stopScrobble()
+	}
+	return err
+}
+
+// LocalWatched implements ui.Backend: mark a movie/episode watched (100%
+// progress) or clear its progress; a series marks all its episodes.
+func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf("本地刮削库未启用或不可用")
+	}
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return err
+	}
+	if it.Kind == scrape.KindSeries {
+		err = st.SetSeriesWatched(it.LibraryID, it.Key, watched)
+	} else {
+		err = st.SetItemWatched(itemID, watched)
+	}
+	if err == nil {
+		d.traktPushWatched(st, it, watched)
+	}
+	return err
 }
 
 // LocalStop implements ui.Backend.
 func (d *Daemon) LocalStop() error {
+	d.stopScrobble()
 	if a := d.curApp.Load(); a != nil {
 		a.StopLocal()
 	}

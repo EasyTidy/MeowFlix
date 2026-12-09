@@ -25,6 +25,10 @@ const (
 	setTMDBLanguage = "tmdb.language"
 	setWriteNFO     = "scrape.write_nfo"
 	setImages       = "scrape.download_images"
+	// setRootsImported records that the config's roots were imported once.
+	// Without it, deleting the last library made the next reload import the
+	// (still present) config root again as a new library with a new ID.
+	setRootsImported = "scrape.roots_imported"
 )
 
 // mergeScrapeSettings overlays the SQLite settings on the config (seeding the
@@ -66,13 +70,15 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 	if v, ok := kv[setTMDBKey]; ok {
 		c.TMDB.APIKey = v
 	}
-	if v, ok := kv[setTMDBAPI]; ok && v != "" {
+	// An empty value is meaningful ("use the official/default endpoint");
+	// ignoring it kept the old mirror address in use after the page cleared it.
+	if v, ok := kv[setTMDBAPI]; ok {
 		c.TMDB.APIBase = v
 	}
-	if v, ok := kv[setTMDBImage]; ok && v != "" {
+	if v, ok := kv[setTMDBImage]; ok {
 		c.TMDB.ImageBase = v
 	}
-	if v, ok := kv[setTMDBLanguage]; ok && v != "" {
+	if v, ok := kv[setTMDBLanguage]; ok {
 		c.TMDB.Language = v
 	}
 	if v, ok := kv[setWriteNFO]; ok {
@@ -87,15 +93,22 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 		d.log.Warn("read libraries", "err", err)
 		return c
 	}
-	if len(libs) == 0 && len(c.Roots) > 0 {
-		for _, r := range c.Roots {
-			if _, err := st.AddLibraryFull(filepath.Base(filepath.Clean(r.Path)), r.Path, r.Kind); err != nil {
-				d.log.Warn("import scrape root", "path", r.Path, "err", err)
+	// Import the config roots exactly once. Re-importing after the user
+	// deleted every library resurrected it with a fresh id and no items.
+	if _, done := kv[setRootsImported]; !done && len(c.Roots) > 0 {
+		if len(libs) == 0 {
+			for _, r := range c.Roots {
+				if _, err := st.AddLibraryFull(filepath.Base(filepath.Clean(r.Path)), r.Path, r.Kind); err != nil {
+					d.log.Warn("import scrape root", "path", r.Path, "err", err)
+				}
+			}
+			if libs, err = st.Libraries(); err != nil {
+				return c
 			}
 		}
-		if libs, err = st.Libraries(); err != nil {
-			return c
-		}
+		// Mark the config as consumed even when the DB already had rows, so a
+		// later "delete all libraries" cannot resurrect the YAML roots.
+		_ = st.SetSettings(map[string]string{setRootsImported: "1"})
 	}
 	// Backfill names for libraries created before the column existed.
 	for i := range libs {
@@ -106,12 +119,16 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 			}
 		}
 	}
-	c.Roots = c.Roots[:0]
+	// Build a new slice: reusing c.Roots' backing array mutated the caller's
+	// config when the lengths differed (M8), so every settings save looked
+	// like a change and reopened SQLite / restarted the cast session.
+	roots := make([]config.ScrapeRoot, 0, len(libs))
 	for _, l := range libs {
 		if l.Enabled {
-			c.Roots = append(c.Roots, config.ScrapeRoot{Path: l.Root, Kind: l.Kind})
+			roots = append(roots, config.ScrapeRoot{Path: l.Root, Kind: l.Kind})
 		}
 	}
+	c.Roots = roots
 	return c
 }
 

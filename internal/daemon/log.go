@@ -4,9 +4,27 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 )
+
+// maxLogSize is when the log file is rotated to path+".1" (one old file kept).
+const maxLogSize = 10 << 20
+
+var maskPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(api_key=)[^&\s"']+`),
+	regexp.MustCompile(`(?i)(X-Emby-Token\s*[:=]\s*)[^\s"',]+`),
+	regexp.MustCompile(`(?i)(Token=")[^"]*`),
+	regexp.MustCompile(`(?i)("?(?:password|api_key|token)"?\s*[=:]\s*"?)[^",\s&}]+`),
+}
+
+func maskSecrets(p []byte) []byte {
+	for _, re := range maskPatterns {
+		p = re.ReplaceAll(p, []byte("${1}***"))
+	}
+	return p
+}
 
 // logSink is an io.Writer whose destination (stderr or a file) can be
 // swapped at runtime, so log.file / log.level apply on config reload without
@@ -16,14 +34,50 @@ type logSink struct {
 	w    io.Writer
 	f    *os.File
 	path string
+	mask bool
 }
 
 func newLogSink() *logSink { return &logSink{w: os.Stderr} }
 
+// setMask turns log.mask_sensitive on or off. It existed in the config but no
+// code read it, so tokens written through log lines were never redacted.
+func (s *logSink) setMask(on bool) {
+	s.mu.Lock()
+	s.mask = on
+	s.mu.Unlock()
+}
+
 func (s *logSink) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.mask {
+		p = maskSecrets(p)
+	}
+	if s.f != nil {
+		if fi, err := s.f.Stat(); err == nil && fi.Size() > maxLogSize {
+			s.rotateLocked()
+		}
+	}
 	return s.w.Write(p)
+}
+
+// rotateLocked renames the current log to path+".1" and reopens an empty one.
+func (s *logSink) rotateLocked() {
+	if s.path == "" || s.f == nil {
+		return
+	}
+	_ = s.f.Close()
+	s.f = nil
+	old := s.path + ".1"
+	_ = os.Remove(old)
+	_ = os.Rename(s.path, old)
+	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		s.w = os.Stderr
+		s.path = ""
+		return
+	}
+	s.f, s.w = f, f
 }
 
 // setFile switches output to path ("" = stderr). On failure output stays on

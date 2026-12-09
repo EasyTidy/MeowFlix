@@ -75,6 +75,14 @@ func (c *Client) ResolveItem(ctx context.Context, itemID string) (*mediaserver.M
 	if len(item.Sources) > 0 {
 		item.RunTimeTicks = item.Sources[0].RunTimeTicks
 	}
+	// PlaybackInfo carries only the media sources; without this second lookup
+	// the player window and "now playing" showed the first source's file name
+	// instead of the movie/episode title. Best effort: a failure keeps the
+	// source-name fallback.
+	if li, err := c.Item(ctx, itemID); err == nil && li != nil {
+		item.Name = strings.TrimSpace(li.Name)
+		item.SeriesName = strings.TrimSpace(li.SeriesName)
+	}
 	return item, nil
 }
 

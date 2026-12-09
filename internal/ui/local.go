@@ -30,10 +30,15 @@ type LocalLibrary interface {
 	Collection(id int64) (*scrape.Collection, error)
 	Continue(libraryID int64, limit int) ([]scrape.ContinueItem, error)
 	RandomFeatured(limit int) ([]scrape.Item, error)
+	IndexSignature() (count int, updated int64, err error)
 	Progress(itemID int64) (position, duration float64, ok bool)
-	ResumeEpisode(seriesKey string) (scrape.Item, float64, float64, bool, error)
+	ProgressBatch(itemIDs []int64) (map[int64]scrape.WatchInfo, error)
+	SeriesPlayed(libraryID int64, seriesKeys []string) (map[string]bool, error)
+	ResumeEpisode(libraryID int64, seriesKey string) (scrape.Item, float64, float64, bool, error)
 	ItemByKey(kind scrape.Kind, key string) (*scrape.Item, error)
 	SetItemFavorite(id int64, favorite bool) error
+	SetItemWatched(id int64, watched bool) error
+	SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error
 }
 
 // localItem is the JSON shape the library page already understands, with
@@ -59,6 +64,7 @@ type localItem struct {
 	Position     float64       `json:"position,omitempty"`
 	Duration     float64       `json:"duration,omitempty"`
 	Progress     float64       `json:"played_percentage,omitempty"`
+	Played       bool          `json:"played,omitempty"`
 	PrimaryURL   string        `json:"primary_url,omitempty"`
 	BackdropURL  string        `json:"backdrop_url,omitempty"`
 	ThumbURL     string        `json:"thumb_url,omitempty"`
@@ -73,6 +79,10 @@ type localItem struct {
 	// Paths is only set by the detail endpoint (not list/home responses): the
 	// files of a movie (best version first), an episode file, or a series dir.
 	Paths []string `json:"paths,omitempty"`
+	// LibraryID is not sent to the page; it scopes per-series play state.
+	LibraryID int64 `json:"-"`
+	// added orders merged movie+series lists; not sent to the page.
+	added time.Time `json:"-"`
 }
 
 // localPerson is one cast/crew member shown on the detail page only.
@@ -98,6 +108,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/collections", h.localCollections)
 	mux.HandleFunc("GET /api/local/collection/{id}", h.localCollection)
 	mux.HandleFunc("POST /api/local/favorite", h.localFavorite)
+	mux.HandleFunc("POST /api/local/watched", h.localWatched)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
@@ -121,7 +132,8 @@ func cleanDisplayName(s string) string {
 // toLocalItem converts a stored item, adding image proxy URLs.
 func (h *handler) toLocalItem(it scrape.Item) localItem {
 	d := localItem{
-		ID: it.ID, Name: cleanDisplayName(it.Title), Overview: it.Overview, Year: it.Year, YearEnd: it.EndYear, Status: it.Status,
+		ID: it.ID, LibraryID: it.LibraryID, Name: cleanDisplayName(it.Title), Overview: it.Overview,
+		Year: it.Year, YearEnd: it.EndYear, Status: it.Status,
 		Rating: it.Rating, Season: it.Season, Episode: it.Episode,
 		SeriesKey: it.SeriesKey, TMDBID: it.TMDBID, MatchState: string(it.State),
 		Favorite:       it.Favorite,
@@ -130,6 +142,10 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		CollectionID:   it.CollectionID,
 		CollectionName: it.CollectionName,
 		RuntimeTicks:   int64(it.Runtime) * 60 * 10_000_000,
+	}
+	d.added = it.CreatedAt
+	if d.added.IsZero() {
+		d.added = it.UpdatedAt
 	}
 	switch it.Kind {
 	case scrape.KindMovie:
@@ -181,11 +197,16 @@ func (h *handler) localImageURL(path, size string) string {
 // to the home keeps the same billboard; restarting picks a new set. Playback
 // progress is read fresh on every call so "继续播放" reflects the latest watch.
 func (h *handler) featuredItems(st LocalLibrary) []localItem {
+	// Re-draw when the index changed (scan finished, item matched, library
+	// deleted, favorite toggled) and never cache an empty result: a fresh
+	// install used to show no billboard until the daemon restarted.
+	count, updated, _ := st.IndexSignature()
 	h.featuredMu.Lock()
-	if !h.featuredDone {
+	if !h.featuredDone || h.featuredCount != count || h.featuredUpdated != updated {
 		if items, err := st.RandomFeatured(10); err == nil {
 			h.featuredRaw = items
-			h.featuredDone = true
+			h.featuredDone = len(items) > 0
+			h.featuredCount, h.featuredUpdated = count, updated
 		}
 	}
 	raw := h.featuredRaw
@@ -200,7 +221,7 @@ func (h *handler) featuredItems(st LocalLibrary) []localItem {
 				d.Position, d.Duration = pos, dur
 			}
 		case scrape.KindSeries:
-			if _, pos, dur, ok, err := st.ResumeEpisode(it.Key); err == nil && ok {
+			if _, pos, dur, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
 				d.Position, d.Duration = pos, dur
 			}
 		}
@@ -310,7 +331,7 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 
 	// Recently added and top rated, movies and series mixed.
 	combined := func(query scrape.Query) []localItem {
-		var out []localItem
+		out := make([]localItem, 0)
 		for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries} {
 			q := query
 			q.Kind = kind
@@ -337,6 +358,10 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	if ambient == "" {
 		ambient = "follow"
 	}
+	featured = h.decorateWatch(st, featured)
+	for i := range rows {
+		rows[i].Items = h.decorateWatch(st, rows[i].Items)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"featured": featured, "genres": genres, "rows": rows, "ambient": ambient,
 		"nav_genres": settings.NavGenres, "top_fade": settings.TopFade,
@@ -355,6 +380,10 @@ func sortLocalItems(items []localItem, by scrape.Sort) {
 		case scrape.SortYear:
 			if a.Year != b.Year {
 				return a.Year > b.Year
+			}
+		case scrape.SortUpdated:
+			if !a.added.Equal(b.added) {
+				return a.added.After(b.added)
 			}
 		}
 		return a.Name < b.Name
@@ -435,7 +464,73 @@ func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
+	out = h.decorateWatch(st, out)
 	writeJSON(w, http.StatusOK, map[string]any{"collection": h.toLocalCollection(*c), "items": out})
+}
+
+// decorateWatch fills play state on list items: movies/episodes from their
+// saved progress, series from "all episodes finished". Without it the hover
+// buttons could not tell watched items from unwatched ones.
+func (h *handler) decorateWatch(st LocalLibrary, items []localItem) []localItem {
+	var ids []int64
+	keysByLib := map[int64][]string{}
+	for i := range items {
+		switch items[i].Type {
+		case "Movie", "Episode":
+			ids = append(ids, items[i].ID)
+		case "Series":
+			if items[i].SeriesKey != "" {
+				keysByLib[items[i].LibraryID] = append(keysByLib[items[i].LibraryID], items[i].SeriesKey)
+			}
+		}
+	}
+	if len(ids) > 0 {
+		if m, err := st.ProgressBatch(ids); err == nil {
+			for i := range items {
+				w, ok := m[items[i].ID]
+				if !ok {
+					continue
+				}
+				items[i].Position, items[i].Duration = w.Position, w.Duration
+				if w.Duration > 0 {
+					items[i].Progress = w.Position / w.Duration * 100
+				}
+				items[i].Played = w.Played()
+			}
+		}
+	}
+	for lib, keys := range keysByLib {
+		m, err := st.SeriesPlayed(lib, keys)
+		if err != nil {
+			continue
+		}
+		for i := range items {
+			if items[i].Type != "Series" {
+				continue
+			}
+			if played, ok := m[items[i].SeriesKey]; ok {
+				items[i].Played = played
+			}
+		}
+	}
+	return items
+}
+
+// localWatched marks a movie/episode/series watched or clears its progress.
+func (h *handler) localWatched(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID      int64 `json:"id"`
+		Watched bool  `json:"watched"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		return
+	}
+	if err := h.b.LocalWatched(req.ID, req.Watched); err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID, "watched": req.Watched})
 }
 
 // localFavorite toggles the favorite flag of one item.
@@ -495,6 +590,7 @@ func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
+	out = h.decorateWatch(st, out)
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": total})
 }
 
@@ -521,19 +617,32 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	// progress, a series uses the most recently watched unfinished episode.
 	d := h.toLocalItem(*it)
 	d.Paths = it.Paths
+	// A movie that is the only one held from its TMDB franchise is shown as a
+	// plain movie: no "合集：..." link, because the collection page would hold
+	// nothing but that same movie. The stored fields stay intact, so the
+	// collection appears as soon as a second film is added.
+	if d.CollectionID > 0 {
+		if c, err := st.Collection(d.CollectionID); err != nil || c == nil {
+			d.CollectionID, d.CollectionName = 0, ""
+		}
+	}
 	switch it.Kind {
-	case scrape.KindMovie:
-		if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
-			d.Position, d.Duration = pos, dur
+	case scrape.KindMovie, scrape.KindEpisode:
+		if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 {
+			d.Played = dur > 0 && pos >= dur*0.95
+			if !d.Played {
+				d.Position, d.Duration = pos, dur
+			}
 		}
 	case scrape.KindSeries:
-		if _, pos, dur, ok, err := st.ResumeEpisode(it.Key); err == nil && ok {
+		if m, err := st.SeriesPlayed(it.LibraryID, []string{it.Key}); err == nil {
+			d.Played = m[it.Key]
+		}
+		if _, pos, dur, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
 			d.Position, d.Duration = pos, dur
 		}
-	case scrape.KindEpisode:
-		if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
-			d.Position, d.Duration = pos, dur
-		}
+	}
+	if it.Kind == scrape.KindEpisode {
 		// The episode detail page borrows the parent series' art and name.
 		if it.SeriesKey != "" {
 			if ser, err := st.ItemByKey(scrape.KindSeries, it.SeriesKey); err == nil && ser != nil {
@@ -585,7 +694,7 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	}
 	doc := map[string]any{"item": d, "ambient": ambient, "top_fade": settings.TopFade}
 	if it.Kind == scrape.KindSeries {
-		eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500})
+		eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 5000})
 		if err != nil {
 			writeErr(w, r, http.StatusInternalServerError, err)
 			return
@@ -617,7 +726,7 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": []localItem{}, "total": 0})
 		return
 	}
-	var out []localItem
+	out := make([]localItem, 0)
 	for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries, scrape.KindEpisode} {
 		items, _, err := st.ListItems(scrape.Query{Kind: kind, Search: term, Limit: 30, Sort: scrape.SortTitle})
 		if err != nil {
@@ -628,6 +737,7 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 			out = append(out, h.toLocalItem(it))
 		}
 	}
+	out = h.decorateWatch(st, out)
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": len(out)})
 }
 

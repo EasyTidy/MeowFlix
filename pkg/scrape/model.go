@@ -64,7 +64,10 @@ type Item struct {
 	State     MatchState `json:"match_state"`
 	Score     float64    `json:"match_score,omitempty"`
 	UpdatedAt time.Time  `json:"updated_at,omitempty"`
-	Favorite  bool       `json:"favorite,omitempty"`
+	// CreatedAt is when the row was first inserted; rescans keep it so
+	// "recently added" does not reshuffle on every scan.
+	CreatedAt time.Time `json:"created_at,omitempty"`
+	Favorite  bool      `json:"favorite,omitempty"`
 	// TMDB movie collection (franchise) this movie belongs to.
 	CollectionID       int64  `json:"collection_id,omitempty"`
 	CollectionName     string `json:"collection_name,omitempty"`
@@ -73,6 +76,33 @@ type Item struct {
 	// CollectionChecked records that the collection lookup ran (even when the
 	// movie has no collection), so backfills do not retry forever.
 	CollectionChecked bool `json:"-"`
+	// TMDBHint is an explicit id parsed from a folder annotation such as
+	// "{tmdb-12345}"; it skips the title search entirely.
+	TMDBHint int64 `json:"-"`
+
+	// searchTitle/searchYear keep the freshly parsed name and year for this
+	// pass. Title/Year may already hold the previous match's metadata (kept
+	// for display while matching); searching with those would re-search a
+	// wrong match's title and could never correct it.
+	searchTitle string
+	searchYear  int
+	searchSet   bool
+}
+
+// searchName is the title to query TMDB with (the parsed name, not the
+// previous match's title).
+func (it *Item) searchName() string {
+	if it.searchSet {
+		return it.searchTitle
+	}
+	return it.Title
+}
+
+func (it *Item) searchYearOr() int {
+	if it.searchSet {
+		return it.searchYear
+	}
+	return it.Year
 }
 
 // Collection is a TMDB movie collection as present in the local index: the
@@ -85,6 +115,18 @@ type Collection struct {
 	Count    int    `json:"count"`
 	Year     int    `json:"year,omitempty"`
 	EndYear  int    `json:"year_end,omitempty"`
+}
+
+// WatchInfo is the saved local playback progress of an item.
+type WatchInfo struct {
+	Position float64 `json:"position"`
+	Duration float64 `json:"duration"`
+}
+
+// Played reports whether the saved progress counts as finished (the same
+// threshold the "continue watching" query uses).
+func (w WatchInfo) Played() bool {
+	return w.Duration > 0 && w.Position >= w.Duration*0.95
 }
 
 // Person is one cast or key crew member stored with an item.

@@ -34,6 +34,25 @@ type ScrapeStatus struct {
 	// directories with no video files below them (excluded from the index).
 	Dirs      int `json:"dirs,omitempty"`
 	EmptyDirs int `json:"empty_dirs,omitempty"`
+
+	// Background identification (manual match / refresh). It runs in the
+	// daemon so closing the settings window does not stop it; the page shows
+	// it in the same bottom-right bubble as a scan.
+	IdentifyRunning  bool   `json:"identify_running"`
+	IdentifyCurrent  string `json:"identify_current,omitempty"`
+	IdentifyDone     int    `json:"identify_done"`
+	IdentifyTotal    int    `json:"identify_total"`
+	IdentifyError    string `json:"identify_error,omitempty"`
+	IdentifyFinished int    `json:"identify_finished"`
+
+	// Background "repair missing metadata" pass.
+	RepairRunning  bool   `json:"repair_running"`
+	RepairCurrent  string `json:"repair_current,omitempty"`
+	RepairDone     int    `json:"repair_done"`
+	RepairTotal    int    `json:"repair_total"`
+	RepairFixed    int    `json:"repair_fixed"`
+	RepairError    string `json:"repair_error,omitempty"`
+	RepairFinished int    `json:"repair_finished"`
 }
 
 // ScrapeSettings are the library/scraper settings stored in SQLite.
@@ -73,9 +92,11 @@ func (h *handler) scrapeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fs/dirs", h.browseDirs)
 	mux.HandleFunc("POST /api/scrape/scan", h.scrapeScan)
 	mux.HandleFunc("POST /api/scrape/cancel", h.scrapeCancel)
+	mux.HandleFunc("POST /api/scrape/repair", h.scrapeRepair)
 	mux.HandleFunc("GET /api/scrape/items", h.scrapeItems)
 	mux.HandleFunc("GET /api/scrape/search", h.scrapeSearch)
 	mux.HandleFunc("POST /api/scrape/match", h.scrapeMatch)
+	mux.HandleFunc("POST /api/scrape/refresh", h.scrapeRefresh)
 }
 
 func (h *handler) scrapeStatus(w http.ResponseWriter, _ *http.Request) {
@@ -114,6 +135,14 @@ func (h *handler) scrapeScan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.b.ScrapeStatus())
 }
 
+func (h *handler) scrapeRepair(w http.ResponseWriter, r *http.Request) {
+	if err := h.b.ScrapeRepair(); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h.b.ScrapeStatus())
+}
+
 func (h *handler) scrapeCancel(w http.ResponseWriter, r *http.Request) {
 	h.b.ScrapeCancel()
 	writeJSON(w, http.StatusOK, h.b.ScrapeStatus())
@@ -132,7 +161,7 @@ func (h *handler) scrapeItems(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 200 {
 		limit = 80
 	}
-	var out []localItem
+	out := make([]localItem, 0)
 	for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries} {
 		items, _, err := st.ListItems(scrape.Query{Kind: kind, State: state, Limit: limit, Sort: scrape.SortTitle})
 		if err != nil {
@@ -161,6 +190,25 @@ func (h *handler) scrapeSearch(w http.ResponseWriter, r *http.Request) {
 		hits[i].Poster = h.localImageURL(hits[i].Poster, "w92")
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": hits})
+}
+
+// scrapeRefresh re-fetches metadata for an already matched item, keeping its
+// automatic/manual state.
+func (h *handler) scrapeRefresh(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := h.b.ScrapeRefresh(ctx, req.ID); err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (h *handler) scrapeMatch(w http.ResponseWriter, r *http.Request) {

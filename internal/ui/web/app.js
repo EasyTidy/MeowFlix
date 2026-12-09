@@ -66,6 +66,7 @@ const SECTIONS = [
 
 const $ = (sel) => document.querySelector(sel);
 let loaded = null;   // config as last loaded from the server
+let configRevision = ""; // hash of the file that produced `loaded`
 let activeSettingsTab = "";
 let envKeys = [];
 
@@ -358,6 +359,7 @@ async function refreshStatus() {
 async function loadConfig() {
   const doc = await api("GET", "api/config");
   loaded = doc.config;
+  configRevision = doc.revision || "";
   const pe = $("#parse-error");
   pe.hidden = !doc.parse_error;
   pe.textContent = doc.parse_error
@@ -427,6 +429,7 @@ async function showSettingsTab(name) {
     await loadConfig();
     await loadLibraries();
     await loadScrape();
+    await loadTrakt();
   } else if (name !== "about") await loadConfig();
   if (name === "emby") await loadEmbyServers();
 }
@@ -440,8 +443,12 @@ async function toggleNavPosition() {
     const cfg = doc.config;
     const next = cfg.ui?.nav === "side" ? "top" : "side";
     cfg.ui = Object.assign({}, cfg.ui, { nav: next });
+    cfg.revision = doc.revision || "";
     const s = await api("PUT", "api/config", cfg);
     renderStatus(s);
+    // Refresh the cached form base so a later save does not put the old
+    // navigation position back.
+    await loadConfig();
     say(t(next === "side" ? "已切换到侧边导航" : "已切换到顶部导航"));
   } catch (e) {
     say(t("切换失败：") + e.message, true);
@@ -644,7 +651,13 @@ async function activateEmby(id) {
 
 document.addEventListener("DOMContentLoaded", async () => {
   for (const b of document.querySelectorAll(".tabs button")) {
-    b.addEventListener("click", () => showSettingsTab(b.dataset.tab));
+    b.addEventListener("click", () => {
+      // Keep the open tab in the URL so a status refresh / source switch
+      // (which calls route()) does not kick the user back to the settings hub.
+      const target = `#/settings/${b.dataset.tab}`;
+      if (location.hash !== target) location.hash = target;
+      else showSettingsTab(b.dataset.tab);
+    });
   }
   $("#settings-back")?.addEventListener("click", () => {
     showSettingsHub();
@@ -657,12 +670,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     const btn = ev.submitter || $("#form button[type=submit]");
     busy(btn, async () => {
       try {
-        const s = await api("PUT", "api/config", collect());
+        const body = collect();
+        body.revision = configRevision;
+        const s = await api("PUT", "api/config", body);
         renderStatus(s);
-        await loadConfig();
+        // Saving ui.listen/ui.enabled restarts the settings server; the
+        // follow-up read can lose the connection, which is not a save error.
+        try { await loadConfig(); } catch { /* server is restarting */ }
         window.meowTheme?.clearOverride();
         window.meowLang.clearOverride();
-        try { sessionStorage.removeItem("meowflix-home-scheme"); } catch { /* ignore */ }
         flash($("#save-msg"), t("已保存。"), true);
       } catch (e) {
         flash($("#save-msg"), t("保存失败：") + e.message, false);
@@ -826,6 +842,100 @@ async function loadYAML() {
   }
 }
 
+// ---- Trakt -------------------------------------------------------------------
+
+let traktStatus = { configured: false, connected: false };
+let traktPolling = null;
+
+async function loadTrakt() {
+  try {
+    traktStatus = await api("GET", "api/trakt/status");
+  } catch {
+    traktStatus = { configured: false, connected: false };
+  }
+  renderTrakt();
+}
+
+function renderTrakt() {
+  const s = traktStatus || {};
+  const badge = $("#trakt-state");
+  if (badge) {
+    let text = t("未配置"), cls = "badge";
+    if (s.connected) { text = t("已连接"); cls += " running"; }
+    else if (s.configured) { text = t("未连接"); cls += " starting"; }
+    if (s.error) { text = t("同步出错"); cls += " config_error"; }
+    badge.className = cls;
+    badge.textContent = text;
+    badge.title = s.error || "";
+  }
+  const idEl = $("#trakt-client-id");
+  if (idEl && !idEl.value) idEl.value = s.client_id || "";
+  const secret = $("#trakt-client-secret");
+  if (secret) {
+    secret.placeholder = t(s.client_secret_set ? "已保存（留空不修改）" : "Trakt Client Secret");
+  }
+  const connect = $("#trakt-connect");
+  const disconnect = $("#trakt-disconnect");
+  if (connect) connect.hidden = !!s.connected;
+  if (disconnect) disconnect.hidden = !s.connected;
+}
+
+async function saveTraktSettings() {
+  const clientID = ($("#trakt-client-id")?.value || "").trim();
+  const clientSecret = $("#trakt-client-secret")?.value || "";
+  traktStatus = await api("POST", "api/trakt/settings", { client_id: clientID, client_secret: clientSecret });
+  const secret = $("#trakt-client-secret");
+  if (secret) secret.value = "";
+  renderTrakt();
+  return traktStatus;
+}
+
+async function connectTrakt() {
+  const msg = $("#trakt-msg");
+  try {
+    await saveTraktSettings();
+    const dev = await api("POST", "api/trakt/device", {});
+    $("#trakt-device").hidden = false;
+    $("#trakt-code").textContent = dev.user_code || "";
+    const link = $("#trakt-verify");
+    if (link && dev.verification_url) link.href = dev.verification_url;
+    const note = $("#trakt-device-msg");
+    if (note) note.textContent = t("等待授权…");
+    clearTimeout(traktPolling);
+    const interval = Math.max(2, dev.interval || 5) * 1000;
+    const poll = async () => {
+      try {
+        const r = await api("POST", "api/trakt/device/poll", { device_code: dev.device_code });
+        if (r.status === "connected") {
+          $("#trakt-device").hidden = true;
+          await loadTrakt();
+          toast(t("Trakt 已连接"));
+          return;
+        }
+        if (note) note.textContent = r.status === "slow_down" ? t("请稍候…") : t("等待授权…");
+        traktPolling = setTimeout(poll, interval);
+      } catch (e) {
+        if (note) note.textContent = e.message;
+      }
+    };
+    traktPolling = setTimeout(poll, interval);
+  } catch (e) {
+    if (msg) { msg.textContent = e.message; msg.className = "err"; }
+  }
+}
+
+async function disconnectTrakt() {
+  try {
+    traktStatus = await api("POST", "api/trakt/disconnect", {});
+    clearTimeout(traktPolling);
+    $("#trakt-device").hidden = true;
+    renderTrakt();
+    toast(t("已断开 Trakt"));
+  } catch (e) {
+    toast(t("操作失败：") + e.message, true);
+  }
+}
+
 // ---- scraper page -------------------------------------------------------------
 
 let scrapePoll = null;
@@ -835,6 +945,13 @@ let scanStatusBusy = false;
 let lastScanErr = "";
 let scanRefreshKey = "";
 let lastLiveRefresh = 0;
+// Background identification (manual match / refresh) follows the same status
+// poll as scanning and shows in the same bottom-right bubble.
+let identifyFinishedSeen = -1;
+let identifyWatchUntil = 0;
+let repairFinishedSeen = -1;
+let repairWatchUntil = 0;
+let lastScrapeStatus = null;
 
 const SCAN_PHASES = { scan: "扫描目录", match: "匹配 TMDB", write: "写入元数据" };
 
@@ -880,6 +997,30 @@ function scanPhaseText(s) {
 function renderScanBubble(s) {
   const bubble = $("#scan-bubble");
   if (!bubble) return;
+  if (s.repair_running) {
+    scanWasRunning = false;
+    bubble.hidden = false;
+    bubble.title = t("扫描缺失数据");
+    const pct = s.repair_total ? Math.min(100, Math.round((s.repair_done / s.repair_total) * 100)) : 0;
+    bubble.style.setProperty("--pct", String(pct));
+    $("#scan-bubble-phase").textContent = t("扫描缺失数据");
+    let detail = t("扫描缺失数据：{0}/{1}，已修复 {2}", s.repair_done || 0, s.repair_total || 0, s.repair_fixed || 0);
+    if (s.repair_current) detail += "  " + s.repair_current;
+    $("#scan-bubble-detail").textContent = detail;
+    return;
+  }
+  if (s.identify_running) {
+    scanWasRunning = false;
+    bubble.hidden = false;
+    bubble.title = t("识别元数据");
+    const pct = s.identify_total ? Math.min(100, Math.round((s.identify_done / s.identify_total) * 100)) : 0;
+    bubble.style.setProperty("--pct", String(pct));
+    $("#scan-bubble-phase").textContent = t("识别元数据");
+    let detail = t("{0}/{1} · {2}%", s.identify_done || 0, s.identify_total || 0, pct);
+    if (s.identify_current) detail += "  " + s.identify_current;
+    $("#scan-bubble-detail").textContent = detail;
+    return;
+  }
   if (!s.running) {
     bubble.hidden = true;
     if (scanWasRunning && !s.error) say(t("扫描完成"));
@@ -926,7 +1067,66 @@ function refreshLibraryWhileScanning(s) {
   if (activeSettingsTab === "library") loadScrapeItems();
 }
 
+// meowWatchIdentify tells the status poll to keep checking (fast) until the
+// queued identification finishes, even though the modal is already closed.
+window.meowWatchIdentify = () => {
+  identifyWatchUntil = Date.now() + 10 * 60 * 1000;
+  setTimeout(fetchScrapeStatus, 300);
+};
+
+// meowWatchRepair keeps the status poll fast until the repair pass finishes.
+window.meowWatchRepair = () => {
+  repairWatchUntil = Date.now() + 30 * 60 * 1000;
+  setTimeout(fetchScrapeStatus, 300);
+};
+
+// handleRepairStatus reacts to the missing-metadata pass finishing.
+function handleRepairStatus(s) {
+  const finished = Number(s.repair_finished || 0);
+  if (repairFinishedSeen < 0) {
+    repairFinishedSeen = finished;
+    return;
+  }
+  if (finished !== repairFinishedSeen) {
+    repairFinishedSeen = finished;
+    if (!s.repair_running) {
+      repairWatchUntil = 0;
+      if (s.repair_error) toast(t("缺失数据扫描失败：") + s.repair_error, true);
+      else if (!s.repair_total) toast(t("没有发现缺失的媒体数据"));
+      else toast(t("缺失数据扫描完成，处理 {0} 条，修复 {1} 条", s.repair_total || 0, s.repair_fixed || 0));
+      window.meowLibraryRefresh?.(true);
+      if (activeSettingsTab === "library") loadScrapeItems();
+      if (location.hash && !location.hash.startsWith("#/settings")) route();
+    }
+  }
+}
+
+// handleIdentifyStatus reacts to background identification finishing: show
+// the result, refresh the visible library, and stop the fast poll.
+function handleIdentifyStatus(s) {
+  const finished = Number(s.identify_finished || 0);
+  if (identifyFinishedSeen < 0) {
+    identifyFinishedSeen = finished;
+    return;
+  }
+  if (finished !== identifyFinishedSeen) {
+    identifyFinishedSeen = finished;
+    if (!s.identify_running) {
+      identifyWatchUntil = 0;
+      if (s.identify_error) toast(t("识别失败：") + s.identify_error, true);
+      else toast(t("识别完成"));
+      window.meowLibraryRefresh?.(true);
+      if (activeSettingsTab === "library") loadScrapeItems();
+      // A detail page is not covered by meowLibraryRefresh; redraw it.
+      if (location.hash && !location.hash.startsWith("#/settings")) route();
+    }
+  }
+}
+
 function renderScrapeStatus(s) {
+  lastScrapeStatus = s;
+  handleIdentifyStatus(s);
+  handleRepairStatus(s);
   const counts = s.counts || {};
   $("#scrape-summary").textContent = [
     t("目录：{0}", (s.roots || []).join("、") || t("未配置")),
@@ -936,12 +1136,20 @@ function renderScrapeStatus(s) {
   ].filter(Boolean).join("    ");
   $("#scrape-start").disabled = !!s.running;
   $("#scrape-cancel").hidden = !s.running;
+  const busyAny = !!s.running || !!s.identify_running || !!s.repair_running;
+  const repairBtn = $("#scrape-repair");
+  if (repairBtn) repairBtn.disabled = busyAny;
   const indeterminate = !!s.running && s.phase === "scan" && !s.total;
   const pct = scanPercent(s);
+  const repairPct = s.repair_total ? Math.min(100, Math.round((s.repair_done / s.repair_total) * 100)) : 0;
   $("#scrape-progress")?.classList.toggle("indeterminate", indeterminate);
-  $("#scrape-fill").style.width = (s.running ? (indeterminate ? 100 : pct) : 0) + "%";
+  $("#scrape-fill").style.width =
+    (s.repair_running ? repairPct : (s.running ? (indeterminate ? 100 : pct) : 0)) + "%";
   let text = t("空闲");
-  if (s.running) text = scanPhaseText(s);
+  if (s.repair_running) {
+    text = t("扫描缺失数据：{0}/{1}，已修复 {2}", s.repair_done || 0, s.repair_total || 0, s.repair_fixed || 0) +
+      (s.repair_current ? "  " + s.repair_current : "");
+  } else if (s.running) text = scanPhaseText(s);
   else if (s.done > 0) {
     text = t("上次扫描：共 {0}，匹配 {1}，失败 {2}", s.total, s.matched, s.failed) +
       (s.empty_dirs ? t("，跳过 {0} 个无视频目录", s.empty_dirs) : "");
@@ -959,7 +1167,10 @@ function renderScrapeStatus(s) {
   refreshLibraryWhileScanning(s);
   clearTimeout(scrapePoll);
   scrapePoll = null;
-  if (s.running) scrapePoll = setTimeout(fetchScrapeStatus, 1000);
+  if (s.running || s.identify_running || s.repair_running ||
+      Date.now() < identifyWatchUntil || Date.now() < repairWatchUntil) {
+    scrapePoll = setTimeout(fetchScrapeStatus, 1000);
+  }
 }
 
 async function loadScrapeItems() {
@@ -1063,12 +1274,12 @@ async function applyMatch(tmdbID) {
   const idBtn = $("#match-apply-id");
   if (idBtn) idBtn.disabled = true;
   try {
+    // The daemon queues the work and returns immediately; it keeps running if
+    // this window closes, and the bottom-right bubble follows it.
     await api("POST", "api/scrape/match", { id: matchCtx.id, tmdb_id: tmdbID });
     $("#match-modal").hidden = true;
-    flash($("#scrape-msg"), t("匹配已更新。"), true);
-    await loadScrape();
-    // The manual match may have been started from a library card.
-    window.meowLibraryRefresh?.(true);
+    toast(t("已转入后台识别"));
+    window.meowWatchIdentify?.();
   } catch (e) {
     $("#match-results").replaceChildren(el("div", { class: "err" }, e.message));
     flash($("#scrape-msg"), e.message, false);
@@ -1076,6 +1287,27 @@ async function applyMatch(tmdbID) {
     if (idBtn) idBtn.disabled = false;
   }
 }
+
+$("#trakt-save")?.addEventListener("click", (ev) => busy(ev.target, async () => {
+  try {
+    await saveTraktSettings();
+    toast(t("已保存。"));
+  } catch (e) {
+    toast(t("保存失败：") + e.message, true);
+  }
+}));
+$("#trakt-connect")?.addEventListener("click", (ev) => busy(ev.target, connectTrakt));
+$("#trakt-disconnect")?.addEventListener("click", (ev) => busy(ev.target, disconnectTrakt));
+
+$("#scrape-repair")?.addEventListener("click", (ev) => busy(ev.target, async () => {
+  try {
+    renderScrapeStatus(await api("POST", "api/scrape/repair", {}));
+    window.meowWatchRepair?.();
+    toast(t("已开始扫描缺失数据"));
+  } catch (e) {
+    flash($("#scrape-msg"), e.message, false);
+  }
+}));
 
 $("#scrape-start").addEventListener("click", (ev) => busy(ev.target, async () => {
   try {
@@ -1202,7 +1434,9 @@ async function loadLibAppearance() {
   box.replaceChildren(...all.map((g) => el("label", {},
     el("input", { type: "checkbox", value: g, checked: chosen.has(g) }), g)));
   updateLabel();
-  box.addEventListener("change", updateLabel);
+  // onchange (not addEventListener): the library tab is re-entered many times
+  // and used to stack one listener per visit.
+  box.onchange = updateLabel;
 }
 
 document.addEventListener("click", (ev) => {
@@ -1324,8 +1558,9 @@ $("#lib-appearance-save").addEventListener("click", async (ev) => {
     const cfg = structuredClone(loaded);
     const navGenres = [...document.querySelectorAll("#lib-nav-genres-list input:checked")].map((x) => x.value);
     cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, top_fade: $("#lib-top-fade").checked, nav_genres: navGenres };
+    cfg.revision = configRevision;
     renderStatus(await api("PUT", "api/config", cfg));
-    loaded = cfg;
+    await loadConfig();
     flash($("#lib-appearance-msg"), t("已保存。"), true);
   } catch (e) {
     flash($("#lib-appearance-msg"), t("保存失败：") + e.message, false);

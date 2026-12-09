@@ -23,8 +23,13 @@ func IsReleaseVersion(v string) bool {
 	if strings.HasSuffix(v, "-dirty") || gitDescribeSuffix.MatchString(v) {
 		return false
 	}
-	_, ok := parseSemver(v)
-	return ok
+	s, ok := parseSemver(v)
+	if !ok || len(s.nums) < 3 {
+		// "1234567" (a numeric commit hash) parses as a version of one part;
+		// only major.minor.patch counts as a release.
+		return false
+	}
+	return true
 }
 
 func parseSemver(v string) (semver, bool) {
@@ -37,7 +42,7 @@ func parseSemver(v string) (semver, bool) {
 	}
 	core, pre, _ := strings.Cut(v, "-")
 	parts := strings.Split(core, ".")
-	if len(parts) > 6 {
+	if len(parts) == 0 || len(parts) > 6 {
 		return semver{}, false
 	}
 	var s semver

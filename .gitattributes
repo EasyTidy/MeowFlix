@@ -3,3 +3,6 @@
 # runs on a Linux runner, where core.autocrlf is off, so pin it explicitly.
 *.bat text eol=crlf
 *.ps1 text eol=crlf
+
+# Keep Go sources LF even on a Windows checkout, so gofmt/vet agree with CI.
+*.go text eol=lf

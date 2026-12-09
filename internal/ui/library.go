@@ -238,17 +238,23 @@ func (h *handler) libImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer img.Body.Close()
-	w.Header().Set("Content-Type", img.ContentType)
-	if img.Length > 0 {
-		w.Header().Set("Content-Length", strconv.FormatInt(img.Length, 10))
+	// Buffer the image before responding. Streaming straight through lets an
+	// upstream disconnect end a 200 response mid-image, and the browser caches
+	// the truncated JPEG for a week.
+	body, err := io.ReadAll(io.LimitReader(img.Body, 32<<20))
+	if err != nil || (img.Length > 0 && int64(len(body)) != img.Length) {
+		http.Error(w, "image unavailable", http.StatusBadGateway)
+		return
 	}
+	w.Header().Set("Content-Type", img.ContentType)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	if q.Get("tag") != "" {
 		// The tag changes whenever the image does.
 		w.Header().Set("Cache-Control", "private, max-age=604800, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 	}
-	_, _ = io.Copy(w, io.LimitReader(img.Body, 32<<20))
+	_, _ = w.Write(body)
 }
 
 type playReq struct {

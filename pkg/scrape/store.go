@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,7 +16,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 9
+const schemaVersion = 10
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -55,6 +56,7 @@ CREATE TABLE IF NOT EXISTS items (
 	match_state TEXT NOT NULL DEFAULT 'unmatched',
 	match_score REAL NOT NULL DEFAULT 0,
 	updated_at  INTEGER NOT NULL,
+	created_at  INTEGER NOT NULL DEFAULT 0,
 	collection_id       INTEGER NOT NULL DEFAULT 0,
 	collection_name     TEXT NOT NULL DEFAULT '',
 	collection_poster   TEXT NOT NULL DEFAULT '',
@@ -226,6 +228,11 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scrape: open database: %w", err)
 	}
+	// The file stores media-server passwords and TMDB keys. On POSIX systems
+	// make it owner-only (Windows relies on directory ACLs).
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(path, 0o600)
+	}
 	// One writer keeps SQLite happy; WAL lets the library UI read while a
 	// scan writes.
 	db.SetMaxOpenConns(1)
@@ -273,6 +280,11 @@ func Open(path string) (*Store, error) {
 		!strings.Contains(err.Error(), "duplicate column") {
 		db.Close()
 		return nil, fmt.Errorf("scrape: migrate people: %w", err)
+	}
+	if _, err := db.Exec(`ALTER TABLE items ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		db.Close()
+		return nil, fmt.Errorf("scrape: migrate created_at: %w", err)
 	}
 	for _, stmt := range []string{
 		`ALTER TABLE items ADD COLUMN collection_id INTEGER NOT NULL DEFAULT 0`,
@@ -450,8 +462,8 @@ func (s *Store) DeleteLibrary(id int64) error {
 var itemInsertSQL = `INSERT INTO items
 	(library_id, key, kind, title, year, end_year, status, season, episode, series_key, paths,
 	 tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
-	 collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at)
-	VALUES (` + strings.Repeat("?,", 27) + `?)
+	 collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, created_at)
+	VALUES (` + strings.Repeat("?,", 28) + `?)
 	ON CONFLICT(library_id, key) DO UPDATE SET
 		title=excluded.title, year=excluded.year, end_year=excluded.end_year, status=excluded.status,
 		season=excluded.season, episode=excluded.episode, series_key=excluded.series_key, paths=excluded.paths,
@@ -462,16 +474,40 @@ var itemInsertSQL = `INSERT INTO items
 		genres=excluded.genres, people=excluded.people, match_state=excluded.match_state,
 		match_score=excluded.match_score, updated_at=excluded.updated_at`
 
+// jsonString encodes v without HTML escaping. The default encoder turns "&"
+// into "&"; genre filters then could not match names like
+// "Sci-Fi & Fantasy" stored in the row.
+func jsonString(v any) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "[]"
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+func sliceOrEmpty[T any](v []T) []T {
+	if v == nil {
+		return []T{}
+	}
+	return v
+}
+
 func execItem(stmt *sql.Stmt, libraryID int64, it *Item, now int64) error {
 	it.LibraryID = libraryID
+	created := now
+	if !it.CreatedAt.IsZero() {
+		created = it.CreatedAt.Unix()
+	}
 	it.UpdatedAt = time.Unix(now, 0)
-	paths, _ := json.Marshal(it.Paths)
-	genres, _ := json.Marshal(it.Genres)
-	people, _ := json.Marshal(it.People)
+	paths := jsonString(sliceOrEmpty(it.Paths))
+	genres := jsonString(sliceOrEmpty(it.Genres))
+	people := jsonString(sliceOrEmpty(it.People))
 	if _, err := stmt.Exec(libraryID, it.Key, string(it.Kind), it.Title, it.Year, it.EndYear, it.Status, it.Season, it.Episode,
-		it.SeriesKey, string(paths), it.TMDBID, it.Overview, it.Poster, it.Backdrop, it.Logo,
+		it.SeriesKey, paths, it.TMDBID, it.Overview, it.Poster, it.Backdrop, it.Logo,
 		it.CollectionID, it.CollectionName, it.CollectionPoster, it.CollectionBackdrop, boolInt(it.CollectionChecked),
-		it.Rating, it.Runtime, string(genres), string(people), string(it.State), it.Score, now); err != nil {
+		it.Rating, it.Runtime, genres, people, string(it.State), it.Score, now, created); err != nil {
 		return fmt.Errorf("scrape: upsert item %q: %w", it.Key, err)
 	}
 	return nil
@@ -529,6 +565,81 @@ func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
 			}
 		}
 		if err := del.Close(); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ItemsByLibrary loads every row of one library keyed by item key. The engine
+// uses it before a rescan to carry match state and metadata over to the fresh
+// scan, so a manual match is not wiped and a failed TMDB lookup keeps the data
+// it already had.
+func (s *Store) ItemsByLibrary(libraryID int64) (map[string]*Item, error) {
+	rows, err := s.db.Query(itemColumns+` WHERE library_id = ?`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]*Item{}
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		item := it
+		out[item.Key] = &item
+	}
+	return out, rows.Err()
+}
+
+// MigrateRenamedItems moves user data (play history and the favorite flag)
+// from rows whose key changed to their new rows. A parse fix, a rename or the
+// TMDB dedupe all change keys; without this, the next publish deleted the old
+// row and the cascade wiped the viewing progress.
+func (s *Store) MigrateRenamedItems(libraryID int64, renames map[string]string) error {
+	if len(renames) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	idOf := func(key string) (int64, error) {
+		var id int64
+		err := tx.QueryRow(`SELECT id FROM items WHERE library_id = ? AND key = ?`, libraryID, key).Scan(&id)
+		if err == sql.ErrNoRows {
+			return 0, nil
+		}
+		return id, err
+	}
+	for oldKey, newKey := range renames {
+		if oldKey == newKey {
+			continue
+		}
+		oldID, err := idOf(oldKey)
+		if err != nil {
+			return err
+		}
+		newID, err := idOf(newKey)
+		if err != nil {
+			return err
+		}
+		if oldID == 0 || newID == 0 {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO play_history (item_id, position, duration, updated_at)
+			SELECT ?, position, duration, updated_at FROM play_history WHERE item_id = ?
+			ON CONFLICT(item_id) DO UPDATE SET position = excluded.position,
+				duration = excluded.duration, updated_at = excluded.updated_at`, newID, oldID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM play_history WHERE item_id = ?`, oldID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET favorite = COALESCE((SELECT favorite FROM items WHERE id = ?), 0)
+			WHERE id = ? AND favorite = 0`, oldID, newID); err != nil {
 			return err
 		}
 	}
@@ -609,7 +720,9 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	case SortRating:
 		order = "rating DESC, title COLLATE NOCASE"
 	case SortUpdated:
-		order = "updated_at DESC"
+		// created_at keeps "recently added" meaningful across rescans (an
+		// upsert refreshes updated_at for every row at once).
+		order = "CASE WHEN created_at > 0 THEN created_at ELSE updated_at END DESC"
 	case SortSeasonEp:
 		order = "season, episode"
 	}
@@ -617,13 +730,13 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	if limit <= 0 {
 		limit = 60
 	}
-	if limit > 500 {
+	if limit > 5000 {
 		limit = 500
 	}
 	args = append(args, limit, max(q.Start, 0))
 	rows, err := s.db.Query(`SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
 		paths, tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
-		collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite
+		collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite, created_at
 		FROM items WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
@@ -655,19 +768,19 @@ func (s *Store) GetItem(id int64) (*Item, error) {
 
 const itemColumns = `SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
 	paths, tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
-	collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite FROM items`
+	collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite, created_at FROM items`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanItem(r rowScanner) (Item, error) {
 	var it Item
 	var kind, state, paths, genres, people string
-	var updated int64
+	var updated, created int64
 	var collectionChecked, favorite int
 	err := r.Scan(&it.ID, &it.LibraryID, &it.Key, &kind, &it.Title, &it.Year, &it.EndYear, &it.Status, &it.Season, &it.Episode,
 		&it.SeriesKey, &paths, &it.TMDBID, &it.Overview, &it.Poster, &it.Backdrop, &it.Logo,
 		&it.CollectionID, &it.CollectionName, &it.CollectionPoster, &it.CollectionBackdrop, &collectionChecked,
-		&it.Rating, &it.Runtime, &genres, &people, &state, &it.Score, &updated, &favorite)
+		&it.Rating, &it.Runtime, &genres, &people, &state, &it.Score, &updated, &favorite, &created)
 	if err != nil {
 		return it, err
 	}
@@ -679,6 +792,9 @@ func scanItem(r rowScanner) (Item, error) {
 	_ = json.Unmarshal([]byte(genres), &it.Genres)
 	_ = json.Unmarshal([]byte(people), &it.People)
 	it.UpdatedAt = time.Unix(updated, 0)
+	if created > 0 {
+		it.CreatedAt = time.Unix(created, 0)
+	}
 	return it, nil
 }
 
@@ -788,6 +904,14 @@ func (s *Store) Genres(libraryID int64) ([]string, error) {
 	return out, rows.Err()
 }
 
+// IndexSignature returns a cheap change marker for the whole index: the row
+// count and the newest update time. The UI uses it to refresh cached homepage
+// data when a scan or a manual match changed the library.
+func (s *Store) IndexSignature() (count int, updated int64, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*), COALESCE(MAX(updated_at), 0) FROM items`).Scan(&count, &updated)
+	return count, updated, err
+}
+
 // RandomFeatured returns up to limit random movies and series that have both
 // a backdrop and an overview, so the home billboard can change between runs
 // instead of always showing the same highest-rated titles.
@@ -835,7 +959,7 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 		COALESCE(s.id, 0), COALESCE(s.title, ''), COALESCE(s.poster, ''), COALESCE(s.backdrop, '')
 		FROM play_history h
 		JOIN items e ON e.id = h.item_id
-		LEFT JOIN items s ON s.kind = 'series' AND s.key = e.series_key
+		LEFT JOIN items s ON s.kind = 'series' AND s.key = e.series_key AND s.library_id = e.library_id
 		WHERE h.position > 0 AND (h.duration <= 0 OR h.position < h.duration * 0.95)`
 	args := []any{}
 	if libraryID > 0 {
@@ -880,15 +1004,15 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 // ResumeEpisode returns the most recently watched unfinished episode of a
 // series together with its saved position, so "continue" on a series lands on
 // the episode the viewer actually stopped in.
-func (s *Store) ResumeEpisode(seriesKey string) (Item, float64, float64, bool, error) {
+func (s *Store) ResumeEpisode(libraryID int64, seriesKey string) (Item, float64, float64, bool, error) {
 	if seriesKey == "" {
 		return Item{}, 0, 0, false, nil
 	}
-	row := s.db.QueryRow(itemColumns+` WHERE kind = 'episode' AND series_key = ?
+	row := s.db.QueryRow(itemColumns+` WHERE kind = 'episode' AND series_key = ? AND library_id = ?
 		AND id IN (SELECT item_id FROM play_history
 			WHERE position > 0 AND (duration <= 0 OR position < duration * 0.95))
 		ORDER BY (SELECT updated_at FROM play_history WHERE item_id = items.id) DESC
-		LIMIT 1`, seriesKey)
+		LIMIT 1`, seriesKey, libraryID)
 	it, err := scanItem(row)
 	if err == sql.ErrNoRows {
 		return Item{}, 0, 0, false, nil
@@ -908,6 +1032,110 @@ func (s *Store) Progress(itemID int64) (position, duration float64, ok bool) {
 	err := s.db.QueryRow(`SELECT position, duration FROM play_history WHERE item_id = ?`, itemID).
 		Scan(&position, &duration)
 	return position, duration, err == nil
+}
+
+// ProgressBatch returns the saved progress of several items in one query, for
+// list pages that need to draw play state on every card.
+func (s *Store) ProgressBatch(itemIDs []int64) (map[int64]WatchInfo, error) {
+	out := map[int64]WatchInfo{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	q := `SELECT item_id, position, duration FROM play_history WHERE item_id IN (` +
+		strings.Repeat("?,", len(itemIDs)-1) + `?)`
+	args := make([]any, len(itemIDs))
+	for i, id := range itemIDs {
+		args[i] = id
+	}
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var w WatchInfo
+		if err := rows.Scan(&id, &w.Position, &w.Duration); err != nil {
+			return nil, err
+		}
+		out[id] = w
+	}
+	return out, rows.Err()
+}
+
+// SeriesPlayed reports which series have at least one episode and every
+// episode finished.
+func (s *Store) SeriesPlayed(libraryID int64, seriesKeys []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(seriesKeys) == 0 {
+		return out, nil
+	}
+	q := `SELECT e.series_key, COUNT(*),
+		SUM(CASE WHEN h.position > 0 AND h.duration > 0 AND h.position >= h.duration * 0.95 THEN 1 ELSE 0 END)
+		FROM items e LEFT JOIN play_history h ON h.item_id = e.id
+		WHERE e.kind = 'episode' AND e.library_id = ? AND e.series_key IN (` +
+		strings.Repeat("?,", len(seriesKeys)-1) + `?)
+		GROUP BY e.series_key`
+	args := make([]any, 0, len(seriesKeys)+1)
+	args = append(args, libraryID)
+	for _, k := range seriesKeys {
+		args = append(args, k)
+	}
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var total, done int
+		if err := rows.Scan(&key, &total, &done); err != nil {
+			return nil, err
+		}
+		out[key] = total > 0 && done == total
+	}
+	return out, rows.Err()
+}
+
+// SetItemWatched marks a movie or episode as watched (100% progress, so it
+// leaves "continue watching") or clears its progress.
+func (s *Store) SetItemWatched(itemID int64, watched bool) error {
+	if !watched {
+		return s.ClearProgress(itemID)
+	}
+	dur := 0.0
+	if _, d, ok := s.Progress(itemID); ok && d > 0 {
+		dur = d
+	}
+	if dur <= 0 {
+		var runtime int
+		_ = s.db.QueryRow(`SELECT runtime FROM items WHERE id = ?`, itemID).Scan(&runtime)
+		dur = float64(runtime) * 60
+	}
+	if dur <= 0 {
+		dur = 1
+	}
+	return s.SetProgress(itemID, dur, dur)
+}
+
+// SetSeriesWatched marks every episode of a series watched or clears all of
+// their progress.
+func (s *Store) SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error {
+	if !watched {
+		_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id IN
+			(SELECT id FROM items WHERE kind = 'episode' AND library_id = ? AND series_key = ?)`,
+			libraryID, seriesKey)
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, updated_at)
+		SELECT id,
+			CASE WHEN runtime > 0 THEN runtime * 60.0 ELSE 1 END,
+			CASE WHEN runtime > 0 THEN runtime * 60.0 ELSE 1 END, ?
+		FROM items WHERE kind = 'episode' AND library_id = ? AND series_key = ?
+		ON CONFLICT(item_id) DO UPDATE SET position = excluded.position,
+			duration = excluded.duration, updated_at = excluded.updated_at`,
+		time.Now().Unix(), libraryID, seriesKey)
+	return err
 }
 
 // ItemsMissingLogo lists matched movies/series that still need a title logo.
@@ -974,7 +1202,7 @@ func (s *Store) ItemsMissingPeople(limit int) ([]Item, error) {
 	if limit <= 0 {
 		limit = 200
 	}
-	rows, err := s.db.Query(itemColumns+` WHERE tmdb_id > 0 AND people = '[]'
+	rows, err := s.db.Query(itemColumns+` WHERE tmdb_id > 0 AND (people = '[]' OR people = 'null' OR people = '')
 		AND kind IN ('movie','series') ORDER BY updated_at DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -993,8 +1221,8 @@ func (s *Store) ItemsMissingPeople(limit int) ([]Item, error) {
 
 // SetItemPeople stores the cast/crew list of one item.
 func (s *Store) SetItemPeople(id int64, people []Person) error {
-	raw, _ := json.Marshal(people)
-	_, err := s.db.Exec(`UPDATE items SET people=?, updated_at=? WHERE id=?`, string(raw), time.Now().Unix(), id)
+	raw := jsonString(sliceOrEmpty(people))
+	_, err := s.db.Exec(`UPDATE items SET people=?, updated_at=? WHERE id=?`, raw, time.Now().Unix(), id)
 	return err
 }
 
@@ -1011,6 +1239,8 @@ const collectionAggregate = `SELECT collection_id, MAX(collection_name), MAX(col
 
 // Collections lists the TMDB movie collections present in the index, newest
 // first. Artwork and name come from the movies' stored collection data.
+// A franchise the library holds only one movie of is not a collection: it is
+// simply that movie, so it is left out (HAVING COUNT(*) > 1).
 func (s *Store) Collections(libraryID int64) ([]Collection, error) {
 	q := collectionAggregate
 	args := []any{}
@@ -1018,7 +1248,7 @@ func (s *Store) Collections(libraryID int64) ([]Collection, error) {
 		q += ` AND library_id = ?`
 		args = append(args, libraryID)
 	}
-	q += ` GROUP BY collection_id ORDER BY MAX(updated_at) DESC, MAX(collection_name) COLLATE NOCASE`
+	q += ` GROUP BY collection_id HAVING COUNT(*) > 1 ORDER BY MAX(updated_at) DESC, MAX(collection_name) COLLATE NOCASE`
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -1036,9 +1266,10 @@ func (s *Store) Collections(libraryID int64) ([]Collection, error) {
 }
 
 // Collection loads one collection aggregate row; nil when no indexed movie
-// belongs to it.
+// belongs to it or when only one movie is present (a lone movie is not shown
+// as a collection).
 func (s *Store) Collection(id int64) (*Collection, error) {
-	row := s.db.QueryRow(collectionAggregate+` AND collection_id = ? GROUP BY collection_id`, id)
+	row := s.db.QueryRow(collectionAggregate+` AND collection_id = ? GROUP BY collection_id HAVING COUNT(*) > 1`, id)
 	c, err := scanCollection(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -1053,6 +1284,57 @@ func scanCollection(r rowScanner) (Collection, error) {
 	var c Collection
 	err := r.Scan(&c.ID, &c.Name, &c.Poster, &c.Backdrop, &c.Count, &c.Year, &c.EndYear)
 	return c, err
+}
+
+// ItemsMissingMetadata lists matched movies/series that lack one of the core
+// metadata fields. A held library repair pass re-fetches their detail.
+func (s *Store) ItemsMissingMetadata(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	// runtime only applies to movies: TV rows keep it at 0 by design (runtime
+	// is per episode), so checking it would list every series forever.
+	rows, err := s.db.Query(itemColumns+` WHERE kind IN ('movie','series') AND tmdb_id > 0 AND (
+		poster = '' OR backdrop = '' OR overview = '' OR year = 0
+		OR genres IN ('[]','null','') OR people IN ('[]','null','')
+		OR (kind = 'movie' AND (runtime = 0 OR collection_checked = 0)))
+		ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// ItemsFailed lists matched-name items whose TMDB search failed, so a repair
+// pass can retry them with the current matching rules.
+func (s *Store) ItemsFailed(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := s.db.Query(itemColumns+` WHERE kind IN ('movie','series') AND match_state = 'failed'
+		AND paths != '[]' ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }
 
 // ItemsMissingCollection lists matched movies whose collection lookup has not
@@ -1119,22 +1401,22 @@ type MatchUpdate struct {
 
 // UpdateMatch replaces an item's metadata after a match.
 func (s *Store) UpdateMatch(id int64, u MatchUpdate) error {
-	genres, _ := json.Marshal(u.Genres)
-	people, _ := json.Marshal(u.People)
+	genres := jsonString(sliceOrEmpty(u.Genres))
+	people := jsonString(sliceOrEmpty(u.People))
 	_, err := s.db.Exec(`UPDATE items SET title=?, year=?, end_year=?, status=?, overview=?, poster=?, backdrop=?, logo=?,
 		collection_id=?, collection_name=?, collection_poster=?, collection_backdrop=?, collection_checked=1,
 		rating=?, runtime=?, genres=?, people=?, tmdb_id=?, match_state=?, match_score=?, updated_at=? WHERE id=?`,
 		u.Title, u.Year, u.EndYear, u.Status, u.Overview, u.Poster, u.Backdrop, u.Logo,
 		u.CollectionID, u.CollectionName, u.CollectionPoster, u.CollectionBackdrop,
-		u.Rating, u.Runtime, string(genres), string(people),
+		u.Rating, u.Runtime, genres, people,
 		u.TMDBID, string(u.State), u.Score, time.Now().Unix(), id)
 	return err
 }
 
 // UpdateSeriesEpisodes updates every episode of a series (genres and state).
 func (s *Store) UpdateSeriesEpisodes(seriesKey string, genres []string, state MatchState, score float64) error {
-	g, _ := json.Marshal(genres)
+	g := jsonString(sliceOrEmpty(genres))
 	_, err := s.db.Exec(`UPDATE items SET genres=?, match_state=?, match_score=?, updated_at=?
-		WHERE kind='episode' AND series_key=?`, string(g), string(state), score, time.Now().Unix(), seriesKey)
+		WHERE kind='episode' AND series_key=?`, g, string(state), score, time.Now().Unix(), seriesKey)
 	return err
 }

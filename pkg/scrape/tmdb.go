@@ -207,15 +207,28 @@ type EpisodeInfo struct {
 
 // SearchMovie queries movies by title and optional year.
 func (t *TMDB) SearchMovie(ctx context.Context, query string, year int) ([]SearchResult, error) {
-	q := url.Values{"query": {query}, "include_adult": {"false"}, "language": {t.language}}
+	return t.searchMovie(ctx, query, year, t.language)
+}
+
+// SearchMovieEnglish is SearchMovie with en-US titles, used as a fallback for
+// release names that only carry the English title.
+func (t *TMDB) SearchMovieEnglish(ctx context.Context, query string, year int) ([]SearchResult, error) {
+	return t.searchMovie(ctx, query, year, "en-US")
+}
+
+func (t *TMDB) searchMovie(ctx context.Context, query string, year int, lang string) ([]SearchResult, error) {
+	q := url.Values{"query": {query}, "include_adult": {"false"}, "language": {lang}}
 	if year > 0 {
-		q.Set("year", strconv.Itoa(year))
+		// primary_release_year is what TMDB actually filters on; the older
+		// "year" parameter was ignored by the mirror this project uses, so
+		// wrong-year titles flooded the results.
+		q.Set("primary_release_year", strconv.Itoa(year))
 	}
 	hits, err := t.search(ctx, "/search/movie", q)
 	if err == nil && len(hits) == 0 && year > 0 {
 		// A wrong year (e.g. a season-pack folder year) filters out the
 		// right title; retry without it and let the scorer weigh the year.
-		q.Del("year")
+		q.Del("primary_release_year")
 		return t.search(ctx, "/search/movie", q)
 	}
 	return hits, err
@@ -223,7 +236,16 @@ func (t *TMDB) SearchMovie(ctx context.Context, query string, year int) ([]Searc
 
 // SearchTV queries series by name and optional first-air year.
 func (t *TMDB) SearchTV(ctx context.Context, query string, year int) ([]SearchResult, error) {
-	q := url.Values{"query": {query}, "include_adult": {"false"}, "language": {t.language}}
+	return t.searchTV(ctx, query, year, t.language)
+}
+
+// SearchTVEnglish is SearchTV with en-US names.
+func (t *TMDB) SearchTVEnglish(ctx context.Context, query string, year int) ([]SearchResult, error) {
+	return t.searchTV(ctx, query, year, "en-US")
+}
+
+func (t *TMDB) searchTV(ctx context.Context, query string, year int, lang string) ([]SearchResult, error) {
+	q := url.Values{"query": {query}, "include_adult": {"false"}, "language": {lang}}
 	if year > 0 {
 		q.Set("first_air_date_year", strconv.Itoa(year))
 	}
@@ -347,7 +369,7 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
-			return err
+			return t.safeErr(err, path)
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "MeowFlix-scraper")
@@ -356,7 +378,7 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 		}
 		resp, err := t.hc.Do(req)
 		if err != nil {
-			lastErr = err
+			lastErr = t.safeErr(err, path)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -372,11 +394,19 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 			return nil
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 			lastErr = fmt.Errorf("scrape: TMDB %s: %s", path, resp.Status)
+			if attempt == 3 {
+				break // no point sleeping after the last try
+			}
 			wait := time.Duration(attempt) * time.Second
 			if ra := resp.Header.Get("Retry-After"); ra != "" {
 				if secs, err := strconv.Atoi(ra); err == nil {
 					wait = time.Duration(secs) * time.Second
 				}
+			}
+			// A malicious or misconfigured server must not stall a scan for
+			// hours through Retry-After.
+			if wait > time.Minute {
+				wait = time.Minute
 			}
 			select {
 			case <-ctx.Done():
@@ -394,20 +424,36 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 	return lastErr
 }
 
+// safeErr strips the request URL (which carries api_key) from transport
+// errors; those strings are shown in the identify dialog and stored in run
+// records.
+func (t *TMDB) safeErr(err error, path string) error {
+	if ue, ok := err.(*url.Error); ok {
+		err = ue.Err
+	}
+	msg := err.Error()
+	if t.key != "" {
+		msg = strings.ReplaceAll(msg, t.key, "***")
+	}
+	return fmt.Errorf("scrape: TMDB %s: %s", path, msg)
+}
+
+// wait paces requests. The lock is held across the sleep so concurrent
+// workers queue up instead of all observing the same "next" deadline and
+// firing together.
 func (t *TMDB) wait(ctx context.Context) error {
 	t.mu.Lock()
-	next := t.last.Add(t.delay)
-	t.mu.Unlock()
-	if d := time.Until(next); d > 0 {
+	defer t.mu.Unlock()
+	if d := time.Until(t.last.Add(t.delay)); d > 0 {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(d):
+		case <-timer.C:
 		}
 	}
-	t.mu.Lock()
 	t.last = time.Now()
-	t.mu.Unlock()
 	return nil
 }
 

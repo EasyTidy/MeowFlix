@@ -130,9 +130,9 @@ func MeowflixSetEventCallback(cb C.meowflix_event_cb) {
 //export MeowflixStart
 func MeowflixStart(cfgPath *C.char) C.int {
 	mu.Lock()
-	defer mu.Unlock()
 	if running {
 		lastErr = "already running"
+		mu.Unlock()
 		return 1
 	}
 
@@ -144,6 +144,7 @@ func MeowflixStart(cfgPath *C.char) C.int {
 	cfg, err := config.Load(abs)
 	if err != nil {
 		lastErr = fmt.Sprintf("load config: %v", err)
+		mu.Unlock()
 		return 2
 	}
 
@@ -153,6 +154,9 @@ func MeowflixStart(cfgPath *C.char) C.int {
 	done = make(chan struct{})
 	running = true
 	lastErr = ""
+	// emit() takes mu itself; releasing it first avoids a self-deadlock
+	// (Go mutexes are not re-entrant).
+	mu.Unlock()
 
 	emit("starting", "loading configuration")
 	go func() {

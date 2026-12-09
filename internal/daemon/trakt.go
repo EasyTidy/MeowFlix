@@ -1,0 +1,364 @@
+package daemon
+
+// Trakt integration: one-way sync from the local scraped library to Trakt.
+// Playback scrobbles and explicit watched/unwatched changes are pushed; Emby
+// casting is left to the server (its own Trakt plugin would otherwise double
+// scrobble). Credentials and tokens live in the SQLite settings table.
+
+import (
+	"context"
+	"log/slog"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
+	"github.com/EasyTidy/MeowFlix/internal/ui"
+	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+)
+
+const (
+	keyTraktClientID = "trakt.client_id"
+	keyTraktSecret   = "trakt.client_secret"
+	keyTraktAccess   = "trakt.access_token"
+	keyTraktRefresh  = "trakt.refresh_token"
+	keyTraktExpires  = "trakt.expires_at"
+)
+
+// traktClient builds a client from the stored settings. The save callback
+// persists refreshed tokens.
+func (d *Daemon) traktClient(st *scrape.Store) *trakt.Client {
+	if st == nil {
+		return nil
+	}
+	kv, err := st.Settings()
+	if err != nil {
+		return nil
+	}
+	var expires time.Time
+	if v := kv[keyTraktExpires]; v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			expires = time.Unix(n, 0)
+		}
+	}
+	return trakt.New(kv[keyTraktClientID], kv[keyTraktSecret], trakt.Tokens{
+		AccessToken: kv[keyTraktAccess], RefreshToken: kv[keyTraktRefresh], ExpiresAt: expires,
+	}, func(t trakt.Tokens) {
+		err := st.SetSettings(map[string]string{
+			keyTraktAccess:  t.AccessToken,
+			keyTraktRefresh: t.RefreshToken,
+			keyTraktExpires: strconv.FormatInt(t.ExpiresAt.Unix(), 10),
+		})
+		if err != nil {
+			d.setTraktError(err)
+		}
+	})
+}
+
+// TraktStatus implements ui.Backend.
+func (d *Daemon) TraktStatus() ui.TraktStatus {
+	st := d.local.Load()
+	if st == nil {
+		return ui.TraktStatus{}
+	}
+	kv, _ := st.Settings()
+	d.traktMu.Lock()
+	lastErr := d.traktErr
+	d.traktMu.Unlock()
+	cid, sec := kv[keyTraktClientID], kv[keyTraktSecret]
+	return ui.TraktStatus{
+		Configured: cid != "" && sec != "",
+		Connected:  kv[keyTraktAccess] != "",
+		ClientID:   cid, ClientSecretSet: sec != "",
+		Error: lastErr,
+	}
+}
+
+// TraktSaveSettings stores the API application credentials. Passing an empty
+// secret keeps the existing one. Changing the credentials drops the tokens.
+func (d *Daemon) TraktSaveSettings(clientID, clientSecret string) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf("本地刮削库未启用或不可用")
+	}
+	kv, err := st.Settings()
+	if err != nil {
+		return err
+	}
+	clientID = strings.TrimSpace(clientID)
+	clientSecret = strings.TrimSpace(clientSecret)
+	oldID, oldSecret := kv[keyTraktClientID], kv[keyTraktSecret]
+	if clientID == "" {
+		clientID = oldID
+	}
+	if clientSecret == "" {
+		clientSecret = oldSecret
+	}
+	if clientID == "" || clientSecret == "" {
+		return i18n.Errorf("请填写 Trakt Client ID 和 Client Secret")
+	}
+	updates := map[string]string{keyTraktClientID: clientID, keyTraktSecret: clientSecret}
+	if clientID != oldID || clientSecret != oldSecret {
+		updates[keyTraktAccess] = ""
+		updates[keyTraktRefresh] = ""
+		updates[keyTraktExpires] = ""
+	}
+	return st.SetSettings(updates)
+}
+
+// TraktStartDevice begins the OAuth device flow with the saved credentials.
+func (d *Daemon) TraktStartDevice() (*ui.TraktDevice, error) {
+	c := d.traktClient(d.local.Load())
+	if c == nil || !c.Configured() {
+		return nil, i18n.Errorf("请先填写并保存 Trakt Client ID 和 Client Secret")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	code, err := c.StartDevice(ctx)
+	if err != nil {
+		d.setTraktError(err)
+		return nil, err
+	}
+	return &ui.TraktDevice{
+		DeviceCode: code.DeviceCode, UserCode: code.UserCode,
+		VerificationURL: code.VerificationURL, ExpiresIn: code.ExpiresIn, Interval: code.Interval,
+	}, nil
+}
+
+// TraktPollDevice checks whether the user approved the device code.
+func (d *Daemon) TraktPollDevice(deviceCode string) (ui.TraktPoll, error) {
+	c := d.traktClient(d.local.Load())
+	if c == nil {
+		return ui.TraktPoll{}, i18n.Errorf("本地刮削库未启用或不可用")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	status, err := c.PollDevice(ctx, deviceCode)
+	if err != nil {
+		d.setTraktError(err)
+		return ui.TraktPoll{}, err
+	}
+	if status == "connected" {
+		d.clearTraktError()
+	}
+	return ui.TraktPoll{Status: status}, nil
+}
+
+// TraktDisconnect forgets the tokens but keeps the application credentials.
+func (d *Daemon) TraktDisconnect() error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf("本地刮削库未启用或不可用")
+	}
+	d.stopScrobble()
+	return st.SetSettings(map[string]string{
+		keyTraktAccess: "", keyTraktRefresh: "", keyTraktExpires: "",
+	})
+}
+
+func (d *Daemon) setTraktError(err error) {
+	if err == nil {
+		return
+	}
+	d.traktMu.Lock()
+	d.traktErr = err.Error()
+	d.traktMu.Unlock()
+}
+
+func (d *Daemon) clearTraktError() {
+	d.traktMu.Lock()
+	d.traktErr = ""
+	d.traktMu.Unlock()
+}
+
+// traktMediaFor maps a local item to the movie/episode Trakt scrobbles.
+func (d *Daemon) traktMediaFor(st *scrape.Store, it *scrape.Item) (trakt.Media, bool) {
+	switch it.Kind {
+	case scrape.KindMovie:
+		if it.TMDBID > 0 {
+			return trakt.Media{MovieTMDB: it.TMDBID}, true
+		}
+	case scrape.KindEpisode:
+		if it.SeriesKey == "" || it.Season < 0 || it.Episode <= 0 {
+			return trakt.Media{}, false
+		}
+		ser, err := st.ItemByKey(scrape.KindSeries, it.SeriesKey)
+		if err != nil || ser == nil || ser.TMDBID == 0 {
+			return trakt.Media{}, false
+		}
+		return trakt.Media{ShowTMDB: ser.TMDBID, Season: it.Season, Episode: it.Episode}, true
+	}
+	return trakt.Media{}, false
+}
+
+// traktHistoryFor maps an item to a watched-history update.
+func (d *Daemon) traktHistoryFor(st *scrape.Store, it *scrape.Item) (trakt.History, bool) {
+	switch it.Kind {
+	case scrape.KindMovie:
+		if it.TMDBID > 0 {
+			return trakt.History{Movies: []int64{it.TMDBID}}, true
+		}
+	case scrape.KindSeries:
+		if it.TMDBID > 0 {
+			return trakt.History{Shows: []trakt.Show{{TMDB: it.TMDBID}}}, true
+		}
+	case scrape.KindEpisode:
+		media, ok := d.traktMediaFor(st, it)
+		if !ok {
+			return trakt.History{}, false
+		}
+		return trakt.History{Shows: []trakt.Show{{
+			TMDB: media.ShowTMDB,
+			Seasons: []trakt.Season{{
+				Number: media.Season, Episodes: []int{media.Episode},
+			}},
+		}}}, true
+	}
+	return trakt.History{}, false
+}
+
+// traktPushWatched sends an explicit watched/unwatched change to Trakt.
+func (d *Daemon) traktPushWatched(st *scrape.Store, it *scrape.Item, watched bool) {
+	if st == nil {
+		return
+	}
+	c := d.traktClient(st)
+	if c == nil || !c.Connected() {
+		return
+	}
+	h, ok := d.traktHistoryFor(st, it)
+	if !ok {
+		return
+	}
+	d.safeGo("trakt history", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var err error
+		if watched {
+			err = c.AddHistory(ctx, h)
+		} else {
+			err = c.RemoveHistory(ctx, h)
+		}
+		if err != nil {
+			d.setTraktError(err)
+			d.log.Warn("trakt history update failed", slog.String("err", err.Error()))
+			return
+		}
+		d.clearTraktError()
+	})
+}
+
+// traktScrobble reports one playback session to Trakt: a start when playback
+// begins and a stop with the final position when it ends.
+type traktScrobble struct {
+	client *trakt.Client
+	media  trakt.Media
+	log    *slog.Logger
+	d      *Daemon
+
+	updates  chan [2]float64
+	stopCh   chan struct{}
+	stopOnce sync.Once
+
+	mu      sync.Mutex
+	pos     float64
+	dur     float64
+	started bool
+}
+
+func (d *Daemon) startTraktScrobble(st *scrape.Store, it *scrape.Item, startSec float64) *traktScrobble {
+	c := d.traktClient(st)
+	if c == nil || !c.Connected() {
+		return nil
+	}
+	media, ok := d.traktMediaFor(st, it)
+	if !ok {
+		return nil
+	}
+	s := &traktScrobble{
+		client: c, media: media, log: d.log, d: d,
+		pos: startSec, updates: make(chan [2]float64, 8), stopCh: make(chan struct{}),
+	}
+	go s.loop()
+	return s
+}
+
+func (s *traktScrobble) progress(pos, dur float64) {
+	select {
+	case s.updates <- [2]float64{pos, dur}:
+	default:
+	}
+	if dur > 0 && pos >= dur-1 {
+		s.finish()
+	}
+}
+
+func (s *traktScrobble) finish() {
+	s.stopOnce.Do(func() { close(s.stopCh) })
+}
+
+func (s *traktScrobble) loop() {
+	for {
+		select {
+		case <-s.stopCh:
+			s.report("stop")
+			return
+		default:
+		}
+		select {
+		case u := <-s.updates:
+			s.mu.Lock()
+			s.pos, s.dur = u[0], u[1]
+			first := !s.started
+			s.started = true
+			s.mu.Unlock()
+			if first {
+				s.report("start")
+			}
+		case <-s.stopCh:
+			s.report("stop")
+			return
+		}
+	}
+}
+
+func (s *traktScrobble) report(action string) {
+	s.mu.Lock()
+	progress := 0.1
+	if s.dur > 0 {
+		progress = s.pos / s.dur * 100
+	}
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := s.client.Scrobble(ctx, s.media, action, progress); err != nil {
+		s.d.setTraktError(err)
+		s.log.Warn("trakt scrobble failed", slog.String("action", action), slog.String("err", err.Error()))
+		return
+	}
+	s.d.clearTraktError()
+}
+
+// setScrobble replaces the current playback's scrobbler (stopping the old).
+func (d *Daemon) setScrobble(s *traktScrobble) {
+	d.traktMu.Lock()
+	old := d.traktCurrent
+	d.traktCurrent = s
+	d.traktMu.Unlock()
+	if old != nil {
+		old.finish()
+	}
+}
+
+// stopScrobble ends the current scrobble session, if any.
+func (d *Daemon) stopScrobble() {
+	d.traktMu.Lock()
+	s := d.traktCurrent
+	d.traktCurrent = nil
+	d.traktMu.Unlock()
+	if s != nil {
+		s.finish()
+	}
+}

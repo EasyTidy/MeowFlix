@@ -31,7 +31,12 @@ const (
 	ffprobeBuild  = "FFmpeg 2026-11-30 git-b26a28e9f1 (gyan.dev essentials, GPLv3)"
 )
 
-var ffprobeOnce sync.Once
+var (
+	ffprobeMu       sync.Mutex
+	ffprobeBusy     bool
+	ffprobeLastTry  time.Time
+	ffprobeCooldown = 10 * time.Minute
+)
 
 // managedFFprobeDir is where a downloaded ffprobe lives; kept out of the
 // install directory so an update or uninstall never touches it unexpectedly.
@@ -78,26 +83,46 @@ func findFFprobe() (string, error) {
 // safe to call from a background goroutine; a failure only hides the audio
 // selector.
 func EnsureFFprobe(log *slog.Logger) {
-	ffprobeOnce.Do(func() {
-		if _, err := findFFprobe(); err == nil {
-			return
-		}
-		if runtime.GOOS != "windows" {
-			return // the pinned archive is a Windows build
-		}
-		if log == nil {
-			log = slog.Default()
-		}
-		log.Info("ffprobe not found; downloading pinned build", slog.String("build", ffprobeBuild))
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-		defer cancel()
-		path, err := downloadFFprobe(ctx)
-		if err != nil {
-			log.Warn("ffprobe download failed", slog.String("err", err.Error()))
-			return
-		}
-		log.Info("ffprobe ready", slog.String("path", path), slog.String("build", ffprobeBuild))
-	})
+	ffprobeMu.Lock()
+	if ffprobeBusy {
+		ffprobeMu.Unlock()
+		return
+	}
+	if _, err := findFFprobe(); err == nil {
+		ffprobeMu.Unlock()
+		return
+	}
+	if runtime.GOOS != "windows" {
+		ffprobeMu.Unlock()
+		return // the pinned archive is a Windows build
+	}
+	// A failed download used to be final for the whole process run; retry
+	// after a cooldown instead of disabling the audio selector until restart.
+	if time.Since(ffprobeLastTry) < ffprobeCooldown {
+		ffprobeMu.Unlock()
+		return
+	}
+	ffprobeBusy = true
+	ffprobeLastTry = time.Now()
+	ffprobeMu.Unlock()
+	defer func() {
+		ffprobeMu.Lock()
+		ffprobeBusy = false
+		ffprobeMu.Unlock()
+	}()
+
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Info("ffprobe not found; downloading pinned build", slog.String("build", ffprobeBuild))
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	path, err := downloadFFprobe(ctx)
+	if err != nil {
+		log.Warn("ffprobe download failed", slog.String("err", err.Error()))
+		return
+	}
+	log.Info("ffprobe ready", slog.String("path", path), slog.String("build", ffprobeBuild))
 }
 
 // downloadFFprobe is implemented per OS; the pinned archive is Windows-only.

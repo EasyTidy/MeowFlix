@@ -1,0 +1,33 @@
+name: CI
+
+# Every push and pull request must build and pass the tests: most fixes in
+# this project previously had no regression test and no CI gate at all.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      # -unsafeptr=false: the remaining Win32 warnings are the standard
+      # message-parameter usage in internal/window; the real violation in
+      # internal/webview2 was fixed (Window now returns uintptr).
+      - run: go vet -unsafeptr=false ./...
+      - run: go test -count=1 ./...
+      - name: Race tests
+        if: runner.os == 'Linux'
+        run: go test -race -count=1 ./...

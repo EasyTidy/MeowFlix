@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/install"
@@ -51,13 +52,23 @@ func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 }
 func (f *fakeBackend) LocalPlay(int64, LocalPlayOptions) error { return nil }
 func (f *fakeBackend) LocalStop() error                        { return nil }
-func (f *fakeBackend) ScrapeStatus() ScrapeStatus              { return ScrapeStatus{} }
-func (f *fakeBackend) ScrapeStart(string) error                { return nil }
-func (f *fakeBackend) ScrapeCancel()                           {}
+func (f *fakeBackend) LocalWatched(int64, bool) error          { return nil }
+func (f *fakeBackend) TraktStatus() TraktStatus                { return TraktStatus{} }
+func (f *fakeBackend) TraktSaveSettings(string, string) error  { return nil }
+func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error) { return &TraktDevice{}, nil }
+func (f *fakeBackend) TraktPollDevice(string) (TraktPoll, error) {
+	return TraktPoll{}, nil
+}
+func (f *fakeBackend) TraktDisconnect() error     { return nil }
+func (f *fakeBackend) ScrapeStatus() ScrapeStatus { return ScrapeStatus{} }
+func (f *fakeBackend) ScrapeStart(string) error   { return nil }
+func (f *fakeBackend) ScrapeCancel()              {}
 func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit, error) {
 	return nil, nil
 }
+func (f *fakeBackend) ScrapeRepair() error                             { return nil }
 func (f *fakeBackend) ScrapeMatch(context.Context, int64, int64) error { return nil }
+func (f *fakeBackend) ScrapeRefresh(context.Context, int64) error      { return nil }
 func (f *fakeBackend) Libraries() ([]scrape.Library, error)            { return nil, nil }
 func (f *fakeBackend) AddLibrary(string, string, string) (*scrape.Library, error) {
 	return &scrape.Library{}, nil
@@ -162,12 +173,70 @@ func TestPutConfig(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "address: http://emby:8096") {
 		t.Fatalf("config not written: %v %s", err, raw)
 	}
+	// A save that changes ui.listen answers first and reloads asynchronously.
+	for deadline := time.Now().Add(2 * time.Second); b.reloads.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if b.reloads.Load() != 1 {
 		t.Fatal("save should trigger a reload")
 	}
 
 	if code, _ = do(t, "PUT", s.URL()+"api/config/raw", `{"yaml":"server: [broken"}`, hdr); code != 422 {
 		t.Fatalf("broken raw yaml: %d", code)
+	}
+}
+
+// TestPutConfigKeepsOmittedSections: a page that posts only one section must
+// not zero the others (a missing ui section used to disable the settings page
+// itself).
+func TestPutConfigKeepsOmittedSections(t *testing.T) {
+	s, b := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, body := do(t, "PUT", s.URL()+"api/config", `{"server":{"enabled":false},"ui":{"enabled":true,"listen":"127.0.0.1:18096","nav":"side"},"players":{"default":"mpv"}}`, hdr); code != 200 {
+		t.Fatalf("initial save: %d %s", code, body)
+	}
+	if code, body := do(t, "PUT", s.URL()+"api/config", `{"players":{"default":"vlc"}}`, hdr); code != 200 {
+		t.Fatalf("partial save: %d %s", code, body)
+	}
+	raw, err := os.ReadFile(b.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, "nav: side") || !strings.Contains(text, "enabled: true") {
+		t.Fatalf("omitted ui section was rewritten:\n%s", text)
+	}
+	if !strings.Contains(text, "default: vlc") {
+		t.Fatalf("posted section not saved:\n%s", text)
+	}
+}
+
+// TestPutConfigRevisionConflict: a save based on an older file version is
+// rejected instead of clobbering another window's changes.
+func TestPutConfigRevisionConflict(t *testing.T) {
+	s, _ := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, body := do(t, "PUT", s.URL()+"api/config", `{"server":{"enabled":false},"players":{"default":"mpv"}}`, hdr); code != 200 {
+		t.Fatalf("save: %d %s", code, body)
+	}
+	code, body := do(t, "PUT", s.URL()+"api/config",
+		`{"players":{"default":"vlc"},"revision":"not-the-current-file"}`, hdr)
+	if code != 409 {
+		t.Fatalf("stale revision: %d %s, want 409", code, body)
+	}
+}
+
+func TestTraktRoutes(t *testing.T) {
+	s, _ := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, body := do(t, "GET", s.URL()+"api/trakt/status", "", nil); code != 200 || !strings.Contains(body, "connected") {
+		t.Fatalf("trakt status: %d %s", code, body)
+	}
+	if code, body := do(t, "POST", s.URL()+"api/trakt/device", "{}", hdr); code != 200 {
+		t.Fatalf("trakt device: %d %s", code, body)
+	}
+	if code, _ := do(t, "POST", s.URL()+"api/trakt/device/poll", "{}", hdr); code != 400 {
+		t.Fatalf("poll without device_code: %d, want 400", code)
 	}
 }
 

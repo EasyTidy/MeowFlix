@@ -25,6 +25,12 @@ LDFLAGS="-s -w \
   -X main.commit=${COMMIT} \
   -X main.buildDate=${BUILD_DATE}"
 
+# Optional: embed the Ed25519 public key that signs SHA256SUMS.txt, so update
+# packages are verified against something other than the mirror serving them.
+if [ -n "${UPDATE_PUBLIC_KEY:-}" ]; then
+  LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/internal/update.TrustedPublicKeyHex=${UPDATE_PUBLIC_KEY}"
+fi
+
 build_one() {
   local goos="$1" goarch="$2"
   local ext=""
