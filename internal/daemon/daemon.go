@@ -168,6 +168,9 @@ type Daemon struct {
 	uiSrv      *ui.Server
 	uiListen   string
 
+	// events fans state changes out to the desktop shell (ui.EventPublisher).
+	events *ui.EventHub
+
 	mu    sync.Mutex // guards trayT and st
 	trayT tray.Tray
 
@@ -199,6 +202,7 @@ func New(opts Options) *Daemon {
 		level:    new(slog.LevelVar),
 		sink:     newLogSink(),
 		auth:     ui.NewAuth(),
+		events:   ui.NewEventHub(),
 		started:  time.Now(),
 		reloadCh: make(chan chan struct{}),
 		quitCh:   make(chan struct{}),
@@ -374,7 +378,7 @@ func (d *Daemon) reload(force bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			err = i18n.Errorf("配置文件不存在：%s。请在设置页填写，或复制 meowflix.example.yaml", path)
+			err = i18n.Errorf(i18n.KeyDaemonConfigMissing, path)
 		}
 		d.configError(err, nil)
 		return
@@ -403,7 +407,7 @@ func (d *Daemon) reload(force bool) {
 func (d *Daemon) configError(err error, cfg *config.Config) {
 	if d.cfg != nil {
 		d.log.Error("config reload failed; keeping the previous config", slog.String("err", err.Error()))
-		d.setStatus(func() { d.st.err = i18n.M("新配置无效，仍在使用之前的配置：%s", err) })
+		d.setStatus(func() { d.st.err = i18n.M(i18n.KeyDaemonConfigInvalid, err) })
 		return
 	}
 	d.log.Error("config not usable", slog.String("err", err.Error()))
@@ -636,7 +640,7 @@ func (d *Daemon) onAppExit(err error) {
 	d.retry = time.NewTimer(d.retryDelay)
 	d.setStatus(func() {
 		d.st.state = "retrying"
-		d.st.err = i18n.M("%s（%s 后重试）", err, d.retryDelay)
+		d.st.err = i18n.M(i18n.KeyDaemonRetryIn, err, d.retryDelay)
 	})
 	d.refreshTray()
 }
@@ -705,6 +709,43 @@ func (d *Daemon) setStatus(fn func()) {
 	d.mu.Lock()
 	fn()
 	d.mu.Unlock()
+	d.publishStatus()
+}
+
+// publishStatus pushes a full status snapshot to the desktop shell. It runs
+// after the lock is released, so Status can take it again.
+func (d *Daemon) publishStatus() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	st := d.Status(d.st.lang)
+	d.events.Publish(ui.EventStatus, st)
+	d.events.Publish(ui.EventNowPlaying, st.NowPlaying)
+}
+
+// publishScrape pushes the scrape progress. The scrape engine calls it from
+// its progress callback, so it must stay cheap.
+func (d *Daemon) publishScrape() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	d.events.Publish(ui.EventScrape, d.ScrapeStatus())
+}
+
+// publishTrakt pushes the Trakt authorization state.
+func (d *Daemon) publishTrakt() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	d.events.Publish(ui.EventTrakt, d.TraktStatus())
+}
+
+// SubscribeEvents implements ui.EventPublisher.
+func (d *Daemon) SubscribeEvents(fn func(ui.Event)) (cancel func()) {
+	if d.events == nil {
+		return func() {}
+	}
+	return d.events.SubscribeFunc(fn)
 }
 
 func (d *Daemon) setNote(key string, msg i18n.Msg) {
@@ -776,7 +817,7 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 	st, err := scrape.Open(db)
 	if err != nil {
 		d.log.Error("local library unavailable", slog.String("path", db), slog.String("err", err.Error()))
-		d.setNote("scrape", i18n.M("本地刮削库不可用：%s", err))
+		d.setNote("scrape", i18n.M(i18n.KeyLibraryUnavailable, err))
 		return
 	}
 	d.scrapeDBPath = db
@@ -848,7 +889,7 @@ func (d *Daemon) LocalLibrary() ui.LocalLibrary {
 func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	it, err := st.GetItem(itemID)
 	if err != nil {
@@ -867,7 +908,7 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 			return err
 		}
 		if len(eps) == 0 {
-			return i18n.Errorf("该剧集没有可用剧集")
+			return i18n.Errorf(i18n.KeyLibrarySeriesNoEpisodes)
 		}
 		target = &eps[0]
 		if ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
@@ -879,7 +920,7 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	}
 	paths := scrape.SortedPaths(target.Paths)
 	if len(paths) == 0 {
-		return i18n.Errorf("该条目没有可用文件")
+		return i18n.Errorf(i18n.KeyLibraryNoFile)
 	}
 	// A version picked on the detail page must be one of this item's files.
 	if opts.Path != "" {
@@ -928,7 +969,7 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	it, err := st.GetItem(itemID)
 	if err != nil {
@@ -1051,6 +1092,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 		notes = append(notes, d.st.notes[k].In(lang))
 	}
 	return ui.Status{
+		APIVersion:     ui.APIVersion,
 		Version:        d.opts.Build.Version,
 		Commit:         d.opts.Build.Commit,
 		BuildDate:      d.opts.Build.Date,

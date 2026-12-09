@@ -23,7 +23,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
-var errNoLocalDB = i18n.Errorf("本地数据库未启用，无法保存服务器")
+var errNoLocalDB = i18n.Errorf(i18n.KeyLibraryDBDisabled)
 
 func (d *Daemon) EmbyServers() (ui.EmbyServersStatus, error) {
 	st := d.local.Load()
@@ -69,10 +69,10 @@ func normalizeServer(in *ui.EmbyServerInput) error {
 		in.Type = "emby"
 	}
 	if in.Type != "emby" && in.Type != "jellyfin" {
-		return i18n.Errorf("服务器类型必须是 emby 或 jellyfin")
+		return i18n.Errorf(i18n.KeyLibraryBadServerType)
 	}
 	if !strings.HasPrefix(in.Address, "http://") && !strings.HasPrefix(in.Address, "https://") {
-		return i18n.Errorf("服务器地址必须以 http:// 或 https:// 开头")
+		return i18n.Errorf(i18n.KeyLibraryBadServerURL)
 	}
 	if in.Name == "" {
 		in.Name = in.Address
@@ -124,7 +124,7 @@ func (d *Daemon) SaveEmbyServer(id int64, in ui.EmbyServerInput) (int64, error) 
 		return 0, err
 	}
 	if old == nil {
-		return 0, i18n.Errorf("服务器不存在")
+		return 0, i18n.Errorf(i18n.KeyLibraryServerNotFound)
 	}
 	// Empty secrets mean "keep the stored one" (the page never receives them).
 	if e.Password == "" {
@@ -186,7 +186,7 @@ func (d *Daemon) ActivateEmbyServer(id int64) error {
 			return err
 		}
 		if srv == nil {
-			return i18n.Errorf("服务器不存在")
+			return i18n.Errorf(i18n.KeyLibraryServerNotFound)
 		}
 		if err := d.applyServerToConfig(srv); err != nil {
 			return err
@@ -219,7 +219,7 @@ func (d *Daemon) SetCurrentEmbyServer(id int64) error {
 			return err
 		}
 		if srv == nil {
-			return i18n.Errorf("服务器不存在")
+			return i18n.Errorf(i18n.KeyLibraryServerNotFound)
 		}
 	}
 	d.currentServer.Store(id)

@@ -1,0 +1,18 @@
+{
+  "api_level": 1,
+  "build_date": "",
+  "commit": "",
+  "config_path": "",
+  "connected": false,
+  "icon": "default",
+  "language": "zh",
+  "local": false,
+  "nav": "top",
+  "pending_reload": false,
+  "pending_restart": false,
+  "playing": false,
+  "state": "running",
+  "theme": "dark",
+  "updating": false,
+  "version": "1.2.3"
+}

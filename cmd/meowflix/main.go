@@ -151,7 +151,7 @@ func runWindow(cfgPath string) error {
 	link, err := login()
 	if err != nil {
 		if errors.Is(err, instance.ErrNotRunning) {
-			return i18n.Errorf("MeowFlix 没有在运行")
+			return i18n.Errorf(i18n.KeyInstanceNotRunning)
 		}
 		return err
 	}
@@ -199,7 +199,7 @@ func openAfterHandover(cfgPath string, pid int) error {
 		}
 		if time.Now().After(deadline) {
 			if errors.Is(err, instance.ErrNotRunning) {
-				return i18n.Errorf("MeowFlix 没有在 45 秒内启动，请检查服务状态或日志")
+				return i18n.Errorf(i18n.KeyInstanceStartTimeout)
 			}
 			return err
 		}

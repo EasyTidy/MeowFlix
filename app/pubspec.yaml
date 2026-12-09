@@ -1,0 +1,26 @@
+name: meowflix_ui
+description: MeowFlix desktop interface (Flutter). Talks to the Go daemon over the loopback HTTP API.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  go_router: ^14.6.2
+  dio: ^5.7.0
+  window_manager: ^0.4.3
+  url_launcher: ^6.3.1
+  material_ui: ^1.13.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

@@ -79,7 +79,7 @@ func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 func (d *Daemon) ScrapeStart(root string) error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	c := d.scrapeConfig()
 	var roots []string
@@ -91,7 +91,7 @@ func (d *Daemon) ScrapeStart(root string) error {
 		}
 	}
 	if len(roots) == 0 {
-		return i18n.Errorf("没有配置媒体目录")
+		return i18n.Errorf(i18n.KeyLibraryNoFolders)
 	}
 	matcher, err := d.newMatcher()
 	if err != nil {
@@ -101,7 +101,7 @@ func (d *Daemon) ScrapeStart(root string) error {
 	d.scrapeMu.Lock()
 	if d.scrapeRunning {
 		d.scrapeMu.Unlock()
-		return i18n.Errorf("已有扫描在进行中")
+		return i18n.Errorf(i18n.KeyScrapeAlreadyRunning)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.scrapeRunning = true
@@ -110,6 +110,7 @@ func (d *Daemon) ScrapeStart(root string) error {
 	d.scrapeTotal, d.scrapeDone, d.scrapeMatched, d.scrapeFailed = 0, 0, 0, 0
 	d.scrapeDirs, d.scrapeEmpty = 0, 0
 	d.scrapeMu.Unlock()
+	d.publishScrape()
 
 	var exporter *scrape.Exporter
 	if c.WriteNFO || c.DownloadImages {
@@ -153,6 +154,7 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 					d.scrapeEmpty = p.EmptyDirs
 				}
 				d.scrapeMu.Unlock()
+				d.publishScrape()
 			},
 		})
 		if err != nil {
@@ -190,7 +192,7 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 	d.scrapePhase = ""
 	d.scrapeCurrent = ""
 	if ctx.Err() != nil {
-		d.scrapeErr = i18n.T(i18n.Default(), "扫描已取消")
+		d.scrapeErr = i18n.T(i18n.Default(), i18n.KeyScrapeCancelled)
 	} else if lastErr != nil {
 		d.scrapeErr = lastErr.Error()
 		d.log.Error("scrape failed", slog.String("err", lastErr.Error()))
@@ -200,6 +202,7 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		d.scrapeCancel = nil
 	}
 	d.scrapeMu.Unlock()
+	d.publishScrape()
 	d.log.Info("scrape finished")
 }
 
@@ -220,7 +223,7 @@ func (d *Daemon) ScrapeSearch(ctx context.Context, query, kind string) ([]ui.Scr
 		return nil, err
 	}
 	if m == nil {
-		return nil, i18n.Errorf("未配置 TMDB API Key")
+		return nil, i18n.Errorf(i18n.KeyScrapeNoAPIKey)
 	}
 	tm, ok := m.(*scrape.TMDB)
 	if !ok {
@@ -277,7 +280,7 @@ func (d *Daemon) enqueueIdentify(t identifyTask) error {
 		d.identifyMu.Lock()
 		d.identifyTotal--
 		d.identifyMu.Unlock()
-		return i18n.Errorf("识别队列已满，请稍后再试")
+		return i18n.Errorf(i18n.KeyLibraryQueueFull)
 	}
 }
 
@@ -291,7 +294,7 @@ func (d *Daemon) identifyWorker(ch <-chan identifyTask) {
 		err := func() (err error) {
 			defer func() {
 				if r := recover(); r != nil {
-					err = i18n.Errorf("识别时发生内部错误：%v", r)
+					err = i18n.Errorf(i18n.KeyScrapeIdentifyFailed, r)
 				}
 			}()
 			return d.matchItem(ctx, t.itemID, t.tmdbID, t.state, true)
@@ -344,14 +347,14 @@ func matchUpdateFromItem(it *scrape.Item) scrape.MatchUpdate {
 func (d *Daemon) ScrapeRepair() error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	m, err := d.newMatcher()
 	if err != nil {
 		return err
 	}
 	if m == nil {
-		return i18n.Errorf("未配置 TMDB API Key")
+		return i18n.Errorf(i18n.KeyScrapeNoAPIKey)
 	}
 	d.scrapeMu.Lock()
 	scanning := d.scrapeRunning
@@ -362,7 +365,7 @@ func (d *Daemon) ScrapeRepair() error {
 	d.repairMu.Lock()
 	if d.repairRunning || scanning || identifying {
 		d.repairMu.Unlock()
-		return i18n.Errorf("已有任务在进行中，请稍后再试")
+		return i18n.Errorf(i18n.KeyLibraryTaskRunning)
 	}
 	d.repairRunning = true
 	d.repairCurrent, d.repairErr = "", ""
@@ -476,10 +479,10 @@ func (d *Daemon) setRepairErr(err error) {
 func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	if tmdbID <= 0 {
-		return i18n.Errorf("无效的 TMDB 编号")
+		return i18n.Errorf(i18n.KeyScrapeInvalidTMDBID)
 	}
 	it, err := st.GetItem(itemID)
 	if err != nil {
@@ -494,14 +497,14 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 func (d *Daemon) ScrapeRefresh(ctx context.Context, itemID int64) error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	it, err := st.GetItem(itemID)
 	if err != nil {
 		return err
 	}
 	if it.TMDBID == 0 {
-		return i18n.Errorf("该条目尚未匹配，无法刷新元数据")
+		return i18n.Errorf(i18n.KeyLibraryNotMatched)
 	}
 	state := it.State
 	if state != scrape.MatchAuto && state != scrape.MatchManual {
@@ -513,7 +516,7 @@ func (d *Daemon) ScrapeRefresh(ctx context.Context, itemID int64) error {
 func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scrape.MatchState, exportSidecars bool) error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	it, err := st.GetItem(itemID)
 	if err != nil {
@@ -524,7 +527,7 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 		return err
 	}
 	if m == nil {
-		return i18n.Errorf("未配置 TMDB API Key")
+		return i18n.Errorf(i18n.KeyScrapeNoAPIKey)
 	}
 	tm, ok := m.(*scrape.TMDB)
 	if !ok {
@@ -597,7 +600,7 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 		}
 		return nil
 	}
-	return i18n.Errorf("该条目类型不支持手动匹配")
+	return i18n.Errorf(i18n.KeyScrapeUnsupportedMatch)
 }
 
 // cancelScrape stops a scan on shutdown.

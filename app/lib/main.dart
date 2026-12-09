@@ -1,0 +1,135 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'bootstrap/bootstrap.dart';
+import 'core/i18n/i18n.dart';
+import 'core/providers.dart';
+import 'core/theme/tokens.dart';
+import 'core/window/window_shell_impl.dart';
+import 'features/connecting/connecting_page.dart';
+import 'router.dart';
+
+/// Interface contract level this build speaks. Must match `ui.APIVersion` in
+/// the daemon; the UI directory and the daemon are always shipped together.
+const expectedApiLevel = 1;
+
+Future<void> main(List<String> args) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final launch = LaunchArgs.parse(args);
+  await WindowManagerShell.initialize();
+
+  runApp(
+    ProviderScope(
+      child: _Bootstrap(configPath: launch.configPath, route: launch.route),
+    ),
+  );
+}
+
+/// Connects to the daemon, then hands the session to the app. Shows the
+/// waiting page while it retries.
+class _Bootstrap extends StatefulWidget {
+  const _Bootstrap({required this.configPath, this.route});
+
+  final String configPath;
+  final String? route;
+
+  @override
+  State<_Bootstrap> createState() => _BootstrapState();
+}
+
+class _BootstrapState extends State<_Bootstrap> {
+  Session? _session;
+  String? _reason;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _connect();
+  }
+
+  Future<void> _connect() async {
+    setState(() {
+      _failed = false;
+      _reason = null;
+    });
+    final bootstrapper = Bootstrapper(
+      configPath: widget.configPath,
+      expectedApiLevel: expectedApiLevel,
+      language: 'zh',
+    );
+    try {
+      final session = await bootstrapper.connect(
+        onWaiting: (reason) {
+          if (mounted) setState(() => _reason = reason);
+        },
+      );
+      if (mounted) setState(() => _session = session);
+    } on ApiLevelMismatch catch (e) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _reason = '${I18n('zh').t('shell.versionMismatch')} ($e)';
+        });
+      }
+    } on TimeoutException catch (e) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _reason = e.message;
+        });
+      }
+      // Step 6: the daemon is gone; do not stay on screen forever.
+      await Future<void>.delayed(const Duration(seconds: 10));
+      exit(0);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = _session;
+    if (session == null) {
+      return MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: meowTheme(Brightness.dark),
+        home: ConnectingPage(
+          language: 'zh',
+          reason: _reason,
+          failed: _failed,
+          onRetry: _connect,
+        ),
+      );
+    }
+    return ProviderScope(
+      overrides: [
+        sessionProvider.overrideWithValue(session),
+        if (widget.route != null)
+          initialRouteProvider.overrideWithValue(widget.route!),
+      ],
+      child: _App(session: session),
+    );
+  }
+}
+
+class _App extends ConsumerWidget {
+  const _App({required this.session});
+
+  final Session session;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Start the event stream as soon as the session exists.
+    ref.watch(eventStreamProvider(session));
+    final router = ref.watch(routerProvider);
+    final brightness = ref.watch(effectiveThemeProvider);
+    return MaterialApp.router(
+      debugShowCheckedModeBanner: false,
+      title: 'MeowFlix',
+      theme: meowTheme(brightness),
+      routerConfig: router,
+    );
+  }
+}

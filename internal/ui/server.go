@@ -41,8 +41,14 @@ import (
 //go:embed web
 var webFS embed.FS
 
+// APIVersion is the interface contract level. The desktop shell refuses to
+// start against a daemon that reports a different value, so the two are always
+// shipped together (see docs/zh-CN/06-flutter-ui-migration.md, 6.1).
+const APIVersion = 1
+
 // Status is the daemon state shown on the page.
 type Status struct {
+	APIVersion     int                  `json:"api_level"`
 	Version        string               `json:"version"`
 	Commit         string               `json:"commit"`
 	BuildDate      string               `json:"build_date"`
@@ -187,11 +193,21 @@ type Backend interface {
 	EmbyServerImage(id int64) ([]byte, string, error)
 }
 
+// EventPublisher is implemented by backends that push state changes to the
+// desktop shell. Backends that do not implement it still serve the snapshot;
+// they just never push updates.
+type EventPublisher interface {
+	// SubscribeEvents registers a listener for daemon events. The returned
+	// cancel function must be called when the listener goes away.
+	SubscribeEvents(fn func(Event)) (cancel func())
+}
+
 // Server is a running settings page.
 type Server struct {
-	srv  *http.Server
-	url  string
-	auth *Auth
+	srv         *http.Server
+	url         string
+	auth        *Auth
+	unsubscribe func()
 }
 
 // LoginURL mints a one-time link that opens the page (tray, double-click).
@@ -206,6 +222,9 @@ func (s *Server) URL() string { return s.url }
 // very request that changed ui.listen/ui.enabled (it triggered this close from
 // inside its own handler), blocking the settings page for the full timeout.
 func (s *Server) Close() {
+	if s.unsubscribe != nil {
+		s.unsubscribe()
+	}
 	_ = s.srv.Close()
 }
 
@@ -222,7 +241,10 @@ func Start(listen string, b Backend, auth *Auth, log *slog.Logger) (*Server, err
 		return nil, fmt.Errorf("ui: refusing non-loopback address %s", addr)
 	}
 	h := &handler{b: b, log: log, auth: auth, hosts: allowedHosts(listen, addr.Port),
-		cookie: fmt.Sprintf("%s_%d", sessionCookie, addr.Port)}
+		cookie: fmt.Sprintf("%s_%d", sessionCookie, addr.Port), eventsHub: NewEventHub()}
+	if pub, ok := b.(EventPublisher); ok {
+		h.unsubscribe = pub.SubscribeEvents(func(ev Event) { h.eventsHub.Publish(ev.Name, ev.Data) })
+	}
 	s := &Server{
 		srv: &http.Server{
 			Handler:           h.routes(),
@@ -230,8 +252,9 @@ func Start(listen string, b Backend, auth *Auth, log *slog.Logger) (*Server, err
 		},
 		// Use the address the listener actually bound to: with ui.listen on
 		// [::1] the link must not point at 127.0.0.1 (nothing listens there).
-		url:  "http://" + net.JoinHostPort(addr.IP.String(), fmt.Sprint(addr.Port)) + "/",
-		auth: auth,
+		url:         "http://" + net.JoinHostPort(addr.IP.String(), fmt.Sprint(addr.Port)) + "/",
+		auth:        auth,
+		unsubscribe: h.unsubscribe,
 	}
 	h.server = s
 	go func() {
@@ -279,6 +302,9 @@ type handler struct {
 	cookie string // per-port name; changing ui.listen requires a fresh login
 	server *Server
 
+	eventsHub   *EventHub
+	unsubscribe func() // detaches the backend's event source; may be nil
+
 	// Home billboard: drawn once per daemon run so it stays stable across
 	// navigation and reshuffles on restart.
 	featuredMu      sync.Mutex
@@ -319,8 +345,10 @@ func (h *handler) routes() http.Handler {
 	h.localRoutes(mux)
 	h.scrapeRoutes(mux)
 	h.traktRoutes(mux)
+	mux.HandleFunc("GET /api/events", h.events)
 	mux.HandleFunc("GET /login", h.login)
 	mux.HandleFunc("POST /api/launch", h.launch)
+	mux.HandleFunc("POST /api/session", h.session)
 	return h.recoverer(h.guard(h.requireSession(mux)))
 }
 
@@ -344,12 +372,17 @@ func (h *handler) recoverer(next http.Handler) http.Handler {
 // "/icons/%2e%2e/app.js" is not treated as a public icon.
 func public(p string) bool {
 	p = cleanPath(p)
-	return p == "/login" || p == "/api/launch" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/")
+	return p == "/login" || p == "/api/launch" || p == "/api/session" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/")
 }
 
-// requireSession lets requests through only with a session cookie.
+// requireSession lets requests through with a session cookie (browser page)
+// or a Bearer token (desktop shell).
 func (h *handler) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if tok, ok := bearerToken(r); ok && h.auth.validSession(tok) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if c, err := r.Cookie(h.cookie); err == nil && h.auth.validSession(c.Value) {
 			// Slide the session forward: a settings window left open for
 			// more than 12 hours should not force a re-login on every call.
@@ -435,6 +468,33 @@ func (h *handler) launch(w http.ResponseWriter, r *http.Request) {
 // LaunchKeyHeader carries Auth.Key in /api/launch requests.
 const LaunchKeyHeader = "X-MeowFlix-Launch-Key"
 
+// sessionResponse is what POST /api/session hands to the desktop shell.
+type sessionResponse struct {
+	Token      string `json:"token"`
+	APIVersion int    `json:"api_level"`
+}
+
+// session exchanges the launch key for a Bearer token. The shell reads the key
+// from the instance record next to the config, so the trust boundary is the
+// same as /api/launch: whoever can read that file can read the config anyway.
+func (h *handler) session(w http.ResponseWriter, r *http.Request) {
+	if !h.auth.checkKey(r.Header.Get(LaunchKeyHeader)) {
+		writeErr(w, r, http.StatusForbidden, errors.New("invalid launch key"))
+		return
+	}
+	writeJSON(w, http.StatusOK, sessionResponse{Token: h.auth.NewSession(), APIVersion: APIVersion})
+}
+
+// bearerToken returns the session id from an Authorization: Bearer header.
+func bearerToken(r *http.Request) (string, bool) {
+	const prefix = "bearer "
+	v := r.Header.Get("Authorization")
+	if len(v) <= len(prefix) || !strings.EqualFold(v[:len(prefix)], prefix) {
+		return "", false
+	}
+	return strings.TrimSpace(v[len(prefix):]), true
+}
+
 // guard enforces the loopback/same-origin rules described in the package doc.
 func (h *handler) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -492,8 +552,48 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// nonNil turns a nil slice into an empty one, so it encodes as [] and not null.
+// Every list in the contract is an array: both clients call .length / .map on
+// them, and a null makes the page throw and keep showing stale rows (M25).
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+// errorBody is the single error shape of /api/*: "error" is shown to the user
+// in the request language, "code" is stable and meant for branching.
+type errorBody struct {
+	Error string `json:"error"`
+	Code  string `json:"code"`
+}
+
 func writeErr(w http.ResponseWriter, r *http.Request, code int, err error) {
-	writeJSON(w, code, map[string]string{"error": i18n.ErrorIn(err, reqLang(r))})
+	writeJSON(w, code, errorBody{Error: i18n.ErrorIn(err, reqLang(r)), Code: errorCode(code)})
+}
+
+// errorCode maps an HTTP status to the machine-readable code the shell
+// branches on. Handlers that need a finer code set it explicitly.
+func errorCode(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "bad_request"
+	case http.StatusUnauthorized:
+		return "unauthorized"
+	case http.StatusForbidden:
+		return "forbidden"
+	case http.StatusNotFound:
+		return "not_found"
+	case http.StatusConflict:
+		return "config_conflict"
+	case http.StatusUnsupportedMediaType:
+		return "unsupported_media_type"
+	case http.StatusUnprocessableEntity:
+		return "invalid"
+	default:
+		return "internal"
+	}
 }
 
 func (h *handler) status(w http.ResponseWriter, r *http.Request) {

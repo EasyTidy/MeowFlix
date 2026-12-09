@@ -1,0 +1,127 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/models/media.dart';
+import '../../core/providers.dart';
+
+/// What a grid page shows: the kind comes from the route, the genre name from
+/// `/genre/:name`. Kept as a value type so the family provider caches per page.
+class BrowseQuery {
+  const BrowseQuery({required this.kind, this.genre});
+
+  /// recent | movies | tv | genre | collections
+  final String kind;
+  final String? genre;
+
+  ItemQuery get itemQuery => switch (kind) {
+        'movies' => const ItemQuery(kind: 'movies'),
+        'tv' => const ItemQuery(kind: 'tv'),
+        // The daemon has no "recent" route: recency is the updated sort.
+        'recent' => const ItemQuery(sort: 'updated'),
+        'genre' => ItemQuery(genre: genre),
+        _ => const ItemQuery(),
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is BrowseQuery && other.kind == kind && other.genre == genre;
+
+  @override
+  int get hashCode => Object.hash(kind, genre);
+}
+
+class GridState {
+  const GridState({
+    this.items = const [],
+    this.total,
+    this.loading = false,
+    this.error,
+    this.exhausted = false,
+  });
+
+  final List<MediaItem> items;
+
+  /// Server-reported total, when the endpoint supplies one.
+  final int? total;
+  final bool loading;
+  final String? error;
+  final bool exhausted;
+
+  GridState copyWith({
+    List<MediaItem>? items,
+    int? total,
+    bool? loading,
+    String? error,
+    bool clearError = false,
+    bool? exhausted,
+  }) =>
+      GridState(
+        items: items ?? this.items,
+        total: total ?? this.total,
+        loading: loading ?? this.loading,
+        error: clearError ? null : (error ?? this.error),
+        exhausted: exhausted ?? this.exhausted,
+      );
+}
+
+/// Appends pages of items until the endpoint runs out. One page is 60 items,
+/// so a 5,000-item library costs 84 requests while only keeping the visible
+/// cells and the cached posters in memory.
+class GridNotifier extends FamilyNotifier<GridState, BrowseQuery> {
+  static const int pageSize = 60;
+
+  bool _busy = false;
+
+  @override
+  GridState build(BrowseQuery arg) {
+    Future.microtask(loadMore);
+    return const GridState(loading: true);
+  }
+
+  Future<void> loadMore() async {
+    if (_busy) return;
+    final current = state;
+    if (current.exhausted) return;
+
+    _busy = true;
+    state = current.copyWith(loading: true, clearError: true);
+    try {
+      final source = ref.read(mediaSourceProvider);
+      final page = await source.items(
+        arg.itemQuery.copyWith(offset: current.items.length, limit: pageSize),
+      );
+      final items = [...current.items, ...page.items];
+      final exhausted =
+          page.items.isEmpty || (page.total != null && items.length >= page.total!);
+      state = state.copyWith(
+        items: items,
+        total: page.total ?? current.total,
+        loading: false,
+        exhausted: exhausted,
+        clearError: true,
+      );
+    } catch (e) {
+      state = state.copyWith(
+        loading: false,
+        error: e.toString(),
+      );
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// Drops everything and loads the first page again (library events).
+  Future<void> refresh() async {
+    if (_busy) return;
+    state = const GridState(loading: true);
+    await loadMore();
+  }
+}
+
+final browseGridProvider =
+    NotifierProvider.family<GridNotifier, GridState, BrowseQuery>(
+  GridNotifier.new,
+  // The grid reads mediaSourceProvider, which sits on the session chain. The
+  // session is overridden in the nested ProviderScope, so the whole chain must
+  // declare the dependency or Riverpod falls back to the throwing original.
+  dependencies: [mediaSourceProvider, sessionProvider],
+);

@@ -25,7 +25,7 @@ func (d *Daemon) configureUI(c config.UIConfig) {
 	d.setNote("ui", i18n.Msg{})
 	switch {
 	case !c.Enabled:
-		d.publish(i18n.M("设置页已关闭（配置 ui.enabled: false）"))
+		d.publish(i18n.M(i18n.KeyDaemonUIDisabled))
 		return
 	case d.uiSrv != nil:
 		return
@@ -33,8 +33,8 @@ func (d *Daemon) configureUI(c config.UIConfig) {
 	srv, err := ui.Start(c.Listen, d, d.auth, d.log)
 	if err != nil {
 		d.log.Error("settings page unavailable", slog.String("err", err.Error()))
-		d.setNote("ui", i18n.M("设置页启动失败：%s", err))
-		d.publish(i18n.M("设置页启动失败：%s", err))
+		d.setNote("ui", i18n.M(i18n.KeyDaemonUIStartFailed, err))
+		d.publish(i18n.M(i18n.KeyDaemonUIStartFailed, err))
 		return
 	}
 	d.uiListen = c.Listen
@@ -100,7 +100,7 @@ func (d *Daemon) configureTray(c config.TrayConfig) {
 		d.log.Debug("tray icon not supported on this platform")
 		return
 	case errors.Is(err, tray.ErrRestartRequired):
-		d.setNote("tray", i18n.M("托盘图标将在程序重启后显示。"))
+		d.setNote("tray", i18n.M(i18n.KeyDaemonTrayAfterRestart))
 		return
 	case err != nil:
 		d.log.Warn("tray icon unavailable", slog.String("err", err.Error()))
@@ -111,12 +111,12 @@ func (d *Daemon) configureTray(c config.TrayConfig) {
 	d.refreshTray()
 }
 
-var trayStateText = map[string]string{
-	"starting":     "启动中",
-	"running":      "运行中",
-	"retrying":     "连接失败，稍后重试",
-	"config_error": "配置有误，请打开设置",
-	"stopped":      "已停止",
+var trayStateText = map[string]i18n.Key{
+	"starting":     i18n.KeyTrayStateStarting,
+	"running":      i18n.KeyTrayStateRunning,
+	"retrying":     i18n.KeyTrayStateConnectFailed,
+	"config_error": i18n.KeyTrayStateConfigError,
+	"stopped":      i18n.KeyTrayStateStopped,
 }
 
 // relabelTray re-translates the tray menu after ui.language changed.
@@ -150,13 +150,13 @@ func (d *Daemon) refreshTray() {
 	upd := d.st.update
 	switch {
 	case d.st.updating:
-		text += i18n.T(lang, " · 正在更新")
+		text += i18n.T(lang, i18n.KeyTrayUpdating)
 	case d.st.pendingRestart:
-		text += i18n.T(lang, " · 更新已安装，空闲时重启")
+		text += i18n.T(lang, i18n.KeyTrayUpdateInstalled)
 	case upd != nil && upd.Available:
-		text += i18n.T(lang, " · 发现新版本 %s", upd.Latest)
+		text += i18n.T(lang, i18n.KeyTrayUpdateAvailable, upd.Latest)
 	case upd != nil:
-		text += i18n.T(lang, " · 已是最新版本")
+		text += i18n.T(lang, i18n.KeyTrayUpToDate)
 	}
 	installable := ""
 	if upd != nil && upd.Installable && !d.st.pendingRestart && !d.st.updating {
@@ -169,13 +169,13 @@ func (d *Daemon) refreshTray() {
 	identifying, idDone, idTotal := d.identifyRunning, d.identifyDone, d.identifyTotal
 	d.identifyMu.Unlock()
 	if identifying {
-		text += i18n.T(lang, " · 正在识别元数据 %d/%d", idDone, idTotal)
+		text += i18n.T(lang, i18n.KeyLibraryIdentifying, idDone, idTotal)
 	}
 	d.repairMu.Lock()
 	repairing, repairDone, repairTotal := d.repairRunning, d.repairDone, d.repairTotal
 	d.repairMu.Unlock()
 	if repairing {
-		text += i18n.T(lang, " · 正在修复缺失数据 %d/%d", repairDone, repairTotal)
+		text += i18n.T(lang, i18n.KeyLibraryRepairing, repairDone, repairTotal)
 	}
 	if t == nil {
 		return

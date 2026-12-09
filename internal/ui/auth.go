@@ -81,6 +81,21 @@ func (a *Auth) redeem(ticket string) (string, bool) {
 	return s, true
 }
 
+// NewSession mints a session id without a ticket. The desktop shell uses it
+// after proving it can read the launch key (POST /api/session); the session
+// then travels in an Authorization header instead of a cookie.
+func (a *Auth) NewSession() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.pruneLocked()
+	for len(a.sessions) >= maxSessions {
+		a.dropOldestLocked()
+	}
+	s := randomToken()
+	a.sessions[s] = time.Now().Add(sessionTTL)
+	return s
+}
+
 func (a *Auth) validSession(id string) bool {
 	if id == "" {
 		return false

@@ -5,7 +5,6 @@ package daemon
 // on first run; afterwards the database is authoritative.
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
@@ -150,7 +150,7 @@ func (d *Daemon) refreshScrapeConfig() {
 func (d *Daemon) Libraries() ([]scrape.Library, error) {
 	st := d.local.Load()
 	if st == nil {
-		return nil, fmt.Errorf("本地刮削库未启用或不可用")
+		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	return st.Libraries()
 }
@@ -159,7 +159,7 @@ func (d *Daemon) Libraries() ([]scrape.Library, error) {
 func (d *Daemon) AddLibrary(name, path, kind string) (*scrape.Library, error) {
 	st := d.local.Load()
 	if st == nil {
-		return nil, fmt.Errorf("本地刮削库未启用或不可用")
+		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	lib, err := st.AddLibraryFull(name, path, kind)
 	if err != nil {
@@ -173,7 +173,7 @@ func (d *Daemon) AddLibrary(name, path, kind string) (*scrape.Library, error) {
 func (d *Daemon) UpdateLibrary(id int64, name, path, kind string, enabled bool) error {
 	st := d.local.Load()
 	if st == nil {
-		return fmt.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	if err := st.UpdateLibrary(id, name, path, kind, enabled); err != nil {
 		return err
@@ -186,7 +186,7 @@ func (d *Daemon) UpdateLibrary(id int64, name, path, kind string, enabled bool) 
 func (d *Daemon) DeleteLibrary(id int64) error {
 	st := d.local.Load()
 	if st == nil {
-		return fmt.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	if err := st.DeleteLibrary(id); err != nil {
 		return err
@@ -213,7 +213,7 @@ func (d *Daemon) ScrapeSettingsKeySet() bool { return d.scrapeConfig().TMDB.APIK
 func (d *Daemon) SaveScrapeSettings(s ui.ScrapeSettings) error {
 	st := d.local.Load()
 	if st == nil {
-		return fmt.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	kv := map[string]string{
 		setTMDBAPI:      s.TMDBAPI,

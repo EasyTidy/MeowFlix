@@ -1,0 +1,226 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../bootstrap/bootstrap.dart';
+import 'api/api_client.dart';
+import 'events/event_stream.dart';
+import 'i18n/i18n.dart';
+import 'models/media.dart';
+import 'models/status.dart';
+import 'source/local_source.dart';
+import 'source/media_source.dart';
+import 'theme/page_chrome.dart';
+import 'window/window_shell.dart';
+import 'window/window_shell_impl.dart';
+
+/// The handshake result; overridden in main() once the daemon answers.
+final sessionProvider = Provider<Session>((ref) => throw UnimplementedError());
+
+/// The route the daemon asked for (`--route`), used as the initial location.
+final initialRouteProvider = Provider<String>((ref) => '/home');
+
+// sessionProvider is overridden once the handshake completes. Riverpod needs
+// the dependency declared explicitly so the override reaches these providers.
+final apiClientProvider = Provider<ApiClient>(
+  (ref) => ref.watch(sessionProvider).client,
+  dependencies: [sessionProvider],
+);
+
+final i18nProvider = Provider<I18n>(
+  (ref) {
+    final client = ref.watch(apiClientProvider);
+    // The `status` event carries the live ui.language; until the first event
+    // arrives, the value adopted during the handshake is authoritative.
+    final language = ref.watch(statusProvider)?.language ?? client.language;
+    return I18n(language);
+  },
+  dependencies: [apiClientProvider, sessionProvider],
+);
+
+final windowShellProvider = Provider<WindowShell>(
+  (ref) => WindowManagerShell.instance,
+);
+
+/// Live daemon state, fed by the event stream.
+final statusProvider = NotifierProvider<StatusNotifier, DaemonStatus?>(
+  StatusNotifier.new,
+);
+
+class StatusNotifier extends Notifier<DaemonStatus?> {
+  @override
+  DaemonStatus? build() => null;
+
+  void apply(DaemonStatus status) => state = status;
+}
+
+/// Connection state of the event stream, for the shell's status banner.
+enum StreamState { connecting, live, lost }
+
+final connectionProvider = NotifierProvider<ConnectionNotifier, StreamState>(
+  ConnectionNotifier.new,
+);
+
+class ConnectionNotifier extends Notifier<StreamState> {
+  @override
+  StreamState build() => StreamState.connecting;
+
+  void set(StreamState value) => state = value;
+}
+
+/// Owns the event stream: connects, dispatches events, reconnects on drop.
+final eventStreamProvider = Provider.family<EventStreamController, Session>((
+  ref,
+  session,
+) {
+  final controller = EventStreamController(ref, session);
+  ref.onDispose(controller.dispose);
+  // Starting synchronously would modify connectionProvider while this
+  // provider is still being built, which Riverpod forbids.
+  Future.microtask(controller.start);
+  return controller;
+});
+
+class EventStreamController {
+  EventStreamController(this._ref, this._session);
+
+  final Ref _ref;
+  final Session _session;
+  EventStreamClient? _client;
+  StreamSubscription<DaemonEvent>? _sub;
+  Timer? _retry;
+  bool _disposed = false;
+
+  void start() => _connect();
+
+  void _connect() {
+    if (_disposed) return;
+    final session = _session;
+    _ref.read(connectionProvider.notifier).set(StreamState.connecting);
+    final client = EventStreamClient(
+      baseUrl: session.baseUrl,
+      token: session.client.token ?? '',
+      language: session.client.language,
+    );
+    _client = client;
+    _sub = client.connect().listen(
+      _dispatch,
+      onError: (_) => _scheduleReconnect(),
+      onDone: _scheduleReconnect,
+      cancelOnError: true,
+    );
+  }
+
+  void _dispatch(DaemonEvent ev) {
+    _ref.read(connectionProvider.notifier).set(StreamState.live);
+    switch (ev.name) {
+      case 'status':
+        _ref
+            .read(statusProvider.notifier)
+            .apply(DaemonStatus.fromJson(ev.data));
+      case 'now_playing':
+        _ref.read(nowPlayingProvider.notifier).apply(ev.data);
+      case 'scrape':
+        _ref.read(scrapeStatusProvider.notifier).apply(ev.data);
+      case 'config':
+        _ref.invalidate(configProvider);
+      case 'library':
+        _ref.invalidate(libraryRevisionProvider);
+    }
+  }
+
+  void _scheduleReconnect() {
+    if (_disposed) return;
+    _ref.read(connectionProvider.notifier).set(StreamState.lost);
+    _retry?.cancel();
+    _retry = Timer(const Duration(seconds: 2), () {
+      _client?.close();
+      _connect();
+    });
+  }
+
+  void dispose() {
+    _disposed = true;
+    _retry?.cancel();
+    _sub?.cancel();
+    _client?.close();
+  }
+}
+
+/// The current playback, or null. Kept as a raw map: the player bar only needs
+/// title and progress, and the daemon owns the full shape.
+final nowPlayingProvider =
+    NotifierProvider<RawMapNotifier, Map<String, dynamic>?>(RawMapNotifier.new);
+
+final scrapeStatusProvider =
+    NotifierProvider<RawMapNotifier, Map<String, dynamic>?>(RawMapNotifier.new);
+
+class RawMapNotifier extends Notifier<Map<String, dynamic>?> {
+  @override
+  Map<String, dynamic>? build() => null;
+
+  void apply(Map<String, dynamic> value) => state = value;
+}
+
+/// Bumped by `library` events so list pages refresh in place.
+final libraryRevisionProvider = StateProvider<int>((ref) => 0);
+
+/// The config document from `GET /api/config`.
+final configProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+  final client = ref.watch(apiClientProvider);
+  return client.get<Map<String, dynamic>>('api/config');
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// The media source for the active library. The local scraped library is the
+/// first real implementation; Emby joins it once the server switch lands.
+final mediaSourceProvider = Provider<MediaSource>((ref) {
+  return LocalSource(ref.watch(apiClientProvider));
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// The home feed: billboard, shelves and ambience hints.
+final homeFeedProvider = FutureProvider<HomeFeed>((ref) {
+  return ref.watch(mediaSourceProvider).home();
+}, dependencies: [mediaSourceProvider, sessionProvider]);
+
+/// Item plus episodes for one detail page.
+final detailProvider =
+    FutureProvider.family<MediaDetail?, String>((ref, id) {
+  return ref.watch(mediaSourceProvider).detail(id);
+}, dependencies: [mediaSourceProvider, sessionProvider]);
+
+/// Effective brightness: a page-level override, then the user's choice, then
+/// `ui.theme`, then the system. One computation point for the whole app.
+final effectiveThemeProvider = Provider<Brightness>((ref) {
+  final status = ref.watch(statusProvider);
+  final theme = status?.theme ?? 'auto';
+  return switch (theme) {
+    'light' => Brightness.light,
+    'dark' => Brightness.dark,
+    _ => PlatformDispatcher.instance.platformBrightness,
+  };
+});
+
+/// The frame description, derived from the route and the config.
+final pageChromeProvider = Provider.family<PageChrome, String>((ref, location) {
+  final status = ref.watch(statusProvider);
+  return PageChrome(
+    nav: status?.nav == 'side' ? NavPosition.side : NavPosition.top,
+    page: pageKindFor(location),
+    brightness: ref.watch(effectiveThemeProvider),
+  );
+});
+
+/// Source capabilities of the active library, used to show or hide entries.
+final sourceCapsProvider = Provider<SourceCapabilities>((ref) {
+  final status = ref.watch(statusProvider);
+  if (status == null) return const SourceCapabilities();
+  return SourceCapabilities(
+    collections: status.local,
+    favorites: status.local,
+    genres: status.local,
+    versions: status.local,
+    seasons: true,
+    libraryFilter: status.local,
+  );
+});

@@ -1,0 +1,674 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/i18n/i18n.dart';
+import '../../core/image/image_cache.dart';
+import '../../core/models/media.dart';
+import '../../core/providers.dart';
+import '../../core/theme/ambient.dart';
+import '../../core/theme/tokens.dart';
+
+/// One detail page for both sources. Seasons, episodes and cast come from the
+/// same `/api/local/item/{id}` call the old page used; nothing here branches on
+/// which backend answered.
+class DetailPage extends ConsumerWidget {
+  const DetailPage({super.key, required this.id});
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final i18n = ref.watch(i18nProvider);
+    // A scan or a manual match changes the item under our feet.
+    ref.listen<int>(libraryRevisionProvider, (_, __) {
+      ref.invalidate(detailProvider(id));
+    });
+    final async = ref.watch(detailProvider(id));
+
+    return async.when(
+      loading: () => const Center(
+        child: SizedBox(
+          width: 24,
+          height: 24,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      ),
+      error: (error, _) => _Message(
+        icon: Icons.cloud_off_outlined,
+        text: i18n.t('common.loadFailed'),
+        detail: '$error',
+        action: TextButton(
+          onPressed: () => ref.invalidate(detailProvider(id)),
+          child: Text(i18n.t('common.retry')),
+        ),
+      ),
+      data: (detail) {
+        if (detail == null) {
+          return _Message(
+            icon: Icons.search_off_outlined,
+            text: i18n.t('detail.notFound'),
+          );
+        }
+        return _DetailView(detail: detail);
+      },
+    );
+  }
+}
+
+class _DetailView extends ConsumerStatefulWidget {
+  const _DetailView({required this.detail});
+
+  final MediaDetail detail;
+
+  @override
+  ConsumerState<_DetailView> createState() => _DetailViewState();
+}
+
+class _DetailViewState extends ConsumerState<_DetailView> {
+  int? _season;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _season = _pickSeason(widget.detail);
+  }
+
+  @override
+  void didUpdateWidget(_DetailView old) {
+    super.didUpdateWidget(old);
+    // Keep the chosen season while it still exists; otherwise pick a fresh one.
+    final seasons = widget.detail.seasons;
+    if (_season == null || !seasons.contains(_season)) {
+      setState(() => _season = _pickSeason(widget.detail));
+    }
+  }
+
+  /// The season holding the first unwatched episode, else the first season.
+  static int? _pickSeason(MediaDetail detail) {
+    final seasons = detail.seasons;
+    if (seasons.isEmpty) return null;
+    for (final season in seasons) {
+      if (detail.episodesOf(season).any((e) => !e.played)) return season;
+    }
+    return seasons.first;
+  }
+
+  Future<void> _play(MediaItem item, {required bool fromStart}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await ref
+          .read(mediaSourceProvider)
+          .play(item.id, fromStart: fromStart);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final i18n = ref.watch(i18nProvider);
+    final detail = widget.detail;
+    final item = detail.item;
+    final backdrop = item.backdrop;
+    final ambient = backdrop == null
+        ? null
+        : ref.watch(ambientColorProvider(backdrop)).valueOrNull;
+    final episodes =
+        _season == null ? const <MediaItem>[] : detail.episodesOf(_season!);
+
+    return Stack(
+      children: [
+        Positioned.fill(child: ColoredBox(color: tokens.bg)),
+        if (backdrop != null)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 420,
+            child: _Hero(backdrop: backdrop, ambient: ambient),
+          ),
+        SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 40),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 190),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _Poster(item: item),
+                    const SizedBox(width: 24),
+                    Expanded(
+                      child: _Info(
+                        item: item,
+                        i18n: i18n,
+                        busy: _busy,
+                        onPlay: () =>
+                            _play(item, fromStart: !item.resumable),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (episodes.isNotEmpty) ...[
+                const SizedBox(height: 28),
+                _SectionTitle(text: i18n.t('detail.seasons')),
+                _SeasonBar(
+                  seasons: detail.seasons,
+                  selected: _season,
+                  i18n: i18n,
+                  onSelect: (season) => setState(() => _season = season),
+                ),
+                const SizedBox(height: 8),
+                for (final episode in episodes)
+                  _EpisodeTile(
+                    episode: episode,
+                    fallback: backdrop,
+                    onTap: () => _play(episode, fromStart: !episode.resumable),
+                  ),
+              ],
+              if (item.people.isNotEmpty) ...[
+                const SizedBox(height: 28),
+                _SectionTitle(text: i18n.t('detail.cast')),
+                _CastRow(people: item.people),
+              ],
+              if (item.paths.isNotEmpty) ...[
+                const SizedBox(height: 28),
+                _SectionTitle(text: i18n.t('detail.files')),
+                for (final path in item.paths)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(32, 4, 32, 0),
+                    child: Row(
+                      children: [
+                        Icon(Icons.insert_drive_file_outlined,
+                            size: 15, color: tokens.muted),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: SelectableText(
+                            path,
+                            maxLines: 2,
+                            style: TextStyle(
+                              color: tokens.muted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Backdrop with the page colour fading in from the bottom and, when the
+/// artwork allows it, a sampled tint behind the title area.
+class _Hero extends StatelessWidget {
+  const _Hero({required this.backdrop, this.ambient});
+
+  final ImageRef backdrop;
+  final Color? ambient;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final tint = ambient;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        MeowImage(ref: backdrop, icon: Icons.image_outlined),
+        if (tint != null)
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  tint.withValues(alpha: 0.30),
+                  tint.withValues(alpha: 0.10),
+                ],
+              ),
+            ),
+          ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                tokens.bg.withValues(alpha: 0.15),
+                tokens.bg.withValues(alpha: 0.65),
+                tokens.bg,
+              ],
+              stops: const [0, 0.55, 1],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Poster extends StatelessWidget {
+  const _Poster({required this.item});
+
+  final MediaItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 150,
+      height: 225,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.35),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: MeowImage(
+          ref: item.poster ?? item.backdrop,
+          width: 150,
+          icon: Icons.movie_outlined,
+        ),
+      ),
+    );
+  }
+}
+
+class _Info extends StatelessWidget {
+  const _Info({
+    required this.item,
+    required this.i18n,
+    required this.busy,
+    required this.onPlay,
+  });
+
+  final MediaItem item;
+  final I18n i18n;
+  final bool busy;
+  final VoidCallback onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final meta = [
+      if (item.year != null) '${item.year}',
+      if (item.runtimeMinutes != null)
+        i18n.t('detail.minutes', {'n': item.runtimeMinutes}),
+      if (item.status != null && item.status!.isNotEmpty) item.status!,
+      ...item.genres,
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          item.title,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: tokens.text,
+            fontSize: 30,
+            fontWeight: FontWeight.w700,
+            height: 1.15,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          runSpacing: 6,
+          children: [
+            if (item.rating != null)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.star_rounded, size: 17, color: tokens.star),
+                  const SizedBox(width: 3),
+                  Text(
+                    item.rating!.toStringAsFixed(1),
+                    style: TextStyle(
+                      color: tokens.star,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            if (meta.isNotEmpty)
+              Text(
+                meta.join(' · '),
+                style: TextStyle(color: tokens.muted, fontSize: 13),
+              ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            FilledButton.icon(
+              onPressed: busy ? null : onPlay,
+              style: FilledButton.styleFrom(
+                backgroundColor: MeowTokens.accent,
+                foregroundColor: Colors.white,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+              ),
+              icon: const Icon(Icons.play_arrow_rounded, size: 20),
+              label: Text(
+                item.resumable
+                    ? i18n.t('common.resume')
+                    : i18n.t('common.play'),
+              ),
+            ),
+          ],
+        ),
+        if (item.overview != null && item.overview!.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          Text(
+            item.overview!,
+            style: TextStyle(
+              color: tokens.overview,
+              fontSize: 13,
+              height: 1.6,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(32, 0, 32, 10),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: context.tokens.text,
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+class _SeasonBar extends StatelessWidget {
+  const _SeasonBar({
+    required this.seasons,
+    required this.selected,
+    required this.onSelect,
+    required this.i18n,
+  });
+
+  final List<int> seasons;
+  final int? selected;
+  final ValueChanged<int> onSelect;
+  final I18n i18n;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return SizedBox(
+      height: 34,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        itemCount: seasons.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final season = seasons[index];
+          final active = season == selected;
+          return InkWell(
+            borderRadius: BorderRadius.circular(17),
+            onTap: () => onSelect(season),
+            child: Container(
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: BoxDecoration(
+                color: active ? MeowTokens.accent : tokens.chip,
+                borderRadius: BorderRadius.circular(17),
+              ),
+              child: Text(
+                season == 0
+                    ? i18n.t('detail.specials')
+                    : i18n.t('detail.season', {'n': season}),
+                style: TextStyle(
+                  color: active ? Colors.white : tokens.text,
+                  fontSize: 13,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _EpisodeTile extends StatelessWidget {
+  const _EpisodeTile({
+    required this.episode,
+    required this.fallback,
+    required this.onTap,
+  });
+
+  final MediaItem episode;
+  final ImageRef? fallback;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final label = [
+      if (episode.season != null && episode.episode != null)
+        'S${episode.season}E${episode.episode}',
+    ].join();
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(32, 6, 32, 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                width: 160,
+                height: 90,
+                child: MeowImage(
+                  ref: episode.still ?? episode.backdrop ?? fallback,
+                  width: 160,
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (label.isNotEmpty) ...[
+                        Text(
+                          label,
+                          style: TextStyle(
+                            color: tokens.muted,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(
+                        child: Text(
+                          episode.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: tokens.text, fontSize: 14),
+                        ),
+                      ),
+                      if (episode.played)
+                        Icon(Icons.check_circle,
+                            size: 15, color: tokens.ok),
+                    ],
+                  ),
+                  if (episode.overview != null &&
+                      episode.overview!.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      episode.overview!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: tokens.muted, fontSize: 12),
+                    ),
+                  ],
+                  if (episode.progress > 0) ...[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: LinearProgressIndicator(
+                        value: episode.progress,
+                        minHeight: 3,
+                        backgroundColor: tokens.chip,
+                        valueColor: const AlwaysStoppedAnimation(
+                          MeowTokens.accent,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Icon(Icons.play_circle_outline, size: 22, color: tokens.muted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CastRow extends StatelessWidget {
+  const _CastRow({required this.people});
+
+  final List<MediaPerson> people;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return SizedBox(
+      height: 132,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        itemCount: people.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 16),
+        itemBuilder: (context, index) {
+          final person = people[index];
+          return SizedBox(
+            width: 84,
+            child: Column(
+              children: [
+                ClipOval(
+                  child: SizedBox(
+                    width: 64,
+                    height: 64,
+                    child: MeowImage(
+                      ref: person.profile,
+                      width: 64,
+                      icon: Icons.person_outline,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  person.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: tokens.text, fontSize: 12),
+                ),
+                if (person.role != null && person.role!.isNotEmpty)
+                  Text(
+                    person.role!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: tokens.muted, fontSize: 11),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _Message extends StatelessWidget {
+  const _Message({
+    required this.icon,
+    required this.text,
+    this.detail,
+    this.action,
+  });
+
+  final IconData icon;
+  final String text;
+  final String? detail;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 40, color: tokens.muted),
+          const SizedBox(height: 12),
+          Text(text, style: TextStyle(color: tokens.text, fontSize: 15)),
+          if (detail != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              detail!,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: tokens.muted, fontSize: 12),
+            ),
+          ],
+          if (action != null) ...[const SizedBox(height: 8), action!],
+        ],
+      ),
+    );
+  }
+}

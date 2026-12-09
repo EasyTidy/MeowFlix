@@ -1,0 +1,255 @@
+/// What a media source can do. Pages read this instead of testing whether the
+/// source is "local" or "emby", so one page serves both backends.
+class SourceCapabilities {
+  const SourceCapabilities({
+    this.collections = false,
+    this.favorites = false,
+    this.genres = false,
+    this.versions = false,
+    this.seasons = false,
+    this.libraryFilter = false,
+    this.peopleSearch = false,
+  });
+
+  final bool collections;
+  final bool favorites;
+  final bool genres;
+  final bool versions;
+  final bool seasons;
+  final bool libraryFilter;
+  final bool peopleSearch;
+}
+
+/// A poster/backdrop reference the source resolves to a URL.
+class ImageRef {
+  const ImageRef({required this.path, this.width, this.height});
+
+  /// Source-relative path, e.g. `/api/local/image?size=poster&path=…`.
+  final String path;
+  final int? width;
+  final int? height;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ImageRef && other.path == path && other.width == width;
+
+  @override
+  int get hashCode => Object.hash(path, width);
+}
+
+/// One cast or crew member. Only the detail endpoint returns these.
+class MediaPerson {
+  const MediaPerson({required this.name, this.role, this.profile});
+
+  final String name;
+  final String? role;
+  final ImageRef? profile;
+}
+
+/// The interface-level media item. Both backends are adapted into this shape:
+/// ids become strings, ticks become seconds, and image fields become [ImageRef].
+///
+/// List endpoints fill the first half; the detail endpoint additionally fills
+/// [genres], [people], [paths] and the playback flags.
+class MediaItem {
+  const MediaItem({
+    required this.id,
+    required this.title,
+    this.year,
+    this.type,
+    this.overview,
+    this.poster,
+    this.backdrop,
+    this.still,
+    this.logo,
+    this.season,
+    this.episode,
+    this.positionSeconds,
+    this.durationSeconds,
+    this.genres = const [],
+    this.rating,
+    this.status,
+    this.runtimeMinutes,
+    this.people = const [],
+    this.paths = const [],
+    this.played = false,
+    this.favorite = false,
+  });
+
+  final String id;
+  final String title;
+  final int? year;
+  final String? type; // movie | series | episode
+  final String? overview;
+  final ImageRef? poster;
+  final ImageRef? backdrop;
+
+  /// Landscape still: an episode's own frame, used by the episode list.
+  final ImageRef? still;
+
+  /// Title artwork; the daemon only supplies one for matched items.
+  final ImageRef? logo;
+  final int? season;
+  final int? episode;
+  final int? positionSeconds;
+  final int? durationSeconds;
+  final List<String> genres;
+  final double? rating;
+
+  /// Series status (Continuing / Ended), already displayed as-is.
+  final String? status;
+  final int? runtimeMinutes;
+  final List<MediaPerson> people;
+
+  /// Files behind a movie, episode or series; detail endpoint only.
+  final List<String> paths;
+  final bool played;
+  final bool favorite;
+
+  bool get isSeries => type == 'series';
+  bool get isEpisode => type == 'episode';
+
+  double get progress {
+    final p = positionSeconds, d = durationSeconds;
+    if (p == null || d == null || d <= 0) return 0;
+    return (p / d).clamp(0.0, 1.0);
+  }
+
+  /// True when playback stopped part-way through and a Resume button makes
+  /// sense; near-finished items start over instead.
+  bool get resumable => !played && progress > 0 && progress < 0.95;
+}
+
+/// Everything the detail page needs: the item plus its episodes, in one call.
+///
+/// The local source inlines every episode of a series in the item response, so
+/// seasons are derived from the episodes instead of being fetched separately.
+class MediaDetail {
+  const MediaDetail({required this.item, this.episodes = const []});
+
+  final MediaItem item;
+  final List<MediaItem> episodes;
+
+  bool get hasEpisodes => episodes.isNotEmpty;
+
+  /// Season numbers present, ascending; specials (season 0) go last.
+  List<int> get seasons {
+    final seen = <int>{
+      for (final e in episodes)
+        if (e.season != null) e.season!,
+    };
+    final list = seen.toList()
+      ..sort((a, b) {
+        if (a == 0) return 1;
+        if (b == 0) return -1;
+        return a.compareTo(b);
+      });
+    return list;
+  }
+
+  List<MediaItem> episodesOf(int season) =>
+      episodes.where((e) => e.season == season).toList();
+}
+
+/// One row on the home page. The title is localised by the daemon, so the page
+/// never needs a per-kind translation table.
+class HomeShelf {
+  const HomeShelf({
+    required this.kind,
+    required this.title,
+    required this.items,
+    this.genre,
+  });
+
+  /// continue | favorites | collections | genre | recent | top
+  final String kind;
+  final String title;
+  final String? genre;
+  final List<MediaItem> items;
+}
+
+/// `GET /api/local/home`: the billboard, the shelves and the ambience hints.
+class HomeFeed {
+  const HomeFeed({
+    this.featured = const [],
+    this.shelves = const [],
+    this.genres = const [],
+    this.navGenres = const [],
+    this.ambient = 'follow',
+    this.topFade = true,
+  });
+
+  final List<MediaItem> featured;
+  final List<HomeShelf> shelves;
+  final List<String> genres;
+  final List<String> navGenres;
+
+  /// follow (sample the artwork), dark or light.
+  final String ambient;
+  final bool topFade;
+
+  bool get isEmpty => featured.isEmpty && shelves.isEmpty;
+
+  static const empty = HomeFeed();
+}
+
+/// One page of a list endpoint.
+class Page<T> {
+  const Page({required this.items, this.total, this.offset = 0});
+
+  final List<T> items;
+  final int? total;
+  final int offset;
+
+  bool get hasMore => total != null && offset + items.length < total!;
+}
+
+/// A query against a list endpoint.
+class ItemQuery {
+  const ItemQuery({
+    this.kind,
+    this.genre,
+    this.library,
+    this.sort,
+    this.offset = 0,
+    this.limit = 60,
+    this.search,
+  });
+
+  final String? kind; // movies | tv
+  final String? genre;
+  final String? library;
+  final String? sort;
+  final int offset;
+  final int limit;
+  final String? search;
+
+  ItemQuery copyWith({
+    String? kind,
+    String? genre,
+    String? library,
+    String? sort,
+    int? offset,
+    int? limit,
+    String? search,
+  }) =>
+      ItemQuery(
+        kind: kind ?? this.kind,
+        genre: genre ?? this.genre,
+        library: library ?? this.library,
+        sort: sort ?? this.sort,
+        offset: offset ?? this.offset,
+        limit: limit ?? this.limit,
+        search: search ?? this.search,
+      );
+
+  Map<String, dynamic> toQuery() => {
+        if (kind != null) 'kind': kind,
+        if (genre != null) 'genre': genre,
+        if (library != null) 'library': library,
+        if (sort != null) 'sort': sort,
+        'offset': offset,
+        'limit': limit,
+        if (search != null) 'q': search,
+      };
+}

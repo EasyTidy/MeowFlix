@@ -22,8 +22,8 @@ type winTray struct {
 	mu      sync.Mutex
 	status  *systray.MenuItem
 	install *systray.MenuItem
-	version string                       // shown in the install item
-	labels  map[*systray.MenuItem]string // item -> Chinese label (i18n key)
+	version string                         // shown in the install item
+	labels  map[*systray.MenuItem]i18n.Key // item -> i18n key, re-rendered on language change
 	closed  bool
 }
 
@@ -60,9 +60,9 @@ func (t *winTray) build(opts Options) {
 	t.status.Disable()
 	systray.AddSeparator()
 
-	t.labels = map[*systray.MenuItem]string{}
+	t.labels = map[*systray.MenuItem]i18n.Key{}
 	lang := i18n.Default()
-	add := func(title string, fn func()) *systray.MenuItem {
+	add := func(title i18n.Key, fn func()) *systray.MenuItem {
 		if fn == nil {
 			return nil
 		}
@@ -75,16 +75,16 @@ func (t *winTray) build(opts Options) {
 		}()
 		return item
 	}
-	add("打开设置", opts.OnOpenSettings)
-	t.install = add("安装新版本", opts.OnInstallUpdate)
+	add(i18n.KeyTrayOpenSettings, opts.OnOpenSettings)
+	t.install = add(i18n.KeyTrayInstallUpdate, opts.OnInstallUpdate)
 	if t.install != nil {
 		t.install.Hide()
 	}
-	add("检查更新", opts.OnCheckUpdate)
-	add("重新加载配置", opts.OnReload)
-	add("打开日志", opts.OnOpenLog)
+	add(i18n.KeyTrayCheckUpdate, opts.OnCheckUpdate)
+	add(i18n.KeyTrayReload, opts.OnReload)
+	add(i18n.KeyTrayOpenLog, opts.OnOpenLog)
 	systray.AddSeparator()
-	add("退出", opts.OnQuit)
+	add(i18n.KeyTrayQuit, opts.OnQuit)
 
 	if fn := opts.OnOpenSettings; fn != nil {
 		// Runs on the message-loop thread: never block it.
@@ -113,7 +113,7 @@ func (t *winTray) SetUpdate(version string) {
 		return
 	}
 	t.version = version
-	t.install.SetTitle(i18n.T(i18n.Default(), "安装新版本 %s", version))
+	t.install.SetTitle(i18n.T(i18n.Default(), i18n.KeyTrayInstallVersion, version))
 	t.install.Show()
 }
 
@@ -123,12 +123,12 @@ func (t *winTray) Relabel(lang string) {
 	if t.closed {
 		return
 	}
-	for item, zh := range t.labels {
+	for item, key := range t.labels {
 		if item == t.install && t.version != "" {
-			item.SetTitle(i18n.T(lang, "安装新版本 %s", t.version))
+			item.SetTitle(i18n.T(lang, i18n.KeyTrayInstallVersion, t.version))
 			continue
 		}
-		item.SetTitle(i18n.T(lang, zh))
+		item.SetTitle(i18n.T(lang, key))
 	}
 }
 

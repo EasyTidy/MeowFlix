@@ -137,9 +137,9 @@ func LoginLink(ctx context.Context, cfgPath string) (string, error) {
 	if rec.URL == "" {
 		reason := rec.UIError
 		if reason == "" {
-			reason = i18n.T(i18n.Default(), "设置页不可用")
+			reason = i18n.T(i18n.Default(), i18n.KeyInstanceUIUnavailable)
 		}
-		return "", i18n.Errorf("MeowFlix 已在运行（PID %d），但%s", rec.PID, reason)
+		return "", i18n.Errorf(i18n.KeyInstanceAlreadyRunning, rec.PID, reason)
 	}
 	link, err := requestLogin(ctx, rec)
 	var opErr *net.OpError
@@ -148,7 +148,7 @@ func LoginLink(ctx context.Context, cfgPath string) (string, error) {
 		return "", ErrNotRunning
 	}
 	if err != nil {
-		return "", i18n.Errorf("MeowFlix 已在运行（PID %d），但无法连接设置页：%s", rec.PID, err)
+		return "", i18n.Errorf(i18n.KeyInstanceAlreadyRunningNoUI, rec.PID, err)
 	}
 	return link, nil
 }

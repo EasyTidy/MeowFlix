@@ -27,7 +27,7 @@ type Player interface {
 }
 
 // errNotConnected is shown while the cast session is not authenticated.
-var errNotConnected = i18n.Errorf("尚未连接到媒体服务器（检查服务器设置，或稍后重试）")
+var errNotConnected = i18n.Errorf(i18n.KeyLibraryNotConnected)
 
 func (h *handler) library() (mediaserver.Browser, error) {
 	if b := h.b.Library(); b != nil {
@@ -77,11 +77,11 @@ func (h *handler) libHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lang := reqLang(r)
-	rows := []homeRow{{ID: "resume", Title: i18n.T(lang, "继续观看"), Kind: "resume"}, {ID: "nextup", Title: i18n.T(lang, "接下来"), Kind: "nextup"}}
+	rows := []homeRow{{ID: "resume", Title: i18n.T(lang, i18n.KeyLibraryContinueWatching), Kind: "resume"}, {ID: "nextup", Title: i18n.T(lang, i18n.KeyLibraryNextUp), Kind: "nextup"}}
 	for i := range views {
 		v := &views[i]
 		if v.CollectionType == "movies" || v.CollectionType == "tvshows" {
-			rows = append(rows, homeRow{ID: "latest-" + v.ID, Title: i18n.T(lang, "最新 · %s", v.Name), Kind: "latest", View: v})
+			rows = append(rows, homeRow{ID: "latest-" + v.ID, Title: i18n.T(lang, i18n.KeyLibraryLatest, v.Name), Kind: "latest", View: v})
 		}
 	}
 	var wg sync.WaitGroup
@@ -106,12 +106,13 @@ func (h *handler) libHome(w http.ResponseWriter, r *http.Request) {
 		}(&rows[i])
 	}
 	wg.Wait()
-	out := homeDoc{Views: views}
+	out := homeDoc{Views: nonNil(views)}
 	for _, row := range rows {
 		if len(row.Items) > 0 {
 			out.Rows = append(out.Rows, row)
 		}
 	}
+	out.Rows = nonNil(out.Rows)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -152,6 +153,7 @@ func (h *handler) libItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadGateway, err)
 		return
 	}
+	page.Items = nonNil(page.Items)
 	writeJSON(w, http.StatusOK, page)
 }
 
@@ -216,7 +218,7 @@ func (h *handler) libEpisodes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"episodes": eps})
+	writeJSON(w, http.StatusOK, map[string]any{"episodes": nonNil(eps)})
 }
 
 // libImage proxies an image from the media server so the page never needs
@@ -310,7 +312,7 @@ func (h *handler) play(w http.ResponseWriter, r *http.Request) {
 			ticks = eps[start].PositionTicks
 		}
 	} else if item.Type == "Series" || item.Type == "Season" {
-		writeErr(w, r, http.StatusNotFound, errors.New(i18n.T(reqLang(r), "没有可播放的剧集")))
+		writeErr(w, r, http.StatusNotFound, errors.New(i18n.T(reqLang(r), i18n.KeyLibraryNoEpisodes)))
 		return
 	}
 	if req.FromStart {

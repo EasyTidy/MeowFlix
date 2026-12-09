@@ -23,12 +23,18 @@ import (
 type fakeBackend struct {
 	path      string
 	imageBase string
+	local     LocalLibrary // nil keeps /api/local/* answering 503
 	reloads   atomic.Int32
 }
 
-func (f *fakeBackend) Status(string) Status { return Status{State: "running"} }
-func (f *fakeBackend) ConfigPath() string   { return f.path }
-func (f *fakeBackend) Reload()              { f.reloads.Add(1) }
+func (f *fakeBackend) Status(string) Status {
+	return Status{
+		APIVersion: APIVersion, Version: "1.2.3", State: "running",
+		Icon: "default", Theme: "dark", Language: "zh", Nav: "top",
+	}
+}
+func (f *fakeBackend) ConfigPath() string { return f.path }
+func (f *fakeBackend) Reload()            { f.reloads.Add(1) }
 func (f *fakeBackend) CheckUpdate(context.Context) (*update.Result, error) {
 	return &update.Result{}, nil
 }
@@ -40,7 +46,7 @@ func (f *fakeBackend) IsService() bool                     { return false }
 func (f *fakeBackend) InstallAction(context.Context, string, string) (string, error) {
 	return "", nil
 }
-func (f *fakeBackend) LocalLibrary() LocalLibrary { return nil }
+func (f *fakeBackend) LocalLibrary() LocalLibrary { return f.local }
 func (f *fakeBackend) LocalImageBase() string {
 	if f.imageBase != "" {
 		return f.imageBase

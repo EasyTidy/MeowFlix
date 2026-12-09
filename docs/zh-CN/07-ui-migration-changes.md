@@ -1,0 +1,482 @@
+# MeowFlix — Flutter UI 迁移：本次改动记录
+
+> 对应方案：[06-flutter-ui-migration.md](06-flutter-ui-migration.md)
+> 覆盖范围：阶段 0（契约与 PoC 的接口部分）、阶段 1（后端接口，除更新器与启动器）、阶段 2（Flutter 基座骨架）、阶段 3 第一批（本地库网格）、国际化 key 改造与可插拔结构、接口契约样例、详情页与首页
+> 记录日期：2026-12-09
+
+## 0. 一句话概括
+
+旧网页**零改动**。后端新增三条契约（Bearer 令牌会话、SSE 事件流、`api_level`），Flutter 侧新建 `app/` 工程，已完成"读实例记录 → 换令牌 → 连事件流 → 渲染外壳"这条最小闭环，页面本身仍是占位。
+
+改动统计：
+
+| 区域 | 内容 |
+|---|---|
+| Go 侧 | 6 个文件修改（+171 / −9）、1 个文件新增（`internal/ui/events.go`，167 行） |
+| Flutter 侧 | 新工程 `app/`，30 个 Dart 源文件、3 个测试文件（7 个用例） |
+
+## 1. Go 侧改动
+
+### 1.1 按文件
+
+| 文件 | 改动 | 对应方案 |
+|---|---|---|
+| `internal/ui/auth.go` | 新增 `Auth.NewSession()`：不加 ticket 直接签发会话。复用现有 12 小时滑动过期的会话表，先 `pruneLocked`，超过 `maxSessions` 时 `dropOldestLocked` | 3.4 令牌认证 |
+| `internal/ui/server.go` | 见 1.2 | 3.4 |
+| `internal/ui/events.go`（新增） | `EventHub` 与 `GET /api/events` 的 SSE 实现，见 1.3 | 3.4、4.6 |
+| `internal/daemon/daemon.go` | 增加 `events *ui.EventHub` 字段并在 `New` 中初始化；`setStatus` 在**释放锁之后**调用 `publishStatus()`；新增 `publishStatus` / `publishScrape` / `publishTrakt`；实现 `ui.EventPublisher` 的 `SubscribeEvents`；`Status()` 填 `APIVersion` | 4.6 |
+| `internal/daemon/scrape.go` | 三处发布 `scrape` 事件：开始、进度回调、结束 | 4.6 |
+| `internal/daemon/trakt.go` | `TraktPollDevice` 返回前发布 `trakt` 事件 | 3.4 |
+| `internal/config/config.go` | `UIConfig` 增加 `Shell`（`yaml/json: shell`），新增 `Shells = {auto, flutter, web}`，`Validate` 校验取值 | 3.4 灰度开关 |
+
+### 1.2 `internal/ui/server.go` 细节
+
+1. `const APIVersion = 1`，`Status` 增加 `APIVersion int` 字段（`json:"api_level"`）。
+2. 新增可选接口 `EventPublisher`：
+
+   ```go
+   type EventPublisher interface {
+       SubscribeEvents(fn func(Event)) (cancel func())
+   }
+   ```
+
+   `Start` 里用类型断言探测后端是否实现，实现了就把事件桥接进 `handler.eventsHub`，`Server.Close` 时解绑。未实现的后端只是不推送更新，仍能正常返回快照 —— 旧网页与测试桩不受影响。
+
+3. 路由新增两条，`public()` 放行 `/api/session`：
+
+   ```go
+   mux.HandleFunc("GET /api/events", h.events)
+   mux.HandleFunc("POST /api/session", h.session)
+   ```
+
+4. `requireSession` 改为**先认 Bearer、再认 Cookie**。Cookie 路径（浏览器内嵌页面、`/login` 跳转）行为完全不变。
+5. `handler.session`：校验 `X-MeowFlix-Launch-Key`，通过则返回 `{token, api_level}`，否则 403。
+6. `bearerToken(r)`：大小写不敏感地解析 `Authorization: Bearer <token>`。
+7. 错误体统一：`writeErr` 现在输出 `{error, code}`，`errorCode(status)` 把 HTTP 状态映射为稳定 code。
+
+### 1.3 `internal/ui/events.go` 细节
+
+- 事件名常量：`status`、`now_playing`、`scrape`、`library`、`config`、`trakt`。
+- `EventHub`：`Publish` 遍历订阅者、**队列满就丢事件而非阻塞守护进程**（`eventQueue = 32`）；提供 `Subscribe()`、`SubscribeFunc(fn)`、`Len()`。
+- `handler.events`：连接建立后**先发三条快照**（status / now_playing / scrape），此后每 15 秒发 `: ping` 心跳；响应头 `text/event-stream; charset=utf-8`、`Cache-Control: no-store`。
+- 语义：事件携带**当前完整值**（`library` 例外，携带变更 id 列表），所以断线重连只需重新拿快照，不必补发历史。
+
+## 2. 接口契约变更
+
+### 2.1 `POST /api/session`（新增）
+
+```
+POST /api/session
+X-MeowFlix-Launch-Key: <instance record 里的 key>
+X-MeowFlix-Lang: zh
+
+200 {"token":"…","api_level":1}
+403 {"error":"…","code":"forbidden"}
+```
+
+令牌即现有会话表中的一项，之后所有请求（含图片）带 `Authorization: Bearer <token>`。
+
+### 2.2 `GET /api/events`（新增）
+
+```
+event: status
+data: {"api_level":1,"version":"…","state":"running",…}
+
+event: now_playing
+data: {…}
+
+event: scrape
+data: {…}
+
+: ping
+```
+
+### 2.3 错误体（变更）
+
+```json
+{ "error": "面向用户的本地化文案", "code": "forbidden" }
+```
+
+`code` 取值：`bad_request`、`unauthorized`、`forbidden`、`not_found`、`config_conflict`、`unsupported_media_type`、`invalid`、`internal`。
+
+### 2.4 `GET /api/status`（变更）
+
+新增 `api_level` 字段。界面会把它与自身编译期常量比较，不一致直接拒绝启动并给出提示（对应方案 6.1：UI 目录与守护进程始终同版本发布）。
+
+### 2.5 配置（变更）
+
+```yaml
+ui:
+  shell: auto   # auto | flutter | web，留空等同旧行为
+```
+
+目前只是**被解析与校验**，尚未被启动器消费（见 08 文档待办）。
+
+## 3. Flutter 侧：`app/` 新工程
+
+### 3.1 依赖与约束
+
+```yaml
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter_riverpod: ^2.6.1
+  go_router: ^14.6.2
+  dio: ^5.7.0
+  window_manager: ^0.4.3
+  url_launcher: ^6.3.1
+  material_ui: ^1.13.0   # Flutter 3.47 起 flutter/material.dart 的替代包
+```
+
+`analysis_options.yaml` 排除 `build/` 与三个平台目录，并启用 `prefer_single_quotes`、`always_declare_return_types`。
+
+### 3.2 目录
+
+```
+app/lib/
+  main.dart                      入口：解析参数、建窗口、握手、注入 Session、起事件流
+  router.dart                    go_router 路由表
+  bootstrap/
+    instance_record.dart         读 .meowflix-instance.json
+    bootstrap.dart               Bootstrapper（换令牌 + 校验 api_level + 超时重试）、LaunchArgs
+  core/
+    api/api_client.dart          Bearer + 语言头 + 统一错误映射
+    events/event_stream.dart     SSE 客户端与解析
+    models/{status,media,api_error}.dart
+    source/media_source.dart     MediaSource 接口 + SourceCapabilities
+    theme/tokens.dart            颜色令牌（明 / 暗）+ 字体回退链
+    theme/page_chrome.dart       PageChrome、PageKind
+    i18n/i18n.dart               中文原文作 key
+    window/window_shell.dart     窗口抽象接口
+    window/window_shell_impl.dart window_manager 实现
+    providers.dart               Riverpod 装配
+  features/
+    shell/                       标题栏、顶 / 侧导航、状态条、正在播放条、占位组件
+    home/ browse/ detail/ search/ settings/ connecting/
+app/test/                        models、event_stream、page_chrome 共 7 个用例
+```
+
+### 3.3 启动序列（对应方案 3.3）
+
+```
+main(args)
+  → LaunchArgs.parse(--config / --route)
+  → WindowManagerShell.initialize()          窗口按平台配置，等待首帧后显示
+  → Bootstrapper.connect()                   循环重试，间隔 800 ms，上限 45 s
+      1. InstanceRecord.read(configPath)      每次重试都重读，守护进程可能刚写
+      2. POST api/session（launch key）
+      3. GET api/status → 取 api_level 比对
+      4. 不一致 → ApiLevelMismatch，界面停止并提示
+  → Session 注入 ProviderScope
+  → eventStreamProvider 启动，收到快照后外壳渲染
+```
+
+握手期间显示 `ConnectingPage`；45 秒超时后显示失败信息并在 10 秒后退出（对应方案第 6 条）。
+
+### 3.4 关键抽象
+
+| 抽象 | 作用 |
+|---|---|
+| `PageChrome` + `pageChromeProvider` | 框架外观的**唯一计算点**：导航布局、页面类别、明暗、透明顶栏。取代旧页面 11 个 `<body>` 状态类（方案 4.4） |
+| `MeowTokens`（`ThemeExtension`） | 明 / 暗两套颜色令牌，取自旧 `style.css` 的 `:root` 与深色块，组件不写死颜色 |
+| `MediaSource` / `SourceCapabilities` | 本地刮削库与 Emby 服务器共用一个接口；页面按能力位决定入口，而不是判断来源名称（方案 4.3） |
+| `WindowShell` | 平台差异隔离：谁画窗口按钮、顶部留白、拖拽区。Windows 自绘按钮，macOS 保留红绿灯，Linux 用系统标题栏（方案 4.8） |
+| `I18n` | 中文原文作 key，缺失即回退原文，中英可增量补齐（方案 4.9） |
+| `EventStreamClient` | 自实现 SSE 解析（Dio `ResponseType.stream`），处理心跳注释、分块边界、EOF 尾部事件 |
+
+### 3.5 外壳与路由
+
+- `AppShell`：标题栏 → 状态提示条 →（顶栏导航 / 侧栏导航 + 内容）→ 正在播放条。
+- 路由：`/home`、`/recent`、`/movies`、`/tv`、`/genre/:name`、`/collections`、`/item/:id`、`/search?q=`、`/settings/:tab`。
+  设置页 tab 进入路径，修掉方案 1.4 中「tab 不在地址里」的问题（L32）。
+- 设置页已接真实 `status` 事件，展示守护进程状态卡；表单渲染器留到阶段 4。
+- 其余页面为 `FeaturePlaceholder`，标注对应迁移阶段，逐个替换。
+
+### 3.6 状态同步
+
+`eventStreamProvider` 持有一条长连接：收到事件写对应 provider；`onError` / `onDone` 后 2 秒重连；重连后靠快照恢复一致，不做补发。
+
+### 3.7 首次真实编译时修复的问题
+
+| 问题 | 原因 | 处理 |
+|---|---|---|
+| `POST /api/session` 返回 415，握手失败 | 守护进程的 CSRF 守卫要求带 body 的方法声明 `application/json`，而 `createSession` 没设 Content-Type | `createSession` 发送 `{}` 并显式声明 JSON；`ApiClient.request` 对非 `GET/HEAD/DELETE` 一律补上 JSON 类型，避免后续 `POST /api/reload` 之类同样踩坑 |
+| 窗口整屏变红，显示 `UnimplementedError`（**根因**） | 握手后 `sessionProvider` 在嵌套 `ProviderScope` 中被 override，但 `apiClientProvider` / `i18nProvider` / `configProvider` / `routerProvider` 没声明 `dependencies`，Riverpod 拒绝读取覆盖值，回退到原始 provider 的 `throw` | 依赖链补 `dependencies: [sessionProvider, …]`；同时把 session 作为 `eventStreamProvider(session)` 的 family 参数显式传入，不再隐式读取 |
+| `Providers are not allowed to modify other providers during their initialization` | `eventStreamProvider` 创建时同步 `controller.start()`，里面改了 `connectionProvider` | 改为 `Future.microtask(controller.start)`，脱离 provider 构建期 |
+| `ListTile background color or ink splashes may be invisible` | 设置页侧栏的 `Container(color:)` 遮住 ListTile 的选中色与 ink | 每个 `ListTile` 外包一层透明 `Material` |
+| 窗口整屏变红（潜在触发点） | `mediaSourceProvider` 直接 `throw UnimplementedError`，页面一旦读它就渲染成错误屏 | 改为返回 `EmptyMediaSource`（空列表 / 空图），阶段 3 再替换为真实实现 |
+| `flutter build windows` 报 `C1083` 找不到 `cpp_client_wrapper/*.cc` | `windows/flutter/ephemeral/cpp_client_wrapper` 只剩 `include/flutter`，其余文件被裁掉 | 用 `robocopy` 从 `%FLUTTER%\bin\cache\artifacts\engine\windows-x64\cpp_client_wrapper` 补齐，重新构建即通过 |
+
+## 4. 验证结果
+
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| Go 编译 | `go build ./...` | 通过 |
+| Go 测试 | `go test ./internal/ui ./internal/daemon ./internal/config` | 通过 |
+| Flutter 静态分析 | `flutter analyze` | `No issues found` |
+| Flutter 单元测试 | `flutter test` | 7 / 7 通过 |
+| Windows 构建 | `flutter build windows --debug` | 通过，产物 `app/build/windows/x64/runner/Debug/meowflix_ui.exe` |
+| 端到端联调 | 守护进程 + `meowflix_ui --config …` | 通过：换令牌、`api_level` 校验、连事件流、外壳渲染均正常 |
+
+## 5. 已知限制与未完成项
+
+完整待办见 [08-ui-migration-todo.md](08-ui-migration-todo.md)，这里只列会影响正确性理解的几条。
+
+### 5.1 构建环境
+
+`flutter build windows` 需要能创建符号链接（插件的原生部分靠它挂进构建）。本机未开「开发人员模式」，因此：
+
+- 首次构建用**管理员身份**跑一次，`windows/flutter/ephemeral/.plugin_symlinks` 就会被建好；
+- 之后普通权限的增量构建可以直接使用已有链接（链接存在且目标匹配时会跳过重建）；
+- 换机器、清理 `ephemeral` 或新增插件后，仍需开发者模式（`start ms-settings:developers`）或再一次管理员构建。
+
+这不是代码问题，但会影响 CI 与新人上手，见 08 文档阶段 5 的打包条目。
+
+### 5.2 后端只做了一半（阶段 1 剩余）
+
+- 列表接口仍可能返回 `null` 而不是 `[]`（审查报告 M25，已在第 10 节修复）。
+- 错误体只在 `writeErr` 层统一；`library.go`、图片接口、守卫层里手写的纯文本响应还没替换。
+- Trakt 轮询**没有真正下沉**到守护进程：目前只是轮询结果多了一条事件通知，调用仍是界面发起。
+- `ui.shell` 配置项只被解析校验，启动器还没读它。
+
+### 5.3 Flutter 侧尚未接真数据
+
+- `mediaSourceProvider` 抛 `UnimplementedError`，`LocalSource` / `EmbySource` 未实现。
+- 首页、列表、详情、搜索均为占位页；无图片加载与缓存层。
+- 窗口的无边框拖拽、Snap 布局、多显示器缩放在 Windows 上尚未实测。
+
+### 5.4 测试覆盖
+
+有：模型解析、SSE 解析、路由 → 页面类别映射。
+无：Go 侧的 `POST /api/session`、`GET /api/events`、事件桥接测试；`testdata/api/*.json` 契约样例。
+
+## 6. 兼容性
+
+- `/login`、Cookie 会话、内嵌网页全部保留，`ui.shell` 为空时行为与改动前一致。
+- 新增的 `api_level` 是纯增量字段，旧网页忽略它。
+- `writeErr` 增加了 `code` 字段，旧的 `error` 字段照旧，前端现有读取方式不受影响。
+- 会话表由 `Auth` 持有，`ui.listen` 改端口后令牌仍有效，界面只需重读地址。
+
+## 7. 阶段 3 第一批：本地库网格（2026-12-09 续）
+
+按 08 文档「建议的下一步」第 1 条实现：`LocalSource` + 网格页，并用 5,000 条种子数据验证滚动。
+
+### 7.1 新增与改动
+
+| 文件 | 内容 |
+|---|---|
+| `app/lib/core/source/local_source.dart`（新增） | `LocalSource implements MediaSource`，对接 `/api/local/*`：列表（`start`/`limit`/`kind`/`genre`/`search`/`sort`）、详情、分集、播放、图片 URL。`fromJson` 把 `localItem` 映射成 `MediaItem`（`name`→title、`primary_url`→poster、position/duration 已是秒） |
+| `app/lib/core/image/image_cache.dart`（新增） | 带 Bearer 头的图片缓存：256 条 LRU、并发请求去重、`MeowImage` 组件（占位与失败态都不抛错） |
+| `app/lib/features/browse/grid_controller.dart`（新增） | `BrowseQuery` + `GridState` + `GridNotifier`：每页 60 条、滚动接近底部自动加载、`exhausted` 收敛、失败保留已加载条目 |
+| `app/lib/features/browse/browse_page.dart` | 占位换成网格：`GridView.builder` 懒构建、`library` 事件触发 `refresh()`、卡片显示海报 / 标题 / 年份 / 进度 |
+| `app/lib/core/providers.dart` | `mediaSourceProvider` 从 `EmptyMediaSource` 切到 `LocalSource`；新增 `imageCacheProvider` |
+| `app/lib/router.dart` | `/genre/:name` 把类型名传给网格页 |
+| `app/lib/core/i18n/i18n.dart` | 空态、失败、重试三条文案 |
+| 测试 | `local_source_test.dart`（6）、`grid_controller_test.dart`（4） |
+
+### 7.2 实测确认的契约细节
+
+- `/api/local/items` 的偏移参数是 **`start`**（不是 `offset`），`kind` 取 `movie` / `series`，返回 `{items, total}`。
+- **`primary_url` / `backdrop_url` 已经是完整代理 URL**（`/api/local/image?size=w342&path=…&v=2`），不是裸 TMDB 路径。`LocalSource.imageUrl` 对以 `/api/` 开头或带 `?` 的路径直接透传，只有裸路径才补 `size`——最初按裸路径实现，联调时发现会二次拼接。
+- 本地来源没有独立的「最近观看」接口：`recent` 用 `sort=updated`；`collections` 暂用无 `kind` 的列表，合集专用接口留到合集页。
+
+### 7.3 验证
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze` | No issues found |
+| `flutter test` | 19 / 19 通过（新增 10 个） |
+| `flutter build windows --debug` | 通过 |
+| 端到端（5,000 条种子数据） | 电影页首屏 60 条，滚动 40 次持续翻页，无异常输出，内存 488.8 → 493.2 MB |
+| 分页收敛 | 单测覆盖：5,000 条用 84 次请求加载完，`exhausted` 后不再请求 |
+
+### 7.4 未做
+
+- `EmbySource` 与来源切换 UI 未做（`sourceCapsProvider` 仍按 `status.local` 推断）。
+- 首页轮播 / 货架、详情页、搜索页仍为占位。
+- 演示库的 TMDB 镜像未配置真实 key，海报显示占位块；本次验证的是布局与滚动，真实图片解码内存尚未测。
+
+## 8. 国际化 key 改造（2026-12-09 续）
+
+原实现拿中文原文当 key（`i18n.t('电影')`）。多一个空格、全半角差异或改一处文案，就会变成"查不到"；英文缺失时静默回退中文，漏翻译也不容易被发现。改为稳定的英文标识符。
+
+### 8.1 结构
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| key 形式 | 中文文案 | 点分标识符（`nav.movies`、`grid.empty`） |
+| 表 | 只有 `zh → en` 一张 | `_zh` 与 `_en` 两张，key 对齐，共 43 条 |
+| 缺 key | 返回 key（英文界面泄漏中文） | debug 下 `assert` 失败；release 回退文案 |
+| 英文缺译 | 回退中文，不可见 | 由测试保证不漏 |
+| `ui.language: auto` | 一律当中文 | 跟随 `PlatformDispatcher.locale` |
+
+新增 `app/test/i18n_test.dart`（9 个用例）：中英 key 集合一致、值非空、key 命名规范、英文不得等于中文、逐 key 双语解析、未知 key 触发断言。
+
+### 8.2 调用点迁移
+
+- `nav_items.dart`：`label` → `labelKey`
+- `top_nav` / `side_nav`：按 key 翻译
+- `settings_page`：分类 key、状态卡标签、阶段提示
+- `placeholder.dart`：`title` / `stage` → `titleKey` / `stageKey`
+- `browse_page` / `router`：`title` → `titleKey`；类型页用 `titleText` 传 URL 里的类型名
+- 清掉 5 个从未使用的窗口按钮 key（`common.quit` 等）
+- `main.dart` 启动失败提示接回 `shell.versionMismatch`
+
+### 8.3 一并修掉的两个语言 bug
+
+| 问题 | 原因 | 处理 |
+|---|---|---|
+| 配置 `ui.language: en` 后 UI 仍是中文 | `Bootstrapper.language` 默认 `zh`，`main.dart` 也传 `zh`，且握手后从不采纳 `status.language` | 握手拿到 `status` 后写回 `client.language`；`i18nProvider` 优先读 `status.language`，回退握手值 |
+| `ui.language: auto` 永远中文 | `isEnglish` 只判断 `== 'en'` | `auto` 跟随平台 locale，未知值回退中文 |
+
+### 8.4 又一个 Riverpod 依赖坑
+
+英文界面第一版网格显示 `Failed to load / UnimplementedError`。原因：`browseGridProvider` 是 family provider，没声明 `dependencies`，在嵌套 `ProviderScope` 下读 `mediaSourceProvider` 时拿不到 `sessionProvider` 的 override，回退到抛异常的原始定义。补 `dependencies: [mediaSourceProvider, sessionProvider]` 后正常。
+
+规则：凡在 session 链上（直接或间接读 `apiClientProvider`）的 provider，包括 `NotifierProvider.family`，都必须声明这条依赖。
+
+### 8.5 验证
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze` | No issues |
+| `flutter test` | 28 / 28（新增 9 个 i18n 用例） |
+| `flutter build windows --debug` | 通过 |
+| 中文界面（`ui.language: zh`） | 导航、标题、网格、播放条全部中文，无 key 泄漏 |
+| 英文界面（`ui.language: en`） | 导航、标题、网格、播放条全部英文，无中文残留 |
+
+Go 侧 `internal/i18n` 保持"中文原文作 key"的设计：它是结构化的 `fmt` 映射，且有 `TestEveryMessageTranslated` 兜底，与 Dart 侧按字符串字面量查找的风险不同；如需统一可另开一次改动。
+
+## 9. 国际化结构改为可插拔（2026-12-09 续）
+
+第 8 节解决了"中文 key"的问题，但结构仍不利于开源贡献新语言：`t()` 只有英文/中文两个分支，加一门语言必须改核心判断；语言标签写死 `zh|en`；没有回退链；两种语言挤在同一文件；后端 `ui.language` 是白名单，配置写 `ja` 直接校验失败。
+
+### 9.1 结构
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 语言表 | `i18n.dart` 内两张私有表 | `translations/zh.dart`、`translations/en.dart`，每语言一个文件 |
+| 加语言 | 改 `I18n.t` 判断 + 加表 | 新建一个文件 + 注册表加一行 |
+| 语言标签 | 只认 `zh` / `en` | 任意标签，`zh-CN` → `zh`，`pt_BR` → `pt` |
+| 回退 | 二元判断 | 目标 → 英文 → 中文 → key（仅 release） |
+| 缺译 | 要么改代码，要么显示中文 | 逐 key 回退英文，半成品可合并 |
+| 测试 | 断言中英 key 集合相等 | 注册表驱动，新语言自动纳入；多余 key 报错 |
+| 后端 | `ui.language` 只能 `auto|zh|en` | 接受任意 BCP-47 风格标签 |
+
+### 9.2 后端
+
+`internal/config` 去掉 `Languages` 白名单，改为 `languageTag` 正则校验，配置写 `ja`、`zh-CN` 都能通过。守护进程自身的托盘文案仍由 `internal/i18n` 提供（中英两种），未知语言回退系统语言。
+
+### 9.3 贡献者文档
+
+新增 `docs/zh-CN/09-i18n.md`：目录、三步加语言、key 规范、查找顺序、测试保证、已知限制（无复数 / RTL、托盘语言独立），以及"为什么不用 ARB"的说明。中英文 README 各加一节入口。
+
+### 9.4 验证
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze` | No issues |
+| `flutter test` | 35 / 35（i18n 用例从 9 增至 16） |
+| `go build ./...` | 通过 |
+| `go test ./internal/config ./internal/i18n` | 通过 |
+| 临时新增 `ja` 表（只翻 2 条） | 一个文件 + 注册表一行即可生效；未翻的 key 回退英文，`i18n_test` 自动纳入检查并通过，验证后已移除 |
+| 中文 / 英文界面 | 与第 8 节一致，无回归 |
+
+验证过程中发现 `i18n_test` 原先把 `ja` 当作"未注册语言"的样例，任何人加日语都会让测试变红，已改为私有标签 `xx`。
+
+### 9.5 Go 侧同步
+
+`internal/i18n` 原来是中文原文当 key + 单个 `en` map + `Normalize` 只认中英。现在与界面完全对齐：
+
+- key 改为英文标识符：`keys.go` 中 86 个常量，按 `daemon` / `tray` / `start` / `instance` / `library` / `scrape` / `trakt` 分组，调用点写作 `i18n.T(lang, i18n.KeyLibraryContinueWatching)`
+- 中文与英文各一张表（`zh.go` 为源、`en.go` 为回退），`catalog` 注册表加语言只需一个文件 + 一行
+- `Normalize` 支持任意标签，未注册回退英文
+
+测试从"正则扫描中文"升级为 AST：解析 `keys.go` 校验常量与两张表完全对齐，并扫描调用点禁止中文字面量直传。这一条是关键——Go 的 untyped string 常量能隐式转成 `Key`，`i18n.T(lang, "继续观看")` 编译不报错，但运行时会绕过翻译表显示中文，只有测试能拦住。
+
+迁移中另有 5 处 `fmt.Errorf("本地刮削库未启用或不可用")`（`daemon/library.go`）改为 `i18n.Errorf(key)`，这些错误此前不会翻译。
+
+临时加一份只翻 1 条的日语表验证过：测试输出 `ja: 1 of 86 messages translated` 并继续通过，说明半成品可以合并；验证后已移除。
+
+## 10. 契约样例与空列表（2026-12-09 续）
+
+阶段 1 剩下的两项：handler 没有契约测试（`fakeBackend` 全零返回，等于没测形状），以及 M25（空列表编码成 `null`）。
+
+### 10.1 空列表
+
+`/api/local/*`、`/api/library/*`、`/api/libraries`、`/api/fs/dirs`、`/api/emby/servers`、`/api/scrape/*` 共 9 处直接透传后端切片，空数据时编码成 `"items": null`。页面取 `.length` 抛异常，列表停在上一次的内容。
+
+统一用 `nonNil` 归一化后再写出：
+
+```go
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+```
+
+放在响应组装处，而不是在 `writeJSON` 里做反射改写：后者要深拷贝结构体，`time.Time` 这类带未导出字段的类型会被清零，风险大于收益。
+
+### 10.2 契约样例
+
+`internal/ui/testdata/api/*.json` 固化 9 个响应：`status`、`local/home`、`local/items`、`local/search`、`scrape/items`、`libraries`、`fs/dirs`、`emby/servers`，以及 503 错误体。
+
+- 用可注入的 `fixtureLib`（嵌入 `LocalLibrary` 接口，只实现空态用到的 6 个方法）替换原来全零返回的 `fakeBackend`；
+- `fakeBackend.Status` 返回真实的 `api_level` / `version` / `nav` / `theme`，不再是零值；
+- 比较前先断言响应里没有 `null`，再与样例做结构化比对；
+- `go test ./internal/ui -run TestAPIContract -update` 重新生成，diff 即契约变更记录。
+
+### 10.3 验证
+
+| 检查 | 结果 |
+|---|---|
+| `go build ./...` | 通过 |
+| `go test ./...` | 通过（新增 9 个契约用例） |
+| 回归自检 | 去掉一处 `nonNil` 后测试报 `/api/libraries: "items" is null`，改回即绿 |
+| 运行时 | `/api/local/search?q=` → `{"items":[],"total":0}`；`/api/emby/servers` → `{"servers":[],...}` |
+| 界面 | 中文界面网格、导航、播放条无回归 |
+
+## 11. 详情页与首页（2026-12-09 续）
+
+阶段 0 的判据「首页轮播 + 背板取色」与阶段 3 的详情页。
+
+### 11.1 数据层
+
+`/api/local/item/{id}` 一次返回条目、全部剧集和演职员。前端原来要打两次（`item()` 与 `episodes()` 各请求一遍详情），现在统一为 `MediaSource.detail(id)`：
+
+- `MediaDetail`：`item` + `episodes`；`seasons` 由剧集里的 `season` 聚合，特别篇（season 0）排最后
+- `MediaItem` 补齐详情字段：`genres`、`rating`、`status`、`runtimeMinutes`（`runtime_ticks / 600000000`）、`people`、`paths`、`played`、`logo`、`still`
+- `HomeFeed` / `HomeShelf`：`featured`、`rows`、`ambient`、`nav_genres`、`top_fade`；空货架在解析时丢掉
+- 接口只加 `home()` 与 `detail()`，`item()` / `episodes()` 改为基于 `detail()`，Emby 实现以后照样能接
+
+### 11.2 详情页
+
+- 顶部 420px 背板，底部渐隐到页面底色，标题压在背板上
+- 左侧 150×225 海报，右侧标题、★评分、年份 · 时长 · 状态 · 类型，以及播放 / 继续观看
+- 剧集：季度 chips + 单集列表（剧照、S1E2、简介、进度条、已看标记），默认选中「第一个还有未看剧集的季」
+- 演职员：横向头像列表；文件：`paths` 可选文本
+- 播放走 `POST /api/local/play`；剧集条目由守护进程决定续播哪一集，前端不猜
+
+### 11.3 首页
+
+- 轮播 8 秒自动切换，圆点跟随；手动翻页后重新计时；只有一条时不启动定时器
+- 背板取色：`ambientColorFromRgba` 对 40px 缩略图求加权平均——跳过近黑（遮幅黑边）与近白（标题字），按饱和度加权，否则每部片子都算出同一块灰
+- 取样用的是同一个图片 URL，命中 `ImageCache` 既有条目，不额外下载
+- `ambient: follow | dark | light` 已在 Go 侧校验，仅 `follow` 取样
+- 货架复用网格的 `MediaCard`（从 `browse_page` 抽到 `core/widgets`），合集货架点开合集页，其余进详情
+
+### 11.4 验证
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze` | No issues found |
+| `flutter test` | 51 / 51 通过（新增 16 个） |
+| 轮播 | 真机间隔 9 秒两次截图：标题 0342 → 3311，圆点第 1 → 第 2 |
+| 详情页 | 真机截图 + 4 个组件测试（首播季选择、切季换列表、播放参数、缺失条目） |
+| 取色 | 真实 PNG 解码后取样，纯绿图取到的绿色分量最大 |
+
+演示库的限制：5,000 条种子只有电影，海报路径是 `/demo/*` 占位文件，所以截图里看不到图片，也看不到分季分集与演职员；这两块由组件测试与解析测试覆盖。

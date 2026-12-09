@@ -81,7 +81,7 @@ func (d *Daemon) TraktStatus() ui.TraktStatus {
 func (d *Daemon) TraktSaveSettings(clientID, clientSecret string) error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	kv, err := st.Settings()
 	if err != nil {
@@ -97,7 +97,7 @@ func (d *Daemon) TraktSaveSettings(clientID, clientSecret string) error {
 		clientSecret = oldSecret
 	}
 	if clientID == "" || clientSecret == "" {
-		return i18n.Errorf("请填写 Trakt Client ID 和 Client Secret")
+		return i18n.Errorf(i18n.KeyTraktMissingCredentials)
 	}
 	updates := map[string]string{keyTraktClientID: clientID, keyTraktSecret: clientSecret}
 	if clientID != oldID || clientSecret != oldSecret {
@@ -112,7 +112,7 @@ func (d *Daemon) TraktSaveSettings(clientID, clientSecret string) error {
 func (d *Daemon) TraktStartDevice() (*ui.TraktDevice, error) {
 	c := d.traktClient(d.local.Load())
 	if c == nil || !c.Configured() {
-		return nil, i18n.Errorf("请先填写并保存 Trakt Client ID 和 Client Secret")
+		return nil, i18n.Errorf(i18n.KeyTraktSaveCredentials)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -131,7 +131,7 @@ func (d *Daemon) TraktStartDevice() (*ui.TraktDevice, error) {
 func (d *Daemon) TraktPollDevice(deviceCode string) (ui.TraktPoll, error) {
 	c := d.traktClient(d.local.Load())
 	if c == nil {
-		return ui.TraktPoll{}, i18n.Errorf("本地刮削库未启用或不可用")
+		return ui.TraktPoll{}, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -143,6 +143,8 @@ func (d *Daemon) TraktPollDevice(deviceCode string) (ui.TraktPoll, error) {
 	if status == "connected" {
 		d.clearTraktError()
 	}
+	// The shell no longer polls: it waits for this event instead.
+	d.publishTrakt()
 	return ui.TraktPoll{Status: status}, nil
 }
 
@@ -150,7 +152,7 @@ func (d *Daemon) TraktPollDevice(deviceCode string) (ui.TraktPoll, error) {
 func (d *Daemon) TraktDisconnect() error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	d.stopScrobble()
 	return st.SetSettings(map[string]string{

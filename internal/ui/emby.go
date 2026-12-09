@@ -31,6 +31,7 @@ func (h *handler) listEmbyServers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
 	}
+	st.Servers = nonNil(st.Servers)
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -51,7 +52,7 @@ func (h *handler) addEmbyServer(w http.ResponseWriter, r *http.Request) {
 func (h *handler) updateEmbyServer(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的服务器 ID"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidServerID))
 		return
 	}
 	var in EmbyServerInput
@@ -69,7 +70,7 @@ func (h *handler) updateEmbyServer(w http.ResponseWriter, r *http.Request) {
 func (h *handler) deleteEmbyServer(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的服务器 ID"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidServerID))
 		return
 	}
 	if err := h.b.DeleteEmbyServer(id); err != nil {
@@ -100,7 +101,7 @@ func (h *handler) currentEmbyServer(w http.ResponseWriter, r *http.Request) {
 func (h *handler) embyServerImage(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 0 {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的服务器 ID"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidServerID))
 		return
 	}
 	data, ctype, err := h.b.EmbyServerImage(id)

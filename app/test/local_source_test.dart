@@ -1,0 +1,120 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meowflix_ui/core/api/api_client.dart';
+import 'package:meowflix_ui/core/models/media.dart';
+import 'package:meowflix_ui/core/source/local_source.dart';
+
+void main() {
+  group('LocalSource.fromJson', () {
+    test('maps the daemon localItem shape', () {
+      final item = LocalSource.fromJson(const {
+        'id': 42,
+        'type': 'Movie',
+        'name': '星际穿越',
+        'year': 2014,
+        'overview': '穿越虫洞',
+        'primary_url': '/abc/poster.jpg',
+        'backdrop_url': '/abc/back.jpg',
+        'position': 30,
+        'duration': 120,
+        'genres': ['科幻'],
+      });
+      expect(item.id, '42');
+      expect(item.title, '星际穿越');
+      expect(item.type, 'movie');
+      expect(item.year, 2014);
+      expect(item.overview, '穿越虫洞');
+      expect(item.poster?.path, '/abc/poster.jpg');
+      expect(item.backdrop?.path, '/abc/back.jpg');
+      expect(item.progress, closeTo(0.25, 1e-9));
+    });
+
+    test('falls back to title and series key when id or name are missing', () {
+      final item = LocalSource.fromJson(const {
+        'series_key': 'series-1',
+        'title': '旧标题',
+        'year': 0,
+        'type': 'Series',
+      });
+      expect(item.id, 'series-1');
+      expect(item.title, '旧标题');
+      expect(item.year, isNull);
+      expect(item.type, 'series');
+      expect(item.poster, isNull);
+    });
+  });
+
+  group('LocalSource.apiQuery', () {
+    test('maps UI filters to the daemon parameters', () {
+      const query = ItemQuery(
+        kind: 'movies',
+        sort: 'year',
+        genre: '科幻',
+        library: '2',
+        search: '星际',
+        offset: 120,
+        limit: 60,
+      );
+      expect(LocalSource.apiQuery(query), {
+        'kind': 'movie',
+        'sort': 'year',
+        'genre': '科幻',
+        'library': '2',
+        'search': '星际',
+        'start': 120,
+        'limit': 60,
+      });
+    });
+
+    test('omits unset filters and defaults the offset', () {
+      const query = ItemQuery(kind: 'tv');
+      expect(LocalSource.apiQuery(query), {
+        'kind': 'series',
+        'start': 0,
+        'limit': 60,
+      });
+    });
+  });
+
+  group('LocalSource.imageUrl', () {
+    final client = ApiClient(
+      baseUrl: 'http://127.0.0.1:18096',
+      language: 'zh',
+    );
+    final source = LocalSource(client);
+
+    test('builds the authenticated daemon image proxy URL', () {
+      const ref = ImageRef(path: '/abc/poster.jpg');
+      expect(
+        source.imageUrl(ref, width: 342).toString(),
+        'http://127.0.0.1:18096/api/local/image?size=w342&path=%2Fabc%2Fposter.jpg&v=2',
+      );
+    });
+
+    test('uses a default size when no width is given', () {
+      const ref = ImageRef(path: '/x/back.jpg');
+      expect(
+        source.imageUrl(ref).queryParameters['size'],
+        'w500',
+      );
+    });
+
+    test('leaves a ready-made proxy URL untouched', () {
+      const ref = ImageRef(
+        path: '/api/local/image?size=w342&path=%2Fdemo%2Fposter.jpg&v=2',
+      );
+      expect(
+        source.imageUrl(ref).toString(),
+        'http://127.0.0.1:18096/api/local/image?size=w342&path=%2Fdemo%2Fposter.jpg&v=2',
+      );
+    });
+  });
+
+  test('ItemQuery.copyWith keeps other fields', () {
+    const query = ItemQuery(kind: 'movies', genre: '科幻', offset: 0, limit: 60);
+    final next = query.copyWith(offset: 60);
+    expect(next.kind, 'movies');
+    expect(next.genre, '科幻');
+    expect(next.offset, 60);
+    expect(next.limit, 60);
+  });
+}

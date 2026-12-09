@@ -1,0 +1,218 @@
+import '../api/api_client.dart';
+import '../models/media.dart';
+import 'media_source.dart';
+
+/// The daemon's local scraped library, exposed through `/api/local/*`.
+///
+/// Only the shape pages consume is parsed here; matching state, library ids
+/// and other settings-page fields stay in the JSON until a page needs them.
+class LocalSource implements MediaSource {
+  const LocalSource(this._client);
+
+  final ApiClient _client;
+
+  static const SourceCapabilities _caps = SourceCapabilities(
+    collections: true,
+    favorites: true,
+    genres: true,
+    versions: true,
+    seasons: true,
+    libraryFilter: true,
+    peopleSearch: false,
+  );
+
+  @override
+  SourceCapabilities get caps => _caps;
+
+  /// The daemon uses `start` for the offset and `movie`/`series` for the kind,
+  /// while [ItemQuery] speaks the UI's `offset` and plural `movies`/`tv`.
+  static Map<String, dynamic> apiQuery(ItemQuery q) => {
+        if (kindOf(q.kind) case final kind?) 'kind': kind,
+        if (q.sort != null) 'sort': q.sort,
+        if (q.genre != null) 'genre': q.genre,
+        if (q.library != null) 'library': q.library,
+        if (q.search != null) 'search': q.search,
+        'start': q.offset,
+        'limit': q.limit,
+      };
+
+  static String? kindOf(String? kind) => switch (kind) {
+        'movies' || 'movie' => 'movie',
+        'tv' || 'series' => 'series',
+        _ => null,
+      };
+
+  @override
+  Future<Page<MediaItem>> items(ItemQuery query) async {
+    final json = await _client.get<Map<String, dynamic>>(
+      'api/local/items',
+      query: apiQuery(query),
+    );
+    return _page(json, query.offset);
+  }
+
+  @override
+  Future<HomeFeed> home() async {
+    final json = await _client.get<Map<String, dynamic>>('api/local/home');
+    return homeFromJson(json);
+  }
+
+  @override
+  Future<MediaItem?> item(String id) async => (await detail(id))?.item;
+
+  @override
+  Future<MediaDetail?> detail(String id) async {
+    final json = await _client.get<Map<String, dynamic>>('api/local/item/$id');
+    return detailFromJson(json);
+  }
+
+  @override
+  Future<List<MediaItem>> episodes(String seriesId, {String? seasonId}) async {
+    final detail = await this.detail(seriesId);
+    if (detail == null) return const [];
+    if (seasonId == null) return detail.episodes;
+    // The local source inlines every episode; seasons are expressed by the
+    // episode's Season field, not by a separate object.
+    return detail.episodesOf(int.tryParse(seasonId) ?? -1);
+  }
+
+  @override
+  Future<void> play(String id, {bool fromStart = false}) async {
+    await _client.post<void>(
+      'api/local/play',
+      body: {
+        'id': int.tryParse(id),
+        'from_start': fromStart,
+      },
+    );
+  }
+
+  @override
+  Uri imageUrl(ImageRef ref, {int? width}) {
+    final path = ref.path;
+    // The daemon already hands out a ready proxy URL for posters and
+    // backdrops (`/api/local/image?size=w342&path=…&v=2`); only a bare TMDB
+    // path needs a size appended.
+    if (path.startsWith('/api/') || path.contains('?')) {
+      return _client.resolve(path);
+    }
+    // The daemon validates `wNNNN` (2–4 digits) and maps it to its mirror.
+    final size = width == null ? 'w500' : 'w${width.clamp(20, 9999)}';
+    return _client.resolve(
+      'api/local/image?size=$size&path=${Uri.encodeComponent(path)}&v=2',
+    );
+  }
+
+  /// Parses one `localItem` from the daemon (`internal/ui/local.go`).
+  static MediaItem fromJson(Map<String, dynamic> json) {
+    final year = _positive(json['year']);
+    final rating = (json['rating'] as num?)?.toDouble();
+    return MediaItem(
+      id: (json['id'] as num?)?.toInt().toString() ??
+          json['series_key'] as String? ??
+          '',
+      title: json['name'] as String? ?? json['title'] as String? ?? '',
+      year: year,
+      type: _type(json['type'] as String?),
+      overview: json['overview'] as String?,
+      poster: _image(json['primary_url']),
+      backdrop: _image(json['backdrop_url']),
+      still: _image(json['thumb_url']),
+      logo: _image(json['logo_url']),
+      season: (json['season'] as num?)?.toInt(),
+      episode: (json['episode'] as num?)?.toInt(),
+      positionSeconds: (json['position'] as num?)?.toInt(),
+      durationSeconds: (json['duration'] as num?)?.toInt(),
+      genres: _strings(json['genres']),
+      rating: rating == null || rating <= 0 ? null : rating,
+      status: json['status'] as String?,
+      runtimeMinutes: _minutes(json['runtime_ticks']),
+      people: _people(json['people']),
+      paths: _strings(json['paths']),
+      played: json['played'] as bool? ?? false,
+      favorite: json['favorite'] as bool? ?? false,
+    );
+  }
+
+  /// Parses the detail document: the item plus every episode of a series.
+  static MediaDetail? detailFromJson(Map<String, dynamic> json) {
+    final raw = json['item'];
+    if (raw is! Map<String, dynamic>) return null;
+    return MediaDetail(item: fromJson(raw), episodes: _items(json['episodes']));
+  }
+
+  /// Parses `GET /api/local/home`.
+  static HomeFeed homeFromJson(Map<String, dynamic> json) {
+    final shelves = <HomeShelf>[];
+    final rows = json['rows'];
+    if (rows is List) {
+      for (final row in rows.whereType<Map<String, dynamic>>()) {
+        final items = _items(row['items']);
+        if (items.isEmpty) continue;
+        shelves.add(HomeShelf(
+          kind: row['kind'] as String? ?? '',
+          title: row['title'] as String? ?? '',
+          genre: row['genre'] as String?,
+          items: items,
+        ));
+      }
+    }
+    return HomeFeed(
+      featured: _items(json['featured']),
+      shelves: shelves,
+      genres: _strings(json['genres']),
+      navGenres: _strings(json['nav_genres']),
+      ambient: json['ambient'] as String? ?? 'follow',
+      topFade: json['top_fade'] as bool? ?? true,
+    );
+  }
+
+  static Page<MediaItem> _page(Map<String, dynamic> json, int offset) => Page(
+        items: _items(json['items']),
+        total: (json['total'] as num?)?.toInt(),
+        offset: offset,
+      );
+
+  static List<MediaItem> _items(Object? raw) => raw is List
+      ? raw.whereType<Map<String, dynamic>>().map(fromJson).toList()
+      : const [];
+
+  static List<String> _strings(Object? raw) => raw is List
+      ? raw.whereType<String>().where((s) => s.isNotEmpty).toList()
+      : const [];
+
+  static List<MediaPerson> _people(Object? raw) => raw is List
+      ? raw.whereType<Map<String, dynamic>>().map((p) {
+          final name = p['name'] as String? ?? '';
+          return MediaPerson(
+            name: name,
+            role: p['role'] as String?,
+            profile: _image(p['profile_url']),
+          );
+        }).where((p) => p.name.isNotEmpty).toList()
+      : const [];
+
+  static int? _positive(Object? raw) {
+    final v = (raw as num?)?.toInt();
+    return v == null || v <= 0 ? null : v;
+  }
+
+  /// The daemon sends .NET style 100ns ticks (10,000,000 per second).
+  static int? _minutes(Object? raw) {
+    final ticks = (raw as num?)?.toInt();
+    if (ticks == null || ticks <= 0) return null;
+    final minutes = ticks ~/ 600000000;
+    return minutes <= 0 ? null : minutes;
+  }
+
+  static String? _type(String? raw) => switch (raw?.toLowerCase()) {
+        'movie' || 'collection' => 'movie',
+        'series' => 'series',
+        'episode' => 'episode',
+        _ => null,
+      };
+
+  static ImageRef? _image(Object? raw) => raw is String && raw.isNotEmpty
+      ? ImageRef(path: raw)
+      : null;
+}

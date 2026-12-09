@@ -364,6 +364,14 @@ scripts/build-shared.sh   # dist/{meowflix.dll,libmeowflix.so,libmeowflix.dylib}
 | 5 | [Implementation Plan](docs/05-implementation-plan.md) | [实施计划](docs/zh-CN/05-implementation-plan.md) |
 |     | [Configuration Guide](docs/Configuration.md) | [配置指南](docs/zh-CN/Configuration.md) |
 
+## Translations
+
+Interface copy lives in `app/lib/core/i18n/translations/`, one plain Dart map
+per language. Adding a language is a new file plus one line in the registry;
+untranslated keys fall back to English per key, so a work-in-progress table can
+be merged safely. Key rules and the lookup order are in
+[09-i18n.md](docs/zh-CN/09-i18n.md).
+
 ## License
 
 [MIT](LICENSE)

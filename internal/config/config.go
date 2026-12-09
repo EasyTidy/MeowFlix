@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -135,10 +136,19 @@ type UIConfig struct {
 	Language string `yaml:"language" json:"language"`
 	// Nav is the navigation layout: top (default) or side.
 	Nav string `yaml:"nav" json:"nav"`
+	// Shell selects the desktop interface: auto (use the Flutter shell when
+	// it is installed) | flutter | web (always the embedded page). It is the
+	// rollout switch for the UI migration; see docs/zh-CN/06-flutter-ui-migration.md.
+	Shell string `yaml:"shell" json:"shell"`
 }
 
-// Languages are the ui.language values; "auto" follows the system.
-var Languages = []string{"auto", "zh", "en"}
+// Shells are the ui.shell values.
+var Shells = []string{"auto", "flutter", "web"}
+
+// languageTag accepts "auto" or a BCP-47 style tag: zh, en, ja, zh-CN, pt-BR.
+// The daemon itself only ships Chinese and English copy, but the settings page
+// may provide more, so the config must not reject a tag the UI already speaks.
+var languageTag = regexp.MustCompile(`^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$`)
 
 // Themes are the settings page color themes; "auto" follows the system.
 var Themes = []string{"auto", "light", "dark"}
@@ -446,14 +456,17 @@ func (c *Config) Validate() error {
 
 // Validate checks the settings page section on its own.
 func (u UIConfig) Validate() error {
-	if u.Language != "" && !slices.Contains(Languages, u.Language) {
-		return fmt.Errorf("ui.language must be one of %s, got %q", strings.Join(Languages, "|"), u.Language)
+	if u.Language != "" && u.Language != "auto" && !languageTag.MatchString(u.Language) {
+		return fmt.Errorf(`ui.language must be "auto" or a language tag such as zh, en or zh-CN, got %q`, u.Language)
 	}
 	if u.Theme != "" && !slices.Contains(Themes, u.Theme) {
 		return fmt.Errorf("ui.theme must be one of %s, got %q", strings.Join(Themes, "|"), u.Theme)
 	}
 	if u.Nav != "" && !slices.Contains(Navs, u.Nav) {
 		return fmt.Errorf("ui.nav must be one of %s, got %q", strings.Join(Navs, "|"), u.Nav)
+	}
+	if u.Shell != "" && !slices.Contains(Shells, u.Shell) {
+		return fmt.Errorf("ui.shell must be one of %s, got %q", strings.Join(Shells, "|"), u.Shell)
 	}
 	if !u.Enabled {
 		return nil

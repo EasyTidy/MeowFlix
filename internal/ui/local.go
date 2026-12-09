@@ -116,8 +116,8 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 }
 
 var (
-	errLocalDisabled = i18n.Errorf("本地刮削库未启用或不可用")
-	errInvalidID     = i18n.Errorf("无效的条目 ID")
+	errLocalDisabled = i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	errInvalidID     = i18n.Errorf(i18n.KeyLibraryInvalidItemID)
 )
 
 // Release tags that leak from file names into episode titles.
@@ -245,7 +245,7 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 
 	// Continue watching (local playback progress).
 	if cont, err := st.Continue(0, 12); err == nil && len(cont) > 0 {
-		row := localRow{Kind: "continue", Title: i18n.T(lang, "继续观看")}
+		row := localRow{Kind: "continue", Title: i18n.T(lang, i18n.KeyLibraryContinueWatching)}
 		for _, c := range cont {
 			d := h.toLocalItem(c.Item)
 			d.SeriesID = c.SeriesID
@@ -284,14 +284,14 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	if len(favorites) > 0 {
 		sortLocalItems(favorites, scrape.SortUpdated)
 		rows = append(rows, localRow{
-			Kind: "favorites", Title: i18n.T(lang, "我的收藏"),
+			Kind: "favorites", Title: i18n.T(lang, i18n.KeyLibraryFavorites),
 			Items: favorites[:min(18, len(favorites))],
 		})
 	}
 
 	// Movie collections (franchises) present in the index.
 	if cols, err := st.Collections(0); err == nil && len(cols) > 0 {
-		row := localRow{Kind: "collections", Title: i18n.T(lang, "合集")}
+		row := localRow{Kind: "collections", Title: i18n.T(lang, i18n.KeyLibraryCollections)}
 		for _, c := range cols {
 			row.Items = append(row.Items, h.toLocalCollection(c))
 			if len(row.Items) >= 12 {
@@ -348,10 +348,10 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 		return out
 	}
 	if items := combined(scrape.Query{Sort: scrape.SortUpdated}); len(items) > 0 {
-		rows = append(rows, localRow{Kind: "recent", Title: i18n.T(lang, "最近添加"), Items: items[:min(18, len(items))]})
+		rows = append(rows, localRow{Kind: "recent", Title: i18n.T(lang, i18n.KeyLibraryRecentlyAdded), Items: items[:min(18, len(items))]})
 	}
 	if items := combined(scrape.Query{Sort: scrape.SortRating}); len(items) > 0 {
-		rows = append(rows, localRow{Kind: "top", Title: i18n.T(lang, "高分推荐"), Items: items[:min(18, len(items))]})
+		rows = append(rows, localRow{Kind: "top", Title: i18n.T(lang, i18n.KeyLibraryTopRated), Items: items[:min(18, len(items))]})
 	}
 
 	ambient := settings.Ambient
@@ -363,8 +363,8 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 		rows[i].Items = h.decorateWatch(st, rows[i].Items)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"featured": featured, "genres": genres, "rows": rows, "ambient": ambient,
-		"nav_genres": settings.NavGenres, "top_fade": settings.TopFade,
+		"featured": nonNil(featured), "genres": nonNil(genres), "rows": nonNil(rows),
+		"ambient": ambient, "nav_genres": nonNil(settings.NavGenres), "top_fade": settings.TopFade,
 	})
 }
 
@@ -403,7 +403,7 @@ func (h *handler) localGenres(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"genres": genres})
+	writeJSON(w, http.StatusOK, map[string]any{"genres": nonNil(genres)})
 }
 
 // localCollections lists the movie collections present in the index.
@@ -435,7 +435,7 @@ func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
 		return
 	}
 	c, err := st.Collection(id)
@@ -444,7 +444,7 @@ func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c == nil {
-		writeErr(w, r, http.StatusNotFound, i18n.Errorf("合集不存在"))
+		writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryCollectionNotFound))
 		return
 	}
 	items, _, err := st.ListItems(scrape.Query{
@@ -523,7 +523,7 @@ func (h *handler) localWatched(w http.ResponseWriter, r *http.Request) {
 		Watched bool  `json:"watched"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
 		return
 	}
 	if err := h.b.LocalWatched(req.ID, req.Watched); err != nil {
@@ -545,7 +545,7 @@ func (h *handler) localFavorite(w http.ResponseWriter, r *http.Request) {
 		Favorite bool  `json:"favorite"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
 		return
 	}
 	if err := st.SetItemFavorite(req.ID, req.Favorite); err != nil {
@@ -605,7 +605,7 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	go EnsureFFprobe(h.log)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
 		return
 	}
 	it, err := st.GetItem(id)
@@ -776,7 +776,7 @@ func (h *handler) localImage(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
 	size := r.URL.Query().Get("size")
 	if !localImagePath.MatchString(path) || strings.Contains(path, "..") || !localImageSize.MatchString(size) {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的图片参数"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidImage))
 		return
 	}
 	target := strings.TrimRight(h.b.LocalImageBase(), "/") + "/" + size + path
@@ -793,12 +793,12 @@ func (h *handler) localImage(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		writeErr(w, r, http.StatusNotFound, i18n.Errorf("图片获取失败"))
+		writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryImageFailed))
 		return
 	}
 	ct := resp.Header.Get("Content-Type")
 	if !strings.HasPrefix(ct, "image/") {
-		writeErr(w, r, http.StatusBadGateway, i18n.Errorf("图片获取失败"))
+		writeErr(w, r, http.StatusBadGateway, i18n.Errorf(i18n.KeyLibraryImageFailed))
 		return
 	}
 	// Read the whole image first. Streaming straight to the response would
@@ -808,7 +808,7 @@ func (h *handler) localImage(w http.ResponseWriter, r *http.Request) {
 	// short read instead of publishing a broken image.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
 	if err != nil || resp.ContentLength >= 0 && int64(len(body)) != resp.ContentLength {
-		writeErr(w, r, http.StatusBadGateway, i18n.Errorf("图片获取失败"))
+		writeErr(w, r, http.StatusBadGateway, i18n.Errorf(i18n.KeyLibraryImageFailed))
 		return
 	}
 	w.Header().Set("Content-Type", ct)

@@ -346,6 +346,10 @@ scripts/build-shared.sh   # dist/{meowflix.dll,libmeowflix.so,libmeowflix.dylib}
 | 5 | [实施计划](docs/zh-CN/05-implementation-plan.md) | [Implementation Plan](docs/05-implementation-plan.md) |
 |     | [配置指南](docs/zh-CN/Configuration.md) | [Configuration Guide](docs/Configuration.md) |
 
+## 多语言
+
+界面文案在 `app/lib/core/i18n/translations/`，每种语言一个 Dart map。新增语言 = 新建一个文件 + 在注册表加一行；未翻译的条目逐 key 回退英文，半成品也能安全合并。key 规范与查找顺序见 [09-i18n.md](docs/zh-CN/09-i18n.md)。
+
 ## 许可
 
 [MIT](LICENSE)
