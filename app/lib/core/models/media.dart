@@ -160,6 +160,67 @@ class MediaCollection {
   final List<MediaItem> items;
 }
 
+/// One playable file of an item (a movie can have several cuts/versions).
+class MediaVersion {
+  const MediaVersion({required this.path, required this.name});
+
+  final String path;
+  final String name;
+}
+
+/// One audio stream, probed by ffprobe. [id] is the 1-based ordinal mpv uses
+/// for `--aid`; [index] is the absolute ffprobe stream index.
+class AudioTrack {
+  const AudioTrack({
+    required this.id,
+    required this.index,
+    this.codec,
+    this.channels = 0,
+    this.layout,
+    this.language,
+    this.title,
+    this.defaultTrack = false,
+  });
+
+  final int id;
+  final int index;
+  final String? codec;
+  final int channels;
+  final String? layout;
+  final String? language;
+  final String? title;
+  final bool defaultTrack;
+}
+
+/// One chapter marker of a file.
+class MediaChapter {
+  const MediaChapter({required this.start, this.end = 0, this.title});
+
+  final double start;
+  final double end;
+  final String? title;
+}
+
+/// File versions, audio tracks and chapters for the detail page. Empty when
+/// ffprobe is unavailable or the item has no file.
+class MediaInfo {
+  const MediaInfo({
+    this.file,
+    this.versions = const [],
+    this.audio = const [],
+    this.chapters = const [],
+    this.probeOk = false,
+  });
+
+  final String? file;
+  final List<MediaVersion> versions;
+  final List<AudioTrack> audio;
+  final List<MediaChapter> chapters;
+  final bool probeOk;
+
+  bool get hasOptions => versions.length > 1 || audio.length > 1;
+}
+
 /// One row on the home page. The title is localised by the daemon, so the page
 /// never needs a per-kind translation table.
 class HomeShelf {

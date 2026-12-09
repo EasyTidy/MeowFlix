@@ -678,3 +678,15 @@ func nonNil[T any](s []T) []T {
 - 路由新增 `/collection/:id`；首页合集货架仍跳到合集网格。
 - 验证：API 实测 77 个合集，首个合集 2 部电影；`flutter analyze` 无告警，`flutter test` 56/56（新增合集解析与页面组件测试）。
 - 未做：合集编辑（改名、排序、增删成员）还没有后端接口，留到后续批次。
+
+## 16. 批次 D：详情页版本 / 音轨 / 章节（2026-12-09 续）
+
+- 新增模型 `MediaVersion` / `AudioTrack` / `MediaChapter` / `MediaInfo`，`MediaSource.mediaInfo(id, {path})` 接 `GET /api/local/media/{id}?path=`；ffprobe 不可用时返回空，界面自动隐藏整块。
+- `MediaSource.play` 增加 `path`（文件版本）与 `audio`（1-based 音轨序号），`LocalSource` 把它们并入 `/api/local/play` 请求；剧集卡片的播放不带这两个参数，只有详情页主播放按钮使用当前选择。
+- 详情页新增媒体选项块：
+  - 版本：多于一个文件时显示 ChoiceChip，切换后重新拉取该文件的音轨与章节；
+  - 音轨：多于一条时显示下拉框，标签为「语言/标题 + 编码 + 声道 +（默认）」；
+  - 章节：横向卡片条，显示章节标题与 `H:MM:SS` 时间（只展示，不跳转）。
+- 新增 i18n：`detail.versions/audio/chapters/chapter/default/audioTrack`。
+- 验证：item 14000 实测 2 条音轨、32 个章节、probe ok；`flutter analyze` 无告警，`flutter test` 59/59（新增媒体信息解析、选项渲染、版本选择后播放参数的测试）。
+- 未做：章节点击跳转（需要给 `/api/local/play` 增加起始位置参数）；合集编辑仍缺后端接口。

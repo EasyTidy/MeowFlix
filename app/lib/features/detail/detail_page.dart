@@ -71,6 +71,11 @@ class _DetailViewState extends ConsumerState<_DetailView> {
   late bool _watched;
   late bool _favorite;
 
+  /// File version and audio track chosen on this page. The version is null
+  /// until the user picks one; the server then probes the first file.
+  String? _versionPath;
+  int _audio = 0;
+
   @override
   void initState() {
     super.initState();
@@ -150,13 +155,27 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     return seasons.first;
   }
 
-  Future<void> _play(MediaItem item, {required bool fromStart}) async {
+  void _onMediaChoice(String? path, int audio) {
+    setState(() {
+      _versionPath = path;
+      _audio = audio;
+    });
+  }
+
+  Future<void> _play(
+    MediaItem item, {
+    required bool fromStart,
+    bool useChoice = false,
+  }) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await ref
-          .read(mediaSourceProvider)
-          .play(item.id, fromStart: fromStart);
+      await ref.read(mediaSourceProvider).play(
+            item.id,
+            fromStart: fromStart,
+            path: useChoice ? _versionPath : null,
+            audio: useChoice ? _audio : 0,
+          );
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -212,8 +231,12 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                         watched: _watched,
                         favorite: _favorite,
                         flagBusy: _flagBusy,
-                        onPlay: () =>
-                            _play(item, fromStart: !item.resumable),
+                        onPlay: () => _play(
+                          item,
+                          fromStart: !item.resumable,
+                          useChoice: true,
+                        ),
+                        onMediaChoice: _onMediaChoice,
                         onToggleWatched: () => _toggleWatched(item),
                         onToggleFavorite: () => _toggleFavorite(item),
                       ),
@@ -365,6 +388,7 @@ class _Info extends StatelessWidget {
     required this.favorite,
     required this.flagBusy,
     required this.onPlay,
+    required this.onMediaChoice,
     required this.onToggleWatched,
     required this.onToggleFavorite,
   });
@@ -376,6 +400,7 @@ class _Info extends StatelessWidget {
   final bool favorite;
   final bool flagBusy;
   final VoidCallback onPlay;
+  final void Function(String? path, int audio) onMediaChoice;
   final VoidCallback onToggleWatched;
   final VoidCallback onToggleFavorite;
 
@@ -489,6 +514,7 @@ class _Info extends StatelessWidget {
             ),
           ],
         ),
+        _MediaOptions(itemId: item.id, onChanged: onMediaChoice),
         if (item.overview != null && item.overview!.isNotEmpty) ...[
           const SizedBox(height: 20),
           Text(
@@ -502,6 +528,246 @@ class _Info extends StatelessWidget {
         ],
       ],
     );
+  }
+}
+
+/// Version, audio-track and chapter controls for the hero play button. The
+/// daemon probes the selected file with ffprobe; when it is unavailable the
+/// whole block stays hidden and playback uses the player defaults.
+class _MediaOptions extends ConsumerStatefulWidget {
+  const _MediaOptions({required this.itemId, required this.onChanged});
+
+  final String itemId;
+
+  /// Reports the chosen file version (null = first) and 1-based audio id
+  /// (0 = player default) to the page that starts playback.
+  final void Function(String? path, int audio) onChanged;
+
+  @override
+  ConsumerState<_MediaOptions> createState() => _MediaOptionsState();
+}
+
+class _MediaOptionsState extends ConsumerState<_MediaOptions> {
+  String? _path;
+  int _audio = 0;
+
+  void _pickVersion(String path) {
+    setState(() {
+      _path = path;
+      _audio = 0;
+    });
+    widget.onChanged(path, 0);
+  }
+
+  void _pickAudio(int id) {
+    setState(() => _audio = id);
+    widget.onChanged(_path, id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info =
+        ref.watch(mediaInfoProvider((widget.itemId, _path))).valueOrNull;
+    if (info == null) return const SizedBox.shrink();
+
+    final i18n = ref.watch(i18nProvider);
+    final selectedFile = _path ?? info.file;
+    final selectedAudio = _audio > 0
+        ? _audio
+        : info.audio.isEmpty
+            ? 0
+            : (info.audio.firstWhere((a) => a.defaultTrack,
+                    orElse: () => info.audio.first))
+                .id;
+    final showVersions = info.versions.length > 1;
+    final showAudio = info.audio.length > 1;
+    if (!showVersions && !showAudio && info.chapters.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (showVersions)
+            _optionRow(
+              context,
+              i18n.t('detail.versions'),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final v in info.versions)
+                    ChoiceChip(
+                      label: Text(v.name),
+                      selected: v.path == selectedFile,
+                      onSelected: (_) => _pickVersion(v.path),
+                    ),
+                ],
+              ),
+            ),
+          if (showAudio)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: _optionRow(
+                context,
+                i18n.t('detail.audio'),
+                DropdownButton<int>(
+                  value: selectedAudio,
+                  isDense: true,
+                  dropdownColor: context.tokens.card,
+                  style: TextStyle(
+                    color: context.tokens.text,
+                    fontSize: 13,
+                  ),
+                  items: [
+                    for (final a in info.audio)
+                      DropdownMenuItem(
+                        value: a.id,
+                        child: Text(_audioLabel(a, i18n)),
+                      ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) _pickAudio(v);
+                  },
+                ),
+              ),
+            ),
+          if (info.chapters.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(
+              i18n.t('detail.chapters'),
+              style: TextStyle(
+                color: context.tokens.text,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 84,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: info.chapters.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (context, i) {
+                  final chapter = info.chapters[i];
+                  final title = chapter.title?.isNotEmpty == true
+                      ? chapter.title!
+                      : i18n.t('detail.chapter', {'n': i + 1});
+                  return Container(
+                    width: 150,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: context.tokens.card,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: context.tokens.text,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _chapterClock(chapter.start),
+                          style: TextStyle(
+                            color: context.tokens.muted,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _optionRow(BuildContext context, String label, Widget child) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 56,
+          child: Text(
+            label,
+            style: TextStyle(color: context.tokens.muted, fontSize: 12),
+          ),
+        ),
+        Expanded(child: child),
+      ],
+    );
+  }
+
+  static const _audioLanguages = <String, String>{
+    'eng': 'English',
+    'chi': '中文',
+    'zho': '中文',
+    'cmn': '中文',
+    'jpn': '日本語',
+    'kor': '한국어',
+    'fre': 'Français',
+    'fra': 'Français',
+    'ger': 'Deutsch',
+    'deu': 'Deutsch',
+    'spa': 'Español',
+    'rus': 'Русский',
+    'ita': 'Italiano',
+    'por': 'Português',
+    'hin': 'हिन्दी',
+    'tha': 'ไทย',
+    'ara': 'العربية',
+  };
+
+  static String _audioLabel(AudioTrack a, I18n i18n) {
+    final bits = <String>[];
+    final title = a.title?.isNotEmpty == true ? a.title : null;
+    final language = a.language?.isNotEmpty == true ? a.language : null;
+    final name = title ??
+        (language == null
+            ? ''
+            : (_audioLanguages[language] ?? language.toUpperCase()));
+    if (name.isNotEmpty) bits.add(name);
+    final codec = a.codec?.isNotEmpty == true ? a.codec!.toUpperCase() : '';
+    if (codec.isNotEmpty) bits.add(codec);
+    final layout = switch (a.channels) {
+      1 => '1.0',
+      2 => '2.0',
+      6 => '5.1',
+      8 => '7.1',
+      _ => a.layout == 'stereo'
+          ? '2.0'
+          : (a.layout == 'mono' ? '1.0' : ''),
+    };
+    if (layout.isNotEmpty) bits.add(layout);
+    var label = bits.join(' ');
+    if (a.defaultTrack) {
+      label = label.isEmpty
+          ? i18n.t('detail.default')
+          : '$label ${i18n.t('detail.default')}';
+    }
+    return label.isEmpty ? i18n.t('detail.audioTrack', {'n': a.id}) : label;
+  }
+
+  static String _chapterClock(double seconds) {
+    final total = seconds.isFinite && seconds > 0 ? seconds.floor() : 0;
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = total % 60;
+    String p(int n) => n.toString().padLeft(2, '0');
+    return '${p(h)}:${p(m)}:${p(s)}';
   }
 }
 

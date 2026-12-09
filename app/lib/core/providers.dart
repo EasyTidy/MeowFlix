@@ -243,6 +243,13 @@ final collectionProvider = FutureProvider.autoDispose
   return ref.watch(mediaSourceProvider).collection(id);
 }, dependencies: [mediaSourceProvider, sessionProvider]);
 
+/// File versions, audio tracks and chapters for one item; the second tuple
+/// member selects a version to probe (null = the first version).
+final mediaInfoProvider = FutureProvider.autoDispose
+    .family<MediaInfo, (String, String?)>((ref, key) {
+  return ref.watch(mediaSourceProvider).mediaInfo(key.$1, path: key.$2);
+}, dependencies: [mediaSourceProvider, sessionProvider]);
+
 /// Item plus episodes for one detail page.
 final detailProvider =
     FutureProvider.family<MediaDetail?, String>((ref, id) {

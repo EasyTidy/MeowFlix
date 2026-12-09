@@ -67,6 +67,12 @@ const Map<String, String> zhMessages = {
   'detail.markUnwatched': '标记未看',
   'detail.favorite': '收藏',
   'detail.unfavorite': '取消收藏',
+  'detail.versions': '版本',
+  'detail.audio': '音频',
+  'detail.chapters': '章节',
+  'detail.chapter': '章节 {n}',
+  'detail.default': '（默认）',
+  'detail.audioTrack': '音轨 {n}',
 
   // Not-yet-migrated pages.
   'placeholder.underConstruction': '此页面正在建设中',

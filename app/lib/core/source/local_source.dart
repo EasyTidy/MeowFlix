@@ -96,12 +96,28 @@ class LocalSource implements MediaSource {
   }
 
   @override
-  Future<void> play(String id, {bool fromStart = false}) async {
+  Future<MediaInfo> mediaInfo(String id, {String? path}) async {
+    final json = await _client.get<Map<String, dynamic>>(
+      'api/local/media/$id',
+      query: path == null || path.isEmpty ? null : {'path': path},
+    );
+    return mediaInfoFromJson(json);
+  }
+
+  @override
+  Future<void> play(
+    String id, {
+    bool fromStart = false,
+    String? path,
+    int audio = 0,
+  }) async {
     await _client.post<void>(
       'api/local/play',
       body: {
         'id': int.tryParse(id),
         'from_start': fromStart,
+        if (path != null && path.isNotEmpty) 'path': path,
+        if (audio > 0) 'audio': audio,
       },
     );
   }
@@ -177,6 +193,44 @@ class LocalSource implements MediaSource {
     );
   }
 
+  /// Parses `GET /api/local/media/{id}`: versions, audio tracks and chapters.
+  static MediaInfo mediaInfoFromJson(Map<String, dynamic> json) {
+    final versions = <MediaVersion>[];
+    for (final v in _maps(json['versions'])) {
+      final path = v['path'] as String? ?? '';
+      if (path.isEmpty) continue;
+      versions.add(MediaVersion(path: path, name: v['name'] as String? ?? path));
+    }
+    final audio = <AudioTrack>[];
+    for (final a in _maps(json['audio'])) {
+      audio.add(AudioTrack(
+        id: (a['id'] as num?)?.toInt() ?? 0,
+        index: (a['index'] as num?)?.toInt() ?? 0,
+        codec: a['codec'] as String?,
+        channels: (a['channels'] as num?)?.toInt() ?? 0,
+        layout: a['channel_layout'] as String?,
+        language: a['language'] as String?,
+        title: a['title'] as String?,
+        defaultTrack: a['default'] as bool? ?? false,
+      ));
+    }
+    final chapters = <MediaChapter>[];
+    for (final c in _maps(json['chapters'])) {
+      chapters.add(MediaChapter(
+        start: (c['start'] as num?)?.toDouble() ?? 0,
+        end: (c['end'] as num?)?.toDouble() ?? 0,
+        title: c['title'] as String?,
+      ));
+    }
+    return MediaInfo(
+      file: json['file'] as String?,
+      versions: versions,
+      audio: audio,
+      chapters: chapters,
+      probeOk: json['probe_ok'] as bool? ?? false,
+    );
+  }
+
   /// Parses the detail document: the item plus every episode of a series.
   static MediaDetail? detailFromJson(Map<String, dynamic> json) {
     final raw = json['item'];
@@ -218,6 +272,10 @@ class LocalSource implements MediaSource {
 
   static List<MediaItem> _items(Object? raw) => raw is List
       ? raw.whereType<Map<String, dynamic>>().map(fromJson).toList()
+      : const [];
+
+  static List<Map<String, dynamic>> _maps(Object? raw) => raw is List
+      ? raw.whereType<Map<String, dynamic>>().toList()
       : const [];
 
   static List<String> _strings(Object? raw) => raw is List

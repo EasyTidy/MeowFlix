@@ -53,7 +53,16 @@ class _FakeSource implements MediaSource {
   Future<MediaCollection?> collection(String id) async => null;
 
   @override
-  Future<void> play(String id, {bool fromStart = false}) async {}
+  Future<MediaInfo> mediaInfo(String id, {String? path}) async =>
+      const MediaInfo();
+
+  @override
+  Future<void> play(
+    String id, {
+    bool fromStart = false,
+    String? path,
+    int audio = 0,
+  }) async {}
 
   @override
   Future<void> playstate(String command, {double position = 0}) async {}

@@ -56,6 +56,52 @@ void main() {
     });
   });
 
+  group('LocalSource.mediaInfoFromJson', () {
+    test('parses versions, audio tracks and chapters', () {
+      final info = LocalSource.mediaInfoFromJson(const {
+        'file': 'D:\\x\\movie.mkv',
+        'probe_ok': true,
+        'versions': [
+          {'path': 'D:\\x\\movie.mkv', 'name': 'movie'},
+          {'path': 'D:\\x\\movie.1080p.mkv', 'name': 'movie 1080p'},
+        ],
+        'audio': [
+          {
+            'id': 1,
+            'index': 1,
+            'codec': 'aac',
+            'channels': 2,
+            'language': 'eng',
+          },
+          {
+            'id': 2,
+            'index': 2,
+            'codec': 'eac3',
+            'channels': 6,
+            'channel_layout': '5.1(side)',
+            'language': 'chi',
+            'title': '国语',
+            'default': true,
+          },
+        ],
+        'chapters': [
+          {'start': 0.0, 'end': 120.0, 'title': '开场'},
+          {'start': 120.5, 'end': 300.0},
+        ],
+      });
+      expect(info.file, 'D:\\x\\movie.mkv');
+      expect(info.probeOk, isTrue);
+      expect(info.versions, hasLength(2));
+      expect(info.versions.last.name, 'movie 1080p');
+      expect(info.audio, hasLength(2));
+      expect(info.audio.last.defaultTrack, isTrue);
+      expect(info.audio.last.channels, 6);
+      expect(info.chapters, hasLength(2));
+      expect(info.chapters.first.title, '开场');
+      expect(info.chapters.last.start, 120.5);
+    });
+  });
+
   group('LocalSource.apiQuery', () {
     test('maps UI filters to the daemon parameters', () {
       const query = ItemQuery(

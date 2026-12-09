@@ -66,6 +66,12 @@ const Map<String, String> enMessages = {
   'detail.markUnwatched': 'Mark unwatched',
   'detail.favorite': 'Favorite',
   'detail.unfavorite': 'Unfavorite',
+  'detail.versions': 'Version',
+  'detail.audio': 'Audio',
+  'detail.chapters': 'Chapters',
+  'detail.chapter': 'Chapter {n}',
+  'detail.default': '(default)',
+  'detail.audioTrack': 'Track {n}',
 
   // Not-yet-migrated pages.
   'placeholder.underConstruction': 'This page is under construction',

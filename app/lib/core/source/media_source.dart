@@ -26,7 +26,18 @@ abstract class MediaSource {
   /// One collection and its movies, or null when it no longer exists.
   Future<MediaCollection?> collection(String id);
 
-  Future<void> play(String id, {bool fromStart = false});
+  /// File versions, audio tracks and chapters for one item. [path] selects a
+  /// version to probe; empty probes the first version.
+  Future<MediaInfo> mediaInfo(String id, {String? path});
+
+  /// Plays [id]. [path] picks a file version and [audio] a 1-based audio
+  /// ordinal (0 = player default).
+  Future<void> play(
+    String id, {
+    bool fromStart = false,
+    String? path,
+    int audio = 0,
+  });
 
   /// Transport control for the active playback: PlayPause | Pause | Resume |
   /// Stop | Seek (position in seconds).
@@ -74,7 +85,16 @@ class EmptyMediaSource implements MediaSource {
   Future<MediaCollection?> collection(String id) async => null;
 
   @override
-  Future<void> play(String id, {bool fromStart = false}) async {}
+  Future<MediaInfo> mediaInfo(String id, {String? path}) async =>
+      const MediaInfo();
+
+  @override
+  Future<void> play(
+    String id, {
+    bool fromStart = false,
+    String? path,
+    int audio = 0,
+  }) async {}
 
   @override
   Future<void> playstate(String command, {double position = 0}) async {}
