@@ -6,7 +6,9 @@ import '../../core/image/image_cache.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/ambient.dart';
+import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/lumen.dart';
 import '../../core/widgets/message_view.dart';
 
 /// One detail page for both sources. Seasons, episodes and cast come from the
@@ -240,7 +242,8 @@ class _DetailViewState extends ConsumerState<_DetailView> {
             top: 0,
             left: 0,
             right: 0,
-            height: 420,
+            // LUMEN-SPEC §4.4: detail hero = clamp(400px, 52vh, 530px).
+            height: (MediaQuery.sizeOf(context).height * 0.52).clamp(400.0, 530.0),
             child: _Hero(backdrop: backdrop, ambient: ambient),
           ),
         SingleChildScrollView(
@@ -249,7 +252,11 @@ class _DetailViewState extends ConsumerState<_DetailView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(height: 190),
+              SizedBox(
+                height: (MediaQuery.sizeOf(context).height * 0.52)
+                        .clamp(400.0, 530.0) -
+                    230,
+              ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 32),
                 child: Row(
@@ -370,11 +377,10 @@ class _Hero extends StatelessWidget {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                tokens.bg.withValues(alpha: 0.15),
-                tokens.bg.withValues(alpha: 0.65),
-                tokens.bg,
+                tokens.bg.withValues(alpha: 0),
+                tokens.bg.withValues(alpha: 0.92),
               ],
-              stops: const [0, 0.55, 1],
+              stops: const [0.4, 1],
             ),
           ),
         ),
@@ -443,18 +449,14 @@ class _Info extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
     final figures = <String>[
       if (item.year != null) '${item.year}',
       if (item.runtimeMinutes != null)
         i18n.t('detail.minutes', {'n': item.runtimeMinutes}),
     ];
     final status = item.status?.isNotEmpty == true ? item.status! : null;
-    final figureStyle = TextStyle(
-      color: tokens.overview,
-      fontSize: MeowTokens.textSm,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
+    final figureStyle = LumenType.numeric.copyWith(color: p.textSecondary);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -463,43 +465,21 @@ class _Info extends StatelessWidget {
           item.title,
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: tokens.text,
-            fontSize: MeowTokens.textXl,
-            fontWeight: FontWeight.w600,
-            height: 1.1,
-            letterSpacing: -0.3,
+          style: LumenType.display.copyWith(
+            color: p.textPrimary,
+            fontSize: MediaQuery.sizeOf(context).width >= 1000 ? 38 : 32,
           ),
         ),
-        const SizedBox(height: MeowTokens.spaceSm),
+        const SizedBox(height: LumenSpace.sm),
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: MeowTokens.spaceSm,
-          runSpacing: MeowTokens.space2xs,
+          spacing: LumenSpace.sm,
+          runSpacing: LumenSpace.xxs,
           children: [
-            if (item.rating != null)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.star_rounded, size: 16, color: tokens.star),
-                  const SizedBox(width: 3),
-                  Text(
-                    item.rating!.toStringAsFixed(1),
-                    style: TextStyle(
-                      color: tokens.star,
-                      fontSize: MeowTokens.textSm,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
+            if (item.rating != null) LumenRating(rating: item.rating!),
             for (final figure in figures) Text(figure, style: figureStyle),
             if (status != null)
-              Text(
-                status,
-                style: TextStyle(color: tokens.muted, fontSize: MeowTokens.textSm),
-              ),
+              Text(status, style: LumenType.label.copyWith(color: p.textSecondary)),
           ],
         ),
         if (item.genres.isNotEmpty) ...[
@@ -512,52 +492,47 @@ class _Info extends StatelessWidget {
         ],
         const SizedBox(height: MeowTokens.spaceLg),
         Wrap(
-          spacing: MeowTokens.spaceSm,
-          runSpacing: MeowTokens.spaceXs,
+          spacing: LumenSpace.sm,
+          runSpacing: LumenSpace.xs,
           children: [
-            FilledButton.icon(
-              onPressed: busy ? null : onPlay,
-              icon: const Icon(Icons.play_arrow_rounded, size: 20),
-              label: Text(
-                item.resumable
-                    ? i18n.t('common.resume')
-                    : i18n.t('common.play'),
-              ),
+            LumenButton(
+              label: item.resumable
+                  ? i18n.t('common.resume')
+                  : i18n.t('common.play'),
+              icon: Icons.play_arrow_rounded,
+              loading: busy,
+              onPressed: onPlay,
             ),
-            OutlinedButton.icon(
-              onPressed: flagBusy ? null : onToggleWatched,
-              icon: Icon(
-                watched ? Icons.check_circle : Icons.check_circle_outline,
-                size: 18,
+            LumenButton(
+              label: i18n.t(
+                watched ? 'detail.markUnwatched' : 'detail.markWatched',
               ),
-              label: Text(
-                i18n.t(
-                  watched ? 'detail.markUnwatched' : 'detail.markWatched',
-                ),
-              ),
+              icon: watched ? Icons.check_circle : Icons.check_circle_outline,
+              variant: LumenButtonVariant.secondary,
+              loading: flagBusy,
+              onPressed: onToggleWatched,
             ),
-            OutlinedButton.icon(
-              onPressed: flagBusy ? null : onToggleFavorite,
-              icon: Icon(
-                favorite ? Icons.favorite : Icons.favorite_border,
-                size: 18,
-                color: favorite ? tokens.accentText : null,
-              ),
-              label: Text(
-                i18n.t(favorite ? 'detail.unfavorite' : 'detail.favorite'),
-              ),
+            LumenButton(
+              label: i18n.t(favorite ? 'detail.unfavorite' : 'detail.favorite'),
+              icon: favorite ? Icons.favorite : Icons.favorite_border,
+              iconColor: favorite ? p.accent : null,
+              variant: LumenButtonVariant.secondary,
+              loading: flagBusy,
+              onPressed: onToggleFavorite,
             ),
           ],
         ),
         _MediaOptions(itemId: item.id, onChanged: onMediaChoice),
         if (item.overview != null && item.overview!.isNotEmpty) ...[
           const SizedBox(height: 20),
-          Text(
-            item.overview!,
-            style: TextStyle(
-              color: tokens.overview,
-              fontSize: 13,
-              height: 1.6,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 620),
+            child: Text(
+              item.overview!,
+              style: LumenType.body.copyWith(
+                color: p.textSecondary,
+                height: 1.85,
+              ),
             ),
           ),
         ],
@@ -890,42 +865,17 @@ class _SeasonBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return SizedBox(
-      height: 28,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
-        itemCount: seasons.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final season = seasons[index];
-          final active = season == selected;
-          return InkWell(
-            borderRadius: BorderRadius.circular(999),
-            onTap: () => onSelect(season),
-            child: Container(
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(
-                horizontal: MeowTokens.spaceSm,
-              ),
-              decoration: BoxDecoration(
-                color: active ? tokens.card : tokens.chip,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                season == 0
-                    ? i18n.t('detail.specials')
-                    : i18n.t('detail.season', {'n': season}),
-                style: TextStyle(
-                  color: active ? tokens.text : tokens.muted,
-                  fontSize: MeowTokens.textXs,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ),
-          );
-        },
+    final edge = (MediaQuery.sizeOf(context).width * 0.032).clamp(28.0, 56.0);
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: edge),
+      // LumenSegmented 的滑块是移动过去的，不是 chip 背景色切换。
+      child: LumenSegmented<int>(
+        values: seasons,
+        labelOf: (season) => season == 0
+            ? i18n.t('detail.specials')
+            : i18n.t('detail.season', {'n': season}),
+        selected: selected ?? seasons.first,
+        onChanged: onSelect,
       ),
     );
   }
@@ -946,32 +896,23 @@ class _EpisodeTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
+    final edge = (MediaQuery.sizeOf(context).width * 0.032).clamp(28.0, 56.0);
     final label = episode.season != null && episode.episode != null
         ? 'S${episode.season}E${episode.episode}'
         : '';
 
+    // R2：层级不靠 1px 分割线，靠留白与 hover 底色。
     return InkWell(
       onTap: onTap,
+      hoverColor: p.hairline,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(
-          MeowTokens.spaceXl,
-          MeowTokens.spaceSm,
-          MeowTokens.spaceXl,
-          MeowTokens.spaceSm,
-        ),
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(color: tokens.border),
-            bottom:
-                isLast ? BorderSide(color: tokens.border) : BorderSide.none,
-          ),
-        ),
+        padding: EdgeInsets.fromLTRB(edge, 8, edge, isLast ? 12 : 8),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(MeowTokens.radiusMd),
+              borderRadius: LumenRadius.rMd,
               child: SizedBox(
                 width: 160,
                 height: 90,
@@ -993,12 +934,9 @@ class _EpisodeTile extends StatelessWidget {
                           width: 44,
                           child: Text(
                             label,
-                            style: TextStyle(
-                              color: tokens.text,
-                              fontSize: MeowTokens.textBase,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                            style: LumenType.numeric.copyWith(
+                              color: p.textPrimary,
+                              fontSize: 15,
                             ),
                           ),
                         ),
@@ -1007,15 +945,15 @@ class _EpisodeTile extends StatelessWidget {
                           episode.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: tokens.text,
-                            fontSize: MeowTokens.textBase,
+                          style: LumenType.label.copyWith(
+                            color: p.textPrimary,
+                            fontSize: 15,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
                       if (episode.played)
-                        Icon(Icons.check_circle, size: 15, color: tokens.ok),
+                        Icon(Icons.check_circle, size: 15, color: p.success),
                     ],
                   ),
                   if (episode.overview != null &&
@@ -1025,27 +963,15 @@ class _EpisodeTile extends StatelessWidget {
                       episode.overview!,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: tokens.muted,
-                        fontSize: MeowTokens.textSm,
+                      style: LumenType.label.copyWith(
+                        color: p.textSecondary,
                         height: 1.6,
                       ),
                     ),
                   ],
                   if (episode.progress > 0) ...[
                     const SizedBox(height: MeowTokens.spaceXs),
-                    ClipRRect(
-                      borderRadius:
-                          BorderRadius.circular(MeowTokens.radiusSm),
-                      child: LinearProgressIndicator(
-                        value: episode.progress,
-                        minHeight: 3,
-                        backgroundColor: tokens.chip,
-                        valueColor: const AlwaysStoppedAnimation(
-                          MeowTokens.accent,
-                        ),
-                      ),
-                    ),
+                    LumenProgress(value: episode.progress, inline: true),
                   ],
                 ],
               ),
@@ -1054,7 +980,7 @@ class _EpisodeTile extends StatelessWidget {
             Icon(
               Icons.play_circle_outline,
               size: 22,
-              color: tokens.muted,
+              color: p.textSecondary,
             ),
           ],
         ),

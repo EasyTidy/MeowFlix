@@ -19,6 +19,7 @@ meowflix.*.yaml
 
 # Build output
 /dist/
+.dart_tool/
 
 # OS / editor
 .DS_Store

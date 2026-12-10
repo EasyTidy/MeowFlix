@@ -4,7 +4,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/models/trakt.dart';
 import '../../core/providers.dart';
-import '../../core/theme/tokens.dart';
+import '../../core/theme/lumen.dart';
+import '../../core/widgets/lumen.dart';
 import 'settings_widgets.dart';
 
 /// Trakt application credentials and the OAuth device flow. The daemon polls
@@ -118,7 +119,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final i18n = ref.watch(i18nProvider);
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
     final status = ref.watch(traktStatusProvider);
     if (status == null) {
       return const Center(
@@ -139,53 +140,53 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
         ? status.verificationUrl
         : _challengeURL;
 
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 16),
+    Widget stateIcon(IconData icon, Color color) =>
+        Icon(icon, size: 16, color: color);
+
+    return SettingsScroll(
       children: [
         SettingsSection(
           title: i18n.t('settings.trakt'),
           children: [
-            Text(
-              i18n.t('settings.traktHint'),
-              style: TextStyle(color: tokens.muted, fontSize: 11),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Icon(
-                  connected ? Icons.check_circle : Icons.link_off,
-                  size: 15,
-                  color: connected ? tokens.ok : tokens.muted,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  connected
-                      ? i18n.t('settings.traktConnected')
-                      : i18n.t('settings.traktNotConnected'),
-                  style: TextStyle(
-                    color: connected ? tokens.ok : tokens.muted,
-                    fontSize: 12,
+            SettingsRow(
+              label: i18n.t('settings.traktHint'),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  stateIcon(
+                    connected ? Icons.check_circle : Icons.link_off_rounded,
+                    connected ? p.success : p.textTertiary,
                   ),
-                ),
-                if (status.configured) ...[
-                  const SizedBox(width: 12),
+                  const SizedBox(width: LumenSpace.sm),
                   Text(
-                    i18n.t('settings.traktConfigured'),
-                    style: TextStyle(color: tokens.muted, fontSize: 11),
+                    connected
+                        ? i18n.t('settings.traktConnected')
+                        : i18n.t('settings.traktNotConnected'),
+                    style: SettingsText.body(context).copyWith(
+                      color: connected ? p.success : p.textSecondary,
+                    ),
                   ),
                 ],
-              ],
-            ),
-            if (connected) ...[
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton(
-                  onPressed: _disconnect,
-                  child: Text(i18n.t('settings.traktDisconnect')),
-                ),
               ),
-            ] else ...[
+            ),
+            if (connected)
+              SettingsActions(
+                children: [
+                  LumenButton(
+                    label: i18n.t('settings.traktDisconnect'),
+                    variant: LumenButtonVariant.danger,
+                    size: LumenButtonSize.medium,
+                    icon: Icons.link_off_rounded,
+                    onPressed: _disconnect,
+                  ),
+                ],
+              )
+            else ...[
+              if (status.configured)
+                SettingsRow(
+                  label: i18n.t('settings.traktConfigured'),
+                  child: stateIcon(Icons.check_circle, p.success),
+                ),
               SettingsField(
                 label: i18n.t('settings.traktClientId'),
                 child: SettingsTextField(
@@ -198,79 +199,79 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
                 helper: status.clientSecretSet
                     ? i18n.t('settings.traktSecretSet')
                     : null,
+                helperColor: status.clientSecretSet ? p.success : null,
                 child: SettingsTextField(
                   value: _clientSecret,
                   obscure: true,
                   onChanged: (v) => setState(() => _clientSecret = v),
                 ),
               ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton(
-                  onPressed: _saving ? null : _save,
-                  child: _saving
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text(i18n.t('common.save')),
+              if (!status.configured)
+                SettingsRow(
+                  label: i18n.t('settings.traktSaveFirst'),
+                  labelColor: p.warning,
                 ),
-              ),
-              if (status.configured) ...[
-                const Divider(height: 20),
-                if (!pending)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: FilledButton.icon(
-                      onPressed: _starting ? null : _authorize,
-                      icon: const Icon(Icons.link, size: 18),
-                      label: Text(i18n.t('settings.traktConnect')),
-                    ),
-                  )
-                else ...[
-                  Text(
-                    i18n.t('settings.traktWaiting'),
-                    style: TextStyle(color: tokens.text, fontSize: 12),
-                  ),
-                  const SizedBox(height: 8),
-                  if (userCode.isNotEmpty)
+              if (status.configured && pending)
+                SettingsBlock(
+                  children: [
                     Text(
-                      '${i18n.t('settings.traktUserCode')}: $userCode',
-                      style: TextStyle(
-                        color: tokens.text,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.5,
-                      ),
+                      i18n.t('settings.traktWaiting'),
+                      style: SettingsText.body(context),
                     ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                      const SizedBox(width: 8),
-                      if (url.isNotEmpty)
-                        TextButton(
-                          onPressed: () => _open(url),
-                          child: Text(i18n.t('settings.traktOpen')),
+                    if (userCode.isNotEmpty) ...[
+                      const SizedBox(height: LumenSpace.sm),
+                      Text(
+                        userCode,
+                        style: LumenType.title.copyWith(
+                          color: p.accent,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 2,
                         ),
+                      ),
+                      const SizedBox(height: LumenSpace.xxs),
+                      Text(
+                        i18n.t('settings.traktUserCode'),
+                        style: SettingsText.secondary(context),
+                      ),
                     ],
-                  ),
-                ],
-              ] else
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    i18n.t('settings.traktSaveFirst'),
-                    style: TextStyle(color: tokens.warn, fontSize: 11),
-                  ),
+                    if (url.isNotEmpty) ...[
+                      const SizedBox(height: LumenSpace.md),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: LumenButton(
+                          label: i18n.t('settings.traktOpen'),
+                          variant: LumenButtonVariant.secondary,
+                          size: LumenButtonSize.medium,
+                          icon: Icons.open_in_new,
+                          onPressed: () => _open(url),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               if (status.error.isNotEmpty)
-                SettingsNotice(text: status.error, error: true),
+                SettingsRow(
+                  label: status.error,
+                  labelColor: p.danger,
+                ),
+              SettingsActions(
+                children: [
+                  if (status.configured && !pending)
+                    LumenButton(
+                      label: i18n.t('settings.traktConnect'),
+                      icon: Icons.link,
+                      size: LumenButtonSize.medium,
+                      loading: _starting,
+                      onPressed: _starting ? null : _authorize,
+                    ),
+                  LumenButton(
+                    label: i18n.t('common.save'),
+                    size: LumenButtonSize.medium,
+                    loading: _saving,
+                    onPressed: _saving ? null : _save,
+                  ),
+                ],
+              ),
             ],
           ],
         ),

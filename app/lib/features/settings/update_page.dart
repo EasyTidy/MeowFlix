@@ -2,7 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
-import '../../core/theme/tokens.dart';
+import '../../core/theme/lumen.dart';
+import '../../core/widgets/lumen.dart';
 import 'settings_draft.dart';
 import 'settings_tab.dart';
 import 'settings_widgets.dart';
@@ -18,20 +19,25 @@ class _UpdateState extends SettingsTabState<UpdateSettingsPage> {
   @override
   List<String> get sectionNames => const ['update'];
 
+  bool _checking = false;
+
   Future<void> _post(String path) async {
+    setState(() => _checking = true);
     try {
       await ref.read(apiClientProvider).post<void>(path);
     } on Object catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('$error')));
+    } finally {
+      if (mounted) setState(() => _checking = false);
     }
   }
 
   @override
   List<Widget> buildFields(BuildContext context, SettingsDraft draft) {
     final i18n = ref.watch(i18nProvider);
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
     final status = ref.watch(statusProvider);
     final rawUpdate = status?.raw['update'];
     final update =
@@ -39,24 +45,11 @@ class _UpdateState extends SettingsTabState<UpdateSettingsPage> {
     final updateError = status?.raw['update_error'] as String?;
     final installable = update['installable'] == true;
 
-    Widget row(String label, String value) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 110,
-                child: Text(
-                  label,
-                  style: TextStyle(color: tokens.muted, fontSize: 12),
-                ),
-              ),
-              Expanded(
-                child: Text(
-                  value,
-                  style: TextStyle(color: tokens.text, fontSize: 12),
-                ),
-              ),
-            ],
+    Widget info(String label, String value, {Color? color}) => SettingsRow(
+          label: label,
+          child: Text(
+            value,
+            style: SettingsText.body(context).copyWith(color: color),
           ),
         );
 
@@ -126,33 +119,35 @@ class _UpdateState extends SettingsTabState<UpdateSettingsPage> {
       SettingsSection(
         title: i18n.t('settings.checkUpdate'),
         children: [
-          if (status != null)
-            row(i18n.t('status.version'), status.version),
+          if (status != null) info(i18n.t('status.version'), status.version),
           if (update['latest'] != null)
-            row(i18n.t('settings.latest'), '${update['latest']}'),
+            info(i18n.t('settings.latest'), '${update['latest']}'),
           if (update['installable'] != null)
-            row(
+            info(
               i18n.t('settings.installable'),
               update['installable'] == true
                   ? i18n.t('option.yes')
                   : i18n.t('option.no'),
             ),
-          if (update['reason'] != null &&
-              '${update['reason']}'.isNotEmpty)
-            row(i18n.t('settings.updateReason'), '${update['reason']}'),
+          if (update['reason'] != null && '${update['reason']}'.isNotEmpty)
+            info(i18n.t('settings.updateReason'), '${update['reason']}'),
           if (updateError != null && updateError.isNotEmpty)
-            row(i18n.t('status.error'), updateError),
-          const SizedBox(height: 10),
-          Row(
+            info(i18n.t('status.error'), updateError, color: p.danger),
+          SettingsActions(
             children: [
-              OutlinedButton(
-                onPressed: () => _post('api/update/check'),
-                child: Text(i18n.t('settings.checkUpdate')),
+              LumenButton(
+                label: i18n.t('settings.checkUpdate'),
+                variant: LumenButtonVariant.secondary,
+                size: LumenButtonSize.medium,
+                icon: Icons.refresh,
+                loading: _checking,
+                onPressed: _checking ? null : () => _post('api/update/check'),
               ),
-              const SizedBox(width: 10),
-              FilledButton(
+              LumenButton(
+                label: i18n.t('settings.installUpdate'),
+                size: LumenButtonSize.medium,
+                icon: Icons.system_update_alt,
                 onPressed: installable ? () => _post('api/update/install') : null,
-                child: Text(i18n.t('settings.installUpdate')),
               ),
             ],
           ),

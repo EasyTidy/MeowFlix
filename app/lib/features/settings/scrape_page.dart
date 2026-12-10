@@ -6,12 +6,13 @@ import '../../core/image/image_cache.dart';
 import '../../core/models/media.dart';
 import '../../core/models/scrape.dart';
 import '../../core/providers.dart';
-import '../../core/theme/tokens.dart';
+import '../../core/theme/lumen.dart';
+import '../../core/widgets/lumen.dart';
 import '../../core/widgets/message_view.dart';
 import 'settings_widgets.dart';
 
 /// TMDB settings, library folders and scan progress. Scraper settings live in
-/// SQLite (not the YAML config), so this tab has its own load/save path; the
+/// SQLite (not the YAML config), so this page has its own load/save path; the
 /// progress comes from the `scrape` event instead of polling.
 class ScrapeSettingsPage extends ConsumerStatefulWidget {
   const ScrapeSettingsPage({super.key});
@@ -31,8 +32,8 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   bool _writeNfo = false;
   bool _downloadImages = false;
 
-  String _libName = '';
-  String _libPath = '';
+  final _libName = TextEditingController();
+  final _libPath = TextEditingController();
   String _libKind = 'auto';
 
   void _init(ScrapeSettings settings) {
@@ -43,6 +44,13 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     _tmdbLanguage = settings.tmdbLanguage;
     _writeNfo = settings.writeNfo;
     _downloadImages = settings.downloadImages;
+  }
+
+  @override
+  void dispose() {
+    _libName.dispose();
+    _libPath.dispose();
+    super.dispose();
   }
 
   void _toast(String text) {
@@ -88,20 +96,20 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   }
 
   Future<void> _addLibrary() async {
-    final path = _libPath.trim();
+    final path = _libPath.text.trim();
     if (path.isEmpty) return;
     try {
       await ref.read(apiClientProvider).post<void>(
             'api/libraries',
             body: {
-              'name': _libName.trim(),
+              'name': _libName.text.trim(),
               'path': path,
               'kind': _libKind,
             },
           );
       setState(() {
-        _libName = '';
-        _libPath = '';
+        _libName.clear();
+        _libPath.clear();
         _libKind = 'auto';
       });
       ref.invalidate(librariesProvider);
@@ -139,13 +147,17 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
           }),
         ),
         actions: [
-          TextButton(
+          LumenButton(
+            label: i18n.t('common.cancel'),
+            variant: LumenButtonVariant.ghost,
+            size: LumenButtonSize.medium,
             onPressed: () => Navigator.of(context).pop(false),
-            child: Text(i18n.t('common.cancel')),
           ),
-          FilledButton(
+          LumenButton(
+            label: i18n.t('common.delete'),
+            variant: LumenButtonVariant.danger,
+            size: LumenButtonSize.medium,
             onPressed: () => Navigator.of(context).pop(true),
-            child: Text(i18n.t('common.delete')),
           ),
         ],
       ),
@@ -178,38 +190,39 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
       ref.invalidate(librariesProvider);
     });
 
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 16),
+    return SettingsScroll(
       children: [
         settingsAsync.when(
           loading: () => const Padding(
-            padding: EdgeInsets.all(24),
+            padding: EdgeInsets.all(LumenSpace.xxl),
             child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
           ),
           error: (error, _) => MessageView(
             icon: Icons.cloud_off_outlined,
             text: i18n.t('common.loadFailed'),
             detail: '$error',
-            action: TextButton(
+            action: LumenButton(
+              label: i18n.t('common.retry'),
+              variant: LumenButtonVariant.secondary,
+              size: LumenButtonSize.medium,
               onPressed: () => ref.invalidate(scrapeSettingsProvider),
-              child: Text(i18n.t('common.retry')),
             ),
           ),
           data: (settings) {
             _init(settings);
-            return _tmdbCard(i18n, settings);
+            return _tmdbSection(i18n, settings);
           },
         ),
         librariesAsync.when(
           loading: () => const SizedBox.shrink(),
           error: (error, _) => SettingsNotice(text: '$error', error: true),
-          data: (libraries) => _librariesCard(i18n, libraries, status),
+          data: (libraries) => _librariesSection(i18n, libraries),
         ),
-        _scanCard(i18n, status),
+        _scanSection(i18n, status),
         unmatchedAsync.when(
           loading: () => const SizedBox.shrink(),
           error: (error, _) => SettingsNotice(text: '$error', error: true),
-          data: (items) => _unmatchedCard(i18n, items),
+          data: (items) => _unmatchedSection(i18n, items),
         ),
       ],
     );
@@ -236,97 +249,76 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   String _stateLabel(I18n i18n, String state) =>
       state == 'failed' ? i18n.t('settings.stateFailed') : i18n.t('settings.stateUnmatched');
 
-  Widget _unmatchedCard(I18n i18n, List<UnmatchedItem> items) {
-    final tokens = context.tokens;
+  /// 36×48 的海报缩略：行高 64 里放得下，也不喧宾夺主。
+  Widget _thumb(ImageRef? ref, {required IconData fallback}) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: SizedBox(
+        width: 36,
+        height: 48,
+        child: MeowImage(ref: ref, width: 72, icon: fallback),
+      ),
+    );
+  }
+
+  Widget _unmatchedSection(I18n i18n, List<UnmatchedItem> items) {
+    final p = LumenPalette.of(context);
     return SettingsSection(
       title: i18n.t('settings.unmatched'),
       children: [
         if (items.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Text(
-              i18n.t('settings.unmatchedEmpty'),
-              style: TextStyle(color: tokens.muted, fontSize: 12),
-            ),
+          SettingsRow(
+            label: i18n.t('settings.unmatchedEmpty'),
+            labelColor: p.textSecondary,
           ),
         for (final item in items)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: SizedBox(
-                    width: 36,
-                    height: 54,
-                    child: MeowImage(
-                      ref: item.poster == null || item.poster!.isEmpty
-                          ? null
-                          : ImageRef(path: item.poster!),
-                      width: 72,
-                      icon: Icons.movie_outlined,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: tokens.text, fontSize: 13),
-                      ),
-                      Text(
-                        [
-                          if (item.year != null) '${item.year}',
-                          _stateLabel(i18n, item.state),
-                        ].join(' · '),
-                        style: TextStyle(color: tokens.muted, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => _openMatch(item),
-                  child: Text(i18n.t('settings.match')),
-                ),
-              ],
+          SettingsRow(
+            label: item.title,
+            helper: [
+              if (item.year != null) '${item.year}',
+              _stateLabel(i18n, item.state),
+            ].join(' · '),
+            leading: _thumb(
+              item.poster == null || item.poster!.isEmpty
+                  ? null
+                  : ImageRef(path: item.poster!),
+              fallback: Icons.movie_outlined,
+            ),
+            child: LumenButton(
+              label: i18n.t('settings.match'),
+              variant: LumenButtonVariant.secondary,
+              size: LumenButtonSize.medium,
+              onPressed: () => _openMatch(item),
             ),
           ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton(
-            onPressed: () => ref.invalidate(unmatchedProvider),
-            child: Text(i18n.t('common.reload')),
-          ),
+        SettingsActions(
+          children: [
+            LumenButton(
+              label: i18n.t('common.reload'),
+              variant: LumenButtonVariant.ghost,
+              size: LumenButtonSize.medium,
+              icon: Icons.refresh,
+              onPressed: () => ref.invalidate(unmatchedProvider),
+            ),
+          ],
         ),
       ],
     );
   }
 
-  Widget _tmdbCard(I18n i18n, ScrapeSettings settings) {
-    final tokens = context.tokens;
+  Widget _tmdbSection(I18n i18n, ScrapeSettings settings) {
+    final p = LumenPalette.of(context);
+    // 已有 Key 时把状态并进那行说明，不再单独占一行。
+    final keyHint = settings.keySet
+        ? '${i18n.t('settings.keySet')} · ${i18n.t('settings.tmdbKeyHint')}'
+        : i18n.t('settings.keyUnset');
     return SettingsSection(
       title: i18n.t('settings.tmdb'),
       children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Text(
-            settings.keySet
-                ? '${i18n.t('settings.tmdbKey')}: ${i18n.t('settings.keySet')}'
-                : '${i18n.t('settings.tmdbKey')}: ${i18n.t('settings.keyUnset')}',
-            style: TextStyle(
-              color: settings.keySet ? tokens.ok : tokens.warn,
-              fontSize: 12,
-            ),
-          ),
-        ),
         SettingsField(
           label: i18n.t('settings.tmdbKey'),
-          helper: i18n.t('settings.tmdbKeyHint'),
+          helper: keyHint,
+          helperColor: settings.keySet ? p.success : p.warning,
           child: SettingsTextField(
             value: _tmdbKey,
             obscure: true,
@@ -367,18 +359,15 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
           value: _downloadImages,
           onChanged: (v) => setState(() => _downloadImages = v),
         ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: FilledButton(
-            onPressed: _saving ? null : () => _saveSettings(settings),
-            child: _saving
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(i18n.t('common.save')),
-          ),
+        SettingsActions(
+          children: [
+            LumenButton(
+              label: i18n.t('common.save'),
+              size: LumenButtonSize.medium,
+              loading: _saving,
+              onPressed: _saving ? null : () => _saveSettings(settings),
+            ),
+          ],
         ),
       ],
     );
@@ -390,204 +379,177 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
         _ => i18n.t('settings.kindAuto'),
       };
 
-  Widget _librariesCard(
+  Widget _librariesSection(
     I18n i18n,
     List<LibraryFolder> libraries,
-    ScrapeStatus? status,
   ) {
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
+    final status = ref.watch(scrapeStatusProvider);
     return SettingsSection(
       title: i18n.t('settings.libraryFolders'),
       children: [
         if (libraries.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Text(
-              i18n.t('settings.noLibraries'),
-              style: TextStyle(color: tokens.muted, fontSize: 12),
-            ),
+          SettingsRow(
+            label: i18n.t('settings.noLibraries'),
+            labelColor: p.textSecondary,
           ),
         for (final library in libraries)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
+          SettingsRow(
+            label: library.name.isEmpty ? library.root : library.name,
+            helper: '${library.root} · ${_kindLabel(i18n, library.kind)}',
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        library.name.isEmpty ? library.root : library.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: tokens.text, fontSize: 13),
-                      ),
-                      Text(
-                        '${library.root} · ${_kindLabel(i18n, library.kind)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: tokens.muted, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-                Switch(
-                  value: library.enabled,
-                  onChanged: (v) => _setLibraryEnabled(library, v),
-                ),
-                IconButton(
+                LumenIconButton(
+                  icon: Icons.playlist_play_rounded,
                   tooltip: i18n.t('settings.scanLibrary'),
-                  icon: const Icon(Icons.playlist_play, size: 20),
-                  onPressed: status?.running == true
+                  onTap: status?.running == true
                       ? null
                       : () => _post('api/scrape/scan', {'library_id': library.id}),
                 ),
-                IconButton(
+                LumenSwitch(
+                  value: library.enabled,
+                  onChanged: (v) => _setLibraryEnabled(library, v),
+                ),
+                LumenIconButton(
+                  icon: Icons.delete_outline_rounded,
                   tooltip: i18n.t('common.delete'),
-                  icon: const Icon(Icons.delete_outline, size: 18),
-                  onPressed: () => _deleteLibrary(library),
+                  onTap: () => _deleteLibrary(library),
                 ),
               ],
             ),
           ),
-        const Divider(height: 20),
-        Padding(
-          padding: const EdgeInsets.only(top: 2),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 150,
-                child: SettingsTextField(
-                  value: _libName,
-                  hint: i18n.t('settings.libraryName'),
-                  onChanged: (v) => setState(() => _libName = v),
-                ),
-              ),
-              SizedBox(
-                width: 260,
-                child: SettingsTextField(
-                  value: _libPath,
-                  hint: i18n.t('settings.libraryPath'),
-                  onChanged: (v) => setState(() => _libPath = v),
-                ),
-              ),
-              SizedBox(
-                width: 130,
-                child: SettingsSelect<String>(
-                  value: _libKind,
-                  options: [
-                    ('auto', i18n.t('settings.kindAuto')),
-                    ('movies', i18n.t('settings.kindMovies')),
-                    ('tv', i18n.t('settings.kindTv')),
-                  ],
-                  onChanged: (v) => setState(() => _libKind = v),
-                ),
-              ),
-              FilledButton(
-                onPressed: _addLibrary,
-                child: Text(i18n.t('common.add')),
-              ),
-            ],
+        SettingsField(
+          label: i18n.t('settings.libraryName'),
+          child: LumenTextField(
+            controller: _libName,
+            hint: i18n.t('settings.libraryName'),
+            onChanged: (_) => setState(() {}),
           ),
+        ),
+        SettingsField(
+          label: i18n.t('settings.libraryPath'),
+          child: LumenTextField(
+            controller: _libPath,
+            hint: i18n.t('settings.libraryPath'),
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        SettingsField(
+          label: i18n.t('settings.libraryKind'),
+          child: SettingsSelect<String>(
+            value: _libKind,
+            options: [
+              ('auto', i18n.t('settings.kindAuto')),
+              ('movies', i18n.t('settings.kindMovies')),
+              ('tv', i18n.t('settings.kindTv')),
+            ],
+            onChanged: (v) => setState(() => _libKind = v),
+          ),
+        ),
+        SettingsActions(
+          children: [
+            LumenButton(
+              label: i18n.t('common.add'),
+              size: LumenButtonSize.medium,
+              icon: Icons.add,
+              onPressed: _addLibrary,
+            ),
+          ],
         ),
       ],
     );
   }
 
-  Widget _scanCard(I18n i18n, ScrapeStatus? status) {
-    final tokens = context.tokens;
+  Widget _scanSection(I18n i18n, ScrapeStatus? status) {
+    final p = LumenPalette.of(context);
     final running = status?.running == true;
     final busy = status?.active == true;
+    Widget line(String text, {Color? color}) => Padding(
+          padding: const EdgeInsets.only(bottom: LumenSpace.xs),
+          child: Text(
+            text,
+            style: SettingsText.body(context).copyWith(color: color),
+          ),
+        );
+    Widget note(String text, {Color? color}) => Text(
+          text,
+          style: SettingsText.secondary(context).copyWith(color: color),
+        );
+
     return SettingsSection(
       title: i18n.t('settings.scan'),
       children: [
-        Text(
-          i18n.t('settings.scanHint'),
-          style: TextStyle(color: tokens.muted, fontSize: 11),
-        ),
-        if (status != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            '${i18n.t('settings.counts')}: '
-            '${i18n.t('settings.movies')} ${status.count('movie')} · '
-            '${i18n.t('settings.series')} ${status.count('series')} · '
-            '${i18n.t('settings.episodes')} ${status.count('episode')}',
-            style: TextStyle(color: tokens.text, fontSize: 12),
-          ),
-          if (running) ...[
-            const SizedBox(height: 10),
-            Text(
-              _phaseLabel(i18n, status.phase),
-              style: TextStyle(color: tokens.text, fontSize: 12),
-            ),
-            const SizedBox(height: 6),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: LinearProgressIndicator(
-                value: status.progress,
-                minHeight: 4,
-                backgroundColor: tokens.chip,
+        SettingsBlock(
+          children: [
+            note(i18n.t('settings.scanHint'), color: p.textSecondary),
+            if (status != null) ...[
+              const SizedBox(height: LumenSpace.md),
+              line(
+                '${i18n.t('settings.counts')}: '
+                '${i18n.t('settings.movies')} ${status.count('movie')} · '
+                '${i18n.t('settings.series')} ${status.count('series')} · '
+                '${i18n.t('settings.episodes')} ${status.count('episode')}',
               ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '${i18n.t('settings.progress')}: ${status.done}/${status.total} · '
-              '${i18n.t('settings.matched')} ${status.matched} · '
-              '${i18n.t('settings.failed')} ${status.failed}',
-              style: TextStyle(color: tokens.muted, fontSize: 11),
-            ),
-            if (status.current.isNotEmpty)
-              Text(
-                '${i18n.t('settings.current')}: ${status.current}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: tokens.muted, fontSize: 11),
+            ],
+            if (running) ...[
+              const SizedBox(height: LumenSpace.md),
+              line(_phaseLabel(i18n, status!.phase)),
+              const SizedBox(height: LumenSpace.sm),
+              LumenProgress(value: status.progress),
+              const SizedBox(height: LumenSpace.sm),
+              note(
+                '${i18n.t('settings.progress')}: ${status.done}/${status.total} · '
+                '${i18n.t('settings.matched')} ${status.matched} · '
+                '${i18n.t('settings.failed')} ${status.failed}',
+              ),
+              if (status.current.isNotEmpty)
+                note('${i18n.t('settings.current')}: ${status.current}'),
+            ],
+            if (status?.identifyRunning == true)
+              note(
+                '${i18n.t('settings.identifyRunning')}: ${status!.identifyCurrent} '
+                '(${status.identifyDone}/${status.identifyTotal})',
+              ),
+            if (status?.repairRunning == true)
+              note(
+                '${i18n.t('settings.repairRunning')}: ${status!.repairCurrent} '
+                '(${status.repairDone}/${status.repairTotal})',
+              ),
+            if (status != null && !status.tmdb)
+              Padding(
+                padding: const EdgeInsets.only(top: LumenSpace.sm),
+                child: note(i18n.t('settings.tmdbNeeded'), color: p.warning),
+              ),
+            if (status != null && status.error.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: LumenSpace.sm),
+                child: note(status.error, color: p.danger),
               ),
           ],
-          if (status.identifyRunning)
-            Text(
-              '${i18n.t('settings.identifyRunning')}: ${status.identifyCurrent} '
-              '(${status.identifyDone}/${status.identifyTotal})',
-              style: TextStyle(color: tokens.muted, fontSize: 11),
-            ),
-          if (status.repairRunning)
-            Text(
-              '${i18n.t('settings.repairRunning')}: ${status.repairCurrent} '
-              '(${status.repairDone}/${status.repairTotal})',
-              style: TextStyle(color: tokens.muted, fontSize: 11),
-            ),
-          if (!status.tmdb)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                i18n.t('settings.tmdbNeeded'),
-                style: TextStyle(color: tokens.warn, fontSize: 11),
-              ),
-            ),
-          if (status.error.isNotEmpty)
-            SettingsNotice(text: status.error, error: true),
-        ],
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 10,
-          runSpacing: 8,
+        ),
+        SettingsActions(
           children: [
-            FilledButton.icon(
+            LumenButton(
+              label: i18n.t('settings.scanAll'),
+              icon: Icons.search,
+              size: LumenButtonSize.medium,
               onPressed: running ? null : () => _post('api/scrape/scan'),
-              icon: const Icon(Icons.search, size: 18),
-              label: Text(i18n.t('settings.scanAll')),
             ),
             if (running)
-              OutlinedButton(
+              LumenButton(
+                label: i18n.t('settings.cancelScan'),
+                variant: LumenButtonVariant.danger,
+                size: LumenButtonSize.medium,
+                icon: Icons.stop_circle_outlined,
                 onPressed: () => _post('api/scrape/cancel'),
-                child: Text(i18n.t('settings.cancelScan')),
               ),
-            OutlinedButton(
+            LumenButton(
+              label: i18n.t('settings.repair'),
+              variant: LumenButtonVariant.secondary,
+              size: LumenButtonSize.medium,
+              icon: Icons.build_outlined,
               onPressed: busy ? null : () => _post('api/scrape/repair'),
-              child: Text(i18n.t('settings.repair')),
             ),
           ],
         ),
@@ -626,7 +588,7 @@ class _MatchDialogState extends ConsumerState<_MatchDialog> {
   @override
   Widget build(BuildContext context) {
     final i18n = ref.watch(i18nProvider);
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
     final results = ref.watch(scrapeSearchProvider(_query));
 
     return AlertDialog(
@@ -640,36 +602,23 @@ class _MatchDialogState extends ConsumerState<_MatchDialog> {
             Row(
               children: [
                 Expanded(
-                  child: TextField(
+                  child: LumenTextField(
                     controller: _controller,
+                    hint: i18n.t('settings.searchTMDB'),
                     onSubmitted: (_) => _search(),
-                    style: TextStyle(color: tokens.text, fontSize: 13),
-                    decoration: InputDecoration(
-                      hintText: i18n.t('settings.searchTMDB'),
-                      hintStyle: TextStyle(color: tokens.muted, fontSize: 13),
-                      isDense: true,
-                      filled: true,
-                      fillColor: tokens.chip,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 10,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                IconButton(
-                  tooltip: i18n.t('settings.search'),
-                  icon: const Icon(Icons.search),
+                const SizedBox(width: LumenSpace.sm),
+                LumenButton(
+                  label: i18n.t('settings.search'),
+                  variant: LumenButtonVariant.secondary,
+                  size: LumenButtonSize.medium,
+                  icon: Icons.search,
                   onPressed: _search,
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: LumenSpace.md),
             Expanded(
               child: results.when(
                 loading: () => const Center(
@@ -682,7 +631,8 @@ class _MatchDialogState extends ConsumerState<_MatchDialog> {
                 error: (error, _) => Center(
                   child: Text(
                     '$error',
-                    style: TextStyle(color: tokens.err, fontSize: 12),
+                    style: SettingsText.secondary(context)
+                        .copyWith(color: p.danger),
                   ),
                 ),
                 data: (hits) {
@@ -690,14 +640,14 @@ class _MatchDialogState extends ConsumerState<_MatchDialog> {
                     return Center(
                       child: Text(
                         i18n.t('settings.noResults'),
-                        style: TextStyle(color: tokens.muted, fontSize: 12),
+                        style: SettingsText.secondary(context),
                       ),
                     );
                   }
                   return ListView.separated(
                     itemCount: hits.length,
                     separatorBuilder: (_, __) =>
-                        Divider(height: 1, color: tokens.border),
+                        Divider(height: 1, color: p.hairline),
                     itemBuilder: (context, index) {
                       final hit = hits[index];
                       final subtitle = [
@@ -723,7 +673,7 @@ class _MatchDialogState extends ConsumerState<_MatchDialog> {
                           hit.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: tokens.text, fontSize: 13),
+                          style: SettingsText.body(context),
                         ),
                         subtitle: subtitle.isEmpty
                             ? null
@@ -731,10 +681,7 @@ class _MatchDialogState extends ConsumerState<_MatchDialog> {
                                 subtitle,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: tokens.muted,
-                                  fontSize: 11,
-                                ),
+                                style: SettingsText.secondary(context),
                               ),
                         onTap: () => Navigator.of(context).pop(hit),
                       );
@@ -747,9 +694,11 @@ class _MatchDialogState extends ConsumerState<_MatchDialog> {
         ),
       ),
       actions: [
-        TextButton(
+        LumenButton(
+          label: i18n.t('common.cancel'),
+          variant: LumenButtonVariant.ghost,
+          size: LumenButtonSize.medium,
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(i18n.t('common.cancel')),
         ),
       ],
     );

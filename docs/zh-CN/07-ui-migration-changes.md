@@ -232,6 +232,8 @@ main(args)
 - 之后普通权限的增量构建可以直接使用已有链接（链接存在且目标匹配时会跳过重建）；
 - 换机器、清理 `ephemeral` 或新增插件后，仍需开发者模式（`start ms-settings:developers`）或再一次管理员构建。
 
+**2026-12-10 更新**：已用 junction 回退把这一条绕开，普通用户权限即可构建，做法与补丁位置见 §30.5。上面的管理员 / 开发者模式路径仍适用于未打补丁的 SDK。
+
 这不是代码问题，但会影响 CI 与新人上手，见 08 文档阶段 5 的打包条目。
 
 ### 5.2 后端只做了一半（阶段 1 剩余）
@@ -883,3 +885,111 @@ func nonNil[T any](s []T) []T {
 - 沉浸式页面滚出顶部后，原「实心纸面」改为毛玻璃：`ClipRect` + `BackdropFilter(ImageFilter.blur(σ=18))` 包住整个标题栏/顶栏条，`TitleBar`、`TopNav` 增加 `frosted` 参数，背景使用 `headerBg` 72% 不透明度。
 - 与 Mica 共用同一透明度：开启云母时，模糊后的窗口材质与海报一起透出。
 - 非沉浸式页面（顶栏不在内容之上）仍用实心背景，不做模糊，避免无意义的绘制开销。
+
+## 30. Lumen 设计落地（2026-12-10）
+
+按 `docs/design/lumen_ui/LUMEN-SPEC.md` 调整 App 视觉；showcase CSS 只作关键片段参考，数值冲突一律取规范，设计文件保持不动。
+
+### 30.1 数值冲突的取舍
+
+| 项目 | showcase CSS | 规范（采用） |
+|---|---|---|
+| 首页 hero | `clamp(440px,64vh,660px)` | `clamp(500px,72vh,720px)` |
+| 禁用态透明度 | `.38` | `1`（换底色，不整体变淡） |
+| 阴影 e1 | `rgba(0,0,0,.45)` | `rgba(0,0,0,.40)` |
+| 导航毛玻璃 | blur 22 | token §2.7 的 24（规范内部 §4.3 写 22，取唯一数值源） |
+
+规范自身两处不一致也按上表处理；`LumenSizes` 漏了按钮高 32 档，按 §2.4 补 `buttonCompact=32`。
+
+### 30.2 修正设计目录里无法编译的部分
+
+- 浅色板改顶层 `LumenColorsLight`：Dart 不允许类内声明类，原 `LumenColors.Light` 是 16 处编译错误的根因；
+- `LumenPalette` 补齐 `hairlineStrong`，覆盖规范 §2.1 全部语义色；组件只从 palette 取色，避免浅色模式下 danger 仍用深色值；
+- import 统一用 `material_ui`，与项目 fork 一致。
+
+新增 `app/lib/core/theme/lumen.dart`（tokens / palette / ThemeData）与 `app/lib/core/widgets/lumen.dart`（按钮高光、播放键进度环、分段滑块、三层进度、评分、角标、开关、搜索胶囊、骨架、2:3 海报卡）。`MeowTokens` / `meowTheme` 保留 API 但数值与装配改为 Lumen，避免动到 80+ 现有测试。
+
+### 30.3 页面调整
+
+- 首页：hero 用规范公式；5 段水平渐隐 + 底部 40%→92% 遮罩；标题 32/38；评分改「一星 + 数字」；播放/详情换 `LumenButton`；圆点 5→16；货架边距 `clamp(28,3.2vw,56)`；海报卡统一走 `MediaCard → LumenPosterCard`。
+- 详情页：hero `clamp(400px,52vh,530px)`；标题 display；分季 chip 改滑块式 `LumenSegmented`；单集进度 2px 三层条；单集行去掉 1px 分割线，靠留白 + hover 分层。
+- 导航：顶栏 68，选中态 `accentSoft` + 金色文字，≥1000px 显示 48 高搜索胶囊与 ⌘K；滚动后毛玻璃 σ=24、顶部遮罩 78%。
+- 播放条：3px 三层 `LumenProgress` 替代 Slider，播放/停止换 44 热区图标按钮，时钟用等宽数字。
+- 设置 / 连接页：所有 `FilledButton` 换 `LumenButton`，扫描进度换 `LumenProgress`。
+
+### 30.4 验证与偏差
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze` | No issues found |
+| `flutter test` | 84 / 84 通过（更新 2 处旧字阶断言与 1 处按钮类型断言） |
+| 视觉自检 | widget golden（1600×900）：铜金主按钮、深灰次按钮、2:3 海报与 hero 遮罩均符合；测试环境缺中文字体，字形显示方块，真机不受影响 |
+| `flutter build windows --debug` | 通过（13:00 构建），真机截图确认首页 / 电影页均为 Lumen 主题 |
+
+偏差申报：
+
+1. `connecting_page` 的无限循环 `LinearProgressIndicator` 保留：`LumenProgress` 只接受确定值，传假值反而误导。
+2. 浅色 `accentPressed` 规范未列，取 showcase CSS 的 `#9D6716`。
+3. 规范 §2.7 blur 24 与 §4.3 blur 22 冲突取 24；§2.4 的 32 按钮档原实现缺失，已补。
+
+### 30.5 构建恢复与真机联调（2026-12-10）
+
+上一轮把「开发者模式关闭导致无法构建」记为偏差，实际根因不是「关了就不能构建」，而是**插件符号链接被清空后 Flutter 必须重建**。这一段把绕法固定下来，换机器或清理 `ephemeral` 后不必再开开发者模式。
+
+**根因**
+
+`flutter_tools` 的 `_createPlatformPluginSymlinks` 只在链接「存在且指向正确目标」时跳过创建；一旦 `windows/flutter/ephemeral/.plugin_symlinks` 为空，普通用户 + 无开发者模式就撞 `ERROR_PRIVILEGE_NOT_HELD (1314)`。另外 `refreshPluginsList` 在 `.flutter-plugins-dependencies` 变化时会 `force: true` 先删整个目录，手工补的链接也会被清掉。
+
+**绕法：junction 回退**
+
+目录 junction 不需要管理员权限或开发者模式，Dart 仍把它识别为 `link`（`typeSync == link`、`targetSync` 返回目标路径）。两处配合：
+
+1. `windows/flutter/ephemeral/.plugin_symlinks` 下的 4 个插件目录用 `New-Item -ItemType Junction` 建好；
+2. `flutter_tools/lib/src/flutter_plugins.dart` 的 `link.createSync` 失败且 `errorCode == 1314` 时，改用 `cmd /c mklink /J` 建 junction（补 `dart:io` 导入）。原文件备份在 `%TEMP%\meowflix-demo\flutter_plugins.dart.bak`，SDK 升级后补丁会被覆盖，需要重打。
+
+补丁只影响本机 Flutter SDK，不进仓库；CI 的 `windows-latest` 默认有符号链接权限，不受影响。
+
+**顺带修复的运行时异常**
+
+新 exe 首次启动报 `Tried to modify a provider while the widget tree was building`：`home_page.dart` 在 `dispose()` 里调 `_setOverlay(false)` 写 `stageOverlayProvider`，而 unmount 属于构建期。改为 `scheduleMicrotask` 延后重置。
+
+**验证**
+
+- `flutter analyze` 无问题；`flutter test` 84 / 84 通过；构建 `exit=0`
+- 真机截图：首页（铜金播放键、7.5 评分、圆点、货架）、电影页（5000 条网格）、路由参数生效
+- 像素抽查 `#08090C` / `#101218`，确认深色画布未被 Mica 透出
+- 备注：截图偶尔抓到窗口首帧残留（显示上一次的页面），以第二次截图为准
+
+### 30.6 设置页改版（2026-12-10）
+
+把 §28 留下的「设置分类仍用侧栏列表而非 `.cat-row`」一并收掉，设置页整体换成 Lumen 的卡片 + 行布局。
+
+**结构**
+
+- `/settings` 只列分类卡片（图标、标题、一行说明、右箭头），不再在首屏放表单；`/settings/<id>` 是单个分类，顶部为「← 设置 › 分类名」面包屑，返回键与点「设置」都回到卡片页。未知分类回退到卡片页。
+- 分类表集中在 `SettingsPage.categories`（id、图标、标题 / 说明 key、页面构造器），新增分类只改这一处。新增 8 条 `settings.*Desc` 与 `common.back` 文案（中英）。
+
+**共享组件**（`settings_widgets.dart`）
+
+- `SettingsMetrics`：内容列最宽 920 居中、控件列统一 320、行最小高 64、行宽 < 560 时控件换到标签下方。
+- `SettingsText`：标签 14/500、正文 14、次要 12 三档。
+- `SettingsScroll` / `SettingsSection` / `SettingsRow` / `SettingsField` / `SettingsToggle` / `SettingsBlock` / `SettingsActions` / `SettingsTextField` / `SettingsSelect`：常规、播放、服务器、媒体库四页只用这些组件，因此未改页面代码即换上新样式。
+- 开关换 `LumenSwitch`，下拉换 `LumenSelect`，按钮全部为 `LumenButton`。
+
+**逐页**
+
+- 刮削：媒体库目录、扫描、未匹配条目拆成独立分组；扫描组显示索引统计与「配置 TMDB Key 后才能扫描匹配」提示。
+- Trakt：授权码单独放大（accent、字距 2），「授权码」改为下方说明文字；未保存凭据时显示 warning 色提示。
+- 关于：状态 / 版本 / 配置路径等改为右对齐的 `SettingsRow`，连接状态带图标；日志面板改 canvas 底 + hairline 边框。
+- 更新、加载失败重试同步换 `LumenButton`。
+
+**验证**
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze` | No issues found |
+| `flutter test` | 94 / 94 通过（新增卡片页、卡片进入 / 返回、行宽换行 2 例；`trakt_page_test` 按新布局分别断言授权码与说明） |
+| `flutter build windows --debug` | 通过。中断的构建留下空的 `cpp_client_wrapper`，而 `unpack_windows.stamp` 仍判定为最新导致 C1083；删掉 stamp 重建即恢复 |
+| 真机截图 | `/settings`、`/settings/scrape`、`/settings/about`、`/settings/trakt` 均正常渲染，日志无异常 |
+
+备注：Git Bash 下传 `--route /settings` 会被改写成 `d:/Program Files/Git/settings`（go_router 报 no routes），需 `MSYS_NO_PATHCONV=1`。

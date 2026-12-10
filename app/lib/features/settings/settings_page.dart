@@ -2,125 +2,330 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/i18n/i18n.dart';
 import '../../core/providers.dart';
-import '../../core/theme/tokens.dart';
-import '../../core/widgets/message_view.dart';
+import '../../core/theme/lumen.dart';
+import '../../core/widgets/lumen.dart';
 import 'about_page.dart';
 import 'general_page.dart';
 import 'library_page.dart';
 import 'playback_page.dart';
 import 'scrape_page.dart';
 import 'server_page.dart';
+import 'settings_widgets.dart';
 import 'trakt_page.dart';
 import 'update_page.dart';
 
-/// Settings shell: the category list plus the selected category. The tab is a
-/// path segment (`/settings/playback`), which fixes L32 (the tab used to live
-/// outside the address).
+/// One settings category: its path segment, the card that opens it and the
+/// page behind the card.
+class SettingsCategory {
+  const SettingsCategory({
+    required this.id,
+    required this.icon,
+    required this.labelKey,
+    required this.descriptionKey,
+    required this.builder,
+  });
+
+  final String id;
+  final IconData icon;
+  final String labelKey;
+  final String descriptionKey;
+  final Widget Function({Key? key}) builder;
+}
+
+/// Settings: `/settings` lists the categories as cards, `/settings/<id>` is
+/// one category. The category is a path segment, which fixes L32 (the tab
+/// used to live outside the address).
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key, this.tab});
 
   final String? tab;
 
-  static const categories = <(String, String)>[
-    ('general', 'settings.general'),
-    ('playback', 'settings.playback'),
-    ('emby', 'settings.server'),
-    ('scrape', 'settings.scrape'),
-    ('trakt', 'settings.trakt'),
-    ('library', 'settings.library'),
-    ('update', 'settings.update'),
-    ('about', 'settings.about'),
+  static const categories = <SettingsCategory>[
+    SettingsCategory(
+      id: 'general',
+      icon: Icons.tune,
+      labelKey: 'settings.general',
+      descriptionKey: 'settings.generalDesc',
+      builder: GeneralSettingsPage.new,
+    ),
+    SettingsCategory(
+      id: 'playback',
+      icon: Icons.play_circle_outline,
+      labelKey: 'settings.playback',
+      descriptionKey: 'settings.playbackDesc',
+      builder: PlaybackSettingsPage.new,
+    ),
+    SettingsCategory(
+      id: 'emby',
+      icon: Icons.dns_outlined,
+      labelKey: 'settings.server',
+      descriptionKey: 'settings.serverDesc',
+      builder: ServerSettingsPage.new,
+    ),
+    SettingsCategory(
+      id: 'scrape',
+      icon: Icons.travel_explore,
+      labelKey: 'settings.scrape',
+      descriptionKey: 'settings.scrapeDesc',
+      builder: ScrapeSettingsPage.new,
+    ),
+    SettingsCategory(
+      id: 'trakt',
+      icon: Icons.sync_alt,
+      labelKey: 'settings.trakt',
+      descriptionKey: 'settings.traktDesc',
+      builder: TraktSettingsPage.new,
+    ),
+    SettingsCategory(
+      id: 'library',
+      icon: Icons.video_library_outlined,
+      labelKey: 'settings.library',
+      descriptionKey: 'settings.libraryDesc',
+      builder: LibrarySettingsPage.new,
+    ),
+    SettingsCategory(
+      id: 'update',
+      icon: Icons.system_update_alt,
+      labelKey: 'settings.update',
+      descriptionKey: 'settings.updateDesc',
+      builder: UpdateSettingsPage.new,
+    ),
+    SettingsCategory(
+      id: 'about',
+      icon: Icons.info_outline,
+      labelKey: 'settings.about',
+      descriptionKey: 'settings.aboutDesc',
+      builder: AboutSettingsPage.new,
+    ),
   ];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
-    final mica = ref.watch(micaEnabledProvider);
-    final current = tab ?? categories.first.$1;
-    var title = current;
-    for (final (id, label) in categories) {
-      if (id == current) {
-        title = i18n.t(label);
-        break;
-      }
+    final root = i18n.t('nav.settings');
+
+    // An unknown segment falls back to the cards rather than an empty page.
+    SettingsCategory? current;
+    for (final category in categories) {
+      if (category.id == tab) current = category;
     }
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          width: 180,
-          color: mica ? tokens.card.withValues(alpha: 0.72) : tokens.card,
-          child: ListView(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-            children: [
-              for (final (id, label) in categories)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 2),
-                  // Give the ListTile its own Material so the selected tile
-                  // colour and ink are not hidden by the coloured sidebar.
-                  child: Material(
-                    color: Colors.transparent,
-                    child: ListTile(
-                      dense: true,
-                      selected: id == current,
-                      selectedTileColor: tokens.chip,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      title: Text(
-                        i18n.t(label),
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: id == current ? tokens.text : tokens.muted,
-                        ),
-                      ),
-                      onTap: () => context.go('/settings/$id'),
+    if (current == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Header(children: [_HeaderTitle(root)]),
+          Expanded(
+            child: SettingsScroll(
+              children: [
+                for (final category in categories)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: LumenSpace.sm),
+                    child: _CategoryCard(
+                      icon: category.icon,
+                      title: i18n.t(category.labelKey),
+                      description: i18n.t(category.descriptionKey),
+                      onTap: () => context.go('/settings/${category.id}'),
                     ),
                   ),
-                ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    color: tokens.text,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Expanded(child: _body(i18n, current)),
               ],
             ),
           ),
+        ],
+      );
+    }
+
+    void back() => context.go('/settings');
+    final p = LumenPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Header(
+          children: [
+            // The button's hit area is 44 but its glyph is 20: pull it left
+            // so the arrow, not the invisible circle, lines up with the cards.
+            Transform.translate(
+              offset: const Offset(
+                -(LumenSizes.iconButton - _backGlyph) / 2,
+                0,
+              ),
+              child: LumenIconButton(
+                icon: Icons.arrow_back,
+                tooltip: i18n.t('common.back'),
+                onTap: back,
+              ),
+            ),
+            GestureDetector(
+              onTap: back,
+              child: _HeaderTitle(root, color: p.textSecondary),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: LumenSpace.sm),
+              child: Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: p.textTertiary,
+              ),
+            ),
+            Flexible(child: _HeaderTitle(i18n.t(current.labelKey))),
+          ],
         ),
+        Expanded(child: current.builder()),
       ],
     );
   }
 
-  Widget _body(I18n i18n, String current) => switch (current) {
-        'general' => const GeneralSettingsPage(),
-        'playback' => const PlaybackSettingsPage(),
-        'emby' => const ServerSettingsPage(),
-        'scrape' => const ScrapeSettingsPage(),
-        'trakt' => const TraktSettingsPage(),
-        'library' => const LibrarySettingsPage(),
-        'update' => const UpdateSettingsPage(),
-        'about' => const AboutSettingsPage(),
-        _ => MessageView(
-            icon: Icons.construction_outlined,
-            text: i18n.t('settings.scrapePending'),
+  static const _backGlyph = 20.0;
+}
+
+/// The title row. Both views give it the icon button's height, so the title
+/// stays put when a card opens its page.
+class _Header extends StatelessWidget {
+  const _Header({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsColumn(
+      child: Padding(
+        padding: const EdgeInsets.only(
+          top: LumenSpace.lg,
+          bottom: LumenSpace.md,
+        ),
+        child: SizedBox(
+          height: LumenSizes.iconButton,
+          child: Row(children: children),
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderTitle extends StatelessWidget {
+  const _HeaderTitle(this.text, {this.color});
+
+  final String text;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: LumenType.title.copyWith(
+        color: color ?? LumenPalette.of(context).textPrimary,
+      ),
+    );
+  }
+}
+
+/// A category on the settings home: icon tile, title, one line of what is
+/// inside, and a chevron. The whole card is the target.
+class _CategoryCard extends StatefulWidget {
+  const _CategoryCard({
+    required this.icon,
+    required this.title,
+    required this.description,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String description;
+  final VoidCallback onTap;
+
+  @override
+  State<_CategoryCard> createState() => _CategoryCardState();
+}
+
+class _CategoryCardState extends State<_CategoryCard> {
+  bool _hover = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return FocusableActionDetector(
+      mouseCursor: SystemMouseCursors.click,
+      onShowHoverHighlight: (v) => setState(() => _hover = v),
+      onShowFocusHighlight: (v) => setState(() => _focused = v),
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) => widget.onTap(),
+        ),
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: LumenMotion.fast,
+          curve: LumenMotion.standard,
+          height: 72,
+          padding: const EdgeInsets.symmetric(horizontal: LumenSpace.lg),
+          decoration: BoxDecoration(
+            // Hover lifts the card one surface step, as buttons do.
+            color: _hover ? p.raised : p.surface,
+            borderRadius: LumenRadius.rMd,
+            border: Border.all(
+              color: _focused
+                  ? p.accent
+                  : (_hover ? p.hairlineStrong : p.hairline),
+            ),
           ),
-      };
+          child: Row(
+            children: [
+              AnimatedContainer(
+                duration: LumenMotion.fast,
+                curve: LumenMotion.standard,
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: _hover ? p.overlay : p.raised,
+                  borderRadius: LumenRadius.rSm,
+                ),
+                child: Icon(widget.icon, size: 20, color: p.textSecondary),
+              ),
+              const SizedBox(width: LumenSpace.lg),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: LumenType.body.copyWith(
+                        color: p.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: LumenSpace.xxs),
+                    Text(
+                      widget.description,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: LumenType.label.copyWith(
+                        color: p.textSecondary,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: LumenSpace.md),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: _hover ? p.textSecondary : p.textTertiary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

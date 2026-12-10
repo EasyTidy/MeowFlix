@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/api_error.dart';
 import '../../core/providers.dart';
+import '../../core/widgets/lumen.dart';
 import '../../core/widgets/message_view.dart';
 import 'settings_draft.dart';
 import 'settings_widgets.dart';
@@ -42,9 +43,11 @@ abstract class SettingsTabState<T extends SettingsTab>
         icon: Icons.cloud_off_outlined,
         text: i18n.t('common.loadFailed'),
         detail: '$error',
-        action: TextButton(
+        action: LumenButton(
+          label: i18n.t('common.retry'),
+          variant: LumenButtonVariant.secondary,
+          size: LumenButtonSize.medium,
           onPressed: () => ref.invalidate(configProvider),
-          child: Text(i18n.t('common.retry')),
         ),
       ),
       data: (doc) {
@@ -60,20 +63,21 @@ abstract class SettingsTabState<T extends SettingsTab>
         return Column(
           children: [
             if (doc.parseError != null)
-              SettingsNotice(
-                text: i18n.t('settings.parseError', {'msg': doc.parseError!}),
-                error: true,
+              SettingsColumn(
+                child: SettingsNotice(
+                  text: i18n.t('settings.parseError', {'msg': doc.parseError!}),
+                  error: true,
+                ),
               ),
             if (conflict)
-              SettingsNotice(
-                text: i18n.t('settings.configChanged'),
-                error: true,
+              SettingsColumn(
+                child: SettingsNotice(
+                  text: i18n.t('settings.configChanged'),
+                  error: true,
+                ),
               ),
             Expanded(
-              child: ListView(
-                padding: const EdgeInsets.only(bottom: 4),
-                children: buildFields(context, draft),
-              ),
+              child: SettingsScroll(children: buildFields(context, draft)),
             ),
             SettingsSaveBar(
               dirty: draft.dirty,

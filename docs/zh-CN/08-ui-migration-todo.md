@@ -113,8 +113,11 @@
 | `go build ./...` | 通过 |
 | `go test ./internal/ui ./internal/daemon ./internal/config` | 通过 |
 | `flutter analyze` | No issues found |
-| `flutter test` | 51 / 51 通过（含 16 个 i18n、12 个详情/首页解析、4 个详情页组件用例） |
-| `flutter build windows --debug` | 通过（首次构建需管理员权限建插件符号链接） |
+| `flutter test` | 94 / 94 通过（含 Lumen token、设置页卡片导航与行布局断言） |
+| `flutter build windows --debug` | 通过（12-10 13:00）：junction 回退补丁绕过开发者模式限制；真机截图确认首页 / 电影页 |
+| Lumen UI 落地 | 通过：`analyze` 无告警、84 项测试通过、widget golden 截图核对；偏差见 07 文档第 30 节 |
+| 设置页改版 | 通过：分类卡片 + `/settings/<id>` 面包屑、共享行组件，真机核对 4 个路由（07 §30.6） |
+| 构建恢复 | 通过：`windows/flutter/ephemeral/.plugin_symlinks` 用 junction 恢复，`flutter_tools` 加 1314 回退；修复 `home_page` dispose 写 provider 异常（07 §30.5） |
 | 端到端联调（守护进程 + UI） | 通过：握手、事件流、外壳渲染正常 |
 | 本地库网格（5,000 条种子） | 通过：84 次请求收敛，滚动 40 次内存 +4.4 MB，无异常输出 |
 | 国际化 key 改造 | 通过：中文与英文界面逐页核对，无 key 泄漏 |

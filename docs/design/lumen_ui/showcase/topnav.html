@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lumen · 流明 — 顶部导航版</title>
+<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="pc.css?v=7">
+<link rel="stylesheet" href="topnav.css?v=7">
+</head>
+<body class="tn-body">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="t-play" fill="currentColor" stroke="none"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.2-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></g>
+    <g id="t-search" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></g>
+    <g id="t-plus" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></g>
+    <g id="t-info" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v6M12 7.6v.2"/></g>
+    <g id="t-star" fill="currentColor" stroke="none"><path d="M12 3.4l2.6 5.5 6 .8-4.4 4.2 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.7l6-.8z"/></g>
+    <g id="t-cast" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5H14M3 10v3a5 5 0 0 1 5 5h3"/><path d="M3 14v4h4"/></g>
+    <g id="t-sun" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4"/></g>
+    <g id="t-moon" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></g>
+    <g id="t-arrow" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5l6.5 6.5L9 18.5"/></g>
+    <g id="t-menu" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></g>
+  </defs>
+</svg>
+
+<!-- ══════════ 顶部导航 ══════════ -->
+<header class="tnav" id="tnav">
+  <div class="tnav-inner">
+    <a class="tnav-brand" href="#" data-view="home">
+      <span class="brand-mark"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></span>
+      <span class="brand-name">Lumen</span>
+    </a>
+
+    <nav class="tnav-links" id="tnavLinks">
+      <a href="#" class="on" data-view="home">首页</a>
+      <a href="#" data-view="detail">影片</a>
+      <div class="tnav-item has-menu">
+        <button class="tnav-trigger" type="button">片库 <svg class="chev" viewBox="0 0 24 24"><use href="#t-arrow"/></svg></button>
+        <!-- 悬停展开的分类面板：顶部导航独有的能力，左侧图标轨做不到 -->
+        <div class="mega">
+          <div class="mega-col">
+            <span class="mega-h">类型</span>
+            <a href="#">动作 <em>128</em></a>
+            <a href="#">悬疑 <em>64</em></a>
+            <a href="#">科幻 <em>92</em></a>
+            <a href="#">剧情 <em>210</em></a>
+          </div>
+          <div class="mega-col">
+            <span class="mega-h">收藏</span>
+            <a href="#">最近添加 <em>12</em></a>
+            <a href="#">想看 <em>7</em></a>
+            <a href="#">已看完 <em>336</em></a>
+            <a href="#">未分类 <em>4</em></a>
+          </div>
+          <div class="mega-col">
+            <span class="mega-h">来源</span>
+            <a href="#">本地影库 <em>338</em></a>
+            <a href="#">Emby</a>
+            <a href="#">Jellyfin</a>
+            <a href="#">网盘</a>
+          </div>
+          <a class="mega-promo">
+            <span class="mp-tag">4K HDR</span>
+            <b>本周新上 12 部</b>
+            <span>查看片单 ›</span>
+          </a>
+        </div>
+      </div>
+      <a href="#">发现</a>
+      <a href="#">我的</a>
+    </nav>
+
+    <div class="tnav-right">
+      <div class="tnav-search">
+        <svg viewBox="0 0 24 24"><use href="#t-search"/></svg>
+        <input id="tnSearch" placeholder="搜索影片、剧集、演员">
+        <span class="kbd">⌘K</span>
+      </div>
+      <button class="tnav-icon" id="tnTheme" title="切换明暗"><svg viewBox="0 0 24 24"><use href="#t-sun"/></svg></button>
+      <button class="tnav-icon" title="投屏"><svg viewBox="0 0 24 24"><use href="#t-cast"/></svg></button>
+      <div class="tnav-avatar">M</div>
+      <button class="tnav-icon tnav-burger" id="tnBurger"><svg viewBox="0 0 24 24"><use href="#t-menu"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main class="tn-main">
+
+  <!-- ══════════ 首页 ══════════ -->
+  <section class="view" id="view-home">
+    <div class="hero tn-hero">
+      <div class="hero-bg"></div>
+      <div class="hero-veil"></div>
+      <div class="hero-inner">
+        <div class="hero-tags"><span class="badge gold">4K</span><span class="badge">HDR</span><span class="badge">杜比全景声</span></div>
+        <h1>敢死队 2</h1>
+        <div class="hero-sub">THE EXPENDABLES 2</div>
+        <div class="hero-meta">
+          <span class="rate"><svg viewBox="0 0 24 24"><use href="#t-star"/></svg><b>6.3</b></span>
+          <i>·</i><span>2012</span><i>·</i><span>美国</span><i>·</i><span>动作 · 冒险 · 惊悚</span><i>·</i><span class="cert">R</span>
+        </div>
+        <p class="hero-desc">巴尼带着老伙计们再集结，为了一桩看似简单的任务飞往东欧——直到他们发现，对面站着的是一整支私人武装。</p>
+        <div class="hero-actions">
+          <button class="btn pri pc-btn"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg><span>继续观看</span></button>
+          <button class="btn sec pc-btn"><svg viewBox="0 0 24 24"><use href="#t-plus"/></svg><span>加入片单</span></button>
+          <button class="btn ghost pc-btn"><svg viewBox="0 0 24 24"><use href="#t-info"/></svg><span>详情</span></button>
+        </div>
+      </div>
+      <div class="hero-pager"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+    </div>
+
+    <div class="rows">
+      <div class="row-block">
+        <div class="row-head"><h2>继续观看</h2><a href="#">全部 · 22 <svg viewBox="0 0 24 24"><use href="#t-arrow"/></svg></a></div>
+        <div class="cards">
+          <article class="cw" data-img="1" style="--h:24;--s:38%">
+            <div class="thumb"><div class="art"></div><div class="play"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></div>
+              <div class="time">1:12:42 <span>/</span> 2:25:00</div><div class="pbar"><i style="width:48%"></i></div></div>
+            <h4>蜘蛛侠：崭新之日</h4><p>剩余 1h 12m</p>
+          </article>
+          <article class="cw" data-img="2" style="--h:174;--s:32%">
+            <div class="thumb"><div class="art"></div><div class="play"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></div>
+              <div class="time">18:04 <span>/</span> 1:40:00</div><div class="pbar"><i style="width:22%"></i></div></div>
+            <h4>玩具总动员 5</h4><p>剩余 1h 22m</p>
+          </article>
+          <article class="cw" data-img="3" style="--h:150;--s:26%">
+            <div class="thumb"><div class="art"></div><div class="play"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></div>
+              <div class="time">第 12 集 <span>·</span> 剩余 38m</div><div class="pbar"><i style="width:11%"></i></div></div>
+            <h4>繁花</h4><p>第 12 集 · 剩余 38m</p>
+          </article>
+          <article class="cw" data-img="4" style="--h:200;--s:14%">
+            <div class="thumb"><div class="art"></div><div class="play"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></div>
+              <div class="time">02:11 <span>/</span> 2:46:00</div><div class="pbar"><i style="width:3%"></i></div></div>
+            <h4>星际穿越</h4><p>剩余 2h 44m</p>
+          </article>
+          <article class="cw" data-img="5" style="--h:36;--s:22%">
+            <div class="thumb"><div class="art"></div><div class="play"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></div>
+              <div class="time">44:02 <span>/</span> 2:15:00</div><div class="pbar"><i style="width:35%"></i></div></div>
+            <h4>奥本海默</h4><p>剩余 1h 31m</p>
+          </article>
+        </div>
+      </div>
+
+      <div class="row-block">
+        <div class="row-head"><h2>最近添加</h2><a href="#">全部 · 338 <svg viewBox="0 0 24 24"><use href="#t-arrow"/></svg></a></div>
+        <div class="posters">
+          <article class="p-card"><div class="art" data-t="The Expendables 2" style="background-image:url(assets/poster.jpg)"><span class="bgs"><span class="badge solid">4K</span></span></div><h4>敢死队 2</h4><p>2012 · 动作</p></article>
+          <article class="p-card"><div class="art" data-t="Aquaman" style="--a:#1d3340;--b:#070d11"><span class="bgs"><span class="badge solid">HDR</span></span></div><h4>海王 2</h4><p>2023 · 奇幻</p></article>
+          <article class="p-card"><div class="art" data-t="Nightcrawler" style="--a:#3a1a22;--b:#120709"><span class="bgs"><span class="badge gold">新</span></span></div><h4>夜行者</h4><p>2025 · 悬疑</p></article>
+          <article class="p-card"><div class="art" data-t="Oppenheimer" style="--a:#243044;--b:#0a0d16"></div><h4>奥本海默</h4><p>2023 · 传记</p></article>
+          <article class="p-card"><div class="art" data-t="Dune" style="--a:#2f2a1c;--b:#0e0b06"></div><h4>沙丘 第二部</h4><p>2024 · 科幻</p></article>
+          <article class="p-card"><div class="art" data-t="Flower Moon" style="--a:#2b1f33;--b:#0c0710"></div><h4>花月杀手</h4><p>2023 · 犯罪</p></article>
+          <article class="p-card"><div class="art" data-t="Anatomy" style="--a:#1f3329;--b:#060f0b"></div><h4>坠落的审判</h4><p>2023 · 剧情</p></article>
+          <article class="p-card"><div class="art" data-t="Furiosa" style="--a:#33261c;--b:#0f0906"></div><h4>疯狂的麦克斯</h4><p>2024 · 动作</p></article>
+          <article class="p-card"><div class="art" data-t="Poor Things" style="--a:#2b2233;--b:#0b0810"></div><h4>可怜的东西</h4><p>2023 · 奇幻</p></article>
+          <article class="p-card"><div class="art" data-t="The Batman" style="--a:#1e2630;--b:#07090c"></div><h4>新蝙蝠侠</h4><p>2022 · 犯罪</p></article>
+          <article class="p-card"><div class="art" data-t="Interstellar" style="--a:#1b2a33;--b:#060b0e"></div><h4>星际穿越</h4><p>2014 · 科幻</p></article>
+          <article class="p-card"><div class="art" data-t="Past Lives" style="--a:#33261f;--b:#0e0906"></div><h4>过往人生</h4><p>2023 · 爱情</p></article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ 详情页 ══════════ -->
+  <section class="view is-hidden" id="view-detail">
+    <div class="hero hero-detail tn-hero-detail">
+      <div class="hero-bg"></div>
+      <div class="hero-veil"></div>
+      <div class="hero-inner">
+        <div class="hero-tags"><span class="badge gold">4K</span><span class="badge">HDR</span><span class="badge">杜比视界</span></div>
+        <h1>敢死队 2</h1>
+        <div class="hero-sub">THE EXPENDABLES 2</div>
+        <div class="hero-meta">
+          <span class="rate"><svg viewBox="0 0 24 24"><use href="#t-star"/></svg><b>6.3</b></span>
+          <i>·</i><span>2012</span><i>·</i><span>103 分钟</span><i>·</i><span>美国</span><i>·</i><span class="cert">R</span>
+        </div>
+        <div class="hero-actions">
+          <button class="btn pri pc-btn"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg><span>从头播放</span></button>
+          <button class="btn sec pc-btn"><svg viewBox="0 0 24 24"><use href="#t-plus"/></svg><span>加入片单</span></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 二级导航：顶部导航版特有，吸顶在主栏下方 -->
+    <div class="subnav" id="subnav">
+      <div class="subnav-inner">
+        <a href="#" class="on">简介</a>
+        <a href="#">剧集 <em>3</em></a>
+        <a href="#">演员 <em>12</em></a>
+        <a href="#">相似</a>
+        <a href="#">技术规格</a>
+        <span class="subnav-right">已看 49 分钟</span>
+      </div>
+    </div>
+
+    <div class="detail-body tn-detail">
+      <div class="detail-main">
+        <p class="lede">「敢死队 2」再次经历了一番炮火密集的血雨腥风。巴尼（西尔维斯特·史泰龙 饰）接下中情局的委托，与老搭档圣诞（杰森·斯坦森 饰）深入东欧，只为取回一架坠毁飞机上的加密装置——却发现对方掌握着足以掀翻整片地区的力量。</p>
+
+        <div class="sub-head"><h3>剧集 / 分段</h3><span>共 1 段 · 103 分钟</span></div>
+        <div class="ep-list">
+          <div class="ep on"><span class="ep-no">01</span>
+            <div class="ep-txt"><b>正片</b><span>2012 · 103 分钟 · 24 Mbps</span></div>
+            <div class="ep-prog"><i style="width:48%"></i></div><span class="ep-time">已看 49m</span>
+            <span class="ep-go"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></span></div>
+          <div class="ep"><span class="ep-no">02</span>
+            <div class="ep-txt"><b>制作特辑 · 老伙计们</b><span>2012 · 14 分钟 · 1080p</span></div>
+            <div class="ep-prog"></div><span class="ep-time">未看</span>
+            <span class="ep-go"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></span></div>
+          <div class="ep"><span class="ep-no">03</span>
+            <div class="ep-txt"><b>删减片段</b><span>2012 · 8 分钟 · 1080p</span></div>
+            <div class="ep-prog"></div><span class="ep-time">未看</span>
+            <span class="ep-go"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></span></div>
+        </div>
+
+        <div class="sub-head"><h3>简介</h3></div>
+        <p class="body-text">巴尼·罗斯率领的雇佣兵小队受雇于中情局，任务表面上是回收一枚加密装置，实际上是阻止一名前特工把钚元素卖给出价最高的人。队伍里依旧是那几张脸：圣诞、贡纳、比利、李——而这一次，他们要面对的是同样身经百战、并且更年轻的对手。</p>
+
+        <div class="sub-head"><h3>相似影片</h3><a class="more" href="#">更多 ›</a></div>
+        <div class="cards similar">
+          <article class="cw" data-img="1" style="--h:150"><div class="thumb"><div class="art"></div><div class="play"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></div></div><h4>第一滴血 4</h4><p>2008 · 动作</p></article>
+          <article class="cw" data-img="4" style="--h:200"><div class="thumb"><div class="art"></div><div class="play"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></div></div><h4>速度与激情 7</h4><p>2015 · 动作</p></article>
+          <article class="cw" data-img="2" style="--h:174"><div class="thumb"><div class="art"></div><div class="play"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></div></div><h4>疾速追杀 4</h4><p>2023 · 动作</p></article>
+          <article class="cw" data-img="5" style="--h:26"><div class="thumb"><div class="art"></div><div class="play"><svg viewBox="0 0 24 24"><use href="#t-play"/></svg></div></div><h4>边境杀手</h4><p>2015 · 犯罪</p></article>
+        </div>
+      </div>
+
+      <aside class="detail-side">
+        <div class="side-poster" style="background-image:url(assets/poster.jpg)"></div>
+        <div class="kv-list">
+          <div class="kv2"><span>导演</span><b>西蒙·韦斯特</b></div>
+          <div class="kv2"><span>主演</span><b>史泰龙 / 斯坦森 / 李连杰</b></div>
+          <div class="kv2"><span>类型</span><b>动作 · 冒险 · 惊悚</b></div>
+          <div class="kv2"><span>上映</span><b>2012-08-17</b></div>
+          <div class="kv2"><span>音轨</span><b>杜比 Atmos 7.1 · 国语 5.1</b></div>
+          <div class="kv2"><span>字幕</span><b>简中 / 繁中 / 英文</b></div>
+          <div class="kv2"><span>来源</span><b>本地 · 24.6 GB</b></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+</main>
+
+<script src="topnav.js?v=7"></script>
+</body>
+</html>

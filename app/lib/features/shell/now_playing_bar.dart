@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
+import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/lumen.dart';
 
 /// The strip at the bottom that shows what the daemon is playing. Fed by the
 /// `now_playing` event; it never polls. Transport controls go back through the
@@ -39,7 +41,7 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
     final playing = ref.watch(nowPlayingProvider);
     if (playing == null) return const SizedBox.shrink();
 
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
     final i18n = ref.watch(i18nProvider);
     final title = playing.title;
     final position = playing.position;
@@ -48,29 +50,20 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
     final shown = _dragging ?? position;
     final progress = duration > 0 ? (shown / duration).clamp(0.0, 1.0) : 0.0;
 
-    final clockStyle = TextStyle(
-      color: tokens.muted,
-      fontSize: MeowTokens.textXs,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
+    final clockStyle = LumenType.numeric.copyWith(color: p.textSecondary);
 
     return Container(
       height: MeowTokens.nowBarH,
-      decoration: BoxDecoration(
-        color: tokens.card,
-        border: Border(top: BorderSide(color: tokens.border)),
-      ),
+      // R2：层级不靠 1px 分割线。
+      decoration: BoxDecoration(color: p.surface),
       padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
       child: Row(
         children: [
-          IconButton(
+          LumenIconButton(
+            icon: paused ? Icons.play_arrow : Icons.pause,
             tooltip: i18n.t(paused ? 'shell.resume' : 'shell.pause'),
-            icon: Icon(
-              paused ? Icons.play_arrow : Icons.pause,
-              color: MeowTokens.accent,
-              size: 22,
-            ),
-            onPressed: () => _control('PlayPause'),
+            selected: true,
+            onTap: () => _control('PlayPause'),
           ),
           const SizedBox(width: MeowTokens.spaceXs),
           Flexible(
@@ -83,9 +76,8 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: tokens.text,
-                    fontSize: MeowTokens.textSm,
+                  style: LumenType.label.copyWith(
+                    color: p.textPrimary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -93,10 +85,7 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
                   i18n.t('shell.nowPlaying'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: tokens.muted,
-                    fontSize: MeowTokens.textXs,
-                  ),
+                  style: LumenType.caption.copyWith(color: p.textTertiary),
                 ),
               ],
             ),
@@ -105,36 +94,21 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
           Text(_clock(shown), style: clockStyle),
           Expanded(
             flex: 3,
-            child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 3,
-                activeTrackColor: MeowTokens.accent,
-                inactiveTrackColor: tokens.chip,
-                thumbColor: MeowTokens.accent,
-                thumbShape:
-                    const RoundSliderThumbShape(enabledThumbRadius: 5),
-                overlayShape:
-                    const RoundSliderOverlayShape(overlayRadius: 10),
-              ),
-              child: Slider(
-                value: progress,
-                onChanged: duration > 0
-                    ? (v) => setState(() => _dragging = v * duration)
-                    : null,
-                onChangeEnd: duration > 0
-                    ? (v) {
-                        setState(() => _dragging = null);
-                        _control('Seek', position: v * duration);
-                      }
-                    : null,
-              ),
+            // R2：播放条用 3px 三层进度条，不用 Slider 的轨道 + 圆形拇指。
+            child: LumenProgress(
+              value: progress,
+              onSeek: (v) => setState(() => _dragging = v * duration),
+              onSeekEnd: (v) {
+                setState(() => _dragging = null);
+                _control('Seek', position: v * duration);
+              },
             ),
           ),
           Text(_clock(duration), style: clockStyle),
-          IconButton(
+          LumenIconButton(
+            icon: Icons.stop,
             tooltip: i18n.t('shell.stop'),
-            icon: Icon(Icons.stop, color: tokens.muted, size: 20),
-            onPressed: () => _control('Stop'),
+            onTap: () => _control('Stop'),
           ),
         ],
       ),

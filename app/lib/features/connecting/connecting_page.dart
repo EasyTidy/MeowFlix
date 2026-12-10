@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/lumen.dart';
 
 /// Shown while the shell waits for the daemon (startup, or after the daemon
 /// restarted). Mirrors step 6 of the startup sequence: wait up to 45 s, then
@@ -54,9 +55,9 @@ class ConnectingPage extends ConsumerWidget {
                 child: LinearProgressIndicator(minHeight: 3),
               ),
             if (failed && onRetry != null) ...[
-              FilledButton(
+              LumenButton(
+                label: i18n.t('common.retry'),
                 onPressed: onRetry,
-                child: Text(i18n.t('common.retry')),
               ),
             ],
           ],

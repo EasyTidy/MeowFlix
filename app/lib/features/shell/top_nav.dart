@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/providers.dart';
+import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/lumen.dart';
 import 'nav_items.dart';
 
 /// Horizontal navigation bar (`ui.nav: top`, the default). [overStage] makes
@@ -48,6 +50,14 @@ class TopNav extends ConsumerWidget {
             ),
             const SizedBox(width: 4),
           ],
+          if (MediaQuery.sizeOf(context).width >= 1000)
+            SizedBox(
+              width: 260,
+              child: LumenSearchField(
+                hint: i18n.t('search.hint'),
+                onTap: () => context.go('/search'),
+              ),
+            ),
           const Spacer(),
           _SourceBadge(overStage: overStage),
         ],
@@ -73,35 +83,32 @@ class _NavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
+    // R1：选中态是四处允许用金色的场景之一，底色用 accentSoft。
     final color = active
-        ? (overStage ? tokens.stageInk : tokens.headerText)
-        : (overStage ? tokens.stageInk2 : tokens.headerMuted);
-    final activeBg = overStage ? tokens.stageChip : tokens.chip;
-    final hoverBg = overStage ? tokens.stageChip : tokens.chipHover;
+        ? p.accent
+        : (overStage ? p.textPrimary : p.textSecondary);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
-      hoverColor: hoverBg,
-      focusColor: tokens.focus.withValues(alpha: 0.18),
+      borderRadius: LumenRadius.rMd,
+      hoverColor: p.hairline,
       child: Container(
-        height: MeowTokens.controlH,
-        padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
+        height: LumenSizes.buttonHeightSm,
+        padding: const EdgeInsets.symmetric(horizontal: LumenSpace.sm),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: active ? activeBg : null,
-          borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
+          color: active ? p.accentSoft : null,
+          borderRadius: LumenRadius.rMd,
         ),
         child: Row(
           children: [
-            Icon(icon, size: 17, color: color),
-            const SizedBox(width: 6),
+            Icon(icon, size: 20, color: color),
+            const SizedBox(width: LumenSpace.xs),
             Text(
               label,
-              style: TextStyle(
+              style: LumenType.label.copyWith(
                 color: color,
-                fontSize: MeowTokens.textSm,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
               ),
             ),
           ],

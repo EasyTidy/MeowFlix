@@ -54,7 +54,8 @@ void main() {
     );
 
     expect(find.text('等待在浏览器中完成授权…'), findsOneWidget);
-    expect(find.text('授权码: ABCD'), findsOneWidget);
+    expect(find.text('ABCD'), findsOneWidget);
+    expect(find.text('授权码'), findsOneWidget);
     expect(find.text('打开授权页面'), findsOneWidget);
   });
 

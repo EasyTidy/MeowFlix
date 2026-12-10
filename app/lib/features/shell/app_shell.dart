@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
+import '../../core/theme/lumen.dart';
 import '../../core/theme/page_chrome.dart';
 import '../../core/theme/tokens.dart';
 import 'nav_items.dart';
@@ -85,7 +86,7 @@ class AppShell extends ConsumerWidget {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          tokens.stageScrim.withValues(alpha: 0.86),
+                          tokens.stageScrim.withValues(alpha: 0.78),
                           tokens.stageScrim.withValues(alpha: 0),
                         ],
                       ),
@@ -96,7 +97,10 @@ class AppShell extends ConsumerWidget {
                 // instead of hidden, so the bar keeps the page's colour.
                 : ClipRect(
                     child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                      filter: ImageFilter.blur(
+                        sigmaX: LumenMaterial.blurNav,
+                        sigmaY: LumenMaterial.blurNav,
+                      ),
                       child: bar,
                     ),
                   ),

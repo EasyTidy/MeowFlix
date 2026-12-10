@@ -1,43 +1,127 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
 import 'package:meowflix_ui/core/models/config_doc.dart';
 import 'package:meowflix_ui/core/providers.dart';
 import 'package:meowflix_ui/core/theme/tokens.dart';
+import 'package:meowflix_ui/core/widgets/lumen.dart';
 import 'package:meowflix_ui/features/settings/general_page.dart';
+import 'package:meowflix_ui/features/settings/settings_page.dart';
+import 'package:meowflix_ui/features/settings/settings_widgets.dart';
+
+const _config = ConfigDocument(
+  config: {
+    'ui': {
+      'enabled': true,
+      'listen': '127.0.0.1:18096',
+      'theme': 'auto',
+      'language': 'auto',
+      'nav': 'top',
+      'shell': 'auto',
+    },
+    'log': {
+      'level': 'info',
+      'file': './meowflix.log',
+      'mask_sensitive': true,
+    },
+    'tray': {'enabled': false, 'icon': 'classic'},
+  },
+  exists: true,
+  revision: 'r1',
+);
+
+Widget _scope(Widget child) {
+  return ProviderScope(
+    overrides: [
+      configProvider.overrideWith((ref) async => _config),
+      i18nProvider.overrideWithValue(I18n('zh')),
+    ],
+    child: child,
+  );
+}
+
+/// The same `/settings` + `/settings/:tab` shape as the app router, without
+/// the shell around it.
+GoRouter _router() {
+  return GoRouter(
+    initialLocation: '/settings',
+    routes: [
+      GoRoute(
+        path: '/settings',
+        builder: (_, __) => const Scaffold(body: SettingsPage()),
+        routes: [
+          GoRoute(
+            path: ':tab',
+            builder: (_, state) => Scaffold(
+              body: SettingsPage(tab: state.pathParameters['tab']),
+            ),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+Future<GoRouter> _pumpSettings(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 1400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final router = _router();
+  addTearDown(router.dispose);
+  await tester.pumpWidget(
+    _scope(
+      MaterialApp.router(
+        theme: meowTheme(Brightness.dark),
+        routerConfig: router,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return router;
+}
+
+String _location(GoRouter router) =>
+    router.routerDelegate.currentConfiguration.uri.path;
 
 void main() {
+  testWidgets('the settings home lists every category as a card, not a form',
+      (tester) async {
+    await _pumpSettings(tester);
+
+    for (final title in ['常规', '播放', '媒体服务器', '刮削', 'Trakt', '媒体库', '更新', '关于']) {
+      expect(find.text(title), findsOneWidget, reason: title);
+    }
+    expect(find.text('界面、语言、日志与系统托盘'), findsOneWidget);
+    // The home no longer opens the first category inline.
+    expect(find.text('界面与语言'), findsNothing);
+  });
+
+  testWidgets('a category card opens its page and back returns to the cards',
+      (tester) async {
+    final router = await _pumpSettings(tester);
+
+    await tester.tap(find.text('常规'));
+    await tester.pumpAndSettle();
+
+    expect(_location(router), '/settings/general');
+    expect(find.text('界面与语言'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+
+    expect(_location(router), '/settings');
+    expect(find.text('界面与语言'), findsNothing);
+    expect(find.text('界面、语言、日志与系统托盘'), findsOneWidget);
+  });
+
   testWidgets('renders the general form and tracks a dirty edit',
       (tester) async {
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          configProvider.overrideWith(
-            (ref) async => const ConfigDocument(
-              config: {
-                'ui': {
-                  'enabled': true,
-                  'listen': '127.0.0.1:18096',
-                  'theme': 'auto',
-                  'language': 'auto',
-                  'nav': 'top',
-                  'shell': 'auto',
-                },
-                'log': {
-                  'level': 'info',
-                  'file': './meowflix.log',
-                  'mask_sensitive': true,
-                },
-                'tray': {'enabled': false, 'icon': 'classic'},
-              },
-              exists: true,
-              revision: 'r1',
-            ),
-          ),
-          i18nProvider.overrideWithValue(I18n('zh')),
-        ],
-        child: MaterialApp(
+      _scope(
+        MaterialApp(
           theme: meowTheme(Brightness.dark),
           home: const Scaffold(body: GeneralSettingsPage()),
         ),
@@ -48,11 +132,57 @@ void main() {
     expect(find.text('界面与语言'), findsOneWidget);
     expect(find.text('有未保存的修改'), findsNothing);
 
-    await tester.tap(find.byType(Switch).first);
+    await tester.tap(find.byType(LumenSwitch).first);
     await tester.pump();
 
     expect(find.text('有未保存的修改'), findsOneWidget);
-    final save = tester.widget<FilledButton>(find.byType(FilledButton));
+    final save = tester.widget<LumenButton>(
+      find.widgetWithText(LumenButton, '保存'),
+    );
     expect(save.onPressed, isNotNull);
+  });
+
+  group('SettingsField', () {
+    const control = Key('control');
+
+    Future<void> pumpRow(WidgetTester tester, double width) {
+      return tester.pumpWidget(
+        MaterialApp(
+          theme: meowTheme(Brightness.dark),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: const SettingsField(
+                  label: '主题',
+                  child: SizedBox(key: control, height: 38),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('puts the control to the right of the label when wide',
+        (tester) async {
+      await pumpRow(tester, 800);
+
+      final label = tester.getRect(find.text('主题'));
+      final box = tester.getRect(find.byKey(control));
+      expect(box.left, greaterThan(label.right));
+      expect(box.right, 800);
+      expect(box.center.dy, closeTo(label.center.dy, 1));
+    });
+
+    testWidgets('stacks the control under the label when narrow',
+        (tester) async {
+      await pumpRow(tester, 360);
+
+      final label = tester.getRect(find.text('主题'));
+      final box = tester.getRect(find.byKey(control));
+      expect(box.top, greaterThanOrEqualTo(label.bottom));
+    });
   });
 }

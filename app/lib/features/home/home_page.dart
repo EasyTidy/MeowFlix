@@ -9,7 +9,9 @@ import '../../core/image/image_cache.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/ambient.dart';
+import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/lumen.dart';
 import '../../core/widgets/media_card.dart';
 import '../../core/widgets/message_view.dart';
 
@@ -92,7 +94,12 @@ class _HomeViewState extends ConsumerState<_HomeView> {
 
   @override
   void dispose() {
-    _setOverlay(false);
+    // Unmount runs inside the build phase, where Riverpod forbids writing a
+    // provider. Defer the reset to a microtask, after the tree settles.
+    final overlay = _overlay;
+    scheduleMicrotask(() {
+      if (overlay != null && overlay.state) overlay.state = false;
+    });
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _timer?.cancel();
@@ -150,7 +157,8 @@ class _HomeViewState extends ConsumerState<_HomeView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final billboard = (constraints.maxHeight * 0.6).clamp(300.0, 560.0);
+        // LUMEN-SPEC §4.4: hero = clamp(500px, 72vh, 720px).
+        final billboard = (constraints.maxHeight * 0.72).clamp(500.0, 720.0);
         return Stack(
           children: [
             Positioned.fill(
@@ -222,8 +230,9 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                             ),
                           if (featured.length > 1)
                             Positioned(
-                              left: 40,
-                              bottom: 26,
+                              left: (MediaQuery.sizeOf(context).width * 0.04)
+                                  .clamp(28.0, 68.0),
+                              bottom: 16,
                               child: _Dots(
                                 count: featured.length,
                                 index: _index,
@@ -265,10 +274,9 @@ class _Slide extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
     final meta = [
       if (item.year != null) '${item.year}',
-      if (item.rating != null) '★ ${item.rating!.toStringAsFixed(1)}',
       ...item.genres.take(3),
     ];
 
@@ -279,40 +287,41 @@ class _Slide extends StatelessWidget {
           ref: item.backdrop ?? item.poster,
           icon: Icons.panorama_outlined,
         ),
-        // Left vignette so white copy stays readable over bright artwork.
+        // LUMEN-SPEC §4.2: five-stop horizontal veil; R3: text only over a
+        // bottom scrim that deepens from 40% to 92% opacity.
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.centerLeft,
               end: Alignment.centerRight,
               colors: [
-                tokens.stageScrim.withValues(alpha: 0.92),
-                tokens.stageScrim.withValues(alpha: 0.45),
-                tokens.stageScrim.withValues(alpha: 0),
+                p.canvas,
+                p.canvas.withValues(alpha: 0.92),
+                p.canvas.withValues(alpha: 0.55),
+                p.canvas.withValues(alpha: 0.10),
+                p.canvas.withValues(alpha: 0.35),
               ],
-              stops: const [0, 0.45, 1],
+              stops: const [0, 0.22, 0.48, 0.75, 1],
             ),
           ),
         ),
-        // Bottom fade into the shelves.
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                tokens.bg.withValues(alpha: 0),
-                tokens.bg.withValues(alpha: 0.35),
-                tokens.bg,
+                p.canvas.withValues(alpha: 0),
+                p.canvas.withValues(alpha: 0.92),
               ],
-              stops: const [0.4, 0.78, 1],
+              stops: const [0.4, 1],
             ),
           ),
         ),
         Positioned(
-          left: 40,
-          right: 40,
-          bottom: 64,
+          left: (MediaQuery.sizeOf(context).width * 0.04).clamp(28.0, 68.0),
+          right: (MediaQuery.sizeOf(context).width * 0.04).clamp(28.0, 68.0),
+          bottom: (MediaQuery.sizeOf(context).height * 0.06).clamp(30.0, 58.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -320,57 +329,43 @@ class _Slide extends StatelessWidget {
                 item.title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: tokens.stageInk,
-                  fontSize: MeowTokens.text2xl,
-                  fontWeight: FontWeight.w600,
-                  height: 1.1,
-                  letterSpacing: -0.4,
+                style: LumenType.display.copyWith(
+                  color: p.textPrimary,
+                  fontSize: MediaQuery.sizeOf(context).width >= 1000 ? 38 : 32,
                 ),
               ),
-              if (meta.isNotEmpty) ...[
-                const SizedBox(height: MeowTokens.spaceSm),
+              if (meta.isNotEmpty || item.rating != null) ...[
+                const SizedBox(height: LumenSpace.sm),
                 Wrap(
-                  spacing: MeowTokens.spaceSm,
-                  runSpacing: MeowTokens.space2xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: LumenSpace.sm,
+                  runSpacing: LumenSpace.xxs,
                   children: [
+                    if (item.rating != null) LumenRating(rating: item.rating!),
                     for (final part in meta)
                       Text(
                         part,
-                        style: TextStyle(
-                          color: tokens.stageInk2,
-                          fontSize: MeowTokens.textSm,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+                        style: LumenType.numeric.copyWith(color: p.textSecondary),
                       ),
                   ],
                 ),
               ],
-              const SizedBox(height: 18),
+              const SizedBox(height: LumenSpace.lg),
               Row(
                 children: [
-                  FilledButton.icon(
-                    onPressed: busy ? null : onPlay,
-                    icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                    label: Text(
-                      item.resumable
-                          ? i18n.t('common.resume')
-                          : i18n.t('common.play'),
-                    ),
+                  LumenButton(
+                    label: item.resumable
+                        ? i18n.t('common.resume')
+                        : i18n.t('common.play'),
+                    icon: Icons.play_arrow_rounded,
+                    loading: busy,
+                    onPressed: onPlay,
                   ),
-                  const SizedBox(width: 12),
-                  OutlinedButton(
+                  const SizedBox(width: LumenSpace.md),
+                  LumenButton(
+                    label: i18n.t('page.detail'),
+                    variant: LumenButtonVariant.secondary,
                     onPressed: () => context.go('/item/${item.id}'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: tokens.stageInk,
-                      side: BorderSide(color: tokens.stageRule),
-                      minimumSize: const Size(0, MeowTokens.controlH),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: MeowTokens.spaceMd,
-                      ),
-                      shape: const StadiumBorder(),
-                    ),
-                    child: Text(i18n.t('page.detail')),
                   ),
                 ],
               ),
@@ -390,18 +385,21 @@ class _Dots extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
     return Row(
       children: [
         for (var i = 0; i < count; i++)
           AnimatedContainer(
-            duration: const Duration(milliseconds: 250),
+            duration: LumenMotion.base,
+            curve: LumenMotion.standard,
             margin: const EdgeInsets.only(right: 6),
-            width: i == index ? 18 : 6,
-            height: 6,
+            width: i == index ? 16 : 5,
+            height: 5,
             decoration: BoxDecoration(
-              color: i == index ? MeowTokens.accent : tokens.stageRule,
-              borderRadius: BorderRadius.circular(3),
+              color: i == index
+                  ? p.accent
+                  : p.textPrimary.withValues(alpha: 0.28),
+              borderRadius: BorderRadius.circular(LumenRadius.xs),
             ),
           ),
       ],
@@ -416,28 +414,26 @@ class _Shelf extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
     // Collections have no detail endpoint yet; their card opens the grid.
     final toCollections = shelf.kind == 'collections';
+    // PC 内容边距 clamp(28px, 3.2vw, 56px)（规范 §4.4）。
+    final edge = (MediaQuery.sizeOf(context).width * 0.032).clamp(28.0, 56.0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(32, 22, 32, 10),
+          padding: EdgeInsets.fromLTRB(edge, 26, edge, 14),
           child: Text(
             shelf.title,
-            style: TextStyle(
-              color: tokens.text,
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-            ),
+            style: LumenType.headline.copyWith(color: p.textPrimary),
           ),
         ),
         SizedBox(
           height: 246,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 32),
+            padding: EdgeInsets.symmetric(horizontal: edge),
             itemCount: shelf.items.length,
             separatorBuilder: (_, __) => const SizedBox(width: 14),
             itemBuilder: (context, index) {

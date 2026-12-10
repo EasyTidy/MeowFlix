@@ -18,8 +18,9 @@ void main() {
     final theme = meowTheme(Brightness.dark);
     expect(theme.extension<MeowTokens>(), MeowTokens.dark);
     expect(theme.textTheme.bodyLarge?.fontSize, MeowTokens.textBase);
-    expect(theme.textTheme.displayLarge?.fontSize, MeowTokens.text2xl);
-    expect(theme.chipTheme.labelStyle?.fontSize, MeowTokens.textXs);
+    // Lumen：display = 32，chip label = 13（不再是旧的 40 / 11）。
+    expect(theme.textTheme.displayLarge?.fontSize, MeowTokens.textXl);
+    expect(theme.chipTheme.labelStyle?.fontSize, MeowTokens.textSm);
     expect(theme.scrollbarTheme.thumbColor?.resolve({}), isNotNull);
   });
 }

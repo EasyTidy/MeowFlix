@@ -1,10 +1,101 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
-import '../../core/theme/tokens.dart';
+import '../../core/theme/lumen.dart';
+import '../../core/widgets/lumen.dart';
 
-/// One titled card of related settings.
+/// The numbers every settings page shares. Pages take them from here instead
+/// of picking their own, which is what keeps the rows and controls lined up.
+abstract final class SettingsMetrics {
+  /// Settings read as one centred column, however wide the window is.
+  static const contentWidth = 920.0;
+  static const gutter = LumenSpace.xxl;
+
+  /// Every text field and dropdown in a row is this wide, so both edges of
+  /// the control column line up down the page.
+  static const controlWidth = 320.0;
+
+  /// Below this row width the control moves under its label.
+  static const stackBelow = 560.0;
+
+  static const rowMinHeight = 64.0;
+  static const rowPadding = LumenSpace.md;
+  static const cardPadding = LumenSpace.lg;
+
+  /// Horizontal inset that centres the content column in [width].
+  static double inset(double width) =>
+      math.max(gutter, (width - contentWidth) / 2);
+}
+
+/// The three text styles settings content uses: a 14px label, 14px body and
+/// a 12px secondary line.
+abstract final class SettingsText {
+  static TextStyle label(BuildContext context) => TextStyle(
+        color: LumenPalette.of(context).textPrimary,
+        fontSize: 14,
+        height: 1.4,
+        fontWeight: FontWeight.w500,
+      );
+
+  static TextStyle body(BuildContext context) => TextStyle(
+        color: LumenPalette.of(context).textPrimary,
+        fontSize: 14,
+        height: 1.4,
+      );
+
+  static TextStyle secondary(BuildContext context) => TextStyle(
+        color: LumenPalette.of(context).textSecondary,
+        fontSize: 12,
+        height: 1.45,
+      );
+}
+
+/// Insets [child] to the settings content column.
+class SettingsColumn extends StatelessWidget {
+  const SettingsColumn({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: SettingsMetrics.inset(constraints.maxWidth),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// The scrolling body of a settings page. The list spans the window, so the
+/// scrollbar sits at the window edge and the wheel works over the gutters;
+/// only its content is inset to the column.
+class SettingsScroll extends StatelessWidget {
+  const SettingsScroll({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final inset = SettingsMetrics.inset(constraints.maxWidth);
+        return ListView(
+          padding: EdgeInsets.fromLTRB(inset, 0, inset, LumenSpace.xxl),
+          children: children,
+        );
+      },
+    );
+  }
+}
+
+/// A titled card of related settings. Each child is one row; the card draws
+/// the hairlines between them.
 class SettingsSection extends StatelessWidget {
   const SettingsSection({
     super.key,
@@ -17,76 +108,274 @@ class SettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-      decoration: BoxDecoration(
-        color: tokens.card,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: tokens.border),
-      ),
+    final p = LumenPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: LumenSpace.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            title,
-            style: TextStyle(
-              color: tokens.text,
-              fontSize: MeowTokens.textBase,
-              fontWeight: FontWeight.w600,
+          Padding(
+            padding: const EdgeInsets.only(
+              left: LumenSpace.xs,
+              bottom: LumenSpace.sm,
+            ),
+            child: Text(
+              title,
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 13,
+                height: 1.38,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
-          const SizedBox(height: 6),
-          ...children,
+          Container(
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: LumenRadius.rMd,
+              border: Border.all(color: p.hairline),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (index, child) in children.indexed) ...[
+                  if (index > 0) Container(height: 1, color: p.hairline),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: SettingsMetrics.cardPadding,
+                    ),
+                    child: child,
+                  ),
+                ],
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-/// Label + control + optional helper text.
+/// One settings row: an optional [leading] widget, the label (and helper) on
+/// the left, and [child] on the right. Every line in a section is one of
+/// these, whether it edits a value, shows a status or lists an item.
+///
+/// With [controlWidth] the child gets that fixed width, and drops under the
+/// label when the row is too narrow to hold both.
+class SettingsRow extends StatelessWidget {
+  const SettingsRow({
+    super.key,
+    required this.label,
+    this.helper,
+    this.leading,
+    this.child,
+    this.controlWidth,
+    this.labelColor,
+    this.helperColor,
+  });
+
+  final String label;
+  final String? helper;
+  final Widget? leading;
+  final Widget? child;
+  final double? controlWidth;
+  final Color? labelColor;
+  final Color? helperColor;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget text = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: SettingsText.label(context).copyWith(color: labelColor),
+        ),
+        if (helper != null && helper!.isNotEmpty) ...[
+          const SizedBox(height: LumenSpace.xxs),
+          Text(
+            helper!,
+            style: SettingsText.secondary(context).copyWith(
+              color: helperColor,
+            ),
+          ),
+        ],
+      ],
+    );
+    if (leading != null) {
+      text = Row(
+        children: [
+          leading!,
+          const SizedBox(width: LumenSpace.md),
+          Expanded(child: text),
+        ],
+      );
+    }
+    const padding = EdgeInsets.symmetric(vertical: SettingsMetrics.rowPadding);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final control = child;
+        final width = controlWidth;
+        if (control != null &&
+            width != null &&
+            constraints.maxWidth < SettingsMetrics.stackBelow) {
+          return Padding(
+            padding: padding,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                text,
+                const SizedBox(height: LumenSpace.sm),
+                control,
+              ],
+            ),
+          );
+        }
+        return ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: SettingsMetrics.rowMinHeight,
+          ),
+          child: Padding(
+            padding: padding,
+            child: Row(
+              children: [
+                Expanded(child: text),
+                if (control != null) ...[
+                  const SizedBox(width: LumenSpace.lg),
+                  if (width == null)
+                    control
+                  else
+                    SizedBox(width: width, child: control),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// A labelled control: text field, dropdown or anything else that should sit
+/// in the control column.
 class SettingsField extends StatelessWidget {
   const SettingsField({
     super.key,
     required this.label,
     required this.child,
     this.helper,
+    this.helperColor,
   });
 
   final String label;
   final Widget child;
   final String? helper;
+  final Color? helperColor;
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
+    return SettingsRow(
+      label: label,
+      helper: helper,
+      helperColor: helperColor,
+      controlWidth: SettingsMetrics.controlWidth,
+      child: child,
+    );
+  }
+}
+
+class SettingsToggle extends StatelessWidget {
+  const SettingsToggle({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    this.helper,
+  });
+
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  final String? helper;
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsRow(
+      label: label,
+      helper: helper,
+      child: LumenSwitch(value: value, onChanged: onChanged),
+    );
+  }
+}
+
+/// Free-form content inside a section: status text, progress, a list. Padded
+/// like a row so it sits on the same grid.
+class SettingsBlock extends StatelessWidget {
+  const SettingsBlock({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 8, bottom: 6),
+      padding: const EdgeInsets.symmetric(vertical: LumenSpace.lg),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+  }
+}
+
+/// A row of buttons closing a section, right-aligned like the save bar.
+class SettingsActions extends StatelessWidget {
+  const SettingsActions({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: SettingsMetrics.rowPadding),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: LumenSpace.sm,
+        runSpacing: LumenSpace.sm,
+        children: children,
+      ),
+    );
+  }
+}
+
+/// A read-only `label  value` line for status and version tables.
+class SettingsInfoRow extends StatelessWidget {
+  const SettingsInfoRow({super.key, required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: LumenSpace.xs),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              color: tokens.text,
-              fontSize: MeowTokens.textSm,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: MeowTokens.space2xs),
-          child,
-          if (helper != null && helper!.isNotEmpty) ...[
-            const SizedBox(height: MeowTokens.space2xs),
-            Text(
-              helper!,
-              style: TextStyle(
-                color: tokens.muted,
-                fontSize: MeowTokens.textXs,
-                height: 1.6,
+          SizedBox(
+            width: 140,
+            child: Text(
+              label,
+              style: SettingsText.body(context).copyWith(
+                color: p.textSecondary,
               ),
             ),
-          ],
+          ),
+          Expanded(
+            child: SelectableText(value, style: SettingsText.body(context)),
+          ),
         ],
       ),
     );
@@ -136,73 +425,17 @@ class _SettingsTextFieldState extends State<SettingsTextField> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return TextField(
+    return LumenTextField(
       controller: _controller,
-      obscureText: widget.obscure,
-      enableSuggestions: !widget.obscure,
-      autocorrect: false,
+      obscure: widget.obscure,
+      hint: widget.hint,
       onChanged: widget.onChanged,
-      style: TextStyle(color: tokens.text, fontSize: MeowTokens.textSm),
-      decoration: InputDecoration(
-        hintText: widget.hint,
-        isDense: true,
-      ),
     );
   }
 }
 
-class SettingsToggle extends StatelessWidget {
-  const SettingsToggle({
-    super.key,
-    required this.label,
-    required this.value,
-    required this.onChanged,
-    this.helper,
-  });
-
-  final String label;
-  final bool value;
-  final ValueChanged<bool> onChanged;
-  final String? helper;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: tokens.text,
-                    fontSize: MeowTokens.textSm,
-                  ),
-                ),
-                if (helper != null && helper!.isNotEmpty)
-                  Text(
-                    helper!,
-                    style: TextStyle(
-                      color: tokens.muted,
-                      fontSize: MeowTokens.textXs,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          Switch(value: value, onChanged: onChanged),
-        ],
-      ),
-    );
-  }
-}
-
-/// A fixed-choice dropdown. [options] maps the stored value to its label.
+/// A fixed-choice dropdown. [options] maps the stored value to its label; a
+/// stored value that is not among them shows as the first option.
 class SettingsSelect<T> extends StatelessWidget {
   const SettingsSelect({
     super.key,
@@ -217,32 +450,11 @@ class SettingsSelect<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final values = options.map((o) => o.$1).toList();
-    final current = values.contains(value) ? value : values.first;
-    return Container(
-      height: MeowTokens.controlH,
-      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
-      decoration: BoxDecoration(
-        color: tokens.bg,
-        borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
-        border: Border.all(color: tokens.muted),
-      ),
-      child: DropdownButton<T>(
-        value: current,
-        isExpanded: true,
-        isDense: true,
-        underline: const SizedBox.shrink(),
-        dropdownColor: tokens.card,
-        style: TextStyle(color: tokens.text, fontSize: MeowTokens.textSm),
-        items: [
-          for (final (option, label) in options)
-            DropdownMenuItem(value: option, child: Text(label)),
-        ],
-        onChanged: (v) {
-          if (v != null) onChanged(v);
-        },
-      ),
+    final known = options.any((option) => option.$1 == value);
+    return LumenSelect<T>(
+      value: known ? value : options.first.$1,
+      options: options,
+      onChanged: onChanged,
     );
   }
 }
@@ -267,47 +479,45 @@ class SettingsSaveBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final i18n = ref.watch(i18nProvider);
-    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
+    final message = error ?? (dirty ? i18n.t('common.unsaved') : null);
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: MeowTokens.spaceSm),
       decoration: BoxDecoration(
-        color: tokens.bg,
-        border: Border(top: BorderSide(color: tokens.border)),
+        color: p.canvas,
+        border: Border(top: BorderSide(color: p.hairline)),
       ),
-      child: Row(
-        children: [
-          if (error != null)
-            Expanded(
-              child: Text(
-                error!,
-                style: TextStyle(color: tokens.err, fontSize: 12),
+      child: SettingsColumn(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: LumenSpace.md),
+          child: Row(
+            children: [
+              Expanded(
+                child: message == null
+                    ? const SizedBox.shrink()
+                    : Text(
+                        message,
+                        style: SettingsText.secondary(context).copyWith(
+                          color: error != null ? p.danger : p.warning,
+                        ),
+                      ),
               ),
-            )
-          else if (dirty)
-            Expanded(
-              child: Text(
-                i18n.t('common.unsaved'),
-                style: TextStyle(color: tokens.warn, fontSize: 12),
+              const SizedBox(width: LumenSpace.lg),
+              LumenButton(
+                label: i18n.t('common.reload'),
+                variant: LumenButtonVariant.ghost,
+                size: LumenButtonSize.medium,
+                onPressed: saving ? null : onReload,
               ),
-            )
-          else
-            const Spacer(),
-          TextButton(
-            onPressed: saving ? null : onReload,
-            child: Text(i18n.t('common.reload')),
+              const SizedBox(width: LumenSpace.sm),
+              LumenButton(
+                label: i18n.t('common.save'),
+                size: LumenButtonSize.medium,
+                loading: saving,
+                onPressed: dirty && !saving ? onSave : null,
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          FilledButton(
-            onPressed: dirty && !saving ? onSave : null,
-            child: saving
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(i18n.t('common.save')),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -321,21 +531,27 @@ class SettingsNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final color = error ? tokens.err : tokens.warn;
+    final p = LumenPalette.of(context);
+    final color = error ? p.danger : p.warning;
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      margin: const EdgeInsets.only(bottom: LumenSpace.md),
+      padding: const EdgeInsets.symmetric(
+        horizontal: LumenSpace.md,
+        vertical: LumenSpace.sm,
+      ),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: LumenRadius.rSm,
       ),
       child: Row(
         children: [
-          Icon(Icons.info_outline, size: 15, color: color),
-          const SizedBox(width: 8),
+          Icon(Icons.info_outline, size: 16, color: color),
+          const SizedBox(width: LumenSpace.sm),
           Expanded(
-            child: Text(text, style: TextStyle(color: color, fontSize: 12)),
+            child: Text(
+              text,
+              style: SettingsText.secondary(context).copyWith(color: color),
+            ),
           ),
         ],
       ),

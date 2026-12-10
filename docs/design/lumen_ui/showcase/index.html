@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lumen · 流明 — 影视 App UI 控件系统</title>
+<link rel="stylesheet" href="style.css?v=6">
+</head>
+<body>
+
+<!-- ── 图标精灵：线性图标，stroke 2，尺寸随字号 ── -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="i-play" fill="currentColor" stroke="none"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.2-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></g>
+    <g id="i-pause" fill="currentColor" stroke="none"><rect x="7" y="4.5" width="3.6" height="15" rx="1.2"/><rect x="13.4" y="4.5" width="3.6" height="15" rx="1.2"/></g>
+    <g id="i-search" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></g>
+    <g id="i-plus" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></g>
+    <g id="i-download" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14"/></g>
+    <g id="i-bookmark" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6.5 4.5h11a1 1 0 0 1 1 1V20l-6.5-4-6.5 4V5.5a1 1 0 0 1 1-1z"/></g>
+    <g id="i-share" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m0 0l-3.5 3.5M12 4l3.5 3.5M5 14v5a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-5"/></g>
+    <g id="i-star" fill="currentColor" stroke="none"><path d="M12 3.4l2.6 5.5 6 .8-4.4 4.2 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.7l6-.8z"/></g>
+    <g id="i-history" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.7-6.2M3.5 4.5V10h5.5"/><path d="M12 8v4.5l3 1.8"/></g>
+    <g id="i-chevron" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></g>
+    <g id="i-check" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></g>
+    <g id="i-movie" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M8 4.5v15M16 4.5v15M3.5 9.5h4.5M3.5 14.5h4.5M16 9.5h4.5M16 14.5h4.5"/></g>
+    <g id="i-eye" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></g>
+    <g id="i-eye-off" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l16 16M9.8 5.3A9.6 9.6 0 0 1 12 5c6 0 9.5 6 9.5 6a17 17 0 0 1-3.2 3.7M6.3 7.4A17 17 0 0 0 2.5 11s3.5 6 9.5 6c1.4 0 2.6-.3 3.7-.8"/><path d="M10 10a2.9 2.9 0 0 0 4 4"/></g>
+    <g id="i-sun" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4"/></g>
+    <g id="i-moon" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></g>
+    <g id="i-sort" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M6.5 12h11M9.5 17h5"/></g>
+    <g id="i-filter" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.5h17l-6.5 7.5v5.5l-4 2v-7.5z"/></g>
+    <g id="i-settings" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1v.2a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-2.8-1.1l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.6 1.6 0 0 0 3.5 15a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.1-2.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.6 1.6 0 0 0 10.3 4.3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.7 1.1l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7h.2a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.5 1z"/></g>
+    <g id="i-home" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 10.5L12 4l8 6.5V20a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></g>
+    <g id="i-compass" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8.5"/><path d="M15.2 8.8l-2 4.4-4.4 2 2-4.4z" stroke-linejoin="round"/></g>
+    <g id="i-library" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3.5" y="4.5" width="5" height="15" rx="1.2"/><rect x="10.5" y="4.5" width="5" height="15" rx="1.2"/><path d="M17.5 5l3 14.2" stroke-linecap="round"/></g>
+    <g id="i-user" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.7"/><path d="M4.8 20c.7-3.6 3.6-5.6 7.2-5.6s6.5 2 7.2 5.6"/></g>
+    <g id="i-clock" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/></g>
+    <g id="i-cast" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5H14M3 10v3a5 5 0 0 1 5 5h3"/><path d="M3 14v4h4" stroke-linecap="round"/></g>
+    <g id="i-volume" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3L12 5v14l-5-4.5H4z"/><path d="M16 9a4 4 0 0 1 0 6"/></g>
+    <g id="i-full" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></g>
+    <g id="i-lock" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4.5" y="10" width="15" height="10.5" rx="2.5"/><path d="M8 10V7.5a4 4 0 0 1 8 0V10" stroke-linecap="round"/></g>
+    <g id="i-arrow-left" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5L8 12l6.5 6.5"/></g>
+    <g id="i-spark" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/></g>
+  </defs>
+</svg>
+
+<header class="top">
+  <div>
+    <div class="brand">
+      <div class="mark">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="#1A1305"><use href="#i-play"/></svg>
+      </div>
+      <div>
+        <h1>Lumen · 流明<small>UI Kit for Movie Apps</small></h1>
+      </div>
+    </div>
+    <p>一套为影视 App 准备的 Flutter 控件系统：暗场为底，铜金只留给播放。下面每个控件都可交互，样式与 <span class="mono">lumen_tokens.dart</span> 一一对应。</p>
+  </div>
+  <div class="tools">
+    <a class="theme-btn" href="pc.html" style="text-decoration:none">左侧导航版</a>
+    <a class="theme-btn" href="topnav.html" style="text-decoration:none">顶部导航版 →</a>
+    <button class="theme-btn" id="themeToggle" aria-label="切换明暗">
+      <svg id="themeIcon" viewBox="0 0 24 24"><use href="#i-sun"/></svg>
+      <span id="themeLabel">日间</span>
+    </button>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="nav" id="nav">
+    <a href="#c1" class="on"><span class="idx">01</span>颜色</a>
+    <a href="#c2"><span class="idx">02</span>字体与网格</a>
+    <a href="#c3"><span class="idx">03</span>按钮</a>
+    <a href="#c4"><span class="idx">04</span>播放</a>
+    <a href="#c5"><span class="idx">05</span>下拉选择</a>
+    <a href="#c6"><span class="idx">06</span>输入框</a>
+    <a href="#c7"><span class="idx">07</span>搜索</a>
+    <a href="#c8"><span class="idx">08</span>状态与小件</a>
+    <a href="#c9"><span class="idx">09</span>组合场景</a>
+    <a href="#c10"><span class="idx">10</span>交付说明</a>
+  </nav>
+
+  <main>
+    <!-- 01 颜色 -->
+    <section id="c1">
+      <div class="sec-head">
+        <span class="num">01</span><h2>颜色</h2>
+        <p>暗场四层灰 + 一种铜金。</p>
+        <span class="right">深色为默认，浅色只做日间备份</span>
+      </div>
+      <div class="grid g4" id="swatches"></div>
+      <div class="note">层级关系：<b>canvas</b> 铺底 → <b>surface</b> 承载面板 → <b>raised</b> 放输入框与按钮 → <b>overlay</b> 给弹层。
+        金色（accent）只出现在「播放、主按钮、选中态、进度」四处，一屏不超过两处实心金块，画面才不脏。</div>
+    </section>
+
+    <!-- 02 字体与网格 -->
+    <section id="c2">
+      <div class="sec-head">
+        <span class="num">02</span><h2>字体与网格</h2>
+        <p>4pt 网格，六档字阶。</p>
+      </div>
+      <div class="grid g2">
+        <div class="panel">
+          <div class="panel-head"><h3>字阶</h3><span class="tag">LumenType</span></div>
+          <div class="typo"><span class="name">display/32</span><span class="demo t-display">沙丘 第二部</span></div>
+          <div class="typo"><span class="name">title/22</span><span class="demo t-title">继续观看</span></div>
+          <div class="typo"><span class="name">headline/17</span><span class="demo t-headline">本周高分新片</span></div>
+          <div class="typo"><span class="name">body/15</span><span class="demo t-body">在厄拉科斯的沙尘里，命运开始收拢。</span></div>
+          <div class="typo"><span class="name">label/13</span><span class="demo t-label">科幻 · 冒险 · 2024</span></div>
+          <div class="typo"><span class="name">caption/11</span><span class="demo t-caption">4K · HDR · 杜比全景声</span></div>
+        </div>
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><h3>间距</h3><span class="tag">LumenSpace</span></div>
+            <div id="spacing" style="display:flex;flex-direction:column;gap:9px"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>圆角与高度</h3><span class="tag">LumenRadius</span></div>
+            <div class="kv"><span>按钮 / 输入框</span><b>14</b></div>
+            <div class="kv"><span>卡片 / 菜单</span><b>20 · 14</b></div>
+            <div class="kv"><span>搜索 / 标签 / 开关</span><b>999</b></div>
+            <div class="kv"><span>按钮高度</span><b>48 / 38 / 32</b></div>
+            <div class="kv"><span>最小触达区</span><b>44 × 44</b></div>
+          </div>
+        </div>
+      </div>
+    </section><!-- 03 按钮 -->
+    <section id="c3">
+      <div class="sec-head">
+        <span class="num">03</span><h2>按钮</h2>
+        <p>四种语义 × 三档尺寸。</p>
+        <span class="right">按下缩至 0.97 · 120ms</span>
+      </div>
+      <div class="grid g2">
+        <div class="panel">
+          <div class="panel-head"><h3>主按钮 Primary</h3><span class="tag">.pri</span></div>
+          <div class="row">
+            <button class="btn pri"><svg viewBox="0 0 24 24"><use href="#i-play"/></svg><span class="lbl">立即播放</span></button>
+            <button class="btn pri"><svg viewBox="0 0 24 24"><use href="#i-download"/></svg><span class="lbl">缓存</span></button>
+          </div>
+          <div class="note">金色实心，整页只出现一次。按钮顶部有一道 16% 白色渐变，模拟金属反光，所以看起来是「亮」的而不是「黄」的。</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>次按钮 Secondary</h3><span class="tag">.sec</span></div>
+          <div class="row">
+            <button class="btn sec"><svg viewBox="0 0 24 24"><use href="#i-plus"/></svg><span class="lbl">加入片单</span></button>
+            <button class="btn sec"><svg viewBox="0 0 24 24"><use href="#i-share"/></svg><span class="lbl">分享</span></button>
+          </div>
+          <div class="note">raised 底 + 1px 发丝线，和卡片同色，所以看起来只是「浮起来一点」，不会跟主按钮抢。</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>文字 / 图标按钮</h3><span class="tag">.ghost · .icon-btn</span></div>
+          <div class="row">
+            <button class="btn ghost"><span class="lbl">全部剧集</span></button>
+            <button class="icon-btn" title="收藏"><svg viewBox="0 0 24 24"><use href="#i-bookmark"/></svg></button>
+            <button class="icon-btn on" title="已收藏"><svg viewBox="0 0 24 24" style="fill:currentColor"><use href="#i-bookmark"/></svg></button>
+            <button class="icon-btn" title="设置"><svg viewBox="0 0 24 24"><use href="#i-settings"/></svg></button>
+          </div>
+          <div class="note">图标按钮永远是 44×44 的圆形热区，图标 20px。选中态用 12% 金底而不是换颜色，少一次视觉跳跃。</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>危险操作</h3><span class="tag">.danger</span></div>
+          <div class="row">
+            <button class="btn danger"><span class="lbl">从片单移除</span></button>
+            <button class="btn sec md"><span class="lbl">取消</span></button>
+          </div>
+          <div class="note">危险按钮不做实心红，用 12% 红底 + 红字。破坏性操作需要二次确认，颜色只做提示。</div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>三档尺寸</h3><span class="tag">lg · md · sm</span></div>
+          <div class="row" style="align-items:center">
+            <button class="btn pri"><span class="lbl">48 · 主要</span></button>
+            <button class="btn sec md"><span class="lbl">38 · 次要</span></button>
+            <button class="btn sec sm"><span class="lbl">32 · 紧凑</span></button>
+          </div>
+          <div class="note">高度决定优先级。详情页底部用 48，列表行内用 32。</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>状态：禁用 / 加载 / 全宽</h3><span class="tag">states</span></div>
+          <div class="stack">
+            <button class="btn pri is-disabled"><span class="lbl">暂不可用</span></button>
+            <button class="btn pri loading" id="loadBtn"><span class="spin"></span><span class="lbl">正在连接…</span></button>
+            <button class="btn sec block"><svg viewBox="0 0 24 24"><use href="#i-cast"/></svg><span class="lbl">投屏到客厅电视</span></button>
+          </div>
+        </div>
+
+        <div class="panel" style="grid-column:1/-1">
+          <div class="panel-head"><h3>分段控件</h3><span class="tag">LumenSegmented</span></div>
+          <div class="row" style="gap:24px">
+            <div class="seg" id="seg1" data-items="简介,剧集,演员,相似">
+              <span class="pill"></span>
+              <button class="on">简介</button><button>剧集</button><button>演员</button><button>相似</button>
+            </div>
+            <div class="seg dense" id="seg2" data-items="全部,电影,剧集,纪录片">
+              <span class="pill"></span>
+              <button class="on">全部</button><button>电影</button><button>剧集</button><button>纪录片</button>
+            </div>
+            <div class="row tags" style="gap:8px">
+              <span class="tag-pill on"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg>科幻</span>
+              <span class="tag-pill">悬疑</span>
+              <span class="tag-pill">4K HDR</span>
+            </div>
+          </div>
+          <div class="note">选中块是一枚会滑动的胶囊（<span class="mono">AnimatedAlign</span>），移动 200ms。标签片用于多选筛选，选中加金边 + 12% 金底。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 播放 -->
+    <section id="c4">
+      <div class="sec-head">
+        <span class="num">04</span><h2>播放</h2>
+        <p>整个 App 唯一允许发光的地方。</p>
+        <span class="right">点击试一下，进度环会走</span>
+      </div>
+      <div class="grid g2">
+        <div class="panel">
+          <div class="panel-head"><h3>Hero 播放键</h3><span class="tag">HeroPlayButton</span></div>
+          <div class="play-stage">
+            <button class="hero-play" id="hp1" aria-label="播放">
+              <svg class="ring" viewBox="0 0 76 76">
+                <circle class="track" cx="38" cy="38" r="35.3"/>
+                <circle class="prog" cx="38" cy="38" r="35.3" stroke-dasharray="221.8" stroke-dashoffset="221.8"/>
+              </svg>
+              <span class="face"><svg viewBox="0 0 24 24" id="hp1icon"><use href="#i-play"/></svg></span>
+            </button>
+            <div>
+              <div style="font-size:13px;color:var(--t2);margin-bottom:6px">观看到 <b id="hp1pct" style="color:var(--t1)">0%</b></div>
+              <div class="progress" style="width:180px"><div class="done" id="hp1bar" style="width:0%"></div></div>
+              <div class="note" style="margin-top:10px">金色圆面 + 外圈进度 + 28px 柔和光晕。<br>按下 0.94，松开用带一点点回弹的曲线。</div>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>其他形态</h3><span class="tag">MiniPlay · 播放条</span></div>
+          <div class="row" style="gap:22px">
+            <div style="position:relative;width:150px;aspect-ratio:16/9;border-radius:12px;overflow:hidden;
+                 background:linear-gradient(140deg,#2c3a4a,#101820)">
+              <button class="mini-play" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)">
+                <svg viewBox="0 0 24 24"><use href="#i-play"/></svg>
+              </button>
+            </div>
+            <button class="hero-play lg" id="hp2" style="width:88px;height:88px">
+              <span class="face" style="inset:0;box-shadow:var(--glow)">
+                <svg viewBox="0 0 24 24" style="width:40px;height:40px"><use href="#i-play"/></svg>
+              </span>
+            </button>
+          </div>
+          <div class="player" style="margin-top:20px">
+            <button class="icon-btn" style="width:34px;height:34px"><svg viewBox="0 0 24 24"><use href="#i-play"/></svg></button>
+            <span class="time"><b>00:42</b> / 02:35:10</span>
+            <div class="track" id="track">
+              <div class="buf" style="width:62%"></div>
+              <div class="done" id="trackDone" style="width:28%"></div>
+              <div class="knob" id="trackKnob" style="left:28%"></div>
+            </div>
+            <button class="icon-btn" style="width:34px;height:34px"><svg viewBox="0 0 24 24"><use href="#i-volume"/></svg></button>
+            <button class="icon-btn" style="width:34px;height:34px"><svg viewBox="0 0 24 24"><use href="#i-full"/></svg></button>
+          </div>
+          <div class="note">进度条 3px：已看金、缓冲白 30%、剩余 14%。拖动可直接点轨道。</div>
+        </div>
+      </div>
+    </section><!-- 05 下拉 -->
+    <section id="c5">
+      <div class="sec-head">
+        <span class="num">05</span><h2>下拉选择</h2>
+        <p>贴着输入框弹出，不遮住已选的值。</p>
+        <span class="right">点开看看</span>
+      </div>
+      <div class="grid g2">
+        <div class="panel">
+          <div class="panel-head"><h3>单选 · 画质</h3><span class="tag">LumenSelect&lt;T&gt;</span></div>
+          <div class="dd" id="dd1" data-placeholder="选择播放画质">
+            <div class="btn-like">
+              <label style="display:block;font-size:12px;color:var(--t3);font-weight:500;padding:0 0 6px 2px">画质</label>
+              <div class="control">
+                <svg class="lead" viewBox="0 0 24 24"><use href="#i-movie"/></svg>
+                <span class="val ph">选择播放画质</span>
+                <span class="hint"></span>
+                <svg class="chev" viewBox="0 0 24 24" style="width:20px;height:20px;color:var(--t2)"><use href="#i-chevron"/></svg>
+              </div>
+            </div>
+            <div class="menu">
+              <div class="gh">本机</div>
+              <div class="it" data-v="自动（推荐）" data-note="1080p"><svg viewBox="0 0 24 24"><use href="#i-spark"/></svg><span class="sp">自动（推荐）</span><span class="note">1080p</span><svg class="ck" viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
+              <div class="it" data-v="1080p"><svg viewBox="0 0 24 24"><use href="#i-movie"/></svg><span class="sp">1080p</span><span class="note">6.2 Mbps</span><svg class="ck" viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
+              <div class="it sel" data-v="4K HDR" data-note="杜比视界"><svg viewBox="0 0 24 24"><use href="#i-movie"/></svg><span class="sp">4K HDR</span><span class="note">杜比视界</span><svg class="ck" viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
+              <div class="divider"></div>
+              <div class="gh">网络</div>
+              <div class="it" data-v="720p"><svg viewBox="0 0 24 24"><use href="#i-movie"/></svg><span class="sp">720p</span><span class="note">省流</span><svg class="ck" viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
+              <div class="it dis"><svg viewBox="0 0 24 24"><use href="#i-lock"/></svg><span class="sp">原盘 60 Mbps</span><span class="note">需会员</span><svg class="ck" viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
+            </div>
+          </div>
+          <div class="note" style="margin-top:18px">分组标题 10px 全大写；当前项金字 + 勾；「需会员」用 40% 透明 + 锁图标表示禁用，不隐藏——用户需要知道有更好的，只是拿不到。</div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>排序 · 紧凑型</h3><span class="tag">dense</span></div>
+          <div class="dd" id="dd2" style="max-width:240px">
+            <div class="control" style="height:44px">
+              <svg class="lead" viewBox="0 0 24 24"><use href="#i-sort"/></svg>
+              <span class="val">最近添加</span>
+              <svg class="chev" viewBox="0 0 24 24" style="width:18px;height:18px;color:var(--t2)"><use href="#i-chevron"/></svg>
+            </div>
+            <div class="menu">
+              <div class="it sel" data-v="最近添加"><span class="sp">最近添加</span><svg class="ck" viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
+              <div class="it" data-v="评分最高"><span class="sp">评分最高</span><svg class="ck" viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
+              <div class="it" data-v="上映年份"><span class="sp">上映年份</span><svg class="ck" viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
+              <div class="it" data-v="片名 A-Z"><span class="sp">片名 A-Z</span><svg class="ck" viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
+              <div class="it" data-v="时长"><span class="sp">时长</span><svg class="ck" viewBox="0 0 24 24"><use href="#i-check"/></svg></div>
+            </div>
+          </div>
+          <div class="note" style="margin-top:20px">排序这类高频但低权重的切换，用 44 的无边框紧凑版；菜单宽度 <span class="mono">max-content</span> 会让它比触发器宽，这里锁死与触发器同宽更整齐。</div>
+          <div class="kv" style="margin-top:18px"><span>菜单圆角</span><b>14</b></div>
+          <div class="kv"><span>菜单阴影</span><b>e3 · 0 20 48</b></div>
+          <div class="kv"><span>行高 / 内边距</span><b>42 / 6</b></div>
+          <div class="kv"><span>动画</span><b>200ms 淡入 + 上移 4px</b></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 06 输入框 -->
+    <section id="c6">
+      <div class="sec-head">
+        <span class="num">06</span><h2>输入框</h2>
+        <p>静默 → 聚焦 → 错误，三种状态。</p>
+        <span class="right">聚焦时金线 + 4px 光环</span>
+      </div>
+      <div class="grid g2">
+        <div class="panel">
+          <div class="panel-head"><h3>账号</h3><span class="tag">LumenTextField</span></div>
+          <div class="stack" style="gap:18px">
+            <div class="field">
+              <label>邮箱</label>
+              <div class="control">
+                <svg viewBox="0 0 24 24"><use href="#i-user"/></svg>
+                <input type="email" placeholder="name@example.com" value="viewer@lumen.app">
+              </div>
+              <div class="help">用于同步片单与观看进度</div>
+            </div>
+            <div class="field">
+              <label>密码</label>
+              <div class="control">
+                <svg viewBox="0 0 24 24"><use href="#i-lock"/></svg>
+                <input type="password" placeholder="至少 8 位" value="········">
+                <svg viewBox="0 0 24 24" style="cursor:pointer"><use href="#i-eye"/></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>异常与禁用</h3><span class="tag">error · disabled</span></div>
+          <div class="stack" style="gap:18px">
+            <div class="field err">
+              <label>邀请码</label>
+              <div class="control">
+                <svg viewBox="0 0 24 24"><use href="#i-spark"/></svg>
+                <input value="LUMEN-88" id="errInput">
+              </div>
+              <div class="help">邀请码无效，请检查是否输错一位</div>
+            </div>
+            <div class="field dis">
+              <label>设备名称</label>
+              <div class="control">
+                <svg viewBox="0 0 24 24"><use href="#i-cast"/></svg>
+                <input value="客厅电视 · Apple TV" disabled>
+              </div>
+              <div class="help">自动读取，不可修改</div>
+            </div>
+          </div>
+        </div>
+        <div class="panel" style="grid-column:1/-1">
+          <div class="panel-head"><h3>多行 · 影评</h3><span class="tag">maxLines &gt; 1</span></div>
+          <div class="field">
+            <label>写下你的短评</label>
+            <div class="control area">
+              <svg viewBox="0 0 24 24"><use href="#i-spark"/></svg>
+              <textarea rows="3" maxlength="140" placeholder="一句话，讲讲它哪里打动你。"></textarea>
+              <span class="mono" style="align-self:flex-end;padding:10px 0">0/140</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 07 搜索 -->
+    <section id="c7">
+      <div class="sec-head">
+        <span class="num">07</span><h2>搜索</h2>
+        <p>胶囊收起，点开才给内容。</p>
+        <span class="right">输入「沙」或「奥」试试</span>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>搜索框 + 展开浮层</h3><span class="tag">LumenSearchField</span></div>
+        <div class="search-wrap" id="searchWrap">
+          <div class="search-field" id="searchField">
+            <svg class="ico" viewBox="0 0 24 24"><use href="#i-search"/></svg>
+            <input id="searchInput" placeholder="搜索影片、剧集、演员" autocomplete="off">
+            <span class="kbd" id="searchKbd">⌘K</span>
+          </div>
+          <div class="search-panel" id="searchPanel">
+            <div id="searchEmpty">
+              <div class="sp-h"><span>最近搜索</span><button id="clearRecent">清空</button></div>
+              <div class="chips" id="recentChips">
+                <button class="chip-btn"><svg viewBox="0 0 24 24"><use href="#i-history"/></svg>奥本海默</button>
+                <button class="chip-btn"><svg viewBox="0 0 24 24"><use href="#i-history"/></svg>沙丘 2</button>
+                <button class="chip-btn"><svg viewBox="0 0 24 24"><use href="#i-history"/></svg>今敏</button>
+              </div>
+              <div class="sp-h"><span>发现</span></div>
+              <div class="chips">
+                <button class="chip-btn gold">正在热映</button>
+                <button class="chip-btn gold">高分犯罪</button>
+                <button class="chip-btn gold">4K HDR</button>
+                <button class="chip-btn gold">本周新上</button>
+              </div>
+            </div>
+            <div id="searchResults" style="display:none"></div>
+          </div>
+        </div>
+        <div class="note">⌘K / Ctrl+K 唤出，Esc 收起。输入即过滤，结果行 38×54 缩略图 + 标题 + 「年份 · 类型」；命中文字不做高亮染色——电影海报已经够花了。</div>
+      </div>
+    </section><!-- 08 状态与小件 -->
+    <section id="c8">
+      <div class="sec-head">
+        <span class="num">08</span><h2>状态与小件</h2>
+        <p>把海报墙缝起来的那些东西。</p>
+      </div>
+      <div class="grid g3">
+        <div class="panel">
+          <div class="panel-head"><h3>角标</h3><span class="tag">LumenBadge</span></div>
+          <div class="row" style="gap:8px">
+            <span class="badge">4K</span>
+            <span class="badge">HDR</span>
+            <span class="badge gold">新</span>
+            <span class="badge solid">会员</span>
+            <span class="badge" style="border-color:rgba(110,156,246,.5);color:var(--info)">IMAX</span>
+          </div>
+          <div class="note">描边款默认，压在亮海报上也看得清；只有「新」用金底，因为它有时效。</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>评分</h3><span class="tag">LumenRating</span></div>
+          <div class="stack" style="gap:10px">
+            <span class="rating"><svg viewBox="0 0 24 24"><use href="#i-star"/></svg><b>8.7</b><span>/ 10</span></span>
+            <span class="rating" style="font-size:12px"><svg viewBox="0 0 24 24" style="width:13px;height:13px"><use href="#i-star"/></svg><b>9.2</b></span>
+          </div>
+          <div class="note">一颗星 + 数字，不用五颗。海报墙上五颗星是噪音，一个数字更快读。</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>开关与进度</h3><span class="tag">Switch · Progress</span></div>
+          <div class="stack" style="gap:14px">
+            <div class="row" style="justify-content:space-between">
+              <span style="font-size:13px;color:var(--t2)">仅 Wi-Fi 缓存</span>
+              <div class="switch on" data-switch><i></i></div>
+            </div>
+            <div class="row" style="justify-content:space-between">
+              <span style="font-size:13px;color:var(--t2)">自动播放下一集</span>
+              <div class="switch" data-switch><i></i></div>
+            </div>
+            <div class="progress"><div class="buf" style="width:70%"></div><div class="done" style="width:42%"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:14px">
+        <div class="panel-head"><h3>海报卡</h3><span class="tag">LumenPosterCard</span><span class="tag" style="border-color:transparent;color:var(--t3)">hover 上浮 2px</span></div>
+        <div class="grid g4" style="gap:18px">
+          <div class="poster">
+            <div class="art" style="background:linear-gradient(165deg,#5b3f22,#1a0f07 62%),radial-gradient(circle at 70% 20%,#e0a35544,transparent 55%)">
+              <div class="bgs"><span class="badge solid">4K</span><span class="badge solid">HDR</span></div>
+              <div class="progress" style="height:2px"><div class="done" style="width:64%"></div></div>
+            </div>
+            <h4>沙丘 第二部</h4><p>2024 · 科幻</p>
+          </div>
+          <div class="poster">
+            <div class="art" style="background:linear-gradient(165deg,#16323a,#07100f 60%),radial-gradient(circle at 30% 25%,#3ea39a55,transparent 60%)">
+              <div class="bgs"><span class="badge solid">HDR</span></div>
+            </div>
+            <h4>海底两万里</h4><p>2023 · 冒险</p>
+          </div>
+          <div class="poster">
+            <div class="art" style="background:linear-gradient(165deg,#3a1a22,#120709 60%),radial-gradient(circle at 65% 30%,#d1506044,transparent 58%)">
+              <div class="bgs"><span class="badge gold">新</span></div>
+            </div>
+            <h4>夜行者</h4><p>2025 · 悬疑</p>
+          </div>
+          <div class="poster">
+            <div class="art" style="background:linear-gradient(165deg,#1f2a44,#0a0d16 60%),radial-gradient(circle at 40% 22%,#6e9cf655,transparent 60%)">
+              <div class="bgs"><span class="badge solid">IMAX</span></div>
+            </div>
+            <h4>奥本海默</h4><p>2023 · 传记</p>
+          </div>
+        </div>
+        <div class="note">2:3 比例、14 圆角。角标统一在左上角 8px 内缩；进度条贴底、2px 高、不占画面。标题在海报外——海报上的字不可控，不要往图里塞标题。</div>
+      </div>
+
+      <div class="grid g4" style="margin-top:14px;gap:18px">
+        <div class="skel" style="height:177px"></div>
+        <div class="skel" style="height:177px;animation-delay:.15s"></div>
+        <div class="skel" style="height:177px;animation-delay:.3s"></div>
+        <div class="skel" style="height:177px;animation-delay:.45s"></div>
+      </div>
+    </section>
+
+    <!-- 09 组合场景 -->
+    <section id="c9">
+      <div class="sec-head">
+        <span class="num">09</span><h2>组合场景</h2>
+        <p>控件放在一起是什么样。</p>
+        <span class="right">iPhone 尺寸 340 × 700</span>
+      </div>
+      <div class="row" style="align-items:flex-start;gap:28px">
+        <div class="phone">
+          <div class="screen">
+            <div class="status"><span>9:41</span><span>●●● ▮</span></div>
+            <div class="hero-shot">
+              <div style="position:absolute;inset:0;background:linear-gradient(170deg,#4a3a22 0%,#1d1409 45%,#08090C 100%),radial-gradient(circle at 72% 28%,#f0b35733,transparent 55%)"></div>
+              <div class="veil"></div>
+              <div style="position:absolute;top:12px;left:16px;right:16px;display:flex;gap:8px;justify-content:space-between;z-index:4">
+                <button class="icon-btn" style="background:rgba(0,0,0,.35);backdrop-filter:blur(12px);width:36px;height:36px">
+                  <svg viewBox="0 0 24 24" style="width:18px;height:18px"><use href="#i-arrow-left"/></svg>
+                </button>
+                <button class="icon-btn" style="background:rgba(0,0,0,.35);backdrop-filter:blur(12px);width:36px;height:36px">
+                  <svg viewBox="0 0 24 24" style="width:18px;height:18px"><use href="#i-share"/></svg>
+                </button>
+              </div>
+              <div class="txt">
+                <h3>沙丘<br>第二部</h3>
+                <div class="m"><span class="rating" style="font-size:12px"><svg viewBox="0 0 24 24" style="width:13px;height:13px"><use href="#i-star"/></svg><b>8.7</b></span>
+                  <span class="dot"></span><span>2024</span><span class="dot"></span><span>2h 46m</span><span class="dot"></span><span class="badge" style="font-size:8.5px">4K</span>
+                </div>
+                <div class="row" style="margin-top:12px;gap:10px">
+                  <button class="btn pri" style="height:40px;font-size:13px;padding:0 16px"><svg viewBox="0 0 24 24" style="width:15px"><use href="#i-play"/></svg>继续观看</button>
+                  <button class="icon-btn" style="background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.12);width:40px;height:40px">
+                    <svg viewBox="0 0 24 24" style="width:18px"><use href="#i-plus"/></svg>
+                  </button>
+                  <button class="icon-btn" style="background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.12);width:40px;height:40px">
+                    <svg viewBox="0 0 24 24" style="width:18px"><use href="#i-download"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="body">
+              <div class="row" style="justify-content:space-between;margin-bottom:10px">
+                <span style="font-size:14px;font-weight:600">继续观看</span>
+                <span style="font-size:11px;color:var(--t3)">全部 ›</span>
+              </div>
+              <div style="display:flex;gap:10px;overflow:hidden">
+                <div class="cw-card" style="width:150px">
+                  <div class="cw-thumb" style="background:linear-gradient(160deg,#2b3c46,#0c1114)">
+                    <div class="scrim"></div>
+                    <button class="mini-play" style="width:32px;height:32px"><svg viewBox="0 0 24 24" style="width:17px"><use href="#i-play"/></svg></button>
+                    <div class="bar"><i style="width:62%"></i></div>
+                  </div>
+                  <h4 style="font-size:12px;margin-top:8px">星际穿越</h4>
+                  <p style="font-size:10px">剩余 1h 42m</p>
+                </div>
+                <div class="cw-card" style="width:150px">
+                  <div class="cw-thumb" style="background:linear-gradient(160deg,#3d2230,#100810)">
+                    <div class="scrim"></div>
+                    <button class="mini-play" style="width:32px;height:32px"><svg viewBox="0 0 24 24" style="width:17px"><use href="#i-play"/></svg></button>
+                    <div class="bar"><i style="width:24%"></i></div>
+                  </div>
+                  <h4 style="font-size:12px;margin-top:8px">繁花</h4>
+                  <p style="font-size:10px">第 12 集 · 剩余 38m</p>
+                </div>
+              </div>
+              <div class="row" style="justify-content:space-between;margin:18px 0 10px">
+                <span style="font-size:14px;font-weight:600">为你推荐</span>
+              </div>
+              <div class="row-of-posters">
+                <div class="poster"><div class="art" style="background:linear-gradient(160deg,#3b2b1d,#100a06);aspect-ratio:2/3"></div><h4 style="font-size:11px;margin-top:6px">沙丘</h4></div>
+                <div class="poster"><div class="art" style="background:linear-gradient(160deg,#1d3340,#070d11);aspect-ratio:2/3"></div><h4 style="font-size:11px;margin-top:6px">海王</h4></div>
+                <div class="poster"><div class="art" style="background:linear-gradient(160deg,#33202b,#0d0709);aspect-ratio:2/3"></div><h4 style="font-size:11px;margin-top:6px">夜行</h4></div>
+              </div>
+            </div>
+            <div class="tabbar">
+              <a href="#" class="on"><svg viewBox="0 0 24 24"><use href="#i-home"/></svg>首页</a>
+              <a href="#"><svg viewBox="0 0 24 24"><use href="#i-compass"/></svg>发现</a>
+              <a href="#"><svg viewBox="0 0 24 24"><use href="#i-library"/></svg>片库</a>
+              <a href="#"><svg viewBox="0 0 24 24"><use href="#i-user"/></svg>我的</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="stack" style="flex:1;min-width:260px">
+          <div class="panel">
+            <div class="panel-head"><h3>这个页面遵循的三条规矩</h3></div>
+            <div class="note" style="margin:0">
+              <b>1 · 一屏一个金块。</b>详情页的主按钮是金色，其余全是次按钮或图标按钮。<br><br>
+              <b>2 · 文字压在海报上必须垫渐变。</b>底部 40% 起渐深到 92%，保证任何海报上的白字都够读。<br><br>
+              <b>3 · 标题不放图里。</b>海报比例不一致、裁切不可控，标题一律排在图外或渐变区，字号固定 13.5。
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>导航栏材质</h3><span class="tag">blur 24</span></div>
+            <div class="note" style="margin:0">底部 tab 用 82% 不透明的 surface + 24px 模糊。滚动时内容从底下透出来一点点，方向感就有了；再深就变成一块死板，再透字就糊了。</div>
+            <div style="margin-top:14px;height:56px;border-radius:14px;overflow:hidden;position:relative;background:linear-gradient(90deg,#3b2b1d,#1d3340,#33202b)">
+              <div style="position:absolute;inset:0;background:rgba(16,18,24,.62);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)"></div>
+              <div style="position:relative;display:flex;justify-content:space-around;align-items:center;height:100%;font-size:10px;color:var(--t3)">
+                <span style="color:var(--accent);font-weight:600">首页</span><span>发现</span><span>片库</span><span>我的</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 10 交付说明 -->
+    <section id="c10">
+      <div class="sec-head">
+        <span class="num">10</span><h2>交付说明</h2>
+        <p>文件怎么用。</p>
+      </div>
+      <div class="grid g2">
+        <div class="panel">
+          <div class="panel-head"><h3>文件结构</h3><span class="tag">lumen_ui/</span></div>
+          <pre class="mono" style="line-height:1.9;margin:0;color:var(--t2);font-size:11.5px;white-space:pre-wrap">lumen_ui/
+├─ lib/theme/
+│  ├─ lumen_tokens.dart   色·字·距·角·影·动效
+│  └─ lumen_theme.dart    装配 ThemeData + 语义色扩展
+├─ lib/widgets/
+│  ├─ lumen_buttons.dart  按钮 · 图标 · 分段 · 标签
+│  ├─ lumen_play.dart     播放键 · 迷你键 · 继续看
+│  ├─ lumen_fields.dart   输入框 · 搜索 · 结果行
+│  ├─ lumen_dropdown.dart 下拉选择
+│  └─ lumen_misc.dart     角标 · 评分 · 开关 · 海报卡
+├─ showcase/index.html    本页（可交互预览）
+└─ README.md              规范与决策记录</pre>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>接入方式</h3></div>
+          <div class="note" style="margin:0;line-height:1.9">
+            <b>1.</b> 把 <span class="mono">lib/</span> 整个拷进工程。<br>
+            <b>2.</b> <span class="mono">MaterialApp(theme: LumenTheme.dark())</span>。<br>
+            <b>3.</b> 页面里用 <span class="mono">LumenPalette.of(context)</span> 取语义色，
+            不要直接 <span class="mono">Colors.grey</span>。<br>
+            <b>4.</b> 需要浅色时传 <span class="mono">LumenTheme.light()</span>，
+            控件本身不用改——颜色都从 Palette 来。
+          </div>
+          <div class="kv" style="margin-top:14px"><span>Flutter</span><b>3.27+（用了 withValues）</b></div>
+          <div class="kv"><span>依赖</span><b>无第三方包</b></div>
+          <div class="kv"><span>状态管理</span><b>不绑定，纯组件</b></div>
+        </div>
+        <div class="panel" style="grid-column:1/-1">
+          <div class="panel-head"><h3>落地时要留意的几件事</h3></div>
+          <div class="grid g3" style="gap:20px">
+            <div class="note" style="margin:0"><b>模糊有代价。</b>整屏只允许一处 <span class="mono">BackdropFilter</span>（导航栏或搜索浮层）。海报卡不要用模糊做 hover，中低端机会掉帧。</div>
+            <div class="note" style="margin:0"><b>图片三件套。</b>海报请用 <span class="mono">cacheWidth</span> 解码、<span class="mono">filterQuality: low</span>、以及固定占位色块，否则列表滚动会闪白。</div>
+            <div class="note" style="margin:0"><b>动效克制。</b>只有播放键允许回弹（emphasized）。其余全部 120–200ms 标准曲线，影院环境下弹跳会显得廉价。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer style="border-top:1px solid var(--hair);margin-top:40px;padding-top:22px;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap">
+      <span class="mono">LUMEN UI · 2026 · 控件版本 v1.0</span>
+      <span class="mono">暗场为底 / 铜金只给播放</span>
+    </footer>
+  </main>
+</div>
+
+<script src="app.js?v=6"></script>
+</body>
+</html>

@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'lumen.dart';
+
 /// Colour tokens from docs/zh-CN/12-ui-component-design.md. Every widget reads
 /// these, never a hard-coded colour, so the light / dark pair stays in one
 /// place.
@@ -63,9 +65,9 @@ class MeowTokens extends ThemeExtension<MeowTokens> {
   final Color stageChip;
   final Color stageRule;
 
-  /// Brand accent, shared by both brightnesses.
-  static const accent = Color(0xFFF2545B);
-  static const accent2 = Color(0xFFFF8A3D);
+  /// Lumen 的单一强调色：铜金只给播放、主操作、选中态、进度。
+  static const accent = LumenColors.accent;
+  static const accent2 = LumenColors.accentPressed;
 
   static const brandGradient = LinearGradient(
     colors: [accent, accent2],
@@ -73,58 +75,62 @@ class MeowTokens extends ThemeExtension<MeowTokens> {
     end: Alignment.centerRight,
   );
 
-  // Type scale from the component design (12 / 13 / 15 / 17 / 20 / 28 / 40).
-  static const textXs = 12.0;
+  // 字阶对齐 LUMEN-SPEC §2.3：caption / label / body / headline / title /
+  // display / PC display。
+  static const textXs = 11.0;
   static const textSm = 13.0;
   static const textBase = 15.0;
   static const textMd = 17.0;
-  static const textLg = 20.0;
-  static const textXl = 28.0;
+  static const textLg = 22.0;
+  static const textXl = 32.0;
   static const text2xl = 40.0;
 
-  // Spacing (4 / 8 / 12 / 16 / 24 / 32 / 48 / 64).
-  static const space2xs = 4.0;
-  static const spaceXs = 8.0;
-  static const spaceSm = 12.0;
-  static const spaceMd = 16.0;
-  static const spaceLg = 24.0;
-  static const spaceXl = 32.0;
-  static const space2xl = 48.0;
-  static const space3xl = 64.0;
+  // 4pt 网格：2 / 4 / 8 / 12 / 16 / 20 / 24 / 32。
+  static const space2xs = LumenSpace.xxs;
+  static const spaceXs = LumenSpace.xs;
+  static const spaceSm = LumenSpace.sm;
+  static const spaceMd = LumenSpace.md;
+  static const spaceLg = LumenSpace.lg;
+  static const spaceXl = LumenSpace.xl;
+  static const space2xl = LumenSpace.xxl;
+  static const space3xl = LumenSpace.xxxl;
 
-  static const radiusSm = 6.0;
-  static const radiusMd = 10.0;
-  static const radiusLg = 14.0;
+  static const radiusSm = LumenRadius.xs;
+  static const radiusMd = LumenRadius.sm;
+  static const radiusLg = LumenRadius.md;
 
-  static const controlH = 36.0;
-  static const barH = 56.0;
-  static const nowBarH = 72.0;
+  static const controlH = LumenSizes.buttonHeightSm;
+  static const barH = LumenSizes.nav;
+  static const nowBarH = 56.0;
+  static const railW = LumenSizes.rail;
 
-  static const durMicro = Duration(milliseconds: 120);
-  static const durShort = Duration(milliseconds: 220);
-  static const easeOut = Cubic(0.16, 1, 0.3, 1);
+  static const durMicro = LumenMotion.fast;
+  static const durShort = LumenMotion.base;
+  static const durLong = LumenMotion.slow;
+  static const easeOut = LumenMotion.standard;
+  static const emphasized = LumenMotion.emphasized;
 
   static const light = MeowTokens(
-    bg: Color(0xFFF8F9FA),
-    card: Color(0xFFF0F1F3),
-    text: Color(0xFF24282E),
-    muted: Color(0xFF6E7681),
-    border: Color(0xFFD8DBE0),
-    headerBg: Color(0xFFF0F1F3),
-    headerText: Color(0xFF24282E),
-    headerMuted: Color(0x996E7681),
-    chip: Color(0xFFE7E9EC),
-    chipHover: Color(0xFFF0F1F3),
-    overview: Color(0xFF4E555E),
-    star: Color(0xFFC9363E),
-    placeholder: Color(0xFFE6E8EB),
-    ok: Color(0xFF2E8B57),
-    warn: Color(0xFFC77700),
-    err: Color(0xFFC0392B),
-    accentInk: Color(0xFFFAFAFA),
-    accentText: Color(0xFFC9363E),
-    focus: Color(0xFFF2545B),
-    onPlaceholder: Color(0xFF6E7681),
+    bg: LumenColorsLight.void_,
+    card: LumenColorsLight.surface,
+    text: LumenColorsLight.textPrimary,
+    muted: LumenColorsLight.textSecondary,
+    border: LumenColorsLight.hairline,
+    headerBg: LumenColorsLight.surface,
+    headerText: LumenColorsLight.textPrimary,
+    headerMuted: LumenColorsLight.textSecondary,
+    chip: LumenColorsLight.surfaceRaised,
+    chipHover: LumenColorsLight.surfaceOverlay,
+    overview: LumenColorsLight.textSecondary,
+    star: LumenColorsLight.accent,
+    placeholder: LumenColorsLight.surfaceRaised,
+    ok: LumenColorsLight.success,
+    warn: LumenColorsLight.warning,
+    err: LumenColorsLight.danger,
+    accentInk: LumenColorsLight.onAccent,
+    accentText: LumenColorsLight.accent,
+    focus: LumenColorsLight.accent,
+    onPlaceholder: LumenColorsLight.textTertiary,
     stageScrim: Color(0xFF14161A),
     stageInk: Color(0xFFF5F6F7),
     stageInk2: Color(0xFFD0D4D9),
@@ -133,26 +139,26 @@ class MeowTokens extends ThemeExtension<MeowTokens> {
   );
 
   static const dark = MeowTokens(
-    bg: Color(0xFF16181C),
-    card: Color(0xFF1D2025),
-    text: Color(0xFFF0F1F3),
-    muted: Color(0xFF979DA6),
-    border: Color(0xFF2F333A),
-    headerBg: Color(0xFF1D2025),
-    headerText: Color(0xFFF0F1F3),
-    headerMuted: Color(0x99C6CAD0),
-    chip: Color(0xFF25292E),
-    chipHover: Color(0xFF2F333A),
-    overview: Color(0xFFC6CAD0),
-    star: Color(0xFFFF9592),
-    placeholder: Color(0xFF24272C),
-    ok: Color(0xFF3FB950),
-    warn: Color(0xFFD29922),
-    err: Color(0xFFF85149),
-    accentInk: Color(0xFFFAFAFA),
-    accentText: Color(0xFFFF9592),
-    focus: Color(0xFFFF7A85),
-    onPlaceholder: Color(0xFFA3A9B1),
+    bg: LumenColors.void_,
+    card: LumenColors.surface,
+    text: LumenColors.textPrimary,
+    muted: LumenColors.textSecondary,
+    border: LumenColors.hairline,
+    headerBg: LumenColors.surface,
+    headerText: LumenColors.textPrimary,
+    headerMuted: LumenColors.textSecondary,
+    chip: LumenColors.surfaceRaised,
+    chipHover: LumenColors.surfaceOverlay,
+    overview: LumenColors.textSecondary,
+    star: LumenColors.accent,
+    placeholder: LumenColors.surfaceRaised,
+    ok: LumenColors.success,
+    warn: LumenColors.warning,
+    err: LumenColors.danger,
+    accentInk: LumenColors.onAccent,
+    accentText: LumenColors.accent,
+    focus: LumenColors.accent,
+    onPlaceholder: LumenColors.textTertiary,
     stageScrim: Color(0xFF14161A),
     stageInk: Color(0xFFF5F6F7),
     stageInk2: Color(0xFFD0D4D9),
@@ -260,134 +266,28 @@ extension MeowTokensContext on BuildContext {
 /// Builds the app theme for [brightness] with the tokens attached.
 ThemeData meowTheme(Brightness brightness) {
   final t = brightness == Brightness.dark ? MeowTokens.dark : MeowTokens.light;
-  final scheme = ColorScheme.fromSeed(
-    seedColor: MeowTokens.accent,
-    brightness: brightness,
-  ).copyWith(
-    surface: t.bg,
-    onSurface: t.text,
-    primary: MeowTokens.accent,
-    onPrimary: t.accentInk,
-    outline: t.muted,
-    error: t.err,
-  );
-
-  TextStyle style(double size,
-          {FontWeight? weight, Color? color, double? height}) =>
-      TextStyle(
-        fontSize: size,
-        fontWeight: weight,
-        color: color,
-        height: height,
-      );
-
-  return ThemeData(
-    useMaterial3: true,
-    brightness: brightness,
-    colorScheme: scheme,
-    scaffoldBackgroundColor: t.bg,
-    extensions: [t],
+  final p = LumenPalette.paletteFor(brightness);
+  // Lumen 的 ThemeData 提供颜色/字阶/圆角/按钮；这里只保留平台相关的
+  // 字体、滚动条、窗口切换动画，以及 app 仍在用的 MeowTokens 扩展。
+  return lumenTheme(
+    brightness,
     fontFamily: _fontFamily,
     fontFamilyFallback: _fontFallback,
-    visualDensity: VisualDensity.standard,
-    textTheme: TextTheme(
-      displayLarge: style(MeowTokens.text2xl,
-          weight: FontWeight.w600, color: t.text, height: 1.1),
-      displayMedium: style(MeowTokens.textXl,
-          weight: FontWeight.w600, color: t.text),
-      headlineSmall: style(MeowTokens.textLg,
-          weight: FontWeight.w600, color: t.text),
-      titleLarge:
-          style(MeowTokens.textMd, weight: FontWeight.w600, color: t.text),
-      titleMedium:
-          style(MeowTokens.textBase, weight: FontWeight.w600, color: t.text),
-      bodyLarge: style(MeowTokens.textBase, color: t.text, height: 1.6),
-      bodyMedium: style(MeowTokens.textSm, color: t.text, height: 1.6),
-      bodySmall: style(MeowTokens.textXs, color: t.muted, height: 1.6),
-      labelLarge:
-          style(MeowTokens.textSm, weight: FontWeight.w600, color: t.text),
-      labelMedium: style(MeowTokens.textXs, color: t.muted),
-    ),
-    filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        backgroundColor: MeowTokens.accent,
-        foregroundColor: t.accentInk,
-        minimumSize: const Size(0, MeowTokens.controlH),
-        padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceMd),
-        shape: const StadiumBorder(),
-        textStyle: const TextStyle(
-          fontSize: MeowTokens.textSm,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    ),
-    outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: t.text,
-        minimumSize: const Size(0, MeowTokens.controlH),
-        padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceMd),
-        side: BorderSide(color: t.border),
-        shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontSize: MeowTokens.textSm),
-      ),
-    ),
-    textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(
-        foregroundColor: t.text,
-        minimumSize: const Size(0, MeowTokens.controlH),
-        textStyle: const TextStyle(fontSize: MeowTokens.textSm),
-      ),
-    ),
-    chipTheme: ChipThemeData(
-      backgroundColor: t.chip,
-      selectedColor: t.card,
-      disabledColor: t.chip,
-      labelStyle: TextStyle(color: t.text, fontSize: MeowTokens.textXs),
-      secondaryLabelStyle:
-          TextStyle(color: t.muted, fontSize: MeowTokens.textXs),
-      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
-      shape: const StadiumBorder(),
-      showCheckmark: false,
-      side: BorderSide.none,
-    ),
-    inputDecorationTheme: InputDecorationTheme(
-      filled: true,
-      fillColor: t.bg,
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: MeowTokens.spaceSm,
-        vertical: 9,
-      ),
-      hintStyle: TextStyle(color: t.muted, fontSize: MeowTokens.textSm),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
-        borderSide: BorderSide(color: t.muted),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
-        borderSide: BorderSide(color: t.muted),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
-        borderSide: BorderSide(color: t.focus),
-      ),
-    ),
-    dividerTheme:
-        DividerThemeData(color: t.border, thickness: 1, space: 1),
+  ).copyWith(
+    extensions: [t, p],
     switchTheme: SwitchThemeData(
+      // 40×24 轨道、20px 拇指由 LumenSwitch 自绘；这里只兜住 Material 版。
       thumbColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.selected)
-            ? t.accentInk
-            : t.onPlaceholder,
+        (states) =>
+            states.contains(WidgetState.selected) ? Colors.white : p.textPrimary,
       ),
       trackColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.selected)
-            ? MeowTokens.accent
-            : t.chip,
+        (states) => states.contains(WidgetState.selected) ? p.accent : p.overlay,
       ),
     ),
     scrollbarTheme: ScrollbarThemeData(
-      thumbColor: WidgetStatePropertyAll(t.border),
-      radius: const Radius.circular(999),
+      thumbColor: WidgetStatePropertyAll(p.hairlineStrong),
+      radius: const Radius.circular(LumenRadius.full),
       thickness: const WidgetStatePropertyAll(8),
       crossAxisMargin: 2,
     ),
