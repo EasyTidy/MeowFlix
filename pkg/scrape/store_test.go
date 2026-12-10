@@ -444,3 +444,48 @@ func TestStoreFavoritesSurviveRescan(t *testing.T) {
 		t.Fatalf("favorite not cleared: %d", total)
 	}
 }
+
+func TestListItemsByPerson(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []*Item{
+		{Key: "m:1", Kind: KindMovie, Title: "Toy Story", Year: 1995, Paths: []string{"/a.mkv"}, State: MatchAuto,
+			People: []Person{{Name: "Tom Hanks", Role: "Woody"}}},
+		{Key: "m:2", Kind: KindMovie, Title: "Big", Year: 1988, Paths: []string{"/b.mkv"}, State: MatchAuto,
+			People: []Person{{Name: "Tom Hanks", Role: "Josh"}}},
+		// A longer name that starts with the same letters must not match: the
+		// needle includes the closing quote.
+		{Key: "m:3", Kind: KindMovie, Title: "Other", Year: 2001, Paths: []string{"/c.mkv"}, State: MatchAuto,
+			People: []Person{{Name: "Tommy Lee Jones", Role: "K"}}},
+	}
+	if err := st.ReplaceItems(lib.ID, items); err != nil {
+		t.Fatal(err)
+	}
+
+	got, total, err := st.ListItems(Query{Kind: KindMovie, Person: "Tom Hanks", Sort: SortYear})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 2 || len(got) != 2 {
+		t.Fatalf("person match = %d/%d, want 2", len(got), total)
+	}
+	for _, it := range got {
+		if it.Title == "Other" {
+			t.Fatalf("matched a longer name: %+v", it)
+		}
+	}
+	// SortYear is newest first, which is what a filmography shows by default.
+	if got[0].Year != 1995 || got[1].Year != 1988 {
+		t.Fatalf("order = %d, %d", got[0].Year, got[1].Year)
+	}
+	if n, _, _ := st.ListItems(Query{Person: "Nobody Here"}); n != nil {
+		t.Fatalf("unknown person matched %d items", len(n))
+	}
+}

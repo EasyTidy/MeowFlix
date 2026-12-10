@@ -9,6 +9,7 @@ class SourceCapabilities {
     this.seasons = false,
     this.libraryFilter = false,
     this.peopleSearch = false,
+    this.collectionEdit = false,
   });
 
   final bool collections;
@@ -18,6 +19,9 @@ class SourceCapabilities {
   final bool seasons;
   final bool libraryFilter;
   final bool peopleSearch;
+
+  /// Hand-built collections can be renamed, emptied and deleted.
+  final bool collectionEdit;
 }
 
 /// A poster/backdrop reference the source resolves to a URL.
@@ -184,11 +188,29 @@ class NowPlaying {
 
 /// A movie collection and its indexed movies, from
 /// `/api/local/collection/{id}`.
+/// Item kinds the search filter can ask for, spelled the way the daemon's
+/// `kind` parameter expects them.
+const mediaKindMovie = 'movie';
+const mediaKindSeries = 'series';
+const mediaKindEpisode = 'episode';
+
+/// Every kind a source can return; the search bar starts on movies and series
+/// because a keyword matching a show also matches all of its episodes.
+const allMediaKinds = {mediaKindMovie, mediaKindSeries, mediaKindEpisode};
+
 class MediaCollection {
-  const MediaCollection({required this.collection, this.items = const []});
+  const MediaCollection({
+    required this.collection,
+    this.items = const [],
+    this.editable = false,
+  });
 
   final MediaItem collection;
   final List<MediaItem> items;
+
+  /// True for hand-built box sets. Franchise collections come from the scraper
+  /// and would be overwritten on the next match, so they stay read-only.
+  final bool editable;
 }
 
 /// One playable file of an item (a movie can have several cuts/versions).

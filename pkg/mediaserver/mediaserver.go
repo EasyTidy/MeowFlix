@@ -27,6 +27,17 @@ type Reporter interface {
 	ReportStopped(ctx context.Context, s PlaybackState) error
 }
 
+// UserState flips the two per-user flags the library pages expose as buttons.
+// It is separate from Server so a backend that can browse but not write simply
+// does not implement it.
+type UserState interface {
+	// SetFavorite adds or removes one item from the user's favorites.
+	SetFavorite(ctx context.Context, itemID string, favorite bool) error
+	// SetPlayed marks one item played or unplayed. On a series the server
+	// applies it to every episode.
+	SetPlayed(ctx context.Context, itemID string, played bool) error
+}
+
 // Server is the pluggable media-server contract. It composes the narrower
 // URLBuilder and Reporter contracts with session/auth/resolve concerns.
 type Server interface {

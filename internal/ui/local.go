@@ -6,6 +6,7 @@ package ui
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,6 +41,17 @@ type LocalLibrary interface {
 	SetItemFavorite(id int64, favorite bool) error
 	SetItemWatched(id int64, watched bool) error
 	SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error
+
+	// Manual collections: the box sets a user builds by hand. Their ids live
+	// above scrape.CollectionManualBase so they share the TMDB id space.
+	ManualCollections() ([]scrape.Collection, error)
+	ManualCollection(id int64) (*scrape.Collection, error)
+	ManualCollectionItems(id int64) ([]scrape.Item, error)
+	CreateCollection(name string) (scrape.Collection, error)
+	RenameCollection(id int64, name string) error
+	DeleteCollection(id int64) error
+	AddToCollection(id, itemID int64) error
+	RemoveFromCollection(id, itemID int64) error
 }
 
 // localItem is the JSON shape the library page already understands, with
@@ -108,6 +120,11 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/genres", h.localGenres)
 	mux.HandleFunc("GET /api/local/collections", h.localCollections)
 	mux.HandleFunc("GET /api/local/collection/{id}", h.localCollection)
+	mux.HandleFunc("POST /api/local/collections", h.localCollectionCreate)
+	mux.HandleFunc("PUT /api/local/collections/{id}", h.localCollectionRename)
+	mux.HandleFunc("DELETE /api/local/collections/{id}", h.localCollectionDelete)
+	mux.HandleFunc("POST /api/local/collection/{id}/items", h.localCollectionAdd)
+	mux.HandleFunc("DELETE /api/local/collection/{id}/items/{item}", h.localCollectionRemove)
 	mux.HandleFunc("POST /api/local/favorite", h.localFavorite)
 	mux.HandleFunc("POST /api/local/watched", h.localWatched)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
@@ -420,6 +437,13 @@ func (h *handler) localCollections(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
 	}
+	// Hand-built box sets sit in their own table but share the grid.
+	manual, err := st.ManualCollections()
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	cols = append(cols, manual...)
 	out := make([]localItem, 0, len(cols))
 	for _, c := range cols {
 		out = append(out, h.toLocalCollection(c))
@@ -440,7 +464,24 @@ func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
 		return
 	}
-	c, err := st.Collection(id)
+	// Manual collections keep the order the user added things in; TMDB ones are
+	// a franchise, so they read in release order.
+	editable := scrape.IsManualCollection(id)
+	var c *scrape.Collection
+	var items []scrape.Item
+	if editable {
+		c, err = st.ManualCollection(id)
+		if err == nil && c != nil {
+			items, err = st.ManualCollectionItems(id)
+		}
+	} else {
+		c, err = st.Collection(id)
+		if err == nil && c != nil {
+			items, _, err = st.ListItems(scrape.Query{
+				Kind: scrape.KindMovie, CollectionID: id, Sort: scrape.SortYear, Limit: 200,
+			})
+		}
+	}
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
@@ -449,25 +490,203 @@ func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryCollectionNotFound))
 		return
 	}
-	items, _, err := st.ListItems(scrape.Query{
-		Kind: scrape.KindMovie, CollectionID: id, Sort: scrape.SortYear, Limit: 200,
-	})
-	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, err)
-		return
+	if !editable {
+		sort.SliceStable(items, func(i, j int) bool {
+			if items[i].Year != items[j].Year {
+				return items[i].Year < items[j].Year
+			}
+			return items[i].Title < items[j].Title
+		})
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].Year != items[j].Year {
-			return items[i].Year < items[j].Year
-		}
-		return items[i].Title < items[j].Title
-	})
 	out := make([]localItem, 0, len(items))
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
 	out = h.decorateWatch(st, out)
-	writeJSON(w, http.StatusOK, map[string]any{"collection": h.toLocalCollection(*c), "items": out})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"collection": h.toLocalCollection(*c),
+		"items":      out,
+		"editable":   editable,
+	})
+}
+
+// errReadOnlyCollection guards the TMDB collections: they are rewritten on
+// every match, so editing them would silently disappear.
+var errReadOnlyCollection = errors.New("only manual collections can be edited")
+
+// manualCollectionID parses the path id and rejects the read-only TMDB ones.
+func manualCollectionID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	if err == nil && scrape.IsManualCollection(id) {
+		return id, true
+	}
+	if err == nil && id > 0 {
+		writeErr(w, r, http.StatusConflict, errReadOnlyCollection)
+		return 0, false
+	}
+	writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
+	return 0, false
+}
+
+func writeCollectionErr(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, scrape.ErrCollectionNotFound) {
+		writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryCollectionNotFound))
+		return
+	}
+	writeErr(w, r, http.StatusInternalServerError, err)
+}
+
+// localCollectionCreate makes an empty manual collection.
+func (h *handler) localCollectionCreate(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeErr(w, r, http.StatusBadRequest, errors.New("collection name is required"))
+		return
+	}
+	c, err := st.CreateCollection(req.Name)
+	if err != nil {
+		writeCollectionErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"collection": h.toLocalCollection(c)})
+}
+
+// localCollectionRename retitles a manual collection.
+func (h *handler) localCollectionRename(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	id, ok := manualCollectionID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeErr(w, r, http.StatusBadRequest, errors.New("collection name is required"))
+		return
+	}
+	if err := st.RenameCollection(id, req.Name); err != nil {
+		writeCollectionErr(w, r, err)
+		return
+	}
+	c, err := st.ManualCollection(id)
+	if err != nil || c == nil {
+		writeCollectionErr(w, r, orNotFound(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"collection": h.toLocalCollection(*c)})
+}
+
+// localCollectionDelete removes a manual collection, leaving its movies alone.
+func (h *handler) localCollectionDelete(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	id, ok := manualCollectionID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := st.DeleteCollection(id); err != nil {
+		writeCollectionErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+}
+
+// localCollectionAdd puts one indexed item into a manual collection.
+func (h *handler) localCollectionAdd(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	id, ok := manualCollectionID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req struct {
+		ItemID int64 `json:"item_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ItemID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, errors.New("item_id is required"))
+		return
+	}
+	if err := st.AddToCollection(id, req.ItemID); err != nil {
+		writeCollectionErr(w, r, err)
+		return
+	}
+	h.writeCollectionWithItems(w, r, st, id, http.StatusOK)
+}
+
+// localCollectionRemove takes one item out of a manual collection.
+func (h *handler) localCollectionRemove(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	id, ok := manualCollectionID(w, r, "id")
+	if !ok {
+		return
+	}
+	itemID, err := strconv.ParseInt(r.PathValue("item"), 10, 64)
+	if err != nil || itemID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
+		return
+	}
+	if err := st.RemoveFromCollection(id, itemID); err != nil {
+		writeCollectionErr(w, r, err)
+		return
+	}
+	h.writeCollectionWithItems(w, r, st, id, http.StatusOK)
+}
+
+// writeCollectionWithItems answers with the collection and its current members,
+// which is what the page renders after an edit.
+func (h *handler) writeCollectionWithItems(w http.ResponseWriter, r *http.Request, st LocalLibrary, id int64, status int) {
+	c, err := st.ManualCollection(id)
+	if err != nil {
+		writeCollectionErr(w, r, err)
+		return
+	}
+	if c == nil {
+		writeCollectionErr(w, r, scrape.ErrCollectionNotFound)
+		return
+	}
+	items, err := st.ManualCollectionItems(id)
+	if err != nil {
+		writeCollectionErr(w, r, err)
+		return
+	}
+	out := make([]localItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, h.toLocalItem(it))
+	}
+	writeJSON(w, status, map[string]any{
+		"collection": h.toLocalCollection(*c),
+		"items":      nonNil(out),
+		"editable":   true,
+	})
+}
+
+func orNotFound(err error) error {
+	if err == nil {
+		return scrape.ErrCollectionNotFound
+	}
+	return err
 }
 
 // decorateWatch fills play state on list items: movies/episodes from their
@@ -714,6 +933,19 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, doc)
 }
 
+// parseSearchKinds turns the search bar's `kind=movie,series` into store kinds.
+// Unknown values are dropped; an empty result means "no filter".
+func parseSearchKinds(raw string) []scrape.Kind {
+	var out []scrape.Kind
+	for _, part := range strings.Split(raw, ",") {
+		switch kind := scrape.Kind(strings.TrimSpace(part)); kind {
+		case scrape.KindMovie, scrape.KindSeries, scrape.KindEpisode:
+			out = append(out, kind)
+		}
+	}
+	return out
+}
+
 func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 	st := h.b.LocalLibrary()
 	if st == nil {
@@ -725,9 +957,29 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": []localItem{}, "total": 0})
 		return
 	}
+	// `by=person` searches cast and crew instead of titles.
+	byPerson := r.URL.Query().Get("by") == "person"
+	// `kind` is the type filter from the search bar (comma separated). Without
+	// it the call keeps its old behaviour: everything for a title search, and
+	// only movies/series for a person, because listing every episode a person
+	// appeared in buries the titles they are known for.
+	kinds := parseSearchKinds(r.URL.Query().Get("kind"))
+	if len(kinds) == 0 {
+		kinds = []scrape.Kind{scrape.KindMovie, scrape.KindSeries, scrape.KindEpisode}
+		if byPerson {
+			kinds = []scrape.Kind{scrape.KindMovie, scrape.KindSeries}
+		}
+	}
 	out := make([]localItem, 0)
-	for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries, scrape.KindEpisode} {
-		items, _, err := st.ListItems(scrape.Query{Kind: kind, Search: term, Limit: 30, Sort: scrape.SortTitle})
+	for _, kind := range kinds {
+		q := scrape.Query{Kind: kind, Limit: 30, Sort: scrape.SortTitle}
+		if byPerson {
+			q.Person = term
+			q.Limit = 60
+		} else {
+			q.Search = term
+		}
+		items, _, err := st.ListItems(q)
 		if err != nil {
 			writeErr(w, r, http.StatusInternalServerError, err)
 			return

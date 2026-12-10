@@ -117,6 +117,14 @@ type Collection struct {
 	EndYear  int    `json:"year_end,omitempty"`
 }
 
+// CollectionManualBase offsets the ids of user-made collections so they never
+// collide with the TMDB ids the scraper writes on items. TMDB ids are in the
+// thousands; anything at or above this base is a manual row.
+const CollectionManualBase int64 = 1 << 40
+
+// IsManualCollection reports whether id refers to a user-made collection.
+func IsManualCollection(id int64) bool { return id >= CollectionManualBase }
+
 // WatchInfo is the saved local playback progress of an item.
 type WatchInfo struct {
 	Position float64 `json:"position"`
@@ -143,7 +151,9 @@ type Query struct {
 	SeriesKey    string
 	CollectionID int64
 	Search       string
-	Genre        string
+	// Person matches cast/crew names instead of titles.
+	Person string
+	Genre  string
 	State        MatchState
 	Favorite     bool
 	Sort         Sort

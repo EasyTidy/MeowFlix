@@ -41,7 +41,10 @@ func (h *handler) libraryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/library/items", h.libItems)
 	mux.HandleFunc("GET /api/library/item/{id}", h.libItem)
 	mux.HandleFunc("GET /api/library/episodes/{series}", h.libEpisodes)
+	mux.HandleFunc("GET /api/library/persons", h.libPersons)
 	mux.HandleFunc("GET /api/library/image/{item}/{kind}", h.libImage)
+	mux.HandleFunc("POST /api/library/favorite", h.libFavorite)
+	mux.HandleFunc("POST /api/library/watched", h.libWatched)
 	mux.HandleFunc("POST /api/play", h.play)
 	mux.HandleFunc("POST /api/playstate", h.playstate)
 	mux.HandleFunc("GET /api/install", h.installStatus)
@@ -130,6 +133,7 @@ func (h *handler) libItems(w http.ResponseWriter, r *http.Request) {
 		ParentID:  q.Get("parent"),
 		Search:    strings.TrimSpace(q.Get("search")),
 		Genre:     q.Get("genre"),
+		PersonID:  q.Get("person"),
 		SortBy:    q.Get("sort"),
 		SortOrder: q.Get("order"),
 	}
@@ -221,6 +225,31 @@ func (h *handler) libEpisodes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"episodes": nonNil(eps)})
 }
 
+// libPersons resolves a cast/crew name to the server's people, so the page can
+// turn "Tom Hanks" into the id Items needs.
+func (h *handler) libPersons(w http.ResponseWriter, r *http.Request) {
+	lib, err := h.library()
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	search := strings.TrimSpace(r.URL.Query().Get("search"))
+	if search == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"people": []mediaserver.Person{}})
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 50 {
+		limit = 10
+	}
+	people, err := lib.Persons(r.Context(), search, limit)
+	if err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"people": nonNil(people)})
+}
+
 // libImage proxies an image from the media server so the page never needs
 // the server address or token (and CSP can stay 'self').
 func (h *handler) libImage(w http.ResponseWriter, r *http.Request) {
@@ -257,6 +286,60 @@ func (h *handler) libImage(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 	}
 	_, _ = w.Write(body)
+}
+
+// userState reaches the media-server writer; nil while the cast session is
+// unauthenticated, which is exactly when the buttons must not lie.
+func (h *handler) userState() (mediaserver.UserState, error) {
+	if s := h.b.UserState(); s != nil {
+		return s, nil
+	}
+	return nil, errNotConnected
+}
+
+// libFavorite toggles the favorite flag of a media-server item.
+func (h *handler) libFavorite(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ItemID   string `json:"item_id"`
+		Favorite bool   `json:"favorite"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ItemID == "" {
+		writeErr(w, r, http.StatusBadRequest, errors.New("item_id is required"))
+		return
+	}
+	st, err := h.userState()
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	if err := st.SetFavorite(r.Context(), req.ItemID, req.Favorite); err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item_id": req.ItemID, "favorite": req.Favorite})
+}
+
+// libWatched marks a media-server item played or unplayed. On a series the
+// server applies it to every episode.
+func (h *handler) libWatched(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ItemID  string `json:"item_id"`
+		Watched bool   `json:"watched"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ItemID == "" {
+		writeErr(w, r, http.StatusBadRequest, errors.New("item_id is required"))
+		return
+	}
+	st, err := h.userState()
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	if err := st.SetPlayed(r.Context(), req.ItemID, req.Watched); err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item_id": req.ItemID, "watched": req.Watched})
 }
 
 type playReq struct {

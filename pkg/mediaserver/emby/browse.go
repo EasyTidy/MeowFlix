@@ -257,6 +257,9 @@ func (c *Client) Items(ctx context.Context, iq mediaserver.ItemQuery) (*mediaser
 	if iq.Genre != "" {
 		q.Set("Genres", iq.Genre)
 	}
+	if iq.PersonID != "" {
+		q.Set("PersonIds", iq.PersonID)
+	}
 	var res itemsResult
 	if err := c.doJSON(ctx, "GET", "/Users/"+u+"/Items?"+q.Encode(), nil, &res); err != nil {
 		return nil, fmt.Errorf("items: %w", err)
@@ -266,6 +269,30 @@ func (c *Client) Items(ctx context.Context, iq mediaserver.ItemQuery) (*mediaser
 		total = iq.Start + len(res.Items) // search responses omit the count
 	}
 	return &mediaserver.ItemPage{Items: toDomainList(res.Items), Total: total}, nil
+}
+
+// Persons resolves a cast/crew name to the people the server indexes.
+func (c *Client) Persons(ctx context.Context, search string, limit int) ([]mediaserver.Person, error) {
+	if _, err := c.user(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(search) == "" {
+		return nil, nil
+	}
+	q := url.Values{
+		"SearchTerm": {search},
+		"Recursive":  {"true"},
+		"Limit":      {strconv.Itoa(clampLimit(limit))},
+	}
+	var res itemsResult
+	if err := c.doJSON(ctx, "GET", "/Persons?"+q.Encode(), nil, &res); err != nil {
+		return nil, fmt.Errorf("persons: %w", err)
+	}
+	out := make([]mediaserver.Person, 0, len(res.Items))
+	for _, p := range res.Items {
+		out = append(out, mediaserver.Person{ID: p.ID, Name: p.Name, HasImage: p.ImageTags["Primary"] != ""})
+	}
+	return out, nil
 }
 
 // Item fetches one item with full details (cast, studios, ...).

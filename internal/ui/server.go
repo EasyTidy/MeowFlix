@@ -141,6 +141,9 @@ type Backend interface {
 	InstallUpdate(ctx context.Context) error
 	// Library is the media server's library, or nil while not connected.
 	Library() mediaserver.Browser
+	// UserState writes favorites / played flags to the media server, or nil
+	// while not connected.
+	UserState() mediaserver.UserState
 	// Player drives local playback.
 	Player() Player
 	// InstallStatus reports the start methods (autostart, service, shortcut).

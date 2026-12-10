@@ -30,6 +30,35 @@ class _CollectionSource extends EmptyMediaSource {
   }
 }
 
+/// A hand-built box set: the page must offer the editing controls.
+class _EditableSource extends EmptyMediaSource {
+  final calls = <String>[];
+
+  @override
+  SourceCapabilities get caps =>
+      const SourceCapabilities(collections: true, collectionEdit: true);
+
+  @override
+  Future<MediaCollection?> collection(String id) async {
+    return const MediaCollection(
+      editable: true,
+      collection: MediaItem(id: '1099511627777', title: '我的合集', type: 'collection'),
+      items: [MediaItem(id: '1', title: '影片一', type: 'movie', year: 2001)],
+    );
+  }
+
+  @override
+  Future<void> renameCollection(String id, String name) async =>
+      calls.add('rename $id $name');
+
+  @override
+  Future<void> deleteCollection(String id) async => calls.add('delete $id');
+
+  @override
+  Future<void> removeFromCollection(String id, String itemId) async =>
+      calls.add('remove $id $itemId');
+}
+
 /// No bytes: poster cells paint their placeholder instead of dialling out.
 class _EmptyCache extends app.ImageCache {
   _EmptyCache() : super(ApiClient(baseUrl: 'http://test/', language: 'zh'));
@@ -58,5 +87,40 @@ void main() {
     // The header and the first movie share a title, so two occurrences.
     expect(find.text('速度与激情'), findsNWidgets(2));
     expect(find.text('速度与激情2'), findsOneWidget);
+    // A franchise collection is rebuilt by the scraper, so it offers no edits.
+    expect(find.text('添加影片'), findsNothing);
+  });
+
+  testWidgets('offers rename and delete only for hand-built collections',
+      (tester) async {
+    final source = _EditableSource();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          mediaSourceProvider.overrideWithValue(source),
+          app.imageCacheProvider.overrideWithValue(_EmptyCache()),
+          i18nProvider.overrideWithValue(I18n('zh')),
+        ],
+        child: MaterialApp(
+          theme: meowTheme(Brightness.dark),
+          home: const Scaffold(body: CollectionPage(id: '1099511627777')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('添加影片'), findsOneWidget);
+    expect(find.byTooltip('重命名'), findsOneWidget);
+    expect(find.byTooltip('删除合集'), findsOneWidget);
+    expect(find.byTooltip('从合集移除'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('重命名'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), '新合集名');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(source.calls, ['rename 1099511627777 新合集名']);
   });
 }

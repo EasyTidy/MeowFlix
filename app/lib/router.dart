@@ -62,8 +62,22 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/search',
-            builder: (_, state) =>
-                SearchPage(query: state.uri.queryParameters['q']),
+            builder: (_, state) {
+              final params = state.uri.queryParameters;
+              return SearchPage(
+                query: params['q'],
+                byPerson: params['by'] == 'person',
+                kinds: params['kind'],
+                // Absent means "follow the shell's source", which is what a
+                // link from a detail page wants.
+                useServer: switch (params['src']) {
+                  'server' => true,
+                  'local' => false,
+                  _ => null,
+                },
+                serverId: int.tryParse(params['server'] ?? '') ?? 0,
+              );
+            },
           ),
           GoRoute(
             path: '/settings',

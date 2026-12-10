@@ -59,7 +59,32 @@ class _FakeSource implements MediaSource {
       const MediaInfo();
 
   @override
-  Future<List<MediaItem>> search(String query) async => const [];
+  Future<List<MediaItem>> search(
+    String query, {
+    bool byPerson = false,
+    Set<String> kinds = allMediaKinds,
+  }) async =>
+      const [];
+
+  @override
+  Future<MediaItem> createCollection(String name) async =>
+      throw UnsupportedError('unused');
+
+  @override
+  Future<void> renameCollection(String id, String name) async =>
+      throw UnsupportedError('unused');
+
+  @override
+  Future<void> deleteCollection(String id) async =>
+      throw UnsupportedError('unused');
+
+  @override
+  Future<void> addToCollection(String id, String itemId) async =>
+      throw UnsupportedError('unused');
+
+  @override
+  Future<void> removeFromCollection(String id, String itemId) async =>
+      throw UnsupportedError('unused');
 
   @override
   Future<void> play(

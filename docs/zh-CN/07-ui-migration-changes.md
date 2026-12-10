@@ -1028,7 +1028,7 @@ func nonNil[T any](s []T) []T {
 | 检查 | 结果 |
 |---|---|
 | `flutter analyze` | No issues found（app 与 `docs/design/lumen_ui`） |
-| `flutter test` | 108 / 108 通过，新增 9 例 `lib_source_test.dart`（形状映射、查询参数、resume 当 hero、季参数、搜索、播放与传输端点、不支持操作的报错、图片 URL 宽度）、1 例 `LumenSelect` 焦点外环回归、1 例「配置文件服务器显示已连接」与 3 例品牌标识 |
+| `flutter test` | 119 / 119 通过，新增 9 例 `lib_source_test.dart`（形状映射、查询参数、resume 当 hero、季参数、搜索、播放与传输端点、不支持操作的报错、图片 URL 宽度）、1 例 `LumenSelect` 焦点外环回归、1 例「配置文件服务器显示已连接」、3 例品牌标识、2 例合集编辑与 3 例本地合集端点 |
 | 设计稿包 | 8 处 `package:flutter/material.dart` 换 `material_ui` 并补依赖；顺带修掉此前从未被分析的嵌套类 / 缺字段 / 多余空断言 |
 
 **品牌标识**：标题栏与等待页原本各画一个铜金渐变圆当占位。改为 `core/brand.dart` 的 `BrandLogo`，读仓库根 `assets/logo-{classic,line,night,screen}.png`（拷到 `app/assets/logos/`），样式取 `status.icon`（即 `tray.icon`），未知值回落 classic——与托盘图标保持同一套。窗口图标同步换成同一张：`app_icon.ico` 用 16/24/32/48/64/128 的**未压缩 BMP 条目** + 256 的 PNG 条目（全部用 PNG 时 `System.Drawing.Icon` 这类 GDI+ 消费者会解出花屏，Windows 也只保证 256 支持 PNG），macOS `AppIcon.appiconset` 的 7 张按 `Contents.json` 尺寸重生成。
@@ -1038,4 +1038,45 @@ func nonNil[T any](s []T) []T {
 顺带查清日志里的 `WebSocket 404`：用真实 token 直接探 `wss://<host>/embywebsocket` 与 `/socket` 都是 404，而同一 token 的 `/System/Info/Public` 与 `/api/library/*` 正常。服务端是 Emby 4.9.5（`ServerName: Sugar-NAS`），说明反向代理没放行 WebSocket 路径。影响面仅是「网页端点 Play On 投屏」，浏览与播放走 HTTP 不受影响，因此 UI 仍显示已连接。
 
 **下拉选完仍高亮**：`LumenSelect` 打开时 `requestFocus()` 让 Esc 可用，关闭后焦点仍停在触发器上，`FocusableActionDetector` 的焦点高亮保持 true，控件就一直画金色外环。改为关闭即清高亮，并记住这次聚焦来自指针（`_focusFromPointer`），指针聚焦不再画环；Esc 收起时 `keepRing` 保留环，键盘用户仍有可见焦点。测试断言触发器的 `foregroundDecoration` 边框色：打开时是 accent，选完回到 hairline。
+
+### 30.8 三个后端缺口补齐（2026-12-10）
+
+排期里挂着的三项「依赖后端改动」全部落地。
+
+**演职员搜索**
+
+`items.people` 存的是 JSON 数组，所以按人查就是匹配这条 JSON 的 `name` 字段：
+
+```sql
+-- personNeedle 用 json.Marshal 生成 `"name":"Tom Hanks"`，带引号才能不误伤 "Tommy"
+people LIKE ?
+```
+
+`GET /api/local/search?q=&by=person` 只查 movie / series（一集的演员表会把代表作淹没），上限 60 条。前端 `MediaSource.search(query, {byPerson})`，详情页点演职员即跳 `/search?q=名字&by=person`，搜索页把 `by` 一起写进地址并显示「演职员：xxx」。媒体服务器没有「按人搜条目」的参数，因此先 `GET /Persons?SearchTerm=` 拿 `PersonID`，再 `GET /Items?PersonIds=`——为此给 `ItemQuery` 加了 `PersonID`，`Browser` 加了 `Persons`。
+
+**手动合集**
+
+TMDB 合集是从刮削结果派生出来的（`items.collection_id`），每次匹配都会重写，不能直接编辑。因此另建两张表并把两类合集塞进同一个 id 空间：
+
+| 表 | 用途 |
+|---|---|
+| `manual_collections` | 名字、时间戳 |
+| `manual_collection_items` | 成员，`ON DELETE CASCADE` 跟着条目一起清理 |
+
+手动合集的公开 id = 行 id + `CollectionManualBase`（`1 << 40`），TMDB id 都是几千，两者不会撞。`localCollection` 按 id 是否越界分流：手动合集读成员表（保持加入顺序），派生合集仍按年份排序。写入端点 `POST/PUT/DELETE /api/local/collections[/{id}]` 与 `POST/DELETE /api/local/collection/{id}/items`，对 TMDB id 一律回 409（改了也会被下次刮削覆盖，不如明说）。详情页对 `editable` 的合集显示「添加影片 / 重命名 / 删除」，每张卡右上角有移除按钮；合集列表页多一个「新建合集」。
+
+**媒体服务器收藏与已看**
+
+新增 `mediaserver.UserState`（`SetFavorite` / `SetPlayed`），Emby 侧映射到 `POST/DELETE /Users/{userId}/FavoriteItems/{itemId}` 与 `PlayedItems/{itemId}`；API-key 模式下没有 user id，`c.user()` 直接返回 `ErrNoUser`，比让服务端回 404 更好查。`ui.Backend` 加 `UserState()`，`POST /api/library/favorite` 与 `/api/library/watched` 走它，前端 `LibSource` 的两个方法从抛 501 改成真实 POST，`caps.favorites` 打开。
+
+**验证**
+
+| 检查 | 结果 |
+|---|---|
+| `go build ./...` / `go test ./...` | 全通过（新增 3 例手动合集、1 例按人查、4 例 Emby 用户状态、1 例 Emby 人员端点） |
+| 手动合集 API | 新建 → 加 3 部 → 详情 `editable=true` → 列表可见 → 删除后 GET 回 404；UTF-8 名称、改名、TMDB id 写 409 均实测 |
+| 按人搜索 | 给演示条目写入 `{"name":"测试演员"}` 后 `by=person` 命中 1 条、同词按标题命中 0 条，随后还原数据 |
+| 媒体服务器已看 | 直连 Emby 读 `UserData.Played`：标记前 False → 经 `/api/library/watched` 置 True → 取消回 False |
+| `flutter analyze` / `flutter test` | No issues；119 / 119 |
+| 真机 | `/collections` 显示「新建合集」与手动合集；`/collection/{id}` 显示添加/改名/删除与逐卡移除 |
 

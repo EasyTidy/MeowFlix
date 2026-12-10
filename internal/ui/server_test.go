@@ -54,6 +54,7 @@ func (f *fakeBackend) CheckUpdate(context.Context) (*update.Result, error) {
 }
 func (f *fakeBackend) InstallUpdate(context.Context) error { return nil }
 func (f *fakeBackend) Library() mediaserver.Browser        { return nil }
+func (f *fakeBackend) UserState() mediaserver.UserState    { return nil }
 func (f *fakeBackend) Player() Player                      { return nil }
 func (f *fakeBackend) InstallStatus() install.Status       { return install.Status{} }
 func (f *fakeBackend) IsService() bool                     { return false }

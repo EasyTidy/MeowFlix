@@ -16,7 +16,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 10
+const schemaVersion = 11
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -84,6 +84,18 @@ CREATE TABLE IF NOT EXISTS emby_servers (
 	device_name     TEXT NOT NULL DEFAULT '',
 	skip_tls_verify INTEGER NOT NULL DEFAULT 0,
 	created_at      INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS manual_collections (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	name       TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS manual_collection_items (
+	collection_id INTEGER NOT NULL REFERENCES manual_collections(id) ON DELETE CASCADE,
+	item_id       INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+	added_at      INTEGER NOT NULL,
+	PRIMARY KEY (collection_id, item_id)
 );
 CREATE TABLE IF NOT EXISTS scrape_runs (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -672,6 +684,17 @@ func (s *Store) UpsertItems(libraryID int64, items []*Item) error {
 }
 
 // ListItems returns a page of items and the total count matching q.
+// personNeedle renders the JSON fragment a stored cast entry carries, so the
+// LIKE matches the whole name field (quotes and escapes included) and "Tom"
+// does not also hit "Tommy".
+func personNeedle(name string) string {
+	b, err := json.Marshal(map[string]string{"name": name})
+	if err != nil || len(b) < 2 {
+		return `"name":` + name
+	}
+	return string(b[1 : len(b)-1]) // `"name":"Tom Hanks"`
+}
+
 func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	where := []string{"1=1"}
 	args := []any{}
@@ -695,6 +718,10 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 		where = append(where, "(title LIKE ? OR overview LIKE ?)")
 		like := "%" + q.Search + "%"
 		args = append(args, like, like)
+	}
+	if q.Person != "" {
+		where = append(where, "people LIKE ?")
+		args = append(args, "%"+personNeedle(q.Person)+"%")
 	}
 	if q.Genre != "" {
 		where = append(where, "genres LIKE ?")

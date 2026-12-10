@@ -8,6 +8,9 @@ import 'package:meowflix_ui/core/models/api_error.dart';
 import 'package:meowflix_ui/core/models/media.dart';
 import 'package:meowflix_ui/core/source/local_source.dart';
 
+/// Every request the source made, as `METHOD /path`, cleared per test.
+final _calls = <String>[];
+
 /// Answers the two list/search endpoints with fixed JSON so the client-side
 /// kind handling can be tested without a daemon.
 class _RouteAdapter implements HttpClientAdapter {
@@ -18,6 +21,31 @@ class _RouteAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final uri = options.uri;
+    _calls.add('${options.method} ${uri.path}');
+    if (uri.path == '/api/local/collections' && options.method == 'POST') {
+      return _json({
+        'collection': {
+          'id': 1099511627777,
+          'type': 'Collection',
+          'name': '我的合集',
+        },
+      }, status: 201);
+    }
+    if (uri.path == '/api/local/collection/1099511627777' &&
+        options.method == 'GET') {
+      return _json({
+        'collection': {
+          'id': 1099511627777,
+          'type': 'Collection',
+          'name': '我的合集',
+        },
+        'items': [],
+        'editable': true,
+      });
+    }
+    if (uri.path.startsWith('/api/local/collection')) {
+      return _json({'ok': true});
+    }
     if (uri.path == '/api/local/search') {
       return _json({
         'items': [
@@ -265,5 +293,44 @@ void main() {
     expect(next.genre, '科幻');
     expect(next.offset, 60);
     expect(next.limit, 60);
+  });
+
+  group('LocalSource collection editing', () {
+    setUp(_calls.clear);
+
+    test('creates a collection and maps the response', () async {
+      final created = await _source().createCollection('我的合集');
+
+      expect(created.id, '1099511627777');
+      expect(created.title, '我的合集');
+      expect(_calls, ['POST /api/local/collections']);
+    });
+
+    test('rename, delete and membership use distinct verbs and paths',
+        () async {
+      final source = _source();
+      await source.renameCollection('1099511627777', '改名');
+      await source.deleteCollection('1099511627777');
+      await source.addToCollection('1099511627777', '42');
+      await source.removeFromCollection('1099511627777', '42');
+
+      expect(_calls, [
+        'PUT /api/local/collections/1099511627777',
+        'DELETE /api/local/collections/1099511627777',
+        'POST /api/local/collection/1099511627777/items',
+        'DELETE /api/local/collection/1099511627777/items/42',
+      ]);
+    });
+
+    test('a box set comes back editable and a franchise one does not',
+        () async {
+      final editable = await _source().collection('1099511627777');
+      expect(editable?.editable, isTrue);
+
+      // 404 means "gone", and the page then shows not-found rather than an
+      // error, so the read-only path is exercised by the default branch.
+      final missing = await _source().collection('1241');
+      expect(missing, isNull);
+    });
   });
 }

@@ -1,5 +1,4 @@
 import '../api/api_client.dart';
-import '../models/api_error.dart';
 import '../models/media.dart';
 import 'media_source.dart';
 
@@ -18,12 +17,12 @@ class LibSource implements MediaSource {
 
   static const SourceCapabilities _caps = SourceCapabilities(
     collections: true,
-    favorites: false,
+    favorites: true,
     genres: false,
     versions: false,
     seasons: true,
     libraryFilter: true,
-    peopleSearch: false,
+    peopleSearch: true,
   );
 
   @override
@@ -70,15 +69,58 @@ class LibSource implements MediaSource {
         _ => null,
       };
 
+  /// Emby names its types in PascalCase (`Movie`), the filter bar in lowercase.
+  static const _typeNames = {
+    'movie': 'Movie',
+    'series': 'Series',
+    'episode': 'Episode',
+  };
+
+  static String _typesParam(Set<String> kinds) {
+    final names = <String>[
+      for (final kind in kinds)
+        if (_typeNames[kind] case final type?) type,
+    ]..sort();
+    return names.join(',');
+  }
+
   @override
-  Future<List<MediaItem>> search(String query) async {
+  Future<List<MediaItem>> search(
+    String query, {
+    bool byPerson = false,
+    Set<String> kinds = allMediaKinds,
+  }) async {
     final q = query.trim();
-    if (q.isEmpty) return const [];
+    if (q.isEmpty || kinds.isEmpty) return const [];
+    final types = _typesParam(kinds);
+    if (types.isEmpty) return const [];
+    if (!byPerson) {
+      final json = await _client.get<Map<String, dynamic>>(
+        'api/library/items',
+        query: {'search': q, 'start': 0, 'limit': 500, 'type': types},
+      );
+      return _items(json['items']);
+    }
+    // Emby cannot filter items by name, so resolve the person first and then
+    // list what they appear in.
+    final people = await _client.get<Map<String, dynamic>>(
+      'api/library/persons',
+      query: {'search': q, 'limit': 5},
+    );
+    final id = _firstPersonId(people['people']);
+    if (id.isEmpty) return const [];
     final json = await _client.get<Map<String, dynamic>>(
       'api/library/items',
-      query: {'search': q, 'start': 0, 'limit': 500},
+      query: {'person': id, 'start': 0, 'limit': 200, 'type': types},
     );
     return _items(json['items']);
+  }
+
+  static String _firstPersonId(Object? raw) {
+    if (raw is! List || raw.isEmpty) return '';
+    final first = raw.first;
+    if (first is! Map) return '';
+    return first['id']?.toString() ?? '';
   }
 
   @override
@@ -181,21 +223,43 @@ class LibSource implements MediaSource {
     );
   }
 
+  // Box sets on a media server are the server's own; editing them here would
+  // only work for that one backend.
   @override
-  Future<void> setWatched(String id, bool watched) async =>
-      throw ApiException(
-        statusCode: 501,
-        code: 'unsupported',
-        message: 'the connected library does not support watched flags',
-      );
+  Future<MediaItem> createCollection(String name) async =>
+      throw UnsupportedError('the connected library does not own collections');
 
   @override
-  Future<void> setFavorite(String id, bool favorite) async =>
-      throw ApiException(
-        statusCode: 501,
-        code: 'unsupported',
-        message: 'the connected library does not support favorites',
-      );
+  Future<void> renameCollection(String id, String name) async =>
+      throw UnsupportedError('the connected library does not own collections');
+
+  @override
+  Future<void> deleteCollection(String id) async =>
+      throw UnsupportedError('the connected library does not own collections');
+
+  @override
+  Future<void> addToCollection(String id, String itemId) async =>
+      throw UnsupportedError('the connected library does not own collections');
+
+  @override
+  Future<void> removeFromCollection(String id, String itemId) async =>
+      throw UnsupportedError('the connected library does not own collections');
+
+  @override
+  Future<void> setWatched(String id, bool watched) async {
+    await _client.post<void>(
+      'api/library/watched',
+      body: {'item_id': id, 'watched': watched},
+    );
+  }
+
+  @override
+  Future<void> setFavorite(String id, bool favorite) async {
+    await _client.post<void>(
+      'api/library/favorite',
+      body: {'item_id': id, 'favorite': favorite},
+    );
+  }
 
   @override
   Uri imageUrl(ImageRef ref, {int? width}) {

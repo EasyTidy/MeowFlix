@@ -31,13 +31,32 @@ abstract class MediaSource {
   /// One collection and its movies, or null when it no longer exists.
   Future<MediaCollection?> collection(String id);
 
+  /// Creates an empty hand-built collection and returns it.
+  Future<MediaItem> createCollection(String name);
+
+  /// Renames a hand-built collection.
+  Future<void> renameCollection(String id, String name);
+
+  /// Deletes a hand-built collection. Its movies stay in the library.
+  Future<void> deleteCollection(String id);
+
+  /// Adds one item to a hand-built collection.
+  Future<void> addToCollection(String id, String itemId);
+
+  /// Removes one item from a hand-built collection.
+  Future<void> removeFromCollection(String id, String itemId);
+
   /// File versions, audio tracks and chapters for one item. [path] selects a
   /// version to probe; empty probes the first version.
   Future<MediaInfo> mediaInfo(String id, {String? path});
 
-  /// Keyword search across every kind the source indexes (movies, series and
-  /// episodes for the local library).
-  Future<List<MediaItem>> search(String query);
+  /// Keyword search over the kinds in [kinds] ([allMediaKinds] by default).
+  /// [byPerson] matches cast/crew names instead of titles.
+  Future<List<MediaItem>> search(
+    String query, {
+    bool byPerson = false,
+    Set<String> kinds = allMediaKinds,
+  });
 
   /// Plays [id]. [path] picks a file version and [audio] a 1-based audio
   /// ordinal (0 = player default).
@@ -94,11 +113,36 @@ class EmptyMediaSource implements MediaSource {
   Future<MediaCollection?> collection(String id) async => null;
 
   @override
+  Future<MediaItem> createCollection(String name) async =>
+      throw UnsupportedError('no source yet');
+
+  @override
+  Future<void> renameCollection(String id, String name) async =>
+      throw UnsupportedError('no source yet');
+
+  @override
+  Future<void> deleteCollection(String id) async =>
+      throw UnsupportedError('no source yet');
+
+  @override
+  Future<void> addToCollection(String id, String itemId) async =>
+      throw UnsupportedError('no source yet');
+
+  @override
+  Future<void> removeFromCollection(String id, String itemId) async =>
+      throw UnsupportedError('no source yet');
+
+  @override
   Future<MediaInfo> mediaInfo(String id, {String? path}) async =>
       const MediaInfo();
 
   @override
-  Future<List<MediaItem>> search(String query) async => const [];
+  Future<List<MediaItem>> search(
+    String query, {
+    bool byPerson = false,
+    Set<String> kinds = allMediaKinds,
+  }) async =>
+      const [];
 
   @override
   Future<void> play(

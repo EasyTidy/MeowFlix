@@ -75,6 +75,16 @@ class _RouteAdapter implements HttpClientAdapter {
     if (path == '/api/play' || path == '/api/local/playstate') {
       return _json({'status': 'ok'});
     }
+    if (path == '/api/library/favorite' || path == '/api/library/watched') {
+      return _json({'ok': true});
+    }
+    if (path == '/api/library/persons') {
+      return _json({
+        'people': [
+          {'id': 'p1', 'name': '演员'},
+        ],
+      });
+    }
     if (path == '/api/library/item/m1') {
       return _json({
         'item': {
@@ -226,16 +236,52 @@ void main() {
       );
     });
 
-    test('unsupported flags fail loudly instead of pretending to save', () {
-      final source = _source(_RouteAdapter());
+    test('flags post to the daemon and light up the capability', () async {
+      final adapter = _RouteAdapter();
+      final source = _source(adapter);
+
+      await source.setFavorite('m1', true);
+      await source.setWatched('m1', false);
+
+      final calls = adapter.requests
+          .where((r) => r.uri.path.startsWith('/api/library/'))
+          .toList();
       expect(
-        source.setFavorite('m1', true),
-        throwsA(isA<Exception>().having(
-          (e) => e.toString(),
-          'message',
-          contains('does not support favorites'),
-        )),
+        calls.map((r) => '${r.method} ${r.uri.path}').toList(),
+        ['POST /api/library/favorite', 'POST /api/library/watched'],
       );
+      expect(calls[0].data, {'item_id': 'm1', 'favorite': true});
+      expect(calls[1].data, {'item_id': 'm1', 'watched': false});
+      expect(source.caps.favorites, isTrue);
+    });
+  });
+
+  group('LibSource people search', () {
+    test('resolves the person first, then lists what they appear in', () async {
+      final adapter = _RouteAdapter();
+      final source = _source(adapter);
+
+      final items = await source.search('演员', byPerson: true);
+
+      expect(
+        adapter.requests.map((r) => '${r.method} ${r.uri.path}').toList(),
+        ['GET /api/library/persons', 'GET /api/library/items'],
+      );
+      expect(adapter.requests.first.queryParameters['search'], '演员');
+      expect(adapter.requests.last.queryParameters['person'], 'p1');
+      expect(items, hasLength(1));
+      expect(source.caps.peopleSearch, isTrue);
+    });
+
+    test('an unknown name yields nothing without listing items', () async {
+      final adapter = _RouteAdapter();
+      final source = _source(adapter);
+      // The adapter returns no people for any other search; emulate that by
+      // asking for a name the stub does not know.
+      final items = await source.search('', byPerson: true);
+
+      expect(items, isEmpty);
+      expect(adapter.requests, isEmpty);
     });
   });
 

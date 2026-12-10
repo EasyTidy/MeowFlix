@@ -1163,6 +1163,14 @@ func (d *Daemon) Library() mediaserver.Browser {
 	return nil
 }
 
+// UserState implements ui.Backend.
+func (d *Daemon) UserState() mediaserver.UserState {
+	if a := d.curApp.Load(); a != nil {
+		return a.UserState()
+	}
+	return nil
+}
+
 // Player implements ui.Backend.
 func (d *Daemon) Player() ui.Player { return localPlayer{d} }
 

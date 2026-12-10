@@ -1,3 +1,4 @@
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -990,14 +991,16 @@ class _EpisodeTile extends StatelessWidget {
 }
 
 
-class _CastRow extends StatelessWidget {
+class _CastRow extends ConsumerWidget {
   const _CastRow({required this.people});
 
   final List<MediaPerson> people;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
+    // Only sources that can search by person make the faces clickable.
+    final searchable = ref.watch(mediaSourceProvider).caps.peopleSearch;
     return SizedBox(
       height: 132,
       child: ListView.separated(
@@ -1007,7 +1010,7 @@ class _CastRow extends StatelessWidget {
         separatorBuilder: (_, __) => const SizedBox(width: 16),
         itemBuilder: (context, index) {
           final person = people[index];
-          return SizedBox(
+          final cell = SizedBox(
             width: 84,
             child: Column(
               children: [
@@ -1039,6 +1042,19 @@ class _CastRow extends StatelessWidget {
                     style: TextStyle(color: tokens.muted, fontSize: 11),
                   ),
               ],
+            ),
+          );
+          if (!searchable) return cell;
+          // Tapping a face lists everything that person appears in.
+          return Semantics(
+            button: true,
+            label: person.name,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => context.go(
+                '/search?q=${Uri.encodeQueryComponent(person.name)}&by=person',
+              ),
+              child: cell,
             ),
           );
         },

@@ -413,6 +413,15 @@ final mediaSourceProvider = Provider<MediaSource>((ref) {
   sessionProvider,
 ]);
 
+/// The source a search runs against. Unlike [mediaSourceProvider] this follows
+/// the search bar's own scope: the local index by default, the media server
+/// when that box is ticked, whatever the shell's global mode is.
+final searchSourceProvider =
+    Provider.family<MediaSource, bool>((ref, useServer) {
+  final client = ref.watch(apiClientProvider);
+  return useServer ? LibSource(client) : LocalSource(client);
+}, dependencies: [apiClientProvider, sessionProvider]);
+
 /// Saved media servers and the current selection. Read by the source picker
 /// and refreshed after a runtime switch.
 final embyServersProvider =

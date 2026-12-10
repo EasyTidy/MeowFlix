@@ -19,7 +19,8 @@ class LocalSource implements MediaSource {
     versions: true,
     seasons: true,
     libraryFilter: true,
-    peopleSearch: false,
+    peopleSearch: true,
+    collectionEdit: true,
   );
 
   @override
@@ -81,12 +82,22 @@ class LocalSource implements MediaSource {
   }
 
   @override
-  Future<List<MediaItem>> search(String query) async {
+  Future<List<MediaItem>> search(
+    String query, {
+    bool byPerson = false,
+    Set<String> kinds = allMediaKinds,
+  }) async {
     final q = query.trim();
-    if (q.isEmpty) return const [];
+    if (q.isEmpty || kinds.isEmpty) return const [];
     final json = await _client.get<Map<String, dynamic>>(
       'api/local/search',
-      query: {'q': q},
+      query: {
+        'q': q,
+        if (byPerson) 'by': 'person',
+        // Sorted so the same filter always produces the same request (and the
+        // adapter in the tests can assert on it).
+        'kind': (kinds.toList()..sort()).join(','),
+      },
     );
     return _items(json['items']);
   }
@@ -133,6 +144,9 @@ class LocalSource implements MediaSource {
       return MediaCollection(
         collection: fromJson(raw),
         items: _items(json['items']),
+        // The daemon marks hand-built box sets; franchise ones are rebuilt on
+        // every match and must stay read-only.
+        editable: json['editable'] == true,
       );
     } on ApiException catch (e) {
       // The daemon answers 404 for a collection that disappeared; that is a
@@ -141,6 +155,34 @@ class LocalSource implements MediaSource {
       rethrow;
     }
   }
+
+  @override
+  Future<MediaItem> createCollection(String name) async {
+    final json = await _client.post<Map<String, dynamic>>(
+      'api/local/collections',
+      body: {'name': name},
+    );
+    return fromJson(json['collection'] as Map<String, dynamic>);
+  }
+
+  @override
+  Future<void> renameCollection(String id, String name) =>
+      _client.put<void>('api/local/collections/$id', body: {'name': name});
+
+  @override
+  Future<void> deleteCollection(String id) =>
+      _client.delete<void>('api/local/collections/$id');
+
+  @override
+  Future<void> addToCollection(String id, String itemId) =>
+      _client.post<void>(
+        'api/local/collection/$id/items',
+        body: {'item_id': int.parse(itemId)},
+      );
+
+  @override
+  Future<void> removeFromCollection(String id, String itemId) =>
+      _client.delete<void>('api/local/collection/$id/items/$itemId');
 
   @override
   Future<MediaInfo> mediaInfo(String id, {String? path}) async {

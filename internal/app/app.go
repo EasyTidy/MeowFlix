@@ -276,6 +276,14 @@ func (a *App) Library() mediaserver.Browser {
 	return nil
 }
 
+// UserState writes favorites / played flags through the authenticated client.
+func (a *App) UserState() mediaserver.UserState {
+	if c := a.client.Load(); c != nil {
+		return c
+	}
+	return nil
+}
+
 // Play casts a queue to the local player, like "Play On" from the web client.
 func (a *App) Play(itemIDs []string, startIndex int, startTicks int64) error {
 	c := a.ctrl.Load()

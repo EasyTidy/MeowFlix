@@ -83,6 +83,9 @@ type ItemQuery struct {
 	Start     int
 	Limit     int
 	Genre     string
+	// PersonID restricts the listing to one cast/crew member, which is how a
+	// person page is built.
+	PersonID string
 }
 
 // Image is an image response body; the caller closes it.
@@ -99,6 +102,9 @@ type Browser interface {
 	NextUp(ctx context.Context, limit int) ([]LibraryItem, error)
 	Latest(ctx context.Context, parentID string, limit int) ([]LibraryItem, error)
 	Items(ctx context.Context, q ItemQuery) (*ItemPage, error)
+	// Persons resolves cast/crew names to people the server indexes, so a name
+	// can be turned into a PersonID for Items.
+	Persons(ctx context.Context, search string, limit int) ([]Person, error)
 	Item(ctx context.Context, id string) (*LibraryItem, error)
 	Seasons(ctx context.Context, seriesID string) ([]LibraryItem, error)
 	Episodes(ctx context.Context, seriesID, seasonID string) ([]LibraryItem, error)
