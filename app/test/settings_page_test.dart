@@ -4,7 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
 import 'package:meowflix_ui/core/models/config_doc.dart';
+import 'package:meowflix_ui/core/models/emby_server.dart';
+import 'package:meowflix_ui/core/models/status.dart';
 import 'package:meowflix_ui/core/providers.dart';
+import 'package:meowflix_ui/core/source/media_source.dart';
 import 'package:meowflix_ui/core/theme/tokens.dart';
 import 'package:meowflix_ui/core/widgets/lumen.dart';
 import 'package:meowflix_ui/features/settings/general_page.dart';
@@ -85,6 +88,20 @@ Future<GoRouter> _pumpSettings(WidgetTester tester) async {
 
 String _location(GoRouter router) =>
     router.routerDelegate.currentConfiguration.uri.path;
+
+/// A daemon that has authenticated with the media server.
+class _ConnectedStatus extends StatusNotifier {
+  @override
+  DaemonStatus? build() => const DaemonStatus(
+        apiLevel: 1,
+        version: 'dev',
+        state: 'running',
+        language: 'zh',
+        theme: 'dark',
+        nav: 'top',
+        connected: true,
+      );
+}
 
 void main() {
   testWidgets('the settings home lists every category as a card, not a form',
@@ -184,5 +201,45 @@ void main() {
       final box = tester.getRect(find.byKey(control));
       expect(box.top, greaterThanOrEqualTo(label.bottom));
     });
+  });
+
+  testWidgets('the source card reports a config-file server as connected',
+      (tester) async {
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final router = _router();
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          configProvider.overrideWith((ref) async => _config),
+          i18nProvider.overrideWithValue(I18n('zh')),
+          statusProvider.overrideWith(_ConnectedStatus.new),
+          sourceModeProvider.overrideWith((ref) => SourceMode.lib),
+          // A server typed into the settings form lives in the config file, not
+          // in the saved-server table this endpoint lists.
+          embyServersProvider.overrideWith(
+            (ref) async =>
+                const EmbyServers(configAddress: 'https://emby.example.com'),
+          ),
+        ],
+        child: MaterialApp.router(
+          theme: meowTheme(Brightness.dark),
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    router.go('/settings/emby');
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('配置文件：https://emby.example.com · 已连接'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('· 未连接'), findsNothing);
   });
 }

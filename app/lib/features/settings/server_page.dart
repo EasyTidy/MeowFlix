@@ -47,11 +47,19 @@ class _ServerState extends SettingsTabState<ServerSettingsPage> {
   Widget _sourceSection(I18n i18n) {
     final mode = ref.watch(sourceModeProvider);
     final useLib = ref.watch(useLibSourceProvider);
+    final connected = ref.watch(statusProvider)?.connected ?? false;
     final servers = ref.watch(embyServersProvider);
-    final selected = servers.asData?.value.selected;
+    final saved = servers.asData?.value;
+    final selected = saved?.selected;
+    // A server set in the config file is not in the saved list, yet it is the
+    // one the daemon actually authenticates against.
+    final configAddress = saved?.configAddress ?? '';
 
     final activeName = useLib
-        ? selected?.name ?? i18n.t('settings.sourceNotConnected')
+        ? (selected?.name ??
+            (configAddress.isEmpty
+                ? i18n.t('settings.sourceNotConnected')
+                : configAddress))
         : i18n.t('settings.sourceLocal');
 
     return SettingsSection(
@@ -75,14 +83,26 @@ class _ServerState extends SettingsTabState<ServerSettingsPage> {
           label: i18n.t('settings.sourceActive', {'name': activeName}),
           child: servers.when(
             data: (data) {
-              // Nothing to pick yet. Only the media-server mode treats that as
-              // a problem; in local mode the empty list is expected.
+              if (!useLib) {
+                return SettingsNotice(text: i18n.t('settings.sourceLocal'));
+              }
+              // Nothing saved: the server may still come from the config file,
+              // which is what the daemon authenticates against.
               if (data.servers.isEmpty) {
+                if (data.configAddress.isEmpty) {
+                  return SettingsNotice(
+                    text: i18n.t('settings.sourceNotConnected'),
+                    error: true,
+                  );
+                }
                 return SettingsNotice(
-                  text: useLib
-                      ? i18n.t('settings.sourceNotConnected')
-                      : i18n.t('settings.sourceLocal'),
-                  error: useLib,
+                  text: i18n.t('settings.sourceFromConfig', {
+                    'address': data.configAddress,
+                    'state': connected
+                        ? i18n.t('settings.sourceConnected')
+                        : i18n.t('settings.sourceNotConnected'),
+                  }),
+                  error: !connected,
                 );
               }
               return SettingsSelect<int>(

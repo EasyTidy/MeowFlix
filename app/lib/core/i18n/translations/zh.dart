@@ -172,6 +172,8 @@ const Map<String, String> zhMessages = {
   'settings.sourceHint': '自动：本地媒体库有条目时用它，否则用已连接的媒体服务器。',
   'settings.sourceActive': '当前来源：{name}',
   'settings.sourceNotConnected': '未连接',
+  'settings.sourceConnected': '已连接',
+  'settings.sourceFromConfig': '配置文件：{address} · {state}',
   'settings.sourceSwitchFailed': '切换服务器失败：{msg}',
   'settings.parseError': '配置文件解析失败：{msg}',
   'settings.configChanged': '配置文件已被其他窗口修改；重新加载后再保存。',

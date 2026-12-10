@@ -172,6 +172,8 @@ const Map<String, String> enMessages = {
   'settings.sourceHint': 'Auto uses the local library when it has items, otherwise the connected server.',
   'settings.sourceActive': 'Serving from: {name}',
   'settings.sourceNotConnected': 'Not connected',
+  'settings.sourceConnected': 'Connected',
+  'settings.sourceFromConfig': 'Config file: {address} · {state}',
   'settings.sourceSwitchFailed': 'Could not switch server: {msg}',
   'settings.parseError': 'Config parse error: {msg}',
   'settings.configChanged': 'The config changed in another window. Reload before saving.',
