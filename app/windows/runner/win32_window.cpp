@@ -1,7 +1,9 @@
 #include "win32_window.h"
 
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <flutter_windows.h>
+#include <windowsx.h>
 
 #include "resource.h"
 
@@ -37,6 +39,95 @@ int Scale(int source, double scale_factor) {
   return static_cast<int>(source * scale_factor);
 }
 
+// The Flutter shell draws its own caption buttons in the top bar: three
+// 44x34 logical-pixel buttons flush with the top-right corner, the middle one
+// being maximize (see WindowButtons in lib/features/shell/title_bar.dart).
+//
+// Windows only shows the Windows 11 Snap Layouts flyout when the window
+// reports HTMAXBUTTON for the pointer over its maximize button, so the runner
+// mirrors that geometry here. Keep these values in sync with the Dart side.
+constexpr int kCaptionButtonWidth = 44;
+constexpr int kCaptionButtonHeight = 34;
+
+// True when the screen point in |lparam| (a WM_NCHITTEST payload) is inside
+// the maximize button.
+bool IsOverMaximizeButton(HWND hwnd, LPARAM lparam) {
+  POINT point = {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+  if (!ScreenToClient(hwnd, &point)) {
+    return false;
+  }
+  RECT client = {};
+  if (!GetClientRect(hwnd, &client)) {
+    return false;
+  }
+  const double scale = FlutterDesktopGetDpiForHWND(hwnd) / 96.0;
+  const int button_width = Scale(kCaptionButtonWidth, scale);
+  const int button_height = Scale(kCaptionButtonHeight, scale);
+  const int right = client.right;
+  return point.y >= 0 && point.y < button_height &&
+         point.x >= right - 2 * button_width &&
+         point.x < right - button_width;
+}
+
+constexpr UINT_PTR kViewHitTestSubclassId = 1;
+
+std::function<void(bool)> g_maximize_hover_callback;
+bool g_maximize_hovered = false;
+
+// Forwards hover transitions exactly once, so Dart gets an event per change
+// rather than one per mouse move.
+void SetMaximizeHovered(bool hovered) {
+  if (g_maximize_hovered == hovered) {
+    return;
+  }
+  g_maximize_hovered = hovered;
+  if (g_maximize_hover_callback) {
+    g_maximize_hover_callback(hovered);
+  }
+}
+
+// The Flutter view child window is what the cursor actually touches, so its
+// hit test is the one Windows uses. Report the maximize button from here and
+// complete the click, which therefore never reaches Flutter's GestureDetector.
+LRESULT CALLBACK ViewHitTestProc(HWND hwnd,
+                                 UINT message,
+                                 WPARAM wparam,
+                                 LPARAM lparam,
+                                 UINT_PTR subclass_id,
+                                 DWORD_PTR ref_data) {
+  switch (message) {
+    case WM_NCHITTEST: {
+      const bool over_maximize = IsOverMaximizeButton(hwnd, lparam);
+      SetMaximizeHovered(over_maximize);
+      if (over_maximize) {
+        // Keep receiving events once the pointer leaves the window while it is
+        // over the (non-client) button, so the highlight is cleared.
+        TRACKMOUSEEVENT track = {sizeof(TRACKMOUSEEVENT),
+                                 TME_LEAVE | TME_NONCLIENT, hwnd, 0};
+        TrackMouseEvent(&track);
+        return HTMAXBUTTON;
+      }
+      break;
+    }
+
+    case WM_NCMOUSELEAVE:
+    case WM_MOUSELEAVE:
+      SetMaximizeHovered(false);
+      break;
+
+    case WM_NCLBUTTONDOWN:
+      if (wparam == HTMAXBUTTON) {
+        HWND root = GetAncestor(hwnd, GA_ROOT);
+        if (root != nullptr) {
+          ShowWindow(root, IsZoomed(root) ? SW_RESTORE : SW_MAXIMIZE);
+        }
+        return 0;
+      }
+      break;
+  }
+  return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
 // This API is only needed for PerMonitor V1 awareness mode.
 void EnableFullDpiSupportIfAvailable(HWND hwnd) {
@@ -54,6 +145,16 @@ void EnableFullDpiSupportIfAvailable(HWND hwnd) {
 }
 
 }  // namespace
+
+void AttachMaximizeButtonHitTest(HWND view_hwnd) {
+  if (view_hwnd != nullptr) {
+    SetWindowSubclass(view_hwnd, ViewHitTestProc, kViewHitTestSubclassId, 0);
+  }
+}
+
+void SetMaximizeButtonHoverCallback(std::function<void(bool)> callback) {
+  g_maximize_hover_callback = std::move(callback);
+}
 
 // Manages the Win32Window's window class registration.
 class WindowClassRegistrar {
@@ -216,6 +317,27 @@ Win32Window::MessageHandler(HWND hwnd,
     case WM_DWMCOLORIZATIONCOLORCHANGED:
       UpdateTheme(hwnd);
       return 0;
+
+    case WM_NCHITTEST: {
+      // Native borders and captions keep their default hit test; only the
+      // Flutter-drawn maximize button needs a non-client answer so the shell
+      // can show the Windows 11 snap layouts flyout on hover.
+      const LRESULT hit = DefWindowProc(hwnd, message, wparam, lparam);
+      if (hit == HTCLIENT && IsOverMaximizeButton(hwnd, lparam)) {
+        return HTMAXBUTTON;
+      }
+      return hit;
+    }
+
+    case WM_NCLBUTTONDOWN:
+      // HTMAXBUTTON clicks never reach Flutter's GestureDetector, and
+      // DefWindowProc cannot be relied on for a caption-less frame, so toggle
+      // here. The snap layouts flyout itself is driven by the hit test above.
+      if (wparam == HTMAXBUTTON) {
+        ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+        return 0;
+      }
+      break;
   }
 
   return DefWindowProc(window_handle_, message, wparam, lparam);

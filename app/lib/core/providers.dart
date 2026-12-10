@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show exit;
+import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -55,6 +56,43 @@ final windowShellProvider = Provider<WindowShell>(
 final statusProvider = NotifierProvider<StatusNotifier, DaemonStatus?>(
   StatusNotifier.new,
 );
+
+/// Dominant colour of the artwork currently on stage, when `library.ambient`
+/// is `follow`. Pages publish it so the shell's top bar and the stage fades
+/// share the artwork's palette.
+final stageTintProvider = StateProvider<Color?>((ref) => null);
+
+/// Locations the shell has visited, most recent last. Navigation replaces the
+/// route stack (`context.go`), so `canPop()` cannot answer "where did I come
+/// from"; the back button reads this instead.
+final navHistoryProvider = NotifierProvider<NavHistory, List<String>>(
+  NavHistory.new,
+);
+
+class NavHistory extends Notifier<List<String>> {
+  static const _limit = 32;
+
+  @override
+  List<String> build() => const [];
+
+  /// Records a visit; repeated builds of the same route are ignored.
+  void visit(String location) {
+    if (state.isNotEmpty && state.last == location) return;
+    final next = [...state, location];
+    state = next.length > _limit
+        ? next.sublist(next.length - _limit)
+        : next;
+  }
+
+  /// Removes the current page and returns the one before it, if any.
+  String? takeBack() {
+    if (state.length < 2) return null;
+    final next = [...state]..removeLast();
+    final target = next.removeLast();
+    state = next;
+    return target;
+  }
+}
 
 class StatusNotifier extends Notifier<DaemonStatus?> {
   @override

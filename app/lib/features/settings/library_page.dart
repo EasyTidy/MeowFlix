@@ -33,9 +33,12 @@ class _LibraryState extends SettingsTabState<LibrarySettingsPage> {
           SettingsField(
             label: i18n.t('settings.ambient'),
             child: SettingsSelect<String>(
-              value: draft.get('library', 'ambient', 'follow'),
+              // Older configs may hold dark/light; both read as "theme".
+              value: draft.get('library', 'ambient', 'follow') == 'follow'
+                  ? 'follow'
+                  : 'theme',
               options: [
-                for (final v in ['follow', 'dark', 'light'])
+                for (final v in ['follow', 'theme'])
                   (v, i18n.t('option.$v')),
               ],
               onChanged: (v) =>

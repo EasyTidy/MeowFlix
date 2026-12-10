@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
+import '../../core/media_actions.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/media_card.dart';
@@ -133,7 +134,11 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
             ),
           );
         }
-        return MediaCard(item: state.items[index]);
+        final item = state.items[index];
+        return MediaCard(
+          item: item,
+          onPlay: () => playMedia(context, ref, item),
+        );
       },
     );
   }

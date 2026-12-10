@@ -1,9 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:flutter/foundation.dart';
+
 import '../../core/brand.dart';
 import '../../core/providers.dart';
+import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/window/window_hover.dart';
 
 /// The window title strip. On Windows the app draws it (and the window
 /// buttons); on macOS the traffic lights sit in the inset and the buttons are
@@ -85,9 +89,15 @@ class WindowButtons extends ConsumerWidget {
     this.height = TitleBar.height,
   });
 
+  /// One caption button. Windows' own caption buttons are 46×32; ours are a
+  /// touch narrower and sit centred in whatever bar hosts them, so the tall
+  /// single-row top bar does not get a 68 px hover slab at its right edge.
+  static const buttonWidth = 44.0;
+  static const buttonHeight = 34.0;
+
   /// Width of the three buttons; the top bar reserves this much so its own
   /// tool icons never sit underneath them.
-  static const width = 3 * 46.0;
+  static const width = 3 * buttonWidth;
 
   final bool overStage;
   final double height;
@@ -96,30 +106,39 @@ class WindowButtons extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final shell = ref.watch(windowShellProvider);
     final tokens = context.tokens;
-    final color = overStage ? tokens.stageInk : tokens.headerMuted;
+    final light = Theme.of(context).brightness == Brightness.light;
+    final color = overStage
+        ? (light ? LumenPalette.of(context).textPrimary : tokens.stageInk)
+        : tokens.headerMuted;
     final hover = overStage ? tokens.stageChip : tokens.chipHover;
+    // Never taller than the bar itself (the side-mode strip is 34 px).
+    final h = height < buttonHeight ? height : buttonHeight;
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         _Button(
           icon: Icons.remove,
           onTap: shell.minimize,
           color: color,
           hover: hover,
-          height: height,
+          height: h,
         ),
         _Button(
           icon: Icons.crop_square,
           onTap: shell.toggleMaximize,
           color: color,
           hover: hover,
-          height: height,
+          height: h,
+          // The runner reports hover for this button: on Windows it is part of
+          // the non-client hit test that drives the snap layouts flyout.
+          nativeHover: MaximizeButtonHover.hovered,
         ),
         _Button(
           icon: Icons.close,
           onTap: shell.close,
           color: color,
           hover: hover,
-          height: height,
+          height: h,
           isClose: true,
         ),
       ],
@@ -135,6 +154,7 @@ class _Button extends StatefulWidget {
     required this.hover,
     required this.height,
     this.isClose = false,
+    this.nativeHover,
   });
 
   final IconData icon;
@@ -143,6 +163,10 @@ class _Button extends StatefulWidget {
   final Color hover;
   final double height;
   final bool isClose;
+
+  /// Hover reported by the runner for a button that Windows hit-tests as
+  /// non-client (maximize); null for the others.
+  final ValueListenable<bool>? nativeHover;
 
   @override
   State<_Button> createState() => _ButtonState();
@@ -153,8 +177,19 @@ class _ButtonState extends State<_Button> {
 
   @override
   Widget build(BuildContext context) {
+    final nativeHover = widget.nativeHover;
+    if (nativeHover == null) {
+      return _build(context, _hover);
+    }
+    return ValueListenableBuilder<bool>(
+      valueListenable: nativeHover,
+      builder: (context, hovered, _) => _build(context, _hover || hovered),
+    );
+  }
+
+  Widget _build(BuildContext context, bool hovered) {
     final tokens = context.tokens;
-    final bg = _hover
+    final bg = hovered
         ? (widget.isClose ? tokens.err : widget.hover)
         : Colors.transparent;
     return MouseRegion(
@@ -164,13 +199,13 @@ class _ButtonState extends State<_Button> {
       child: GestureDetector(
         onTap: () => widget.onTap(),
         child: Container(
-          width: 46,
+          width: WindowButtons.buttonWidth,
           height: widget.height,
-          color: bg,
+          decoration: BoxDecoration(color: bg, borderRadius: LumenRadius.rXs),
           child: Icon(
             widget.icon,
-            size: 15,
-            color: _hover && widget.isClose ? tokens.accentInk : widget.color,
+            size: 12,
+            color: hovered && widget.isClose ? tokens.accentInk : widget.color,
           ),
         ),
       ),

@@ -22,7 +22,9 @@ flutter analyze          # 静态检查，CI 必过
 flutter test             # 单元 / 组件测试，CI 必过
 
 # 开发运行：先启动守护进程，再让界面连上去
-flutter run -d windows -- --config /absolute/path/to/meowflix.yaml
+# 参数要用 --dart-entrypoint-args 逐个传（`-- --config` 在新版 Flutter 会被当成目标文件）
+flutter run -d windows --dart-entrypoint-args=--config \
+  --dart-entrypoint-args=/absolute/path/to/meowflix.yaml
 ```
 
 `--` 之后的参数由 `LaunchArgs` 解析：

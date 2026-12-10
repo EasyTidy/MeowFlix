@@ -11,6 +11,20 @@ import '../../core/theme/tokens.dart';
 import 'nav_items.dart';
 import 'title_bar.dart';
 
+/// Ink for chrome painted directly on the stage artwork. The dark theme shows
+/// dark stills, so that chrome stays white; the light theme brightens its
+/// stills, so the same chrome turns dark to stay legible.
+(Color, Color) _stageInk(BuildContext context) {
+  final tokens = context.tokens;
+  if (Theme.of(context).brightness != Brightness.light) {
+    return (tokens.stageInk, tokens.stageInk2);
+  }
+  final p = LumenPalette.of(context);
+  // Bright stills wash the chrome out at the secondary tone; near-primary
+  // keeps the labels and tool icons crisp without going full black.
+  return (p.textPrimary, p.textPrimary.withValues(alpha: 0.92));
+}
+
 /// The top bar (`ui.nav: top`): brand on the left, the navigation centred on
 /// the window, the tool icons on the right.
 ///
@@ -43,10 +57,32 @@ class TopNav extends ConsumerWidget {
   /// Translucent on top of the shell's backdrop blur once a page scrolls.
   final bool frosted;
 
+  /// Pages opened on top of the main sections get a back arrow in the bar.
+  static bool _isInnerPage(String location) =>
+      location.startsWith('/item/') ||
+      location.startsWith('/collection/') ||
+      location.startsWith('/search');
+
+  static void _goBack(BuildContext context, WidgetRef ref) {
+    // The route stack is replaced on every navigation, so the recorded trail
+    // is the only reliable answer to "where did I come from".
+    final target = ref.read(navHistoryProvider.notifier).takeBack();
+    if (target != null) {
+      context.go(target);
+      return;
+    }
+    if (context.canPop()) {
+      context.pop();
+      return;
+    }
+    context.go('/home');
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
+    final status = ref.watch(statusProvider);
     final mica = ref.watch(micaEnabledProvider);
     final shell = ref.watch(windowShellProvider);
     final insets = shell.titleBarInsets;
@@ -55,13 +91,37 @@ class TopNav extends ConsumerWidget {
         if (!_toolbarPaths.contains(item.path)) item,
     ];
 
+    // library.top_fade: over the artwork the bar melts into the page; off it
+    // stays solid. library.ambient decides the colour it runs through.
+    final topFade = status?.topFade ?? true;
+    final tint = ref.watch(stageTintProvider);
+    final follow = status?.ambient == 'follow';
+    final gradientBase = follow && tint != null
+        ? Color.lerp(tokens.headerBg, tint, 0.32)!
+        : tokens.headerBg;
+    final barColor = mica || frosted
+        ? tokens.headerBg.withValues(alpha: 0.72)
+        : tokens.headerBg;
     return Container(
       height: height,
-      color: overStage
-          ? Colors.transparent
-          : (mica || frosted
-              ? tokens.headerBg.withValues(alpha: 0.72)
-              : tokens.headerBg),
+      decoration: topFade && overStage
+          ? BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  gradientBase.withValues(alpha: 0.92),
+                  gradientBase.withValues(alpha: 0.40),
+                  gradientBase.withValues(alpha: 0),
+                ],
+                stops: const [0, 0.65, 1],
+              ),
+            )
+          // Off means the bar is fully transparent over the artwork (the
+          // original behaviour); it never turns into a solid strip.
+          : BoxDecoration(
+              color: overStage ? Colors.transparent : barColor,
+            ),
       padding: EdgeInsets.only(left: insets.left, right: insets.right),
       child: Stack(
         children: [
@@ -77,7 +137,21 @@ class TopNav extends ConsumerWidget {
                       padding: const EdgeInsets.symmetric(
                         horizontal: MeowTokens.spaceLg,
                       ),
-                      child: _Brand(overStage: overStage),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_isInnerPage(location)) ...[
+                            _ToolIcon(
+                              icon: Icons.arrow_back_rounded,
+                              tooltip: i18n.t('common.back'),
+                              overStage: overStage,
+                              onTap: () => _goBack(context, ref),
+                            ),
+                            const SizedBox(width: MeowTokens.spaceSm),
+                          ],
+                          _Brand(overStage: overStage),
+                        ],
+                      ),
                     ),
                   ),
                   Align(
@@ -115,7 +189,11 @@ class TopNav extends ConsumerWidget {
                             selected: location.startsWith('/settings'),
                             onTap: () => context.go('/settings'),
                           ),
-                          _SourceMenu(overStage: overStage),
+                          // The switch only exists when the media server is in
+                          // play; with `server.enabled: false` it has nothing
+                          // to switch between.
+                          if (status?.mediaServerEnabled ?? true)
+                            _SourceMenu(overStage: overStage),
                         ],
                       ),
                     ),
@@ -125,10 +203,11 @@ class TopNav extends ConsumerWidget {
             ),
           ),
           if (shell.drawsOwnControls)
+            // Flush with the top edge, like the system caption buttons; the
+            // bar's own content stays vertically centred.
             Positioned(
               top: 0,
               right: 0,
-              bottom: 0,
               child: WindowButtons(overStage: overStage, height: height),
             ),
         ],
@@ -147,8 +226,9 @@ class _Brand extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final status = ref.watch(statusProvider);
-    final ink = overStage ? tokens.stageInk : tokens.headerText;
-    final muted = overStage ? tokens.stageInk2 : tokens.headerMuted;
+    final (stageInk, stageInk2) = _stageInk(context);
+    final ink = overStage ? stageInk : tokens.headerText;
+    final muted = overStage ? stageInk2 : tokens.headerMuted;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
@@ -212,7 +292,7 @@ class _NavRow extends ConsumerWidget {
   }
 }
 
-class _NavButton extends StatelessWidget {
+class _NavButton extends StatefulWidget {
   const _NavButton({
     required this.label,
     required this.active,
@@ -226,32 +306,51 @@ class _NavButton extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_NavButton> createState() => _NavButtonState();
+}
+
+class _NavButtonState extends State<_NavButton> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
-    final tokens = context.tokens;
     // R1：选中态是四处允许用金色的场景之一。
-    final color = active
+    final (_, stageInk2) = _stageInk(context);
+    final color = widget.active
         ? p.accent
-        : (overStage ? tokens.stageInk2 : p.textSecondary);
+        : (widget.overStage ? stageInk2 : p.textSecondary);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
-        onTap: onTap,
-        child: Container(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: LumenMotion.base,
+          curve: LumenMotion.standard,
           height: LumenSizes.buttonHeightSm,
           margin: const EdgeInsets.symmetric(horizontal: 2),
           padding: const EdgeInsets.symmetric(horizontal: LumenSpace.md),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? p.accentSoft : null,
+            color: widget.active
+                ? p.accentSoft
+                : (_hover ? p.hairline : Colors.transparent),
             borderRadius: LumenRadius.rMd,
           ),
-          child: Text(
-            label,
+          child: AnimatedDefaultTextStyle(
+            duration: LumenMotion.base,
+            curve: LumenMotion.standard,
             style: LumenType.label.copyWith(
               color: color,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              // Microsoft YaHei UI only ships Regular and Bold, so medium
+              // weights are synthesised and render with uneven strokes at
+              // 150% scaling. Use the real regular face everywhere and let
+              // the accent colour and pill carry the selection.
+              fontWeight: FontWeight.w400,
             ),
+            child: Text(widget.label),
           ),
         ),
       ),
@@ -287,9 +386,12 @@ class _ToolIconState extends State<_ToolIcon> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final p = LumenPalette.of(context);
+    final (stageInk, stageInk2) = _stageInk(context);
     final color = widget.selected
         ? p.accent
-        : (widget.overStage ? tokens.stageInk2 : tokens.muted);
+        : (_hover
+            ? (widget.overStage ? stageInk : p.textPrimary)
+            : (widget.overStage ? stageInk2 : tokens.muted));
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -299,17 +401,19 @@ class _ToolIconState extends State<_ToolIcon> {
         child: Tooltip(
           message: widget.tooltip,
           waitDuration: const Duration(milliseconds: 500),
-          child: Container(
+          child: AnimatedContainer(
+            duration: LumenMotion.fast,
+            curve: LumenMotion.standard,
             width: 40,
             height: 40,
             margin: const EdgeInsets.symmetric(horizontal: 2),
             alignment: Alignment.center,
             decoration: BoxDecoration(
+              // Spec §3.2: a 6% white wash, translucent over both the paper
+              // bar and the artwork, instead of an opaque grey disc.
               color: widget.selected
                   ? p.accentSoft
-                  : (_hover
-                      ? (widget.overStage ? tokens.stageChip : tokens.chipHover)
-                      : Colors.transparent),
+                  : (_hover ? p.hairline : Colors.transparent),
               shape: BoxShape.circle,
             ),
             child: Icon(widget.icon, size: 19, color: color),

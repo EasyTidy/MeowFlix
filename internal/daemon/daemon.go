@@ -196,6 +196,8 @@ type Daemon struct {
 		theme          string
 		lang           string // ui.language as configured
 		nav            string // ui.nav: top | side
+		topFade        bool   // library.top_fade: header melts into the artwork
+		ambient        string // library.ambient: follow | theme
 		backdrop       string // ui.backdrop: off | mica
 		updateCfg      config.UpdateConfig
 	}
@@ -497,6 +499,7 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	i18n.SetDefault(cfg.UI.Language)
 	d.setStatus(func() {
 		d.st.theme, d.st.lang, d.st.nav = cfg.UI.Theme, cfg.UI.Language, cfg.UI.Nav
+		d.st.topFade, d.st.ambient = cfg.Library.TopFade, cfg.Library.Ambient
 		d.st.backdrop = cfg.UI.Backdrop
 	})
 	d.relabelTray()
@@ -1260,6 +1263,8 @@ func (d *Daemon) Status(lang string) ui.Status {
 		Icon:           d.iconStyle(),
 		Theme:          d.st.theme,
 		Nav:            d.st.nav,
+		TopFade:        d.st.topFade,
+		Ambient:        d.st.ambient,
 		Backdrop:       d.st.backdrop,
 		Emby:           embyStatus(d.curApp.Load()),
 		Connected:      a != nil && a.Library() != nil,

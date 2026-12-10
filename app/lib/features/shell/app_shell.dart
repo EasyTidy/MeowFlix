@@ -18,13 +18,25 @@ import 'top_nav.dart';
 /// the now-playing strip. It reads [pageChromeProvider] and nothing else
 /// decides the frame's appearance.
 class AppShell extends ConsumerWidget {
-  const AppShell({super.key, required this.location, required this.child});
+  const AppShell({
+    super.key,
+    required this.location,
+    required this.uri,
+    required this.child,
+  });
 
   final String location;
+
+  /// Full URI (path and query) of the current route, for the back trail.
+  final String uri;
   final Widget child;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Record where we are for the back button; navigation replaces the route
+    // stack, so there is no navigator history to read.
+    final history = ref.read(navHistoryProvider.notifier);
+    WidgetsBinding.instance.addPostFrameCallback((_) => history.visit(uri));
     final chrome = ref.watch(pageChromeProvider(location));
     final tokens = context.tokens;
     final items = navItems(ref);
@@ -87,8 +99,15 @@ class AppShell extends ConsumerWidget {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          tokens.stageScrim.withValues(alpha: 0.5),
-                          tokens.stageScrim.withValues(alpha: 0),
+                          // Dark stills get a dark scrim; the light theme's
+                          // bright stills take a white wash so the dark chrome
+                          // stays readable.
+                          Theme.of(context).brightness == Brightness.light
+                              ? Colors.white.withValues(alpha: 0.6)
+                              : tokens.stageScrim.withValues(alpha: 0.5),
+                          Theme.of(context).brightness == Brightness.light
+                              ? Colors.white.withValues(alpha: 0)
+                              : tokens.stageScrim.withValues(alpha: 0),
                         ],
                       ),
                     ),
@@ -120,10 +139,16 @@ class AppShell extends ConsumerWidget {
     return Scaffold(
       // Mica paints behind the window; the shells above it are translucent.
       backgroundColor: mica ? Colors.transparent : tokens.bg,
-      body: Column(
+      body: Stack(
         children: [
-          Expanded(child: body),
-          const NowPlayingBar(),
+          Positioned.fill(child: body),
+          // The bar floats over the page instead of taking a strip off it.
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: NowPlayingBar(),
+          ),
         ],
       ),
     );
