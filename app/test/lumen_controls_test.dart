@@ -28,6 +28,22 @@ Widget _select({String value = 'auto', ValueChanged<String>? onChanged}) {
   );
 }
 
+/// 触发器外框的颜色：高亮时是 accent，常态是 hairline。
+Color? _ringColor(WidgetTester tester) {
+  final frame = tester.widget<AnimatedContainer>(
+    find
+        .descendant(
+          of: find.byType(LumenSelect<String>),
+          matching: find.byType(AnimatedContainer),
+        )
+        .first,
+  );
+  final decoration = frame.foregroundDecoration;
+  if (decoration is! BoxDecoration) return null;
+  final border = decoration.border;
+  return border is Border ? border.top.color : null;
+}
+
 void main() {
   group('LumenSelect', () {
     testWidgets('opens its menu under the trigger at the trigger width',
@@ -74,6 +90,23 @@ void main() {
 
       expect(picked, isNull);
       expect(find.text('深色'), findsNothing);
+    });
+
+    testWidgets('drops the focus ring once a value is picked', (tester) async {
+      await tester.pumpWidget(_host(_select(onChanged: (_) {})));
+
+      final idle = _ringColor(tester);
+      expect(idle, isNotNull);
+
+      await tester.tap(find.byType(LumenSelect<String>));
+      await tester.pumpAndSettle();
+      // Open: the trigger is highlighted.
+      expect(_ringColor(tester), isNot(idle));
+
+      await tester.tap(find.text('深色'));
+      await tester.pumpAndSettle();
+      // Closed: the trigger keeps focus for Esc, but must stop glowing.
+      expect(_ringColor(tester), idle);
     });
 
     testWidgets('opens upward when there is no room below', (tester) async {

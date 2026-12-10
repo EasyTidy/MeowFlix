@@ -1,7 +1,7 @@
 // Lumen 控件总览页 —— 直接 flutter run 就能看到所有控件。
 // 结构刻意排得很直白：一屏一主题，方便对照 showcase/index.html。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'theme/lumen_theme.dart';
 import 'theme/lumen_tokens.dart';

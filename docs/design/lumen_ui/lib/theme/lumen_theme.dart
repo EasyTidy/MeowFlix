@@ -1,7 +1,7 @@
 // Lumen 主题：把令牌装配成 ThemeData。
 // 用法：MaterialApp(theme: LumenTheme.dark(), darkTheme: LumenTheme.dark(), themeMode: ThemeMode.dark)
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'lumen_tokens.dart';
@@ -13,29 +13,29 @@ abstract final class LumenTheme {
   static bool _isDark(Brightness b) => b == Brightness.dark;
 
   static Color _surface(Brightness b) =>
-      _isDark(b) ? LumenColors.surface : LumenColors.Light.surface;
+      _isDark(b) ? LumenColors.surface : LumenColorsLight.surface;
   static Color _raise(Brightness b) =>
-      _isDark(b) ? LumenColors.surfaceRaised : LumenColors.Light.surfaceRaised;
+      _isDark(b) ? LumenColors.surfaceRaised : LumenColorsLight.surfaceRaised;
   static Color _overlay(Brightness b) =>
-      _isDark(b) ? LumenColors.surfaceOverlay : LumenColors.Light.surfaceOverlay;
+      _isDark(b) ? LumenColors.surfaceOverlay : LumenColorsLight.surfaceOverlay;
   static Color _text(Brightness b) =>
-      _isDark(b) ? LumenColors.textPrimary : LumenColors.Light.textPrimary;
+      _isDark(b) ? LumenColors.textPrimary : LumenColorsLight.textPrimary;
   static Color _text2(Brightness b) =>
-      _isDark(b) ? LumenColors.textSecondary : LumenColors.Light.textSecondary;
+      _isDark(b) ? LumenColors.textSecondary : LumenColorsLight.textSecondary;
   static Color _text3(Brightness b) =>
-      _isDark(b) ? LumenColors.textTertiary : LumenColors.Light.textTertiary;
+      _isDark(b) ? LumenColors.textTertiary : LumenColorsLight.textTertiary;
   static Color _hair(Brightness b) =>
-      _isDark(b) ? LumenColors.hairline : LumenColors.Light.hairline;
+      _isDark(b) ? LumenColors.hairline : LumenColorsLight.hairline;
   static Color _accent(Brightness b) =>
-      _isDark(b) ? LumenColors.accent : LumenColors.Light.accent;
+      _isDark(b) ? LumenColors.accent : LumenColorsLight.accent;
 
   static ThemeData _build(Brightness brightness) {
     final isDark = _isDark(brightness);
     final scheme = ColorScheme(
       brightness: brightness,
       primary: _accent(brightness),
-      onPrimary: isDark ? LumenColors.onAccent : LumenColors.Light.onAccent,
-      primaryContainer: isDark ? LumenColors.accentSoft : LumenColors.Light.accentSoft,
+      onPrimary: isDark ? LumenColors.onAccent : LumenColorsLight.onAccent,
+      primaryContainer: isDark ? LumenColors.accentSoft : LumenColorsLight.accentSoft,
       onPrimaryContainer: _accent(brightness),
       secondary: LumenColors.info,
       onSecondary: Colors.white,
@@ -56,8 +56,8 @@ abstract final class LumenTheme {
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
-      scaffoldBackgroundColor: isDark ? LumenColors.void_ : LumenColors.Light.void_,
-      canvasColor: isDark ? LumenColors.void_ : LumenColors.Light.void_,
+      scaffoldBackgroundColor: isDark ? LumenColors.void_ : LumenColorsLight.void_,
+      canvasColor: isDark ? LumenColors.void_ : LumenColorsLight.void_,
       splashFactory: InkSparkle.splashFactory,
       visualDensity: VisualDensity.standard,
       fontFamilyFallback: const [
@@ -81,16 +81,19 @@ abstract final class LumenTheme {
       ),
       extensions: [
         LumenPalette(
-          canvas: isDark ? LumenColors.void_ : LumenColors.Light.void_,
+          canvas: isDark ? LumenColors.void_ : LumenColorsLight.void_,
           surface: _surface(brightness),
           raised: _raise(brightness),
           overlay: _overlay(brightness),
           hairline: _hair(brightness),
+          hairlineStrong: isDark
+              ? LumenColors.hairlineStrong
+              : LumenColorsLight.hairlineStrong,
           textPrimary: _text(brightness),
           textSecondary: _text2(brightness),
           textTertiary: _text3(brightness),
           accent: _accent(brightness),
-          accentSoft: isDark ? LumenColors.accentSoft : LumenColors.Light.accentSoft,
+          accentSoft: isDark ? LumenColors.accentSoft : LumenColorsLight.accentSoft,
         ),
       ],
       dividerTheme: DividerThemeData(color: _hair(brightness), thickness: 1, space: 1),
@@ -134,7 +137,7 @@ abstract final class LumenTheme {
   }
 
   static Color overlayOf(Brightness b) =>
-      _isDark(b) ? LumenColors.surfaceOverlay : LumenColors.Light.surfaceOverlay;
+      _isDark(b) ? LumenColors.surfaceOverlay : LumenColorsLight.surfaceOverlay;
 }
 
 /// 自定义语义色集合，组件里用 LumenPalette.of(context) 取。
@@ -146,6 +149,7 @@ class LumenPalette extends ThemeExtension<LumenPalette> {
     required this.raised,
     required this.overlay,
     required this.hairline,
+    required this.hairlineStrong,
     required this.textPrimary,
     required this.textSecondary,
     required this.textTertiary,
@@ -153,7 +157,7 @@ class LumenPalette extends ThemeExtension<LumenPalette> {
     required this.accentSoft,
   });
 
-  final Color canvas, surface, raised, overlay, hairline;
+  final Color canvas, surface, raised, overlay, hairline, hairlineStrong;
   final Color textPrimary, textSecondary, textTertiary, accent, accentSoft;
 
   static LumenPalette of(BuildContext c) =>
@@ -166,6 +170,7 @@ class LumenPalette extends ThemeExtension<LumenPalette> {
     Color? raised,
     Color? overlay,
     Color? hairline,
+    Color? hairlineStrong,
     Color? textPrimary,
     Color? textSecondary,
     Color? textTertiary,
@@ -178,6 +183,7 @@ class LumenPalette extends ThemeExtension<LumenPalette> {
         raised: raised ?? this.raised,
         overlay: overlay ?? this.overlay,
         hairline: hairline ?? this.hairline,
+        hairlineStrong: hairlineStrong ?? this.hairlineStrong,
         textPrimary: textPrimary ?? this.textPrimary,
         textSecondary: textSecondary ?? this.textSecondary,
         textTertiary: textTertiary ?? this.textTertiary,
@@ -194,6 +200,8 @@ class LumenPalette extends ThemeExtension<LumenPalette> {
       raised: Color.lerp(raised, other.raised, t)!,
       overlay: Color.lerp(overlay, other.overlay, t)!,
       hairline: Color.lerp(hairline, other.hairline, t)!,
+      hairlineStrong:
+          Color.lerp(hairlineStrong, other.hairlineStrong, t)!,
       textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
       textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
       textTertiary: Color.lerp(textTertiary, other.textTertiary, t)!,

@@ -5,7 +5,7 @@
 // · 所有按钮按下时缩到 0.97，120ms；不做弹跳，影院里要稳。
 // · 高度三档：48 / 38 / 32；可点区域永远不小于 44。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../theme/lumen_tokens.dart';
 import '../theme/lumen_theme.dart';
@@ -75,7 +75,7 @@ class _LumenButtonState extends State<LumenButton> {
     switch (widget.variant) {
       case LumenButtonVariant.primary:
         bg = p.accent;
-        fg = isDark ? LumenColors.onAccent : LumenColors.Light.onAccent;
+        fg = isDark ? LumenColors.onAccent : LumenColorsLight.onAccent;
         shadow = LumenShadow.e1;
       case LumenButtonVariant.secondary:
         bg = isDark ? p.raised : p.surface;

@@ -993,3 +993,43 @@ func nonNil[T any](s []T) []T {
 | 真机截图 | `/settings`、`/settings/scrape`、`/settings/about`、`/settings/trakt` 均正常渲染，日志无异常 |
 
 备注：Git Bash 下传 `--route /settings` 会被改写成 `d:/Program Files/Git/settings`（go_router 报 no routes），需 `MSYS_NO_PATHCONV=1`。
+
+### 30.7 Emby 内容源与来源切换（2026-12-10）
+
+网页版能直接用已连接的 Emby/Jellyfin，Flutter 版此前只有 `LocalSource`，连了服务器也看不到内容。本节补上第二个 `MediaSource` 实现和来源切换。
+
+**`LibSource`（`app/lib/core/source/lib_source.dart`）**
+
+适配 `/api/library/*`，两端形状差异全在适配层吸收：
+
+| 差异 | 本地库 | 媒体服务器 |
+|---|---|---|
+| id | 数字 | 字符串 |
+| 类型 | `movie` / `series` / `episode` | `Movie` / `Series` / `Episode` / `BoxSet` |
+| 图片 | 现成 URL | `{item_id, kind, tag}`，走 `/api/library/image/{item}/{kind}?tag=&w=` |
+| 时长 | 秒 | .NET 100ns ticks（÷10,000,000） |
+| 首页 | `featured` + `shelves` + `genres` | `views` + `rows`（resume / nextup / latest），无 `featured`，用 resume 行当 hero |
+| 播放 | `POST /api/local/play` | `POST /api/play`（`item_id` + `from_start`） |
+
+端点映射：`items` → `api/library/items`（`kind` → `type`、`library` → `parent`、`updated` → `DateCreated`+`Descending`、`offset` → `start`）；`detail`/`item` → `api/library/item/{id}`；`episodes` → `api/library/episodes/{series}?season=`；`collections` → `items?type=BoxSet`；`mediaInfo` 无对应端点，返回空（`caps.versions = false`）。
+
+**传输控制走 `/api/local/playstate`**：`/api/playstate` 只白名单 `PlayPause` / `Stop` / `NextTrack` / `PreviousTrack`，而播放条会发 `Seek`。两者最终都驱动同一个 `curApp`，所以媒体服务器内容也用 `api/local/playstate`，`Pause` / `Resume` / `Seek` 才不会被 400 拒绝。
+
+**来源切换**
+
+- `sourceModeProvider`（`auto` / `local` / `lib`）+ `useLibSourceProvider`（`auto` 下判定 `status.connected && !status.local`）。`mediaSourceProvider` 与设置页的「当前来源」文案都读 `useLibSourceProvider`，避免两处各写一遍判定而漂移；新增依赖时必须同步写进 `mediaSourceProvider` 的 `dependencies`，否则 Riverpod 会断言失败。
+- 设置页「媒体服务器」顶部新增「媒体库来源」卡片：来源下拉 + 服务器下拉，运行时切换调 `POST /api/emby/servers/current`，随后 `invalidate(mediaSourceProvider)` 让所有页面重拉数据。这块是运行时状态，不进 `SettingsDraft`、不触发保存栏。
+- `GET /api/emby/servers` 由 `embyServersProvider` 读取，模型在 `core/models/emby_server.dart`。
+
+**未支持的操作显式失败**：`/api/library/*` 没有收藏与已看端点，`setFavorite` / `setWatched` 抛 `ApiException(501, unsupported)`，详情页现有的 try/catch 会提示，不会假装保存成功。
+
+**验证**
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze` | No issues found（app 与 `docs/design/lumen_ui`） |
+| `flutter test` | 104 / 104 通过，新增 9 例 `lib_source_test.dart`（形状映射、查询参数、resume 当 hero、季参数、搜索、播放与传输端点、不支持操作的报错、图片 URL 宽度）与 1 例 `LumenSelect` 焦点外环回归 |
+| 设计稿包 | 8 处 `package:flutter/material.dart` 换 `material_ui` 并补依赖；顺带修掉此前从未被分析的嵌套类 / 缺字段 / 多余空断言 |
+
+**下拉选完仍高亮**：`LumenSelect` 打开时 `requestFocus()` 让 Esc 可用，关闭后焦点仍停在触发器上，`FocusableActionDetector` 的焦点高亮保持 true，控件就一直画金色外环。改为关闭即清高亮，并记住这次聚焦来自指针（`_focusFromPointer`），指针聚焦不再画环；Esc 收起时 `keepRing` 保留环，键盘用户仍有可见焦点。测试断言触发器的 `foregroundDecoration` 边框色：打开时是 accent，选完回到 hairline。
+

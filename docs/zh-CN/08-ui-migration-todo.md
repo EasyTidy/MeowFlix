@@ -40,7 +40,7 @@
 - [x] 事件发布点：`setStatus`、刮削开始 / 进度（2s 节流）/ 结束、手动识别、修复结束、标记已看、影库增删改、Trakt 轮询与设置变更、配置重载
 - [x] 错误体 `{error, code}`（`writeErr` + `errorCode`）
 - [x] 配置项 `ui.shell: auto | flutter | web`（解析 + 校验）
-- [~] Trakt 设备授权轮询下沉：结果已发事件，但轮询仍由界面调用
+- [x] Trakt 设备授权轮询下沉：守护进程在 `StartTraktDevice` 后用 `safeGo` 轮询（`internal/daemon/trakt.go:147`），结果发 `trakt` 事件，界面只消费事件
 - [x] 错误体覆盖 `library.go`、图片接口、守卫层的手写纯文本响应（契约样例 9 个端点）
 - [x] 列表接口返回 `[]`
 - [x] 三平台界面启动器支持 Flutter（`internal/instance/uilauncher.go`、`spawnui_*.go`、`features.go`、`cmd/meowflix/main.go`），找不到 UI 目录则回落浏览器
@@ -62,8 +62,8 @@
 - [x] 连接等待页（45s 超时、版本不匹配提示）
 - [x] 迁移到 `material_ui` 包（19 个 import 已替换，`flutter analyze` 无告警）
 - [x] 单元测试：模型解析、SSE 解析、路由分类（7 个用例）
-- [~] `LocalSource` / `EmbySource` 两个 `MediaSource` 实现：`LocalSource` 完成，`EmbySource` 待做
-- [ ] 来源切换、服务器切换（目前只显示当前来源徽标）
+- [x] `LocalSource` / `LibSource` 两个 `MediaSource` 实现：`LibSource` 适配 `/api/library/*`（home / items / item / episodes / image / play / playstate），数据形状差异由适配层吸收并加单测
+- [x] 来源切换、服务器切换：`sourceModeProvider`（auto / local / lib）+ `mediaSourceProvider` 按当前来源选实现；设置页「媒体库来源」卡片可切来源与运行时服务器（`POST /api/emby/servers/current`）
 - [x] 图片加载与缓存层（含 Bearer 头，256 条 LRU + 并发去重）
 - [ ] 四种组合（明 / 暗 × 顶栏 / 侧栏）截图对比测试
 - [~] CI：PR 上 Windows 的 `flutter analyze` + `flutter test` 已接入；三平台 `flutter build` 在 `release.yml`，待首个 tag 实测
@@ -113,9 +113,9 @@
 | `go build ./...` | 通过 |
 | `go test ./internal/ui ./internal/daemon ./internal/config` | 通过 |
 | `flutter analyze` | No issues found |
-| `flutter test` | 94 / 94 通过（含 Lumen token、设置页卡片导航与行布局断言） |
+| `flutter test` | 104 / 104 通过（含 Lumen token、设置页卡片导航与行布局断言、`LibSource` 数据形状与端点映射、下拉焦点外环回归） |
 | `flutter build windows --debug` | 通过（12-10 13:00）：junction 回退补丁绕过开发者模式限制；真机截图确认首页 / 电影页 |
-| Lumen UI 落地 | 通过：`analyze` 无告警、84 项测试通过、widget golden 截图核对；偏差见 07 文档第 30 节 |
+| Lumen UI 落地 | 通过：`analyze` 无告警、104 项测试通过、widget golden 截图核对；偏差见 07 文档第 30 节 |
 | 设置页改版 | 通过：分类卡片 + `/settings/<id>` 面包屑、共享行组件，真机核对 4 个路由（07 §30.6） |
 | 构建恢复 | 通过：`windows/flutter/ephemeral/.plugin_symlinks` 用 junction 恢复，`flutter_tools` 加 1314 回退；修复 `home_page` dispose 写 provider 异常（07 §30.5） |
 | 端到端联调（守护进程 + UI） | 通过：握手、事件流、外壳渲染正常 |

@@ -875,6 +875,9 @@ class _LumenSelectState<T> extends State<LumenSelect<T>> {
   final _focus = FocusNode();
   bool _hover = false;
   bool _focusRing = false;
+  // 打开时为了让 Esc 生效会 focus 触发器；鼠标点开的那次 focus 不该留下金色外环，
+  // 否则选完值控件一直是"亮"的。
+  bool _focusFromPointer = false;
 
   // 打开时量一次：菜单宽度、朝向和可用高度都取决于触发器当时的位置。
   double _menuWidth = 0;
@@ -889,9 +892,10 @@ class _LumenSelectState<T> extends State<LumenSelect<T>> {
     super.dispose();
   }
 
-  void _toggle() => _open ? _close() : _show();
+  void _toggle({bool keyboard = false}) =>
+      _open ? _close(keepRing: keyboard) : _show(keyboard: keyboard);
 
-  void _show() {
+  void _show({bool keyboard = false}) {
     final trigger = context.findRenderObject()! as RenderBox;
     final overlay = Overlay.of(context, rootOverlay: true)
         .context
@@ -908,15 +912,23 @@ class _LumenSelectState<T> extends State<LumenSelect<T>> {
       _menuWidth = trigger.size.width;
       _opensUp = up;
       _menuMaxHeight = math.min(wanted, math.max(up ? above : below, _rowHeight));
+      _focusFromPointer = !keyboard;
     });
     _focus.requestFocus();
     _portal.show();
   }
 
-  void _close() {
+  /// [keepRing] 保留焦点外环：Esc 收起时键盘用户还在这个控件上，需要可见焦点。
+  void _close({bool keepRing = false}) {
     if (!_open) return;
     _portal.hide();
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {
+      if (!keepRing) {
+        _focusRing = false;
+        _focusFromPointer = false;
+      }
+    });
   }
 
   void _pick(T value) {
@@ -940,20 +952,23 @@ class _LumenSelectState<T> extends State<LumenSelect<T>> {
       focusNode: _focus,
       mouseCursor: SystemMouseCursors.basic,
       onShowHoverHighlight: (v) => setState(() => _hover = v),
-      onShowFocusHighlight: (v) => setState(() => _focusRing = v),
+      onShowFocusHighlight: (v) => setState(() {
+        _focusRing = v;
+        if (!v) _focusFromPointer = false;
+      }),
       actions: {
         ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (_) => _toggle(),
+          onInvoke: (_) => _toggle(keyboard: true),
         ),
         DismissIntent: CallbackAction<DismissIntent>(
-          onInvoke: (_) => _close(),
+          onInvoke: (_) => _close(keepRing: true),
         ),
       },
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _toggle,
         child: _LumenControlFrame(
-          active: open || _focusRing,
+          active: open || (_focusRing && !_focusFromPointer),
           hover: _hover,
           padding: const EdgeInsets.only(
             left: LumenSpace.md,

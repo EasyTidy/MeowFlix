@@ -2,7 +2,7 @@
 //
 // 这些是"缝合"控件，单独拿出来是为了让海报墙、详情页不必重复写样式。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../theme/lumen_tokens.dart';
 import '../theme/lumen_theme.dart';

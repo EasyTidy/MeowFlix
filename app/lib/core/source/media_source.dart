@@ -1,5 +1,10 @@
 import '../models/media.dart';
 
+/// Which backend the library pages read. [auto] follows the daemon status:
+/// a connected media server without a scraped local library uses [lib];
+/// otherwise [local]. The user can pin a choice from the shell.
+enum SourceMode { auto, local, lib }
+
 /// One backend behind the media library pages. The local scraped library and
 /// the Emby/Jellyfin server are two implementations; pages never branch on
 /// which one they got.

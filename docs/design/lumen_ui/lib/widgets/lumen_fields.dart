@@ -3,7 +3,7 @@
 // 输入框三态：静默（1px 发丝线）→ 聚焦（金线 + 4px 柔光环）→ 错误（红 + 抖动一次）
 // 搜索框：默认收起成胶囊；聚焦后向下展开一个 320ms 的浮层（最近搜索 → 结果）。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/lumen_tokens.dart';

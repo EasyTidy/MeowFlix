@@ -2,7 +2,7 @@
 // 所有颜色、字号、间距、圆角、阴影、动效的唯一来源。
 // 组件里不要写魔法数字，一律引用这里。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// ── 色板 ──────────────────────────────────────────────
 /// 深色为主（影院环境），浅色为辅助（日间/无障碍）。
@@ -33,22 +33,24 @@ abstract final class LumenColors {
   static const danger = Color(0xFFF2555A);
   static const dangerSoft = Color(0x1FF2555A);
 
-  // 浅色映射（同一语义，换一套值）
-  abstract final class Light {
-    static const void_ = Color(0xFFF6F5F2); // 米白纸感
-    static const surface = Color(0xFFFFFFFF);
-    static const surfaceRaised = Color(0xFFFBFAF7);
-    static const surfaceOverlay = Color(0xFFFFFFFF);
-    static const hairline = Color(0x14000000);
-    static const hairlineStrong = Color(0x29000000);
-    static const textPrimary = Color(0xFF14161B);
-    static const textSecondary = Color(0xFF5C6270);
-    static const textTertiary = Color(0xFF8A909E);
-    static const accent = Color(0xFFB67A22);
-    static const accentSoft = Color(0x1FB67A22);
-    static const onAccent = Color(0xFFFFFFFF);
-    static const danger = Color(0xFFD8383E);
-  }
+}
+
+/// ── 浅色映射（同一语义，换一套值）─────────────────────
+/// Dart 不支持嵌套类，单独放一个顶层类；用法与深色一致。
+abstract final class LumenColorsLight {
+  static const void_ = Color(0xFFF6F5F2); // 米白纸感
+  static const surface = Color(0xFFFFFFFF);
+  static const surfaceRaised = Color(0xFFFBFAF7);
+  static const surfaceOverlay = Color(0xFFFFFFFF);
+  static const hairline = Color(0x14000000);
+  static const hairlineStrong = Color(0x29000000);
+  static const textPrimary = Color(0xFF14161B);
+  static const textSecondary = Color(0xFF5C6270);
+  static const textTertiary = Color(0xFF8A909E);
+  static const accent = Color(0xFFB67A22);
+  static const accentSoft = Color(0x1FB67A22);
+  static const onAccent = Color(0xFFFFFFFF);
+  static const danger = Color(0xFFD8383E);
 }
 
 /// ── 间距：4pt 网格 ────────────────────────────────────

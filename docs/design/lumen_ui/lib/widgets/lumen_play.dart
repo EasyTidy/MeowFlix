@@ -8,7 +8,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../theme/lumen_tokens.dart';
 import '../theme/lumen_theme.dart';

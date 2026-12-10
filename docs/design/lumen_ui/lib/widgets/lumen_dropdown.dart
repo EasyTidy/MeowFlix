@@ -4,7 +4,7 @@
 // 这里用 OverlayPortal + CompositedTransformFollower：菜单贴着输入框弹出，
 // 展开动画 200ms 淡入 + 上移 4px，背景一层 32 blur 的磨砂，12px 圆角。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../theme/lumen_tokens.dart';
 import '../theme/lumen_theme.dart';
@@ -129,7 +129,7 @@ class _LumenSelectState<T> extends State<LumenSelect<T>> {
                 ],
                 Expanded(
                   child: Text(
-                    hasValue ? current!.label : widget.placeholder,
+                    hasValue ? current.label : widget.placeholder,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: LumenType.body.copyWith(
@@ -138,7 +138,7 @@ class _LumenSelectState<T> extends State<LumenSelect<T>> {
                     ),
                   ),
                 ),
-                if (hasValue && current!.hint != null) ...[
+                if (hasValue && current.hint != null) ...[
                   Text(current.hint!,
                       style: LumenType.caption.copyWith(color: p.textTertiary)),
                   const SizedBox(width: 8),

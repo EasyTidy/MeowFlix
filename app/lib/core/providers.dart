@@ -10,10 +10,12 @@ import 'api/api_client.dart';
 import 'events/event_stream.dart';
 import 'i18n/i18n.dart';
 import 'models/config_doc.dart';
+import 'models/emby_server.dart';
 import 'models/media.dart';
 import 'models/scrape.dart';
 import 'models/trakt.dart';
 import 'models/status.dart';
+import 'source/lib_source.dart';
 import 'source/local_source.dart';
 import 'source/media_source.dart';
 import 'theme/page_chrome.dart';
@@ -381,10 +383,45 @@ final configProvider = FutureProvider.autoDispose<ConfigDocument>((ref) async {
   return ConfigDocument.fromJson(json);
 }, dependencies: [apiClientProvider, sessionProvider]);
 
-/// The media source for the active library. The local scraped library is the
-/// first real implementation; Emby joins it once the server switch lands.
+/// The library backend the shell reads. `auto` prefers the scraped local
+/// library when it is available and falls back to the connected media server;
+/// a pinned choice wins regardless of what the daemon reports.
+final sourceModeProvider = StateProvider<SourceMode>((ref) => SourceMode.auto);
+
+/// Whether the shell reads the media server instead of the local library.
+/// Single source of truth: the settings page labels the current source with
+/// it too, so the two can never drift apart.
+final useLibSourceProvider = Provider<bool>((ref) {
+  final status = ref.watch(statusProvider);
+  return switch (ref.watch(sourceModeProvider)) {
+    SourceMode.local => false,
+    SourceMode.lib => true,
+    SourceMode.auto => status != null && status.connected && !status.local,
+  };
+}, dependencies: [statusProvider, sourceModeProvider, sessionProvider]);
+
+/// The media source for the active library. Both backends implement the same
+/// [MediaSource] contract, so pages never branch on which one is in use.
 final mediaSourceProvider = Provider<MediaSource>((ref) {
-  return LocalSource(ref.watch(apiClientProvider));
+  final client = ref.watch(apiClientProvider);
+  return ref.watch(useLibSourceProvider)
+      ? LibSource(client)
+      : LocalSource(client);
+}, dependencies: [
+  apiClientProvider,
+  useLibSourceProvider,
+  sessionProvider,
+]);
+
+/// Saved media servers and the current selection. Read by the source picker
+/// and refreshed after a runtime switch.
+final embyServersProvider =
+    FutureProvider.autoDispose<EmbyServers>((ref) async {
+  final json =
+      await ref.watch(apiClientProvider).get<Map<String, dynamic>>(
+            'api/emby/servers',
+          );
+  return EmbyServers.fromJson(json);
 }, dependencies: [apiClientProvider, sessionProvider]);
 
 /// The home feed: billboard, shelves and ambience hints.

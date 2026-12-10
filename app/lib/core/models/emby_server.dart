@@ -1,0 +1,70 @@
+/// One saved media server as `GET /api/emby/servers` reports it. Secrets are
+/// only exposed as "set" flags, never as values.
+class EmbyServer {
+  const EmbyServer({
+    required this.id,
+    required this.name,
+    this.type = 'emby',
+    this.address = '',
+    this.username = '',
+    this.passwordSet = false,
+    this.apiKeySet = false,
+  });
+
+  final int id;
+  final String name;
+  final String type;
+  final String address;
+  final String username;
+  final bool passwordSet;
+  final bool apiKeySet;
+
+  factory EmbyServer.fromJson(Map<String, dynamic> json) => EmbyServer(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        name: json['name'] as String? ?? '',
+        type: json['type'] as String? ?? 'emby',
+        address: json['address'] as String? ?? '',
+        username: json['username'] as String? ?? '',
+        passwordSet: json['password_set'] as bool? ?? false,
+        apiKeySet: json['api_key_set'] as bool? ?? false,
+      );
+}
+
+/// The saved server list plus both selections: `activeId` is the config
+/// default, `currentId` the runtime switch (0 = follow the config).
+class EmbyServers {
+  const EmbyServers({
+    this.servers = const [],
+    this.activeId = 0,
+    this.currentId = 0,
+    this.configAddress = '',
+  });
+
+  final List<EmbyServer> servers;
+  final int activeId;
+  final int currentId;
+  final String configAddress;
+
+  /// The server the daemon is actually reading from: the runtime switch wins,
+  /// otherwise the config default, otherwise the first saved server.
+  EmbyServer? get selected {
+    for (final server in servers) {
+      if (server.id == currentId) return server;
+    }
+    for (final server in servers) {
+      if (server.id == activeId) return server;
+    }
+    return servers.isEmpty ? null : servers.first;
+  }
+
+  factory EmbyServers.fromJson(Map<String, dynamic> json) => EmbyServers(
+        servers: (json['servers'] as List?)
+                ?.whereType<Map<String, dynamic>>()
+                .map(EmbyServer.fromJson)
+                .toList() ??
+            const [],
+        activeId: (json['active_id'] as num?)?.toInt() ?? 0,
+        currentId: (json['current_id'] as num?)?.toInt() ?? 0,
+        configAddress: json['config_address'] as String? ?? '',
+      );
+}
