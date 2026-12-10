@@ -1028,8 +1028,14 @@ func nonNil[T any](s []T) []T {
 | 检查 | 结果 |
 |---|---|
 | `flutter analyze` | No issues found（app 与 `docs/design/lumen_ui`） |
-| `flutter test` | 104 / 104 通过，新增 9 例 `lib_source_test.dart`（形状映射、查询参数、resume 当 hero、季参数、搜索、播放与传输端点、不支持操作的报错、图片 URL 宽度）与 1 例 `LumenSelect` 焦点外环回归 |
+| `flutter test` | 108 / 108 通过，新增 9 例 `lib_source_test.dart`（形状映射、查询参数、resume 当 hero、季参数、搜索、播放与传输端点、不支持操作的报错、图片 URL 宽度）、1 例 `LumenSelect` 焦点外环回归、1 例「配置文件服务器显示已连接」与 3 例品牌标识 |
 | 设计稿包 | 8 处 `package:flutter/material.dart` 换 `material_ui` 并补依赖；顺带修掉此前从未被分析的嵌套类 / 缺字段 / 多余空断言 |
+
+**品牌标识**：标题栏与等待页原本各画一个铜金渐变圆当占位。改为 `core/brand.dart` 的 `BrandLogo`，读仓库根 `assets/logo-{classic,line,night,screen}.png`（拷到 `app/assets/logos/`），样式取 `status.icon`（即 `tray.icon`），未知值回落 classic——与托盘图标保持同一套。窗口图标同步换成同一张：`app_icon.ico` 用 16/24/32/48/64/128 的**未压缩 BMP 条目** + 256 的 PNG 条目（全部用 PNG 时 `System.Drawing.Icon` 这类 GDI+ 消费者会解出花屏，Windows 也只保证 256 支持 PNG），macOS `AppIcon.appiconset` 的 7 张按 `Contents.json` 尺寸重生成。
+
+**「配了服务器却显示未连接」**：`GET /api/emby/servers` 只列 SQLite 里的**已保存服务器**，而设置页的表单写的是 `server.*` 配置文件。只填表单时该接口返回空列表，来源卡片却把「列表为空」当成「未连接」，实际守护进程 `connected: true`（`POST /Users/AuthenticateByName` 成功，`/api/library/items` 能取到 3344 条）。改为：列表为空但 `config_address` 非空时显示「配置文件：{地址} · 已连接/未连接」，状态取 `status.connected`；`!useLib` 时不再显示服务器行，避免本地模式下误报。
+
+顺带查清日志里的 `WebSocket 404`：用真实 token 直接探 `wss://<host>/embywebsocket` 与 `/socket` 都是 404，而同一 token 的 `/System/Info/Public` 与 `/api/library/*` 正常。服务端是 Emby 4.9.5（`ServerName: Sugar-NAS`），说明反向代理没放行 WebSocket 路径。影响面仅是「网页端点 Play On 投屏」，浏览与播放走 HTTP 不受影响，因此 UI 仍显示已连接。
 
 **下拉选完仍高亮**：`LumenSelect` 打开时 `requestFocus()` 让 Esc 可用，关闭后焦点仍停在触发器上，`FocusableActionDetector` 的焦点高亮保持 true，控件就一直画金色外环。改为关闭即清高亮，并记住这次聚焦来自指针（`_focusFromPointer`），指针聚焦不再画环；Esc 收起时 `keepRing` 保留环，键盘用户仍有可见焦点。测试断言触发器的 `foregroundDecoration` 边框色：打开时是 accent，选完回到 hairline。
 

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/brand.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 
@@ -38,14 +39,7 @@ class TitleBar extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
             children: [
-              Container(
-                width: 14,
-                height: 14,
-                decoration: const BoxDecoration(
-                  gradient: MeowTokens.brandGradient,
-                  shape: BoxShape.circle,
-                ),
-              ),
+              BrandLogo(size: 16, style: status?.icon ?? 'classic'),
               const SizedBox(width: 8),
               Text(
                 'MeowFlix',

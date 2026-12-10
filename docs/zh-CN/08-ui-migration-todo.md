@@ -113,7 +113,7 @@
 | `go build ./...` | 通过 |
 | `go test ./internal/ui ./internal/daemon ./internal/config` | 通过 |
 | `flutter analyze` | No issues found |
-| `flutter test` | 104 / 104 通过（含 Lumen token、设置页卡片导航与行布局断言、`LibSource` 数据形状与端点映射、下拉焦点外环回归） |
+| `flutter test` | 108 / 108 通过（含 Lumen token、设置页卡片导航与行布局断言、`LibSource` 数据形状与端点映射、下拉焦点外环、「配置文件服务器」与品牌标识回归） |
 | `flutter build windows --debug` | 通过（12-10 13:00）：junction 回退补丁绕过开发者模式限制；真机截图确认首页 / 电影页 |
 | Lumen UI 落地 | 通过：`analyze` 无告警、104 项测试通过、widget golden 截图核对；偏差见 07 文档第 30 节 |
 | 设置页改版 | 通过：分类卡片 + `/settings/<id>` 面包屑、共享行组件，真机核对 4 个路由（07 §30.6） |

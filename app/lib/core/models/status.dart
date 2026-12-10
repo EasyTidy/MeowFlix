@@ -9,7 +9,8 @@ class DaemonStatus {
     required this.state,
     required this.language,
     required this.theme,
-    required this.nav,
+    required     this.nav,
+    this.icon = 'classic',
     this.backdrop = '',
     this.error,
     this.notes = const [],
@@ -29,6 +30,7 @@ class DaemonStatus {
   final String language; // auto | zh | en
   final String theme; // auto | light | dark
   final String nav; // top | side
+  final String icon; // logo style: classic | line | night | screen
   final String backdrop; // off | mica
   final String? error;
   final List<String> notes;
@@ -47,6 +49,7 @@ class DaemonStatus {
       language: json['language'] as String? ?? 'auto',
       theme: json['theme'] as String? ?? 'auto',
       nav: json['nav'] as String? ?? 'top',
+      icon: json['icon'] as String? ?? 'classic',
       backdrop: json['backdrop'] as String? ?? '',
       error: json['error'] as String?,
       notes: (json['notes'] as List?)?.cast<String>() ?? const [],

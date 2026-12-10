@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/brand.dart';
 import '../../core/i18n/i18n.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/lumen.dart';
@@ -32,14 +33,7 @@ class ConnectingPage extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: const BoxDecoration(
-                gradient: MeowTokens.brandGradient,
-                shape: BoxShape.circle,
-              ),
-            ),
+            const BrandLogo(size: 64),
             const SizedBox(height: 20),
             Text(
               i18n.t('shell.waitingDaemon'),

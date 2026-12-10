@@ -69,12 +69,6 @@ class MeowTokens extends ThemeExtension<MeowTokens> {
   static const accent = LumenColors.accent;
   static const accent2 = LumenColors.accentPressed;
 
-  static const brandGradient = LinearGradient(
-    colors: [accent, accent2],
-    begin: Alignment.centerLeft,
-    end: Alignment.centerRight,
-  );
-
   // 字阶对齐 LUMEN-SPEC §2.3：caption / label / body / headline / title /
   // display / PC display。
   static const textXs = 11.0;
