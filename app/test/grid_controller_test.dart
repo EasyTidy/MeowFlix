@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:meowflix_ui/core/models/media.dart';
@@ -47,7 +49,34 @@ class _FakeSource implements MediaSource {
       const [];
 
   @override
-  Future<void> play(String id, {bool fromStart = false}) async {}
+  Future<List<MediaItem>> collections() async => const [];
+
+  @override
+  Future<MediaCollection?> collection(String id) async => null;
+
+  @override
+  Future<MediaInfo> mediaInfo(String id, {String? path}) async =>
+      const MediaInfo();
+
+  @override
+  Future<List<MediaItem>> search(String query) async => const [];
+
+  @override
+  Future<void> play(
+    String id, {
+    bool fromStart = false,
+    String? path,
+    int audio = 0,
+  }) async {}
+
+  @override
+  Future<void> playstate(String command, {double position = 0}) async {}
+
+  @override
+  Future<void> setWatched(String id, bool watched) async {}
+
+  @override
+  Future<void> setFavorite(String id, bool favorite) async {}
 
   @override
   Uri imageUrl(ImageRef ref, {int? width}) => Uri.parse('http://localhost/x');
@@ -117,6 +146,40 @@ void main() {
     expect(source.calls, 84);
   });
 
+  test('queues a refresh that arrives during an in-flight page', () async {
+    final source = _SlowSource();
+    final container = containerFor(source);
+    final provider = browseGridProvider(query);
+    final sub = container.listen(provider, (_, __) {});
+    addTearDown(sub.close);
+
+    // build() starts the first page in a microtask.
+    await pumpEventQueue();
+    expect(source.requests, hasLength(1));
+
+    // The library event arrives while that request is still pending.
+    await container.read(provider.notifier).refresh();
+    source.requests[0].complete(
+      const Page<MediaItem>(
+        items: [MediaItem(id: 'old', title: 'old')],
+        total: 1,
+      ),
+    );
+
+    // The queued refresh must start a second request instead of being lost.
+    await pumpEventQueue();
+    expect(source.requests.length, 2);
+    source.requests[1].complete(
+      const Page<MediaItem>(
+        items: [MediaItem(id: 'new', title: 'new')],
+        total: 1,
+      ),
+    );
+    await pumpEventQueue();
+
+    expect(container.read(provider).items.single.id, 'new');
+  });
+
   test('keeps items and reports the error when a page fails', () async {
     final source = _FailingSource();
     final container = containerFor(source);
@@ -128,6 +191,19 @@ void main() {
     expect(state.items, isEmpty);
     expect(state.error, contains('boom'));
   });
+}
+
+class _SlowSource extends _FakeSource {
+  _SlowSource() : super(0);
+
+  final List<Completer<Page<MediaItem>>> requests = [];
+
+  @override
+  Future<Page<MediaItem>> items(ItemQuery query) {
+    final completer = Completer<Page<MediaItem>>();
+    requests.add(completer);
+    return completer.future;
+  }
 }
 
 class _FailingSource extends _FakeSource {

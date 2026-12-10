@@ -6,6 +6,7 @@ package ui
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -112,6 +113,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/image", h.localImage)
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
+	mux.HandleFunc("POST /api/local/playstate", h.localPlaystate)
 	mux.HandleFunc("POST /api/local/stop", h.localStop)
 }
 
@@ -533,13 +535,10 @@ func (h *handler) localWatched(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID, "watched": req.Watched})
 }
 
-// localFavorite toggles the favorite flag of one item.
+// localFavorite toggles the favorite flag of one item. It goes through the
+// backend (not the store directly) so the daemon can publish a library event
+// and every connected shell refreshes the card/detail state.
 func (h *handler) localFavorite(w http.ResponseWriter, r *http.Request) {
-	st := h.b.LocalLibrary()
-	if st == nil {
-		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
-		return
-	}
 	var req struct {
 		ID       int64 `json:"id"`
 		Favorite bool  `json:"favorite"`
@@ -548,7 +547,7 @@ func (h *handler) localFavorite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
 		return
 	}
-	if err := st.SetItemFavorite(req.ID, req.Favorite); err != nil {
+	if err := h.b.LocalFavorite(req.ID, req.Favorite); err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
 	}
@@ -757,6 +756,30 @@ func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "playing"})
+}
+
+// localPlaystate drives local-library playback: pause/resume, stop and seek.
+// The shell receives the new state through the now_playing event.
+func (h *handler) localPlaystate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Command  string  `json:"command"`
+		Position float64 `json:"position"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	switch req.Command {
+	case "PlayPause", "Pause", "Resume", "Stop", "Seek":
+	default:
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("unsupported command %q", req.Command))
+		return
+	}
+	if err := h.b.LocalPlaystate(req.Command, req.Position); err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
 }
 
 func (h *handler) localStop(w http.ResponseWriter, r *http.Request) {

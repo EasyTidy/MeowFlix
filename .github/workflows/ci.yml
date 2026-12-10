@@ -31,3 +31,24 @@ jobs:
       - name: Race tests
         if: runner.os == 'Linux'
         run: go test -race -count=1 ./...
+
+  # The Flutter shell is a separate process with its own code base. Until this
+  # job existed nothing compiled or tested it, so a Dart change could not make
+  # a PR fail. Windows runs first because it is the primary development target;
+  # release.yml builds all three platforms.
+  flutter:
+    name: Flutter (windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: app/.flutter-version
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test

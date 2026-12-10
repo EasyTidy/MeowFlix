@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -25,28 +27,97 @@ class AppShell extends ConsumerWidget {
     final chrome = ref.watch(pageChromeProvider(location));
     final tokens = context.tokens;
     final items = navItems(ref);
+    final mica = ref.watch(micaEnabledProvider);
 
-    return Scaffold(
-      backgroundColor: tokens.bg,
-      body: Column(
+    final hasStage =
+        chrome.page == PageKind.home || chrome.page == PageKind.detail;
+    // Home and detail put their artwork under the top bar while at the top;
+    // scrolling returns the bar to its solid paper background.
+    final overStage =
+        hasStage && !chrome.isSide && ref.watch(stageOverlayProvider);
+
+    Widget strip({required bool overStage, required bool frosted}) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TitleBar(overStage: overStage, frosted: frosted),
+            const StatusBanner(),
+            if (!chrome.isSide)
+              TopNav(
+                items: items,
+                location: location,
+                overStage: overStage,
+                frosted: frosted,
+              ),
+          ],
+        );
+
+    final Widget body;
+    if (chrome.isSide) {
+      body = Column(
         children: [
           const TitleBar(),
           const StatusBanner(),
           Expanded(
-            child: chrome.isSide
-                ? Row(
-                    children: [
-                      SideNav(items: items, location: location),
-                      Expanded(child: _content(chrome, child)),
-                    ],
+            child: Row(
+              children: [
+                SideNav(items: items, location: location),
+                Expanded(child: _content(chrome, child)),
+              ],
+            ),
+          ),
+        ],
+      );
+    } else if (hasStage) {
+      // Keep the artwork at y=0 in both states so scrolling does not shift the
+      // page when the bar turns solid; the bar covers it instead.
+      final bar = strip(overStage: overStage, frosted: !overStage);
+      body = Stack(
+        children: [
+          Positioned.fill(child: _content(chrome, child)),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: overStage
+                ? DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          tokens.stageScrim.withValues(alpha: 0.86),
+                          tokens.stageScrim.withValues(alpha: 0),
+                        ],
+                      ),
+                    ),
+                    child: bar,
                   )
-                : Column(
-                    children: [
-                      TopNav(items: items, location: location),
-                      Expanded(child: _content(chrome, child)),
-                    ],
+                // Once scrolled, the artwork passing underneath is frosted
+                // instead of hidden, so the bar keeps the page's colour.
+                : ClipRect(
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                      child: bar,
+                    ),
                   ),
           ),
+        ],
+      );
+    } else {
+      body = Column(
+        children: [
+          strip(overStage: false, frosted: false),
+          Expanded(child: _content(chrome, child)),
+        ],
+      );
+    }
+
+    return Scaffold(
+      // Mica paints behind the window; the shells above it are translucent.
+      backgroundColor: mica ? Colors.transparent : tokens.bg,
+      body: Column(
+        children: [
+          Expanded(child: body),
           const NowPlayingBar(),
         ],
       ),

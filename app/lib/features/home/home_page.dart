@@ -11,6 +11,7 @@ import '../../core/providers.dart';
 import '../../core/theme/ambient.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/media_card.dart';
+import '../../core/widgets/message_view.dart';
 
 /// The home page: a billboard that cycles through the featured items, the
 /// colour sampled from the current backdrop, and the daemon-built shelves.
@@ -33,7 +34,7 @@ class HomePage extends ConsumerWidget {
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
           ),
-          error: (error, _) => _Message(
+          error: (error, _) => MessageView(
             icon: Icons.cloud_off_outlined,
             text: i18n.t('common.loadFailed'),
             detail: '$error',
@@ -43,7 +44,7 @@ class HomePage extends ConsumerWidget {
             ),
           ),
           data: (feed) => feed.isEmpty
-              ? _Message(
+              ? MessageView(
                   icon: Icons.movie_filter_outlined,
                   text: i18n.t('home.empty'),
                   detail: i18n.t('home.emptyHint'),
@@ -64,6 +65,8 @@ class _HomeView extends ConsumerStatefulWidget {
 
 class _HomeViewState extends ConsumerState<_HomeView> {
   final PageController _pages = PageController();
+  final ScrollController _scroll = ScrollController();
+  StateController<bool>? _overlay;
   Timer? _timer;
   int _index = 0;
   bool _busy = false;
@@ -71,11 +74,27 @@ class _HomeViewState extends ConsumerState<_HomeView> {
   @override
   void initState() {
     super.initState();
+    _overlay = ref.read(stageOverlayProvider.notifier);
+    _scroll.addListener(_onScroll);
+    // The billboard starts at the window top, behind the transparent top bar.
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _setOverlay(_atTop));
     _schedule();
+  }
+
+  bool get _atTop => !_scroll.hasClients || _scroll.offset < 4;
+
+  void _onScroll() => _setOverlay(_atTop);
+
+  void _setOverlay(bool over) {
+    if (_overlay?.state != over) _overlay?.state = over;
   }
 
   @override
   void dispose() {
+    _setOverlay(false);
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
     _timer?.cancel();
     _pages.dispose();
     super.dispose();
@@ -117,6 +136,7 @@ class _HomeViewState extends ConsumerState<_HomeView> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final mica = ref.watch(micaEnabledProvider);
     final feed = widget.feed;
     final featured = feed.featured;
     final current = featured.isEmpty
@@ -133,7 +153,11 @@ class _HomeViewState extends ConsumerState<_HomeView> {
         final billboard = (constraints.maxHeight * 0.6).clamp(300.0, 560.0);
         return Stack(
           children: [
-            Positioned.fill(child: ColoredBox(color: tokens.bg)),
+            Positioned.fill(
+              child: ColoredBox(
+                color: mica ? tokens.bg.withValues(alpha: 0.62) : tokens.bg,
+              ),
+            ),
             if (tint != null)
               Positioned.fill(
                 child: IgnorePointer(
@@ -153,6 +177,7 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                 ),
               ),
             CustomScrollView(
+              controller: _scroll,
               slivers: [
                 if (featured.isNotEmpty)
                   SliverToBoxAdapter(
@@ -187,8 +212,8 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                                       begin: Alignment.topCenter,
                                       end: Alignment.bottomCenter,
                                       colors: [
-                                        tokens.bg.withValues(alpha: 0.75),
-                                        tokens.bg.withValues(alpha: 0),
+                                        tokens.stageScrim.withValues(alpha: 0.75),
+                                        tokens.stageScrim.withValues(alpha: 0),
                                       ],
                                     ),
                                   ),
@@ -261,9 +286,9 @@ class _Slide extends StatelessWidget {
               begin: Alignment.centerLeft,
               end: Alignment.centerRight,
               colors: [
-                tokens.bg.withValues(alpha: 0.92),
-                tokens.bg.withValues(alpha: 0.45),
-                tokens.bg.withValues(alpha: 0),
+                tokens.stageScrim.withValues(alpha: 0.92),
+                tokens.stageScrim.withValues(alpha: 0.45),
+                tokens.stageScrim.withValues(alpha: 0),
               ],
               stops: const [0, 0.45, 1],
             ),
@@ -296,19 +321,29 @@ class _Slide extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: tokens.text,
-                  fontSize: 34,
-                  fontWeight: FontWeight.w700,
+                  color: tokens.stageInk,
+                  fontSize: MeowTokens.text2xl,
+                  fontWeight: FontWeight.w600,
                   height: 1.1,
+                  letterSpacing: -0.4,
                 ),
               ),
               if (meta.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  meta.join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: tokens.muted, fontSize: 13),
+                const SizedBox(height: MeowTokens.spaceSm),
+                Wrap(
+                  spacing: MeowTokens.spaceSm,
+                  runSpacing: MeowTokens.space2xs,
+                  children: [
+                    for (final part in meta)
+                      Text(
+                        part,
+                        style: TextStyle(
+                          color: tokens.stageInk2,
+                          fontSize: MeowTokens.textSm,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
                 ),
               ],
               const SizedBox(height: 18),
@@ -316,14 +351,6 @@ class _Slide extends StatelessWidget {
                 children: [
                   FilledButton.icon(
                     onPressed: busy ? null : onPlay,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: MeowTokens.accent,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 22,
-                        vertical: 14,
-                      ),
-                    ),
                     icon: const Icon(Icons.play_arrow_rounded, size: 20),
                     label: Text(
                       item.resumable
@@ -335,12 +362,13 @@ class _Slide extends StatelessWidget {
                   OutlinedButton(
                     onPressed: () => context.go('/item/${item.id}'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: tokens.text,
-                      side: BorderSide(color: tokens.border),
+                      foregroundColor: tokens.stageInk,
+                      side: BorderSide(color: tokens.stageRule),
+                      minimumSize: const Size(0, MeowTokens.controlH),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 14,
+                        horizontal: MeowTokens.spaceMd,
                       ),
+                      shape: const StadiumBorder(),
                     ),
                     child: Text(i18n.t('page.detail')),
                   ),
@@ -372,7 +400,7 @@ class _Dots extends StatelessWidget {
             width: i == index ? 18 : 6,
             height: 6,
             decoration: BoxDecoration(
-              color: i == index ? MeowTokens.accent : tokens.chipHover,
+              color: i == index ? MeowTokens.accent : tokens.stageRule,
               borderRadius: BorderRadius.circular(3),
             ),
           ),
@@ -432,42 +460,3 @@ class _Shelf extends StatelessWidget {
   }
 }
 
-class _Message extends StatelessWidget {
-  const _Message({
-    required this.icon,
-    required this.text,
-    this.detail,
-    this.action,
-  });
-
-  final IconData icon;
-  final String text;
-  final String? detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 40, color: tokens.muted),
-          const SizedBox(height: 12),
-          Text(text, style: TextStyle(color: tokens.text, fontSize: 15)),
-          if (detail != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              detail!,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: tokens.muted, fontSize: 12),
-            ),
-          ],
-          if (action != null) ...[const SizedBox(height: 8), action!],
-        ],
-      ),
-    );
-  }
-}

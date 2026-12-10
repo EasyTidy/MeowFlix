@@ -7,6 +7,7 @@ import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/ambient.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/widgets/message_view.dart';
 
 /// One detail page for both sources. Seasons, episodes and cast come from the
 /// same `/api/local/item/{id}` call the old page used; nothing here branches on
@@ -33,7 +34,7 @@ class DetailPage extends ConsumerWidget {
           child: CircularProgressIndicator(strokeWidth: 2),
         ),
       ),
-      error: (error, _) => _Message(
+      error: (error, _) => MessageView(
         icon: Icons.cloud_off_outlined,
         text: i18n.t('common.loadFailed'),
         detail: '$error',
@@ -44,7 +45,7 @@ class DetailPage extends ConsumerWidget {
       ),
       data: (detail) {
         if (detail == null) {
-          return _Message(
+          return MessageView(
             icon: Icons.search_off_outlined,
             text: i18n.t('detail.notFound'),
           );
@@ -67,20 +68,108 @@ class _DetailView extends ConsumerStatefulWidget {
 class _DetailViewState extends ConsumerState<_DetailView> {
   int? _season;
   bool _busy = false;
+  final ScrollController _scroll = ScrollController();
+  StateController<bool>? _overlay;
+  bool _flagBusy = false;
+  late bool _watched;
+  late bool _favorite;
+
+  /// File version and audio track chosen on this page. The version is null
+  /// until the user picks one; the server then probes the first file.
+  String? _versionPath;
+  int _audio = 0;
 
   @override
   void initState() {
     super.initState();
     _season = _pickSeason(widget.detail);
+    _watched = widget.detail.item.played;
+    _favorite = widget.detail.item.favorite;
+    _overlay = ref.read(stageOverlayProvider.notifier);
+    _scroll.addListener(_onScroll);
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _setOverlay(_atTop));
+  }
+
+  bool get _atTop => !_scroll.hasClients || _scroll.offset < 4;
+
+  void _onScroll() => _setOverlay(_atTop);
+
+  void _setOverlay(bool over) {
+    if (_overlay?.state != over) _overlay?.state = over;
+  }
+
+  @override
+  void dispose() {
+    _setOverlay(false);
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    super.dispose();
   }
 
   @override
   void didUpdateWidget(_DetailView old) {
     super.didUpdateWidget(old);
+    if (old.detail.item.id != widget.detail.item.id) {
+      // A different item must not inherit the previous file/audio choice.
+      _versionPath = null;
+      _audio = 0;
+    }
     // Keep the chosen season while it still exists; otherwise pick a fresh one.
     final seasons = widget.detail.seasons;
     if (_season == null || !seasons.contains(_season)) {
       setState(() => _season = _pickSeason(widget.detail));
+    }
+    // A library event refetches the item; adopt the server's flags. While a
+    // toggle is in flight the optimistic value is kept.
+    if (!_flagBusy) {
+      final item = widget.detail.item;
+      if (item.played != _watched || item.favorite != _favorite) {
+        setState(() {
+          _watched = item.played;
+          _favorite = item.favorite;
+        });
+      }
+    }
+  }
+
+  Future<void> _toggleWatched(MediaItem item) async {
+    if (_flagBusy) return;
+    final next = !_watched;
+    setState(() {
+      _watched = next;
+      _flagBusy = true;
+    });
+    try {
+      await ref.read(mediaSourceProvider).setWatched(item.id, next);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _watched = !next);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _flagBusy = false);
+    }
+  }
+
+  Future<void> _toggleFavorite(MediaItem item) async {
+    if (_flagBusy) return;
+    final next = !_favorite;
+    setState(() {
+      _favorite = next;
+      _flagBusy = true;
+    });
+    try {
+      await ref.read(mediaSourceProvider).setFavorite(item.id, next);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _favorite = !next);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _flagBusy = false);
     }
   }
 
@@ -94,13 +183,27 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     return seasons.first;
   }
 
-  Future<void> _play(MediaItem item, {required bool fromStart}) async {
+  void _onMediaChoice(String? path, int audio) {
+    setState(() {
+      _versionPath = path;
+      _audio = audio;
+    });
+  }
+
+  Future<void> _play(
+    MediaItem item, {
+    required bool fromStart,
+    bool useChoice = false,
+  }) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await ref
-          .read(mediaSourceProvider)
-          .play(item.id, fromStart: fromStart);
+      await ref.read(mediaSourceProvider).play(
+            item.id,
+            fromStart: fromStart,
+            path: useChoice ? _versionPath : null,
+            audio: useChoice ? _audio : 0,
+          );
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -115,6 +218,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
+    final mica = ref.watch(micaEnabledProvider);
     final detail = widget.detail;
     final item = detail.item;
     final backdrop = item.backdrop;
@@ -126,7 +230,11 @@ class _DetailViewState extends ConsumerState<_DetailView> {
 
     return Stack(
       children: [
-        Positioned.fill(child: ColoredBox(color: tokens.bg)),
+        Positioned.fill(
+          child: ColoredBox(
+            color: mica ? tokens.bg.withValues(alpha: 0.62) : tokens.bg,
+          ),
+        ),
         if (backdrop != null)
           Positioned(
             top: 0,
@@ -136,6 +244,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
             child: _Hero(backdrop: backdrop, ambient: ambient),
           ),
         SingleChildScrollView(
+          controller: _scroll,
           padding: const EdgeInsets.only(bottom: 40),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -153,8 +262,17 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                         item: item,
                         i18n: i18n,
                         busy: _busy,
-                        onPlay: () =>
-                            _play(item, fromStart: !item.resumable),
+                        watched: _watched,
+                        favorite: _favorite,
+                        flagBusy: _flagBusy,
+                        onPlay: () => _play(
+                          item,
+                          fromStart: !item.resumable,
+                          useChoice: true,
+                        ),
+                        onMediaChoice: _onMediaChoice,
+                        onToggleWatched: () => _toggleWatched(item),
+                        onToggleFavorite: () => _toggleFavorite(item),
                       ),
                     ),
                   ],
@@ -170,11 +288,13 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                   onSelect: (season) => setState(() => _season = season),
                 ),
                 const SizedBox(height: 8),
-                for (final episode in episodes)
+                for (var i = 0; i < episodes.length; i++)
                   _EpisodeTile(
-                    episode: episode,
+                    episode: episodes[i],
                     fallback: backdrop,
-                    onTap: () => _play(episode, fromStart: !episode.resumable),
+                    isLast: i == episodes.length - 1,
+                    onTap: () =>
+                        _play(episodes[i], fromStart: !episodes[i].resumable),
                   ),
               ],
               if (item.people.isNotEmpty) ...[
@@ -270,21 +390,22 @@ class _Poster extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
     return Container(
       width: 150,
       height: 225,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(MeowTokens.radiusMd),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.35),
+            color: tokens.stageScrim.withValues(alpha: 0.35),
             blurRadius: 24,
             offset: const Offset(0, 10),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(MeowTokens.radiusMd),
         child: MeowImage(
           ref: item.poster ?? item.backdrop,
           width: 150,
@@ -300,24 +421,40 @@ class _Info extends StatelessWidget {
     required this.item,
     required this.i18n,
     required this.busy,
+    required this.watched,
+    required this.favorite,
+    required this.flagBusy,
     required this.onPlay,
+    required this.onMediaChoice,
+    required this.onToggleWatched,
+    required this.onToggleFavorite,
   });
 
   final MediaItem item;
   final I18n i18n;
   final bool busy;
+  final bool watched;
+  final bool favorite;
+  final bool flagBusy;
   final VoidCallback onPlay;
+  final void Function(String? path, int audio) onMediaChoice;
+  final VoidCallback onToggleWatched;
+  final VoidCallback onToggleFavorite;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final meta = [
+    final figures = <String>[
       if (item.year != null) '${item.year}',
       if (item.runtimeMinutes != null)
         i18n.t('detail.minutes', {'n': item.runtimeMinutes}),
-      if (item.status != null && item.status!.isNotEmpty) item.status!,
-      ...item.genres,
     ];
+    final status = item.status?.isNotEmpty == true ? item.status! : null;
+    final figureStyle = TextStyle(
+      color: tokens.overview,
+      fontSize: MeowTokens.textSm,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -328,51 +465,58 @@ class _Info extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: tokens.text,
-            fontSize: 30,
-            fontWeight: FontWeight.w700,
-            height: 1.15,
+            fontSize: MeowTokens.textXl,
+            fontWeight: FontWeight.w600,
+            height: 1.1,
+            letterSpacing: -0.3,
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: MeowTokens.spaceSm),
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 10,
-          runSpacing: 6,
+          spacing: MeowTokens.spaceSm,
+          runSpacing: MeowTokens.space2xs,
           children: [
             if (item.rating != null)
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.star_rounded, size: 17, color: tokens.star),
+                  Icon(Icons.star_rounded, size: 16, color: tokens.star),
                   const SizedBox(width: 3),
                   Text(
                     item.rating!.toStringAsFixed(1),
                     style: TextStyle(
                       color: tokens.star,
-                      fontSize: 13,
+                      fontSize: MeowTokens.textSm,
                       fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
               ),
-            if (meta.isNotEmpty)
+            for (final figure in figures) Text(figure, style: figureStyle),
+            if (status != null)
               Text(
-                meta.join(' · '),
-                style: TextStyle(color: tokens.muted, fontSize: 13),
+                status,
+                style: TextStyle(color: tokens.muted, fontSize: MeowTokens.textSm),
               ),
           ],
         ),
-        const SizedBox(height: 18),
-        Row(
+        if (item.genres.isNotEmpty) ...[
+          const SizedBox(height: MeowTokens.spaceSm),
+          Wrap(
+            spacing: MeowTokens.spaceXs,
+            runSpacing: MeowTokens.spaceXs,
+            children: [for (final genre in item.genres) _GenreChip(text: genre)],
+          ),
+        ],
+        const SizedBox(height: MeowTokens.spaceLg),
+        Wrap(
+          spacing: MeowTokens.spaceSm,
+          runSpacing: MeowTokens.spaceXs,
           children: [
             FilledButton.icon(
               onPressed: busy ? null : onPlay,
-              style: FilledButton.styleFrom(
-                backgroundColor: MeowTokens.accent,
-                foregroundColor: Colors.white,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-              ),
               icon: const Icon(Icons.play_arrow_rounded, size: 20),
               label: Text(
                 item.resumable
@@ -380,8 +524,32 @@ class _Info extends StatelessWidget {
                     : i18n.t('common.play'),
               ),
             ),
+            OutlinedButton.icon(
+              onPressed: flagBusy ? null : onToggleWatched,
+              icon: Icon(
+                watched ? Icons.check_circle : Icons.check_circle_outline,
+                size: 18,
+              ),
+              label: Text(
+                i18n.t(
+                  watched ? 'detail.markUnwatched' : 'detail.markWatched',
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: flagBusy ? null : onToggleFavorite,
+              icon: Icon(
+                favorite ? Icons.favorite : Icons.favorite_border,
+                size: 18,
+                color: favorite ? tokens.accentText : null,
+              ),
+              label: Text(
+                i18n.t(favorite ? 'detail.unfavorite' : 'detail.favorite'),
+              ),
+            ),
           ],
         ),
+        _MediaOptions(itemId: item.id, onChanged: onMediaChoice),
         if (item.overview != null && item.overview!.isNotEmpty) ...[
           const SizedBox(height: 20),
           Text(
@@ -394,6 +562,294 @@ class _Info extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Version, audio-track and chapter controls for the hero play button. The
+/// daemon probes the selected file with ffprobe; when it is unavailable the
+/// whole block stays hidden and playback uses the player defaults.
+class _MediaOptions extends ConsumerStatefulWidget {
+  const _MediaOptions({required this.itemId, required this.onChanged});
+
+  final String itemId;
+
+  /// Reports the chosen file version (null = first) and 1-based audio id
+  /// (0 = player default) to the page that starts playback.
+  final void Function(String? path, int audio) onChanged;
+
+  @override
+  ConsumerState<_MediaOptions> createState() => _MediaOptionsState();
+}
+
+class _MediaOptionsState extends ConsumerState<_MediaOptions> {
+  String? _path;
+  int _audio = 0;
+
+  /// The last successfully probed document. While a new version is being
+  /// probed the provider has no value yet; keeping the old one avoids the
+  /// option block flashing away and back.
+  MediaInfo? _lastInfo;
+
+  @override
+  void didUpdateWidget(covariant _MediaOptions oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.itemId != widget.itemId) {
+      _path = null;
+      _audio = 0;
+      _lastInfo = null;
+    }
+  }
+
+  void _pickVersion(String path) {
+    setState(() {
+      _path = path;
+      _audio = 0;
+    });
+    widget.onChanged(path, 0);
+  }
+
+  void _pickAudio(int id) {
+    setState(() => _audio = id);
+    widget.onChanged(_path, id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final async = ref.watch(mediaInfoProvider((widget.itemId, _path)));
+    if (async.hasValue) _lastInfo = async.value;
+    final info = async.valueOrNull ?? _lastInfo;
+    if (info == null) return const SizedBox.shrink();
+
+    final i18n = ref.watch(i18nProvider);
+    final tokens = context.tokens;
+    final selectedFile = _path ?? info.file;
+    final selectedAudio = _audio > 0
+        ? _audio
+        : info.audio.isEmpty
+            ? 0
+            : (info.audio.firstWhere((a) => a.defaultTrack,
+                    orElse: () => info.audio.first))
+                .id;
+    final showVersions = info.versions.length > 1;
+    final showAudio = info.audio.length > 1;
+    if (!showVersions && !showAudio && info.chapters.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (showVersions)
+            _optionRow(
+              context,
+              i18n.t('detail.versions'),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final v in info.versions)
+                    ChoiceChip(
+                      label: Text(v.name),
+                      labelStyle: TextStyle(
+                        color: v.path == selectedFile
+                            ? tokens.text
+                            : tokens.muted,
+                        fontSize: MeowTokens.textXs,
+                      ),
+                      selected: v.path == selectedFile,
+                      side: BorderSide.none,
+                      onSelected: (_) => _pickVersion(v.path),
+                    ),
+                ],
+              ),
+            ),
+          if (showAudio)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: _optionRow(
+                context,
+                i18n.t('detail.audio'),
+                DropdownButton<int>(
+                  value: selectedAudio,
+                  isDense: true,
+                  dropdownColor: context.tokens.card,
+                  style: TextStyle(
+                    color: context.tokens.text,
+                    fontSize: 13,
+                  ),
+                  items: [
+                    for (final a in info.audio)
+                      DropdownMenuItem(
+                        value: a.id,
+                        child: Text(_audioLabel(a, i18n)),
+                      ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) _pickAudio(v);
+                  },
+                ),
+              ),
+            ),
+          if (info.chapters.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(
+              i18n.t('detail.chapters'),
+              style: TextStyle(
+                color: context.tokens.text,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 84,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: info.chapters.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (context, i) {
+                  final chapter = info.chapters[i];
+                  final title = chapter.title?.isNotEmpty == true
+                      ? chapter.title!
+                      : i18n.t('detail.chapter', {'n': i + 1});
+                  return Container(
+                    width: 150,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: context.tokens.card,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: context.tokens.text,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _chapterClock(chapter.start),
+                          style: TextStyle(
+                            color: context.tokens.muted,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _optionRow(BuildContext context, String label, Widget child) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 56,
+          child: Text(
+            label,
+            style: TextStyle(color: context.tokens.muted, fontSize: 12),
+          ),
+        ),
+        Expanded(child: child),
+      ],
+    );
+  }
+
+  static const _audioLanguages = <String, String>{
+    'eng': 'English',
+    'chi': '中文',
+    'zho': '中文',
+    'cmn': '中文',
+    'jpn': '日本語',
+    'kor': '한국어',
+    'fre': 'Français',
+    'fra': 'Français',
+    'ger': 'Deutsch',
+    'deu': 'Deutsch',
+    'spa': 'Español',
+    'rus': 'Русский',
+    'ita': 'Italiano',
+    'por': 'Português',
+    'hin': 'हिन्दी',
+    'tha': 'ไทย',
+    'ara': 'العربية',
+  };
+
+  static String _audioLabel(AudioTrack a, I18n i18n) {
+    final bits = <String>[];
+    final title = a.title?.isNotEmpty == true ? a.title : null;
+    final language = a.language?.isNotEmpty == true ? a.language : null;
+    final name = title ??
+        (language == null
+            ? ''
+            : (_audioLanguages[language] ?? language.toUpperCase()));
+    if (name.isNotEmpty) bits.add(name);
+    final codec = a.codec?.isNotEmpty == true ? a.codec!.toUpperCase() : '';
+    if (codec.isNotEmpty) bits.add(codec);
+    final layout = switch (a.channels) {
+      1 => '1.0',
+      2 => '2.0',
+      6 => '5.1',
+      8 => '7.1',
+      _ => a.layout == 'stereo'
+          ? '2.0'
+          : (a.layout == 'mono' ? '1.0' : ''),
+    };
+    if (layout.isNotEmpty) bits.add(layout);
+    var label = bits.join(' ');
+    if (a.defaultTrack) {
+      label = label.isEmpty
+          ? i18n.t('detail.default')
+          : '$label ${i18n.t('detail.default')}';
+    }
+    return label.isEmpty ? i18n.t('detail.audioTrack', {'n': a.id}) : label;
+  }
+
+  static String _chapterClock(double seconds) {
+    final total = seconds.isFinite && seconds > 0 ? seconds.floor() : 0;
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = total % 60;
+    String p(int n) => n.toString().padLeft(2, '0');
+    return '${p(h)}:${p(m)}:${p(s)}';
+  }
+}
+
+class _GenreChip extends StatelessWidget {
+  const _GenreChip({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Container(
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: tokens.chip,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(color: tokens.muted, fontSize: MeowTokens.textXs),
+      ),
     );
   }
 }
@@ -436,32 +892,34 @@ class _SeasonBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return SizedBox(
-      height: 34,
+      height: 28,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 32),
+        padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
         itemCount: seasons.length,
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
           final season = seasons[index];
           final active = season == selected;
           return InkWell(
-            borderRadius: BorderRadius.circular(17),
+            borderRadius: BorderRadius.circular(999),
             onTap: () => onSelect(season),
             child: Container(
               alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(
+                horizontal: MeowTokens.spaceSm,
+              ),
               decoration: BoxDecoration(
-                color: active ? MeowTokens.accent : tokens.chip,
-                borderRadius: BorderRadius.circular(17),
+                color: active ? tokens.card : tokens.chip,
+                borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
                 season == 0
                     ? i18n.t('detail.specials')
                     : i18n.t('detail.season', {'n': season}),
                 style: TextStyle(
-                  color: active ? Colors.white : tokens.text,
-                  fontSize: 13,
+                  color: active ? tokens.text : tokens.muted,
+                  fontSize: MeowTokens.textXs,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                 ),
               ),
@@ -477,29 +935,43 @@ class _EpisodeTile extends StatelessWidget {
   const _EpisodeTile({
     required this.episode,
     required this.fallback,
+    required this.isLast,
     required this.onTap,
   });
 
   final MediaItem episode;
   final ImageRef? fallback;
+  final bool isLast;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final label = [
-      if (episode.season != null && episode.episode != null)
-        'S${episode.season}E${episode.episode}',
-    ].join();
+    final label = episode.season != null && episode.episode != null
+        ? 'S${episode.season}E${episode.episode}'
+        : '';
+
     return InkWell(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(32, 6, 32, 6),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(
+          MeowTokens.spaceXl,
+          MeowTokens.spaceSm,
+          MeowTokens.spaceXl,
+          MeowTokens.spaceSm,
+        ),
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: tokens.border),
+            bottom:
+                isLast ? BorderSide(color: tokens.border) : BorderSide.none,
+          ),
+        ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(MeowTokens.radiusMd),
               child: SizedBox(
                 width: 160,
                 height: 90,
@@ -509,51 +981,62 @@ class _EpisodeTile extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: MeowTokens.spaceMd),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      if (label.isNotEmpty) ...[
-                        Text(
-                          label,
-                          style: TextStyle(
-                            color: tokens.muted,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                      if (label.isNotEmpty)
+                        SizedBox(
+                          width: 44,
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              color: tokens.text,
+                              fontSize: MeowTokens.textBase,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                      ],
                       Expanded(
                         child: Text(
                           episode.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: tokens.text, fontSize: 14),
+                          style: TextStyle(
+                            color: tokens.text,
+                            fontSize: MeowTokens.textBase,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       if (episode.played)
-                        Icon(Icons.check_circle,
-                            size: 15, color: tokens.ok),
+                        Icon(Icons.check_circle, size: 15, color: tokens.ok),
                     ],
                   ),
                   if (episode.overview != null &&
                       episode.overview!.isNotEmpty) ...[
-                    const SizedBox(height: 4),
+                    const SizedBox(height: MeowTokens.space2xs),
                     Text(
                       episode.overview!,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: tokens.muted, fontSize: 12),
+                      style: TextStyle(
+                        color: tokens.muted,
+                        fontSize: MeowTokens.textSm,
+                        height: 1.6,
+                      ),
                     ),
                   ],
                   if (episode.progress > 0) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: MeowTokens.spaceXs),
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(2),
+                      borderRadius:
+                          BorderRadius.circular(MeowTokens.radiusSm),
                       child: LinearProgressIndicator(
                         value: episode.progress,
                         minHeight: 3,
@@ -567,14 +1050,19 @@ class _EpisodeTile extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 12),
-            Icon(Icons.play_circle_outline, size: 22, color: tokens.muted),
+            const SizedBox(width: MeowTokens.spaceSm),
+            Icon(
+              Icons.play_circle_outline,
+              size: 22,
+              color: tokens.muted,
+            ),
           ],
         ),
       ),
     );
   }
 }
+
 
 class _CastRow extends StatelessWidget {
   const _CastRow({required this.people});
@@ -633,42 +1121,3 @@ class _CastRow extends StatelessWidget {
   }
 }
 
-class _Message extends StatelessWidget {
-  const _Message({
-    required this.icon,
-    required this.text,
-    this.detail,
-    this.action,
-  });
-
-  final IconData icon;
-  final String text;
-  final String? detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 40, color: tokens.muted),
-          const SizedBox(height: 12),
-          Text(text, style: TextStyle(color: tokens.text, fontSize: 15)),
-          if (detail != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              detail!,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: tokens.muted, fontSize: 12),
-            ),
-          ],
-          if (action != null) ...[const SizedBox(height: 8), action!],
-        ],
-      ),
-    );
-  }
-}

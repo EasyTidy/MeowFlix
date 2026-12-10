@@ -18,6 +18,10 @@ class StatusBanner extends ConsumerWidget {
 
     final (String? text, Color color) = switch (connection) {
       StreamState.lost => (i18n.t('shell.connectionLost'), tokens.warn),
+      StreamState.versionMismatch => (
+          i18n.t('shell.versionMismatch'),
+          tokens.err,
+        ),
       _ when status?.state == 'config_error' =>
         (status?.error ?? 'config_error', tokens.err),
       _ when status?.state == 'retrying' => (status?.error ?? 'retrying', tokens.warn),

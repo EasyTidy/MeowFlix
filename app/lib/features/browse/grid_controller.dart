@@ -64,12 +64,18 @@ class GridState {
 }
 
 /// Appends pages of items until the endpoint runs out. One page is 60 items,
-/// so a 5,000-item library costs 84 requests while only keeping the visible
-/// cells and the cached posters in memory.
+/// so a 5,000-item library costs 84 requests. The provider lives for the app's
+/// lifetime, so those MediaItem rows stay in memory (posters are loaded
+/// lazily and held by the image cache's LRU, not by this list).
 class GridNotifier extends FamilyNotifier<GridState, BrowseQuery> {
   static const int pageSize = 60;
 
   bool _busy = false;
+
+  /// A library event arrived while a page request was in flight. The request
+  /// captured the pre-refresh list, so a refresh is queued instead of being
+  /// dropped (which used to leave the grid on stale data).
+  bool _pendingRefresh = false;
 
   @override
   GridState build(BrowseQuery arg) {
@@ -106,12 +112,22 @@ class GridNotifier extends FamilyNotifier<GridState, BrowseQuery> {
       );
     } finally {
       _busy = false;
+      if (_pendingRefresh) {
+        _pendingRefresh = false;
+        // The queued refresh must run after the in-flight request has written
+        // its (now stale) result, so it starts from a clean state.
+        await refresh();
+      }
     }
   }
 
-  /// Drops everything and loads the first page again (library events).
+  /// Drops everything and loads the first page again (library events). When a
+  /// page request is in flight the refresh is queued for its completion.
   Future<void> refresh() async {
-    if (_busy) return;
+    if (_busy) {
+      _pendingRefresh = true;
+      return;
+    }
     state = const GridState(loading: true);
     await loadMore();
   }

@@ -204,6 +204,10 @@ func (h *handle) Progress() (posSec, durSec float64, ok bool) {
 	return h.posSec, h.durSec, true
 }
 
+// Paused reports ok=false: this launch-only integration cannot read the
+// player's transport state.
+func (h *handle) Paused() (paused, ok bool) { return false, false }
+
 // Wait blocks until MPC-HC exits and returns the last observed position.
 func (h *handle) Wait() (stopSec float64, err error) {
 	<-h.done

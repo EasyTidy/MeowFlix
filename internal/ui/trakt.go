@@ -15,6 +15,12 @@ type TraktStatus struct {
 	ClientID        string `json:"client_id,omitempty"`
 	ClientSecretSet bool   `json:"client_secret_set"`
 	Error           string `json:"error,omitempty"`
+	// Pending device authorization. The daemon keeps polling, so the shell
+	// shows the code/URL from this status (also after a page reload) instead
+	// of polling the token endpoint itself.
+	DeviceCode      string `json:"device_code,omitempty"`
+	UserCode        string `json:"user_code,omitempty"`
+	VerificationURL string `json:"verification_url,omitempty"`
 }
 
 // TraktDevice is a pending OAuth device-login challenge.

@@ -1,17 +1,23 @@
 import 'dart:async';
+import 'dart:io' show exit;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bootstrap/bootstrap.dart';
+import '../bootstrap/instance_record.dart';
 import 'api/api_client.dart';
 import 'events/event_stream.dart';
 import 'i18n/i18n.dart';
+import 'models/config_doc.dart';
 import 'models/media.dart';
+import 'models/scrape.dart';
+import 'models/trakt.dart';
 import 'models/status.dart';
 import 'source/local_source.dart';
 import 'source/media_source.dart';
 import 'theme/page_chrome.dart';
+import 'window/backdrop.dart';
 import 'window/window_shell.dart';
 import 'window/window_shell_impl.dart';
 
@@ -56,7 +62,7 @@ class StatusNotifier extends Notifier<DaemonStatus?> {
 }
 
 /// Connection state of the event stream, for the shell's status banner.
-enum StreamState { connecting, live, lost }
+enum StreamState { connecting, live, lost, versionMismatch }
 
 final connectionProvider = NotifierProvider<ConnectionNotifier, StreamState>(
   ConnectionNotifier.new,
@@ -91,25 +97,76 @@ class EventStreamController {
   StreamSubscription<DaemonEvent>? _sub;
   Timer? _retry;
   bool _disposed = false;
+  int _generation = 0;
+
+  /// When the instance record disappeared. On Unix there is no kill-on-close
+  /// job, so after the daemon has been gone for 45 seconds the window exits
+  /// instead of retrying forever.
+  DateTime? _missingSince;
 
   void start() => _connect();
 
-  void _connect() {
+  /// (Re)connects using a fresh read of the instance record.
+  ///
+  /// Every reconnect re-authenticates: after a daemon restart the old token no
+  /// longer exists, and after `ui.listen` changes the base URL has moved. Both
+  /// are visible in `.meowflix-instance.json`, so the shell follows them
+  /// instead of dialing the old port forever.
+  Future<void> _connect() async {
     if (_disposed) return;
-    final session = _session;
+    final generation = ++_generation;
     _ref.read(connectionProvider.notifier).set(StreamState.connecting);
-    final client = EventStreamClient(
-      baseUrl: session.baseUrl,
-      token: session.client.token ?? '',
-      language: session.client.language,
-    );
-    _client = client;
-    _sub = client.connect().listen(
-      _dispatch,
-      onError: (_) => _scheduleReconnect(),
-      onDone: _scheduleReconnect,
-      cancelOnError: true,
-    );
+    try {
+      final record = InstanceRecord.read(_session.configPath);
+      if (record == null || !record.hasEndpoint) {
+        // The daemon removes the record when it shuts down. Give it 45
+        // seconds to come back (restart/update), then close the window.
+        _missingSince ??= DateTime.now();
+        if (DateTime.now().difference(_missingSince!) >=
+            const Duration(seconds: 45)) {
+          exit(0);
+        }
+        _scheduleReconnect();
+        return;
+      }
+      _missingSince = null;
+      if (record.url != _session.baseUrl) {
+        _session.baseUrl = record.url;
+        _session.client.setBaseUrl(record.url);
+      }
+      final level = await _session.client
+          .createSession(record.key)
+          .timeout(const Duration(seconds: 5));
+      if (_disposed || generation != _generation) return;
+      if (level != _session.apiLevel) {
+        // The daemon was upgraded under a running shell. Do not send old
+        // requests to the new API; the banner explains the mismatch.
+        _client?.close();
+        await _sub?.cancel();
+        _ref
+            .read(connectionProvider.notifier)
+            .set(StreamState.versionMismatch);
+        return;
+      }
+
+      final client = EventStreamClient(
+        baseUrl: _session.baseUrl,
+        token: _session.client.token ?? '',
+        language: _session.client.language,
+      );
+      _client?.close();
+      await _sub?.cancel();
+      if (_disposed || generation != _generation) return;
+      _client = client;
+      _sub = client.connect().listen(
+        _dispatch,
+        onError: (_) => _scheduleReconnect(),
+        onDone: _scheduleReconnect,
+        cancelOnError: true,
+      );
+    } on Object {
+      if (!_disposed) _scheduleReconnect();
+    }
   }
 
   void _dispatch(DaemonEvent ev) {
@@ -120,13 +177,60 @@ class EventStreamController {
             .read(statusProvider.notifier)
             .apply(DaemonStatus.fromJson(ev.data));
       case 'now_playing':
-        _ref.read(nowPlayingProvider.notifier).apply(ev.data);
+        // A finished playback is published as JSON null. The SSE parser wraps
+        // non-object data as {'value': ...}; turn that back into "idle".
+        final data = ev.data;
+        final idle = data.length == 1 &&
+            data.containsKey('value') &&
+            data['value'] == null;
+        _ref
+            .read(nowPlayingProvider.notifier)
+            .apply(idle ? null : NowPlaying.fromJson(data));
       case 'scrape':
-        _ref.read(scrapeStatusProvider.notifier).apply(ev.data);
+        _ref
+            .read(scrapeStatusProvider.notifier)
+            .apply(ScrapeStatus.fromJson(ev.data));
+      case 'trakt':
+        _ref
+            .read(traktStatusProvider.notifier)
+            .apply(TraktStatus.fromJson(ev.data));
       case 'config':
+        // A snapshot carries the full document; a reload notice is an empty
+        // object. Adopt the pushed document instead of fetching it again.
+        final data = ev.data;
+        if (data['config'] is Map) {
+          _ref
+              .read(configDocProvider.notifier)
+              .apply(ConfigDocument.fromJson(data));
+        } else {
+          _ref.read(configDocProvider.notifier).apply(null);
+        }
         _ref.invalidate(configProvider);
       case 'library':
-        _ref.invalidate(libraryRevisionProvider);
+        // The server owns the revision. Adopt it when it changes (including a
+        // reset to 0 after a daemon restart, which still triggers listeners).
+        final data = ev.data;
+        final revision = (data['revision'] as num?)?.toInt();
+        final current = _ref.read(libraryRevisionProvider);
+        if (revision == null) {
+          _ref.read(libraryRevisionProvider.notifier).state = current + 1;
+        } else if (revision != current) {
+          _ref.read(libraryRevisionProvider.notifier).state = revision;
+        }
+        // Specific changed ids only need their detail page refetched; the
+        // lists still follow the revision above.
+        final ids = data['ids'];
+        if (ids is List && ids.isNotEmpty) {
+          for (final id in ids) {
+            if (id is num) {
+              _ref.invalidate(detailProvider(id.toInt().toString()));
+            }
+          }
+        }
+      case 'resync':
+        // The daemon is about to resend the snapshot; its library event
+        // carries the authoritative revision, so only cached config is stale.
+        _ref.invalidate(configProvider);
     }
   }
 
@@ -142,34 +246,139 @@ class EventStreamController {
 
   void dispose() {
     _disposed = true;
+    _generation++;
     _retry?.cancel();
     _sub?.cancel();
     _client?.close();
   }
 }
 
-/// The current playback, or null. Kept as a raw map: the player bar only needs
-/// title and progress, and the daemon owns the full shape.
+/// The current playback, or null.
 final nowPlayingProvider =
-    NotifierProvider<RawMapNotifier, Map<String, dynamic>?>(RawMapNotifier.new);
+    NotifierProvider<NowPlayingNotifier, NowPlaying?>(NowPlayingNotifier.new);
+
+class NowPlayingNotifier extends Notifier<NowPlaying?> {
+  @override
+  NowPlaying? build() => null;
+
+  void apply(NowPlaying? value) => state = value;
+}
 
 final scrapeStatusProvider =
-    NotifierProvider<RawMapNotifier, Map<String, dynamic>?>(RawMapNotifier.new);
+    NotifierProvider<ScrapeStatusNotifier, ScrapeStatus?>(
+  ScrapeStatusNotifier.new,
+);
 
-class RawMapNotifier extends Notifier<Map<String, dynamic>?> {
+class ScrapeStatusNotifier extends Notifier<ScrapeStatus?> {
   @override
-  Map<String, dynamic>? build() => null;
+  ScrapeStatus? build() => null;
 
-  void apply(Map<String, dynamic> value) => state = value;
+  void apply(ScrapeStatus? value) => state = value;
+}
+
+/// Library/scraper settings (TMDB key presence, paths, NFO options).
+final scrapeSettingsProvider =
+    FutureProvider.autoDispose<ScrapeSettings>((ref) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/library/settings');
+  return ScrapeSettings.fromJson(json);
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// The tail of the daemon log for the About page.
+final logProvider = FutureProvider.autoDispose<String>((ref) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/log?lines=200');
+  return json['text'] as String? ?? '';
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Movies/series that still need a manual TMDB match (unmatched + failed).
+final unmatchedProvider =
+    FutureProvider.autoDispose<List<UnmatchedItem>>((ref) async {
+  final client = ref.watch(apiClientProvider);
+  Future<List<UnmatchedItem>> fetch(String state) async {
+    final json = await client.get<Map<String, dynamic>>(
+      'api/scrape/items',
+      query: {'state': state, 'limit': 80},
+    );
+    final raw = json['items'];
+    return raw is List
+        ? raw
+            .whereType<Map<String, dynamic>>()
+            .map(UnmatchedItem.fromJson)
+            .where((item) => item.id > 0)
+            .toList()
+        : const [];
+  }
+
+  return [...await fetch('unmatched'), ...await fetch('failed')];
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// TMDB search results for the manual match dialog.
+final scrapeSearchProvider = FutureProvider.autoDispose
+    .family<List<ScrapeHit>, String>((ref, query) async {
+  final q = query.trim();
+  if (q.isEmpty) return const [];
+  final json = await ref.watch(apiClientProvider).get<Map<String, dynamic>>(
+    'api/scrape/search',
+    query: {'q': q},
+  );
+  final raw = json['items'];
+  return raw is List
+      ? raw.whereType<Map<String, dynamic>>().map(ScrapeHit.fromJson).toList()
+      : const [];
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Folders indexed by the scraper.
+final librariesProvider =
+    FutureProvider.autoDispose<List<LibraryFolder>>((ref) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/libraries');
+  final raw = json['items'];
+  return raw is List
+      ? raw.whereType<Map<String, dynamic>>().map(LibraryFolder.fromJson).toList()
+      : const [];
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Trakt authorization state, fed by `trakt` events. The daemon owns the
+/// device-code poll, so the shell only shows the pending code/URL and waits.
+final traktStatusProvider =
+    NotifierProvider<TraktStatusNotifier, TraktStatus?>(
+  TraktStatusNotifier.new,
+);
+
+class TraktStatusNotifier extends Notifier<TraktStatus?> {
+  @override
+  TraktStatus? build() => null;
+
+  void apply(TraktStatus? value) => state = value;
 }
 
 /// Bumped by `library` events so list pages refresh in place.
 final libraryRevisionProvider = StateProvider<int>((ref) => 0);
 
-/// The config document from `GET /api/config`.
-final configProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+/// A config document pushed on the snapshot `config` event. When present the
+/// settings page uses it directly; a reload notice clears it so the next read
+/// fetches the file once.
+final configDocProvider =
+    NotifierProvider<ConfigDocNotifier, ConfigDocument?>(ConfigDocNotifier.new);
+
+class ConfigDocNotifier extends Notifier<ConfigDocument?> {
+  @override
+  ConfigDocument? build() => null;
+
+  void apply(ConfigDocument? value) => state = value;
+}
+
+/// The config document from `GET /api/config`, or the event snapshot.
+final configProvider = FutureProvider.autoDispose<ConfigDocument>((ref) async {
+  final pushed = ref.watch(configDocProvider);
+  if (pushed != null) return pushed;
   final client = ref.watch(apiClientProvider);
-  return client.get<Map<String, dynamic>>('api/config');
+  final json = await client.get<Map<String, dynamic>>('api/config');
+  return ConfigDocument.fromJson(json);
 }, dependencies: [apiClientProvider, sessionProvider]);
 
 /// The media source for the active library. The local scraped library is the
@@ -181,6 +390,25 @@ final mediaSourceProvider = Provider<MediaSource>((ref) {
 /// The home feed: billboard, shelves and ambience hints.
 final homeFeedProvider = FutureProvider<HomeFeed>((ref) {
   return ref.watch(mediaSourceProvider).home();
+}, dependencies: [mediaSourceProvider, sessionProvider]);
+
+/// Movie collections in the library.
+final collectionsProvider =
+    FutureProvider.autoDispose<List<MediaItem>>((ref) {
+  return ref.watch(mediaSourceProvider).collections();
+}, dependencies: [mediaSourceProvider, sessionProvider]);
+
+/// One collection and its movies.
+final collectionProvider = FutureProvider.autoDispose
+    .family<MediaCollection?, String>((ref, id) {
+  return ref.watch(mediaSourceProvider).collection(id);
+}, dependencies: [mediaSourceProvider, sessionProvider]);
+
+/// File versions, audio tracks and chapters for one item; the second tuple
+/// member selects a version to probe (null = the first version).
+final mediaInfoProvider = FutureProvider.autoDispose
+    .family<MediaInfo, (String, String?)>((ref, key) {
+  return ref.watch(mediaSourceProvider).mediaInfo(key.$1, path: key.$2);
 }, dependencies: [mediaSourceProvider, sessionProvider]);
 
 /// Item plus episodes for one detail page.
@@ -201,6 +429,26 @@ final effectiveThemeProvider = Provider<Brightness>((ref) {
   };
 });
 
+/// The window material state: (mica active, dark). Mica only counts when the
+/// config asks for it and the OS supports it, so every surface can fall back
+/// to solid paper on one condition.
+final windowBackdropProvider = Provider<(bool, bool)>((ref) {
+  final status = ref.watch(statusProvider);
+  final mica = status?.backdrop == 'mica' && WindowBackdrop.isSupported;
+  final dark = ref.watch(effectiveThemeProvider) == Brightness.dark;
+  return (mica, dark);
+});
+
+/// Whether the shell should draw translucent surfaces over the system
+/// backdrop. False on Windows 10 and every other platform.
+final micaEnabledProvider =
+    Provider<bool>((ref) => ref.watch(windowBackdropProvider).$1);
+
+/// True when a stage page (home/detail) is scrolled to the top, so the shell
+/// can let the artwork show through a transparent top bar. Pages own the
+/// scroll controller and update this; the shell only reads it.
+final stageOverlayProvider = StateProvider<bool>((ref) => false);
+
 /// The frame description, derived from the route and the config.
 final pageChromeProvider = Provider.family<PageChrome, String>((ref, location) {
   final status = ref.watch(statusProvider);
@@ -212,15 +460,8 @@ final pageChromeProvider = Provider.family<PageChrome, String>((ref, location) {
 });
 
 /// Source capabilities of the active library, used to show or hide entries.
+/// Read from the source itself so an Emby/Jellyfin implementation can express
+/// a different feature set instead of being inferred from `status.local`.
 final sourceCapsProvider = Provider<SourceCapabilities>((ref) {
-  final status = ref.watch(statusProvider);
-  if (status == null) return const SourceCapabilities();
-  return SourceCapabilities(
-    collections: status.local,
-    favorites: status.local,
-    genres: status.local,
-    versions: status.local,
-    seasons: true,
-    libraryFilter: status.local,
-  );
-});
+  return ref.watch(mediaSourceProvider).caps;
+}, dependencies: [mediaSourceProvider, sessionProvider]);

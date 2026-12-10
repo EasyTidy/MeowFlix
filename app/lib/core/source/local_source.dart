@@ -1,4 +1,5 @@
 import '../api/api_client.dart';
+import '../models/api_error.dart';
 import '../models/media.dart';
 import 'media_source.dart';
 
@@ -44,11 +45,50 @@ class LocalSource implements MediaSource {
 
   @override
   Future<Page<MediaItem>> items(ItemQuery query) async {
+    // A genre page spans movies and series; the daemon takes one kind per
+    // request, so merge both and sort by rating like the old web page.
+    if (query.kind == null && query.genre != null) {
+      return _genrePage(query);
+    }
     final json = await _client.get<Map<String, dynamic>>(
       'api/local/items',
       query: apiQuery(query),
     );
     return _page(json, query.offset);
+  }
+
+  Future<Page<MediaItem>> _genrePage(ItemQuery query) async {
+    Future<List<MediaItem>> fetch(String kind) async {
+      final json = await _client.get<Map<String, dynamic>>(
+        'api/local/items',
+        query: {
+          ...apiQuery(query),
+          'kind': kind,
+          'start': 0,
+          'limit': 5000,
+        },
+      );
+      return _items(json['items']);
+    }
+
+    final merged = [...await fetch('movie'), ...await fetch('series')]
+      ..sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0));
+    return Page(
+      items: merged.skip(query.offset).take(query.limit).toList(),
+      total: merged.length,
+      offset: query.offset,
+    );
+  }
+
+  @override
+  Future<List<MediaItem>> search(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final json = await _client.get<Map<String, dynamic>>(
+      'api/local/search',
+      query: {'q': q},
+    );
+    return _items(json['items']);
   }
 
   @override
@@ -77,13 +117,79 @@ class LocalSource implements MediaSource {
   }
 
   @override
-  Future<void> play(String id, {bool fromStart = false}) async {
+  Future<List<MediaItem>> collections() async {
+    final json =
+        await _client.get<Map<String, dynamic>>('api/local/collections');
+    return _items(json['items']);
+  }
+
+  @override
+  Future<MediaCollection?> collection(String id) async {
+    try {
+      final json = await _client
+          .get<Map<String, dynamic>>('api/local/collection/$id');
+      final raw = json['collection'];
+      if (raw is! Map<String, dynamic>) return null;
+      return MediaCollection(
+        collection: fromJson(raw),
+        items: _items(json['items']),
+      );
+    } on ApiException catch (e) {
+      // The daemon answers 404 for a collection that disappeared; that is a
+      // "not found" page, not a load failure.
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
+  }
+
+  @override
+  Future<MediaInfo> mediaInfo(String id, {String? path}) async {
+    final json = await _client.get<Map<String, dynamic>>(
+      'api/local/media/$id',
+      query: path == null || path.isEmpty ? null : {'path': path},
+    );
+    return mediaInfoFromJson(json);
+  }
+
+  @override
+  Future<void> play(
+    String id, {
+    bool fromStart = false,
+    String? path,
+    int audio = 0,
+  }) async {
     await _client.post<void>(
       'api/local/play',
       body: {
-        'id': int.tryParse(id),
+        'id': _requireId(id),
         'from_start': fromStart,
+        if (path != null && path.isNotEmpty) 'path': path,
+        if (audio > 0) 'audio': audio,
       },
+    );
+  }
+
+  @override
+  Future<void> playstate(String command, {double position = 0}) async {
+    await _client.post<void>(
+      'api/local/playstate',
+      body: {'command': command, 'position': position},
+    );
+  }
+
+  @override
+  Future<void> setWatched(String id, bool watched) async {
+    await _client.post<void>(
+      'api/local/watched',
+      body: {'id': _requireId(id), 'watched': watched},
+    );
+  }
+
+  @override
+  Future<void> setFavorite(String id, bool favorite) async {
+    await _client.post<void>(
+      'api/local/favorite',
+      body: {'id': _requireId(id), 'favorite': favorite},
     );
   }
 
@@ -134,6 +240,44 @@ class LocalSource implements MediaSource {
     );
   }
 
+  /// Parses `GET /api/local/media/{id}`: versions, audio tracks and chapters.
+  static MediaInfo mediaInfoFromJson(Map<String, dynamic> json) {
+    final versions = <MediaVersion>[];
+    for (final v in _maps(json['versions'])) {
+      final path = v['path'] as String? ?? '';
+      if (path.isEmpty) continue;
+      versions.add(MediaVersion(path: path, name: v['name'] as String? ?? path));
+    }
+    final audio = <AudioTrack>[];
+    for (final a in _maps(json['audio'])) {
+      audio.add(AudioTrack(
+        id: (a['id'] as num?)?.toInt() ?? 0,
+        index: (a['index'] as num?)?.toInt() ?? 0,
+        codec: a['codec'] as String?,
+        channels: (a['channels'] as num?)?.toInt() ?? 0,
+        layout: a['channel_layout'] as String?,
+        language: a['language'] as String?,
+        title: a['title'] as String?,
+        defaultTrack: a['default'] as bool? ?? false,
+      ));
+    }
+    final chapters = <MediaChapter>[];
+    for (final c in _maps(json['chapters'])) {
+      chapters.add(MediaChapter(
+        start: (c['start'] as num?)?.toDouble() ?? 0,
+        end: (c['end'] as num?)?.toDouble() ?? 0,
+        title: c['title'] as String?,
+      ));
+    }
+    return MediaInfo(
+      file: json['file'] as String?,
+      versions: versions,
+      audio: audio,
+      chapters: chapters,
+      probeOk: json['probe_ok'] as bool? ?? false,
+    );
+  }
+
   /// Parses the detail document: the item plus every episode of a series.
   static MediaDetail? detailFromJson(Map<String, dynamic> json) {
     final raw = json['item'];
@@ -177,6 +321,25 @@ class LocalSource implements MediaSource {
       ? raw.whereType<Map<String, dynamic>>().map(fromJson).toList()
       : const [];
 
+  static List<Map<String, dynamic>> _maps(Object? raw) => raw is List
+      ? raw.whereType<Map<String, dynamic>>().toList()
+      : const [];
+
+  /// Local endpoints take a numeric item id. Failing loudly beats sending
+  /// `{"id": null}` and getting an opaque 400; a source with string ids (an
+  /// Emby implementation) needs its own endpoint anyway.
+  static int _requireId(String id) {
+    final n = int.tryParse(id);
+    if (n == null || n <= 0) {
+      throw ApiException(
+        statusCode: 400,
+        code: 'bad_id',
+        message: 'local item id is not numeric: $id',
+      );
+    }
+    return n;
+  }
+
   static List<String> _strings(Object? raw) => raw is List
       ? raw.whereType<String>().where((s) => s.isNotEmpty).toList()
       : const [];
@@ -206,7 +369,8 @@ class LocalSource implements MediaSource {
   }
 
   static String? _type(String? raw) => switch (raw?.toLowerCase()) {
-        'movie' || 'collection' => 'movie',
+        'movie' => 'movie',
+        'collection' => 'collection',
         'series' => 'series',
         'episode' => 'episode',
         _ => null,

@@ -19,7 +19,39 @@ abstract class MediaSource {
 
   Future<List<MediaItem>> episodes(String seriesId, {String? seasonId});
 
-  Future<void> play(String id, {bool fromStart = false});
+  /// Movie collections in the library; sources without them return an empty
+  /// list.
+  Future<List<MediaItem>> collections();
+
+  /// One collection and its movies, or null when it no longer exists.
+  Future<MediaCollection?> collection(String id);
+
+  /// File versions, audio tracks and chapters for one item. [path] selects a
+  /// version to probe; empty probes the first version.
+  Future<MediaInfo> mediaInfo(String id, {String? path});
+
+  /// Keyword search across every kind the source indexes (movies, series and
+  /// episodes for the local library).
+  Future<List<MediaItem>> search(String query);
+
+  /// Plays [id]. [path] picks a file version and [audio] a 1-based audio
+  /// ordinal (0 = player default).
+  Future<void> play(
+    String id, {
+    bool fromStart = false,
+    String? path,
+    int audio = 0,
+  });
+
+  /// Transport control for the active playback: PlayPause | Pause | Resume |
+  /// Stop | Seek (position in seconds).
+  Future<void> playstate(String command, {double position = 0});
+
+  /// Marks one item (a series marks every episode) watched or unwatched.
+  Future<void> setWatched(String id, bool watched);
+
+  /// Toggles the favorite flag of one item.
+  Future<void> setFavorite(String id, bool favorite);
 
   /// Absolute URL for [ref], including the auth header needed to fetch it.
   Uri imageUrl(ImageRef ref, {int? width});
@@ -51,7 +83,34 @@ class EmptyMediaSource implements MediaSource {
       const [];
 
   @override
-  Future<void> play(String id, {bool fromStart = false}) async {}
+  Future<List<MediaItem>> collections() async => const [];
+
+  @override
+  Future<MediaCollection?> collection(String id) async => null;
+
+  @override
+  Future<MediaInfo> mediaInfo(String id, {String? path}) async =>
+      const MediaInfo();
+
+  @override
+  Future<List<MediaItem>> search(String query) async => const [];
+
+  @override
+  Future<void> play(
+    String id, {
+    bool fromStart = false,
+    String? path,
+    int audio = 0,
+  }) async {}
+
+  @override
+  Future<void> playstate(String command, {double position = 0}) async {}
+
+  @override
+  Future<void> setWatched(String id, bool watched) async {}
+
+  @override
+  Future<void> setFavorite(String id, bool favorite) async {}
 
   @override
   Uri imageUrl(ImageRef ref, {int? width}) => Uri.parse(

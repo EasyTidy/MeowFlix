@@ -125,6 +125,9 @@ func (d *Daemon) ScrapeStart(root string) error {
 func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string, matcher scrape.Matcher, exporter *scrape.Exporter) {
 	engine := &scrape.Engine{Store: st}
 	var lastErr error
+	// The grid follows a scan through library events. Publishing on every
+	// progress tick would make the shell refetch constantly, so throttle it.
+	var lastLibraryPublish time.Time
 	for _, root := range roots {
 		// The database is authoritative for a library's type; the config only
 		// seeds it. Looking it up here stops a page-triggered scan of a
@@ -155,6 +158,10 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 				}
 				d.scrapeMu.Unlock()
 				d.publishScrape()
+				if time.Since(lastLibraryPublish) >= 2*time.Second {
+					lastLibraryPublish = time.Now()
+					d.publishLibrary()
+				}
 			},
 		})
 		if err != nil {
@@ -203,6 +210,7 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 	}
 	d.scrapeMu.Unlock()
 	d.publishScrape()
+	d.publishLibrary() // items were added, removed or re-matched
 	d.log.Info("scrape finished")
 }
 
@@ -310,6 +318,9 @@ func (d *Daemon) identifyWorker(ch <-chan identifyTask) {
 		}
 		d.identifyFinished++
 		d.identifyMu.Unlock()
+		if err == nil {
+			d.publishLibrary(t.itemID)
+		}
 		d.refreshTray()
 	}
 }
@@ -382,6 +393,7 @@ func (d *Daemon) runRepair(st *scrape.Store, m scrape.Matcher) {
 		d.repairRunning = false
 		d.repairFinished++
 		d.repairMu.Unlock()
+		d.publishLibrary() // repaired metadata changes what the grid renders
 		d.refreshTray()
 	}()
 	missing, err := st.ItemsMissingMetadata(5000)

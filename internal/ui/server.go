@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +65,7 @@ type Status struct {
 	Theme          string               `json:"theme"`    // ui.theme: auto | light | dark
 	Language       string               `json:"language"` // ui.language: auto | zh | en
 	Nav            string               `json:"nav"`      // ui.nav: top | side
+	Backdrop       string               `json:"backdrop,omitempty"` // ui.backdrop: off | mica
 	Emby           *EmbyStatus          `json:"emby,omitempty"`
 	Connected      bool                 `json:"connected"` // authenticated with the media server
 	Local          bool                 `json:"local"`     // scraped local library available
@@ -156,9 +158,17 @@ type Backend interface {
 	// LocalPlay plays a local-library item; LocalStop stops it.
 	LocalPlay(itemID int64, opts LocalPlayOptions) error
 	LocalStop() error
+	// LocalPlaystate applies a transport command to local playback:
+	// PlayPause | Pause | Resume | Stop | Seek (position in seconds).
+	LocalPlaystate(command string, position float64) error
+	// LogTail returns the last lines of the daemon log file. It fails when
+	// logging goes to the console (no log.file configured).
+	LogTail(lines int) (string, error)
 	// LocalWatched marks a local item (series = all episodes) played or
 	// unplayed.
 	LocalWatched(itemID int64, watched bool) error
+	// LocalFavorite sets the favorite flag of a local item.
+	LocalFavorite(itemID int64, favorite bool) error
 	// Trakt integration (local library -> Trakt, one way).
 	TraktStatus() TraktStatus
 	TraktSaveSettings(clientID, clientSecret string) error
@@ -339,6 +349,7 @@ func (h *handler) routes() http.Handler {
 	mux.HandleFunc("GET /api/config/raw", h.getRaw)
 	mux.HandleFunc("PUT /api/config/raw", h.putRaw)
 	mux.HandleFunc("POST /api/reload", h.reload)
+	mux.HandleFunc("GET /api/log", h.logTail)
 	mux.HandleFunc("POST /api/update/check", h.checkUpdate)
 	mux.HandleFunc("POST /api/update/install", h.installUpdate)
 	h.libraryRoutes(mux)
@@ -600,6 +611,25 @@ func (h *handler) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
 }
 
+// logTail returns the last lines of the daemon's log file for the About page.
+// The file is already on this machine; the handler only saves the page from
+// opening it through the OS.
+func (h *handler) logTail(w http.ResponseWriter, r *http.Request) {
+	lines, _ := strconv.Atoi(r.URL.Query().Get("lines"))
+	if lines <= 0 {
+		lines = 200
+	}
+	if lines > 2000 {
+		lines = 2000
+	}
+	text, err := h.b.LogTail(lines)
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"text": text})
+}
+
 type configDoc struct {
 	Config     *config.Config `json:"config"`
 	Exists     bool           `json:"exists"`
@@ -619,9 +649,9 @@ func configRevision(path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// getConfig returns the file's own values (no environment overrides, so
+// configDoc returns the file's own values (no environment overrides, so
 // saving never copies secrets from the environment into the file).
-func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {
+func (h *handler) configDoc() configDoc {
 	doc := configDoc{Config: config.Default()}
 	cfg, err := config.Parse(h.b.ConfigPath(), false)
 	switch {
@@ -633,7 +663,11 @@ func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {
 		doc.ParseError = err.Error()
 	}
 	doc.Revision = configRevision(h.b.ConfigPath())
-	writeJSON(w, http.StatusOK, doc)
+	return doc
+}
+
+func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, h.configDoc())
 }
 
 func (h *handler) putConfig(w http.ResponseWriter, r *http.Request) {

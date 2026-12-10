@@ -90,6 +90,7 @@ type fakeHandle struct {
 }
 
 func (h *fakeHandle) Progress() (float64, float64, bool) { return h.finalPos, h.durSec, true }
+func (h *fakeHandle) Paused() (bool, bool)               { return false, false }
 func (h *fakeHandle) Control(player.Control) error       { return nil }
 func (h *fakeHandle) Wait() (float64, error)             { <-h.done; return h.finalPos, nil }
 

@@ -6,21 +6,36 @@ import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import 'nav_items.dart';
 
-/// Horizontal navigation bar (`ui.nav: top`, the default).
+/// Horizontal navigation bar (`ui.nav: top`, the default). [overStage] makes
+/// it transparent so the home/detail artwork shows behind it; [frosted] keeps
+/// it translucent on top of the shell's backdrop blur once the page scrolls.
 class TopNav extends ConsumerWidget {
-  const TopNav({super.key, required this.items, required this.location});
+  const TopNav({
+    super.key,
+    required this.items,
+    required this.location,
+    this.overStage = false,
+    this.frosted = false,
+  });
 
   final List<NavItem> items;
   final String location;
+  final bool overStage;
+  final bool frosted;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
+    final mica = ref.watch(micaEnabledProvider);
     return Container(
-      height: 52,
-      color: tokens.headerBg,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      height: MeowTokens.barH,
+      color: overStage
+          ? Colors.transparent
+          : (mica || frosted
+              ? tokens.headerBg.withValues(alpha: 0.72)
+              : tokens.headerBg),
+      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
       child: Row(
         children: [
           for (final item in items) ...[
@@ -28,70 +43,68 @@ class TopNav extends ConsumerWidget {
               label: i18n.t(item.labelKey),
               icon: item.icon,
               active: item.isActive(location),
+              overStage: overStage,
               onTap: () => context.go(item.path),
             ),
             const SizedBox(width: 4),
           ],
           const Spacer(),
-          const _SourceBadge(),
+          _SourceBadge(overStage: overStage),
         ],
       ),
     );
   }
 }
 
-class _NavButton extends StatefulWidget {
+class _NavButton extends StatelessWidget {
   const _NavButton({
     required this.label,
     required this.icon,
     required this.active,
+    required this.overStage,
     required this.onTap,
   });
 
   final String label;
   final IconData icon;
   final bool active;
+  final bool overStage;
   final VoidCallback onTap;
-
-  @override
-  State<_NavButton> createState() => _NavButtonState();
-}
-
-class _NavButtonState extends State<_NavButton> {
-  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final color = widget.active ? tokens.headerText : tokens.headerMuted;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: widget.active
-                ? tokens.chip
-                : (_hover ? tokens.chipHover : Colors.transparent),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Row(
-            children: [
-              Icon(widget.icon, size: 17, color: color),
-              const SizedBox(width: 6),
-              Text(
-                widget.label,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 13,
-                  fontWeight: widget.active ? FontWeight.w600 : FontWeight.w400,
-                ),
+    final color = active
+        ? (overStage ? tokens.stageInk : tokens.headerText)
+        : (overStage ? tokens.stageInk2 : tokens.headerMuted);
+    final activeBg = overStage ? tokens.stageChip : tokens.chip;
+    final hoverBg = overStage ? tokens.stageChip : tokens.chipHover;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
+      hoverColor: hoverBg,
+      focusColor: tokens.focus.withValues(alpha: 0.18),
+      child: Container(
+        height: MeowTokens.controlH,
+        padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? activeBg : null,
+          borderRadius: BorderRadius.circular(MeowTokens.radiusSm),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 17, color: color),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: MeowTokens.textSm,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -101,7 +114,9 @@ class _NavButtonState extends State<_NavButton> {
 /// Shows which library is active. Switching lives in the settings page until
 /// the source picker lands.
 class _SourceBadge extends ConsumerWidget {
-  const _SourceBadge();
+  const _SourceBadge({required this.overStage});
+
+  final bool overStage;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -112,12 +127,20 @@ class _SourceBadge extends ConsumerWidget {
     final label =
         local ? i18n.t('shell.localLibrary') : i18n.t('shell.mediaServer');
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
+      alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: tokens.chip,
-        borderRadius: BorderRadius.circular(20),
+        color: overStage ? tokens.stageChip : tokens.chip,
+        borderRadius: BorderRadius.circular(999),
       ),
-      child: Text(label, style: TextStyle(color: tokens.headerMuted, fontSize: 12)),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: overStage ? tokens.stageInk2 : tokens.muted,
+          fontSize: MeowTokens.textXs,
+        ),
+      ),
     );
   }
 }

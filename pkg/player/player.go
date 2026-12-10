@@ -72,6 +72,10 @@ type Handle interface {
 	// Progress returns the current position and duration in seconds. ok is
 	// false if the player does not expose progress (generic fallback).
 	Progress() (posSec, durSec float64, ok bool)
+	// Paused reports the player's pause state. ok is false when the player
+	// does not expose it, in which case callers fall back to the last command
+	// they sent.
+	Paused() (paused, ok bool)
 	// Control forwards a transport command; returns an error if unsupported.
 	Control(c Control) error
 	// Wait blocks until the player exits and returns the final position (sec).

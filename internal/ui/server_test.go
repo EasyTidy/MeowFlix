@@ -21,20 +21,34 @@ import (
 )
 
 type fakeBackend struct {
-	path      string
-	imageBase string
-	local     LocalLibrary // nil keeps /api/local/* answering 503
-	reloads   atomic.Int32
+	path        string
+	imageBase   string
+	local       LocalLibrary // nil keeps /api/local/* answering 503
+	reloads     atomic.Int32
+	hub         *EventHub
+	statusCalls atomic.Int32
 }
 
 func (f *fakeBackend) Status(string) Status {
+	f.statusCalls.Add(1)
 	return Status{
 		APIVersion: APIVersion, Version: "1.2.3", State: "running",
 		Icon: "default", Theme: "dark", Language: "zh", Nav: "top",
 	}
 }
-func (f *fakeBackend) ConfigPath() string { return f.path }
-func (f *fakeBackend) Reload()            { f.reloads.Add(1) }
+
+// SubscribeEvents makes the fake an EventPublisher for the /api/events tests.
+func (f *fakeBackend) SubscribeEvents(fn func(Event)) func() {
+	if f.hub == nil {
+		return func() {}
+	}
+	return f.hub.SubscribeFunc(fn)
+}
+
+// LibraryRevision implements LibraryRevisioner for the event snapshot.
+func (f *fakeBackend) LibraryRevision() int64 { return 7 }
+func (f *fakeBackend) ConfigPath() string     { return f.path }
+func (f *fakeBackend) Reload()                { f.reloads.Add(1) }
 func (f *fakeBackend) CheckUpdate(context.Context) (*update.Result, error) {
 	return &update.Result{}, nil
 }
@@ -58,7 +72,10 @@ func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 }
 func (f *fakeBackend) LocalPlay(int64, LocalPlayOptions) error { return nil }
 func (f *fakeBackend) LocalStop() error                        { return nil }
+func (f *fakeBackend) LocalPlaystate(string, float64) error    { return nil }
+func (f *fakeBackend) LogTail(int) (string, error)             { return "line1\nline2", nil }
 func (f *fakeBackend) LocalWatched(int64, bool) error          { return nil }
+func (f *fakeBackend) LocalFavorite(int64, bool) error         { return nil }
 func (f *fakeBackend) TraktStatus() TraktStatus                { return TraktStatus{} }
 func (f *fakeBackend) TraktSaveSettings(string, string) error  { return nil }
 func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error) { return &TraktDevice{}, nil }
@@ -243,6 +260,53 @@ func TestTraktRoutes(t *testing.T) {
 	}
 	if code, _ := do(t, "POST", s.URL()+"api/trakt/device/poll", "{}", hdr); code != 400 {
 		t.Fatalf("poll without device_code: %d, want 400", code)
+	}
+}
+
+// TestLocalPlaystateRoute: the shell's transport controls are validated before
+// reaching the player, and a valid command answers with the fresh status.
+func TestLocalPlaystateRoute(t *testing.T) {
+	s, _ := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, body := do(t, "POST", s.URL()+"api/local/playstate", `{"command":"Fly"}`, hdr); code != 400 {
+		t.Fatalf("unsupported command: %d %s", code, body)
+	}
+	for _, body := range []string{
+		`{"command":"PlayPause"}`,
+		`{"command":"Pause"}`,
+		`{"command":"Resume"}`,
+		`{"command":"Seek","position":42.5}`,
+		`{"command":"Stop"}`,
+	} {
+		if code, resp := do(t, "POST", s.URL()+"api/local/playstate", body, hdr); code != 200 {
+			t.Fatalf("%s: %d %s", body, code, resp)
+		}
+	}
+}
+
+// TestLocalFavoriteRoute: the favorite toggle is validated and answers with
+// the new flag (the daemon publishes a library event for other shells).
+func TestLocalFavoriteRoute(t *testing.T) {
+	s, _ := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, _ := do(t, "POST", s.URL()+"api/local/favorite", `{"id":0,"favorite":true}`, hdr); code != 400 {
+		t.Fatalf("invalid id: %d, want 400", code)
+	}
+	code, body := do(t, "POST", s.URL()+"api/local/favorite", `{"id":7,"favorite":true}`, hdr)
+	if code != 200 || !strings.Contains(body, `"favorite":true`) {
+		t.Fatalf("favorite: %d %s", code, body)
+	}
+}
+
+// TestLogTailRoute: the About page's log viewer gets the log text as JSON.
+func TestLogTailRoute(t *testing.T) {
+	s, _ := startTest(t)
+	code, body := do(t, "GET", s.URL()+"api/log?lines=2", "", nil)
+	if code != 200 {
+		t.Fatalf("log tail: %d %s", code, body)
+	}
+	if !strings.Contains(body, `"text":"line1\nline2"`) {
+		t.Fatalf("log tail body = %s", body)
 	}
 }
 

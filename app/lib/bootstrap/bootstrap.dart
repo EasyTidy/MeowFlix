@@ -11,15 +11,23 @@ const _retryDelay = Duration(milliseconds: 800);
 
 /// The result of a successful handshake with the daemon.
 class Session {
-  const Session({
+  Session({
     required this.client,
     required this.baseUrl,
     required this.apiLevel,
+    required this.configPath,
   });
 
   final ApiClient client;
-  final String baseUrl;
+
+  /// Loopback base URL. Mutable: after a daemon restart or a `ui.listen`
+  /// change the shell re-reads the instance record and follows the new address
+  /// without being restarted itself.
+  String baseUrl;
   final int apiLevel;
+
+  /// Config file path, used to re-read the instance record on reconnect.
+  final String configPath;
 }
 
 /// Raised when the daemon reports an interface level this build cannot use.
@@ -43,14 +51,22 @@ class Bootstrapper {
   Bootstrapper({
     required this.configPath,
     required this.expectedApiLevel,
-    this.language = 'zh',
+    this.language = 'auto',
     this.timeout = bootstrapTimeout,
+    this.onLanguage,
   });
 
   final String configPath;
   final int expectedApiLevel;
+
+  /// Language used before the daemon answers. After the handshake the daemon's
+  /// ui.language wins (see [connect]).
   final String language;
   final Duration timeout;
+
+  /// Called when the daemon's ui.language is adopted, so the waiting page and
+  /// error pages can switch with it instead of staying in the launch language.
+  final void Function(String language)? onLanguage;
 
   /// [onWaiting] is called on every retry so the shell can show progress.
   Future<Session> connect({void Function(String reason)? onWaiting}) async {
@@ -70,17 +86,23 @@ class Bootstrapper {
       try {
         await client.createSession(record.key);
         final status = await client.get<Map<String, dynamic>>('api/status');
+        // Adopt ui.language before the version check, so even the mismatch
+        // page is rendered in the daemon's language.
+        final daemonLanguage = status['language'] as String?;
+        if (daemonLanguage != null && daemonLanguage.isNotEmpty) {
+          client.language = daemonLanguage;
+          onLanguage?.call(daemonLanguage);
+        }
         final level = (status['api_level'] as num?)?.toInt() ?? 0;
         if (level != expectedApiLevel) {
           throw ApiLevelMismatch(expectedApiLevel, level);
         }
-        // The daemon owns ui.language; adopt it so the handshake, the event
-        // stream and every translated string agree on one value.
-        final daemonLanguage = status['language'] as String?;
-        if (daemonLanguage != null && daemonLanguage.isNotEmpty) {
-          client.language = daemonLanguage;
-        }
-        return Session(client: client, baseUrl: record.url, apiLevel: level);
+        return Session(
+          client: client,
+          baseUrl: record.url,
+          apiLevel: level,
+          configPath: configPath,
+        );
       } on ApiLevelMismatch {
         rethrow;
       } on TransportException catch (e) {

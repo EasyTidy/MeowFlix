@@ -1,7 +1,7 @@
 # MeowFlix — Flutter UI 迁移：本次改动记录
 
 > 对应方案：[06-flutter-ui-migration.md](06-flutter-ui-migration.md)
-> 覆盖范围：阶段 0（契约与 PoC 的接口部分）、阶段 1（后端接口，除更新器与启动器）、阶段 2（Flutter 基座骨架）、阶段 3 第一批（本地库网格）、国际化 key 改造与可插拔结构、接口契约样例、详情页与首页
+> 覆盖范围：阶段 0（契约与 PoC 的接口部分）、阶段 1（后端接口）、阶段 2（Flutter 基座骨架）、阶段 3 第一批（本地库网格）、国际化 key 改造与可插拔结构、接口契约样例、详情页与首页、批次 A+B（安全网与可交付闭环）
 > 记录日期：2026-12-09
 
 ## 0. 一句话概括
@@ -480,3 +480,406 @@ func nonNil[T any](s []T) []T {
 | 取色 | 真实 PNG 解码后取样，纯绿图取到的绿色分量最大 |
 
 演示库的限制：5,000 条种子只有电影，海报路径是 `/demo/*` 占位文件，所以截图里看不到图片，也看不到分季分集与演职员；这两块由组件测试与解析测试覆盖。
+
+## 12. 批次 A + B：安全网与可交付闭环（2026-12-09 续）
+
+对应 [10-ui-migration-review-and-plan.md](10-ui-migration-review-and-plan.md) 第 2 节的批次 A、B。目标是先把闸门和交付链路补齐，再继续铺阶段 3/4 的页面。
+
+### 12.1 批次 A：安全网与契约收口
+
+**CI 与版本固定**
+
+- `.github/workflows/ci.yml` 新增 `flutter` 任务（Windows）：`flutter pub get` → `flutter analyze` → `flutter test`。Dart 改动从此能让 PR 变红。
+- 新增 `app/.flutter-version`（`3.50.2`，对应 Dart 3.14），CI 与本地用同一份版本文件；`release.yml` 的三平台 Flutter 构建也读它。
+- 三个平台的 `flutter build` 放在 `release.yml`（PR 只跑 Windows 的分析与测试，避免每次 PR 都下载三套工具链）。
+
+**Go 契约测试**
+
+新增 `internal/ui/events_test.go`：
+
+| 用例 | 覆盖 |
+|---|---|
+| `TestSessionExchange` | 错误 launch key 403；正确 key 换到 `{token, api_level}`；Bearer 令牌无需 Cookie 访问 API |
+| `TestSnapshotEvents` | 快照包含 6 种事件（status / now_playing / scrape / trakt / library / config）；`Status` 只取一次；library 携带 revision |
+| `TestEventsStreamPush` | 真实 SSE 端点先收快照，再收到 backend 发布的事件，payload 原样到达 |
+| `TestEventHubOverflowSignalsResync` | 队列满后不再静默丢弃，`resync` 信号到达，已排队事件保留 |
+| `TestSubscribeFuncForwardsResync` | 守护进程 hub → 服务端 hub 的 `SubscribeFunc` 桥接保留 `resync` 语义 |
+
+**事件发布点补齐**
+
+- `library` 事件：扫描结束、扫描进度（2 秒节流）、手动识别完成、元数据修复结束、标记已看/未看、影库增删改。载荷为 `{revision, ids}`，revision 单调递增，空 ids 表示整体重载。
+- `config` 事件：配置文件重载并应用后发布，界面据此重新拉取 `GET /api/config`。
+- 连接快照补齐 `trakt` / `library` / `config`，并且 `Status` 只调用一次，避免 status 与 now_playing 取自两个时刻。
+- 队列溢出改为 `resync`：订阅者自己的队列满时发 `resync` 并立即重发快照；守护进程 hub 溢出时经桥接把 `resync` 送到 SSE 处理器，同样重发快照，不再有静默缺口。
+
+**Flutter 侧**
+
+- `providers.dart` 的 `_dispatch` 补 `trakt`（新增 `traktStatusProvider`）与 `resync`（使 config 与 library 缓存失效）；`library` 事件改为自增 `libraryRevisionProvider`，不再用 `invalidate` 重置为 0。
+- `main.dart` 去掉三处硬编码 `'zh'`：等待页、版本不匹配页、超时页统一使用 `_language`，初始为 `auto`（跟随系统），握手后用 `Bootstrap.onLanguage` 采纳守护进程的 `ui.language`；版本检查移到语言采纳之后，错误页也跟随守护进程语言。
+- `app/README.md` 重写：构建、联调、首次构建的开发者模式/管理员权限、版本固定、`ui-<tag>/` 产物布局。
+
+### 12.2 批次 B：可交付闭环
+
+**三平台启动器**
+
+- `internal/instance/uilauncher.go`：`UIExecutable(exePath, shell, version)` 按 `ui.shell` 解析：`web` 永远返回空（旧网页行为不变）；`auto`/空 与 `flutter` 在 `ui-<tag>/` 存在时返回界面程序，否则回落浏览器；查找顺序为可执行文件旁 → 系统安装位置（Linux `/usr/lib/meowflix`，macOS `/usr/local/lib/meowflix`）。
+- 平台程序名：Windows `meowflix_ui.exe`；Linux `meowflix_ui`；macOS `meowflix_ui.app/Contents/MacOS/meowflix_ui`（与 `AppInfo.xcconfig` 的 `PRODUCT_NAME` 一致）。
+- `spawnui_windows.go` / `spawnui_other.go`：以 `--config <绝对路径> --route /settings` 启动；Windows 加入按配置命名的 kill-on-close 作业。
+- 实例记录新增 `version` / `shell` / `exe` 字段，双击 `meowflix.exe` 时无需再问守护进程即可解析界面目录；旧记录没有这些字段时保持原有网页路径。
+- 守护进程 `openSettings` 与托盘菜单优先走 Flutter；启动失败或目录缺失时回落到现有 WebView2 / 浏览器路径。
+
+**更新器**
+
+- `internal/update/shell.go`（新增）：
+  - `Install` 同一次下载里把 `ui-<tag>/` 解到可执行文件旁（zip 与 tar.gz），并防止路径穿越与符号链接；老版本压缩包没有该目录时跳过，不报错。
+  - `EnsureShell`：启动时发现 `ui-<tag>/` 缺失且安装目录可写，就下载本版本压缩包补齐（覆盖“旧更新器只解出单个二进制”的升级路径）。
+  - `PruneShellDirs`：启动时删除版本不匹配的 `ui-*/`；仍被占用的目录留到下次启动。
+  - `ShellInstalled` / `ShellDirWritable`：判断自愈是否需要执行。
+- 守护进程 `Run` 在首次配置加载后执行清理与后台自愈；`ui.shell: web` 时不做自愈。
+
+**发版与安装包**
+
+- `release.yml` 新增 `flutter` 任务：Windows x64、Linux amd64/arm64（`ubuntu-24.04-arm`）、macOS 各自原生构建，产物上传为 `ui-<goos>-<goarch>/ui-<tag>/`。
+- `binaries` 任务下载界面产物并放进每个压缩包；Windows ARM64 复用 x64 界面（系统模拟），macOS 两个架构共用通用包。
+- Windows NSIS：安装 `ui-*`，卸载经 `FindFirst/FindNext` 删除所有 `ui-*` 目录。
+- Linux nfpm：新增 `dist/nfpm/ui` 树，安装到 `/usr/lib/meowflix/`。
+- macOS pkg：界面装到 `/usr/local/lib/meowflix/ui-<tag>/`。
+
+### 12.3 验证
+
+| 检查 | 结果 |
+|---|---|
+| `go build ./...` | 通过 |
+| `go vet -unsafeptr=false ./...` | 通过 |
+| `go test -count=1 ./...` | 全部包通过（新增 12 个 Go 用例：ui 5、instance 2、update 5） |
+| `flutter analyze` | No issues found（Flutter 3.50.2 / Dart 3.14.2） |
+| `flutter test` | 51 / 51 通过 |
+| `ui.shell: web` 行为不变 | `TestUIExecutableRespectsShell`：即使 `ui-<tag>/` 存在也返回空，走原网页路径 |
+| 事件溢出收敛 | `TestEventHubOverflowSignalsResync` + `TestSubscribeFuncForwardsResync` |
+| 更新器解界面 | `TestInstallExtractsShell`、`TestInstallRejectsShellTraversal`、`TestEnsureShellDownloadsCurrentVersion`、`TestExtractShellPreservesSymlinks`、`TestExtractShellRejectsEscapingSymlink` |
+
+### 12.4 未验证与已知限制
+
+- 本机完成了 `flutter analyze` / `flutter test`，但没有在三个平台实际执行 `flutter build` 和发版流程；`release.yml` 的三平台构建要等第一个 tag 才能实测。本机尝试 `flutter build windows --release` 时 Flutter 要求启用 Windows 开发者模式（插件符号链接），因此没有生成本地产物；CI 的 `windows-latest` 与 `app/README.md` 已覆盖这一前提。
+- `ubuntu-24.04-arm` runner 与 macOS 通用二进制按当前 Flutter 默认行为选择，若 runner 标签或产物布局有变，需要按实际调整。
+- Windows ARM64 依赖系统模拟运行 x64 界面；ARM64 原生 Flutter 构建仍按 06 文档的结论留待阶段 0 判据确认。
+- 阶段 0 的其余判据（中文字体、输入法、窗口行为、事件流恢复实测、体积、macOS/Linux PoC）仍未执行，属于批次 C。
+
+## 13. 批次 C（进行中）：事件流恢复与体积实测（2026-12-09 续）
+
+批次 C 是阶段 0 的技术风险闸门。先把本机能自动验证的两项做完，其余需要目视/其他平台的项目列入待办。
+
+### 13.1 事件流恢复：发现并修复
+
+**复现**：在隔离实例（`dist/local/meowflix.yaml`）上把 `ui.listen` 从 `127.0.0.1:18197` 改成 `18198`。守护进程正常热重载并在 18198 监听，实例记录也更新为 18198，但界面进程仍停留在 `SynSent 127.0.0.1:18197`，永远不会恢复——它只用握手时的固定 `Session.baseUrl` 重连，令牌也是旧的。
+
+**根因**：`EventStreamController._connect` 只重建 SSE 客户端，不重读 `.meowflix-instance.json`；`ui.listen` 改端口、守护进程重启换新令牌/启动密钥这两种情况都恢复不了。
+
+**修复**（`app/lib/core/providers.dart`、`bootstrap/bootstrap.dart`、`core/api/api_client.dart`）：
+
+- `Session` 增加 `configPath`，`baseUrl` 改为可变；`ApiClient` 增加 `setBaseUrl`。
+- 每次（重）连都重新读取实例记录：URL 变了就更新客户端地址，再用新的启动密钥调用 `POST /api/session` 换令牌（5 秒超时），最后建立 SSE。
+- 用 `_generation` 序号丢弃过期的异步连接，防止旧请求覆盖新连接；`dispose` 时递增序号。
+
+**验证**：同一个界面进程 `PID 38496`，把监听端口 18197 → 18198 → 18197 来回切换，连接依次变为 `Established → 18198`、`Established → 18197`，界面无需重启。
+
+**Windows 说明**：守护进程退出时，kill-on-close 作业会关闭界面进程，所以“守护进程重启后界面自己重连”在 Windows 上不会发生（这是设计行为）；上述修复覆盖 `ui.listen` 改端口，以及 Linux/macOS 上界面存活时的守护进程重启。
+
+### 13.2 压缩包体积
+
+| 项 | 数值 |
+|---|---|
+| 界面目录文件数 | 15 |
+| 未压缩 | 28.0 MB |
+| zip（Optimal） | 11.6 MB |
+
+在 06 文档预估的“十几到二十几 MB（压缩后）”范围内，偏小。
+
+### 13.3 部署到实际安装目录
+
+- 备份旧程序：`D:\ProgramData\meowflix\meowflix.exe.bak-20261209-195441`
+- 新程序：`D:\ProgramData\meowflix\meowflix.exe`（`v0.0.0-local`，SHA256 `4c15cd26…`）
+- 界面：`D:\ProgramData\meowflix\ui-v0.0.0-local\`（`data/app.so` 与构建产物一致）
+- 以该目录的 `meowflix.yaml` 启动后：监听 `127.0.0.1:18096`，界面进程自动拉起并建立事件流连接，Emby 会话恢复（同一设备 ID）。
+- 注意：构建版本是 `v0.0.0-local`，更新检查会提示 `v1.5.21.1207` 可用；`auto_install` 未开启，不会自动替换。
+
+### 13.4 批次 C 剩余（未完成）
+
+- 中文字体（无日文字形、粗细一致）、中文输入法：需要目视/输入实测。
+- 窗口行为：拖拽、缩放、最大化到工作区、Snap、多显示器不同缩放。
+- macOS、Linux PoC 构建与启动；Windows ARM64 可行性。
+- 守护进程重启后的事件流恢复（Linux/macOS 上界面存活时的路径），需要在对应平台实测。
+
+### 13.5 Windows 输入法与窗口行为实测（2026-12-09 续）
+
+为了让输入法有真实的输入目标，这一轮先落地了批次 D 的第一项：搜索页。
+
+- `app/lib/features/search/search_page.dart`：`/search?q=` 关键词搜索，300ms 防抖；输入法组合期间（`composing` 有效）不触发搜索，避免替换路由打断候选框；回车提交；结果网格复用 `MediaCard`。
+- `onEditingComplete: () {}` 与 `selectAllOnFocus: false`：Flutter 在 Windows 上默认会在 `TextInputAction.search` 时失焦，并在重新聚焦时全选文本；这两项让回车后光标留在原位、可以继续改词。
+- 新增 `test/search_page_test.dart` 两个组件测试；`flutter test` 53/53。
+
+实测结果（Windows 11，微软拼音，双显示器 150% / 125%）：
+
+| 项 | 结果 |
+|---|---|
+| 输入法组词与候选 | 通过：候选框跟随光标，选词后只插入一次，无乱码 |
+| 中英切换、退格、中文标点 | 通过 |
+| 回车提交 | 通过：结果正常，光标保留，不再全选 |
+| 搜索数据 | `星际` 5 条、`星际穿越` 2 条、`的` 478 条（直连 API 核对） |
+| 窗口拖拽 | 通过：标题栏拖拽移动约 +108,+53 |
+| 窗口缩放与最小尺寸 | 通过：请求 400×300 被夹到 960×600（代码里的 `minimumSize`） |
+| 最大化 / 还原 | 通过：最大化铺满工作区，还原回 1280×800 |
+| Snap | 通过：Win+← / Win+→ 分别贴左/右半屏；Snap Assist 会短暂抢焦点，属系统行为 |
+| 多显示器不同缩放 | 通过：窗口从 144 DPI 移到 120 DPI 显示器再移回，DPI 与布局都正常，无溢出 |
+
+中文字体的“无日文字形、粗细一致”仍需逐字目视；macOS / Linux / ARM64 仍按用户要求暂不验证。
+
+## 14. 批次 D：本地播放控制与正在播放进度（2026-12-09 续）
+
+### 14.1 后端
+
+- `playback.NowPlaying` 增加 `paused`，本地播放与投屏共用同一种状态结构。
+- `app.PlayLocal` 现在记录 `itemID / title / player / position / duration / paused`；进度协程每 5 秒读取播放器位置并更新快照，结束前先清空本地会话，再回调 `onDone`，事件里就是“空闲”。
+- `App.LocalNowPlaying()` 返回本地播放快照；`App.LocalPlaystate()` 支持 `PlayPause | Pause | Resume | Stop | Seek`，转成 `player.Control` 发给 mpv/VLC 等。
+- `Daemon.nowPlaying()` 优先投屏会话，否则回退本地播放；`publishNowPlaying()` 在开播、每 3 秒保存进度和结束时推送 `now_playing` 事件。
+- 新接口 `POST /api/local/playstate`，body `{command, position}`；命令白名单校验，成功返回最新 `Status`。
+
+### 14.2 Flutter
+
+- `MediaSource` 增加 `playstate(command, position)`、`setWatched(id, watched)`、`setFavorite(id, favorite)`；`LocalSource` 分别调用 `/api/local/playstate`、`/api/local/watched`、`/api/local/favorite`。
+- `NowPlayingBar` 改为有状态组件：播放/暂停、停止、拖动进度（拖动中先本地预览，松手才发 Seek），显示当前位置与总时长；`now_playing` 为 `null` 时整条隐藏。
+- `_dispatch` 把 SSE 对 `null` 的包装（`{"value": null}`）还原为空闲状态，避免播放结束后留下一条空标题的播放条。
+- 新增 i18n：`shell.pause` / `shell.resume` / `shell.stop`。
+
+### 14.3 验证
+
+| 检查 | 结果 |
+|---|---|
+| `go vet -unsafeptr=false ./...` | 通过 |
+| `go test -count=1 ./...` | 全部包通过 |
+| `flutter analyze` | No issues found |
+| `flutter test` | 53 / 53 通过 |
+| `POST /api/local/playstate` 空闲 | 503（nothing is playing locally），白名单外命令 400，合法命令 200（新增 `TestLocalPlaystateRoute`） |
+| 真实播放 | 用户实测通过：播放条正常出现，暂停/继续同步，拖动 Seek 正常 |
+
+### 14.4 详情页：已看与收藏
+
+- 详情页播放按钮旁新增「标记已看/标记未看」和「收藏/取消收藏」两个按钮，复用 `MediaSource.setWatched` / `setFavorite`（`POST /api/local/watched`、`/api/local/favorite`）。
+- 点击后先乐观更新按钮文案与图标，请求失败回滚并弹出错误；守护进程的 `library` 事件会让详情页重新拉取，服务端状态最终覆盖本地状态。
+- 新增 i18n：`detail.markWatched` / `detail.markUnwatched` / `detail.favorite` / `detail.unfavorite`。
+- 组件测试覆盖：点击后调用 `setWatched('7', true)`、文案变为「标记未看」；收藏同理变为「取消收藏」。`flutter test` 54/54。
+
+## 15. 批次 D：合集视图（2026-12-09 续）
+
+- `MediaSource` 增加 `collections()` 与 `collection(id)`；`LocalSource` 接 `/api/local/collections` 与 `/api/local/collection/{id}`，新增 `MediaCollection` 模型（合集 + 电影列表）。
+- 合集伪条目的 type 保留为 `collection`（此前被映射成 `movie`），便于界面区分；`MediaCard` 仍按海报渲染。
+- `/collections` 不再复用普通网格（以前会落到默认查询，显示整个媒体库），现在走 `collectionsProvider`，显示合集网格；点击进入 `/collection/:id`。
+- `CollectionPage` 显示合集名与其中的电影，复用 `MediaCard`，点击电影进详情；`library` 事件会让网格和合集页原地刷新。
+- 路由新增 `/collection/:id`；首页合集货架仍跳到合集网格。
+- 验证：API 实测 77 个合集，首个合集 2 部电影；`flutter analyze` 无告警，`flutter test` 56/56（新增合集解析与页面组件测试）。
+- 未做：合集编辑（改名、排序、增删成员）还没有后端接口，留到后续批次。
+
+## 16. 批次 D：详情页版本 / 音轨 / 章节（2026-12-09 续）
+
+- 新增模型 `MediaVersion` / `AudioTrack` / `MediaChapter` / `MediaInfo`，`MediaSource.mediaInfo(id, {path})` 接 `GET /api/local/media/{id}?path=`；ffprobe 不可用时返回空，界面自动隐藏整块。
+- `MediaSource.play` 增加 `path`（文件版本）与 `audio`（1-based 音轨序号），`LocalSource` 把它们并入 `/api/local/play` 请求；剧集卡片的播放不带这两个参数，只有详情页主播放按钮使用当前选择。
+- 详情页新增媒体选项块：
+  - 版本：多于一个文件时显示 ChoiceChip，切换后重新拉取该文件的音轨与章节；
+  - 音轨：多于一条时显示下拉框，标签为「语言/标题 + 编码 + 声道 +（默认）」；
+  - 章节：横向卡片条，显示章节标题与 `H:MM:SS` 时间（只展示，不跳转）。
+- 新增 i18n：`detail.versions/audio/chapters/chapter/default/audioTrack`。
+- 验证：item 14000 实测 2 条音轨、32 个章节、probe ok；`flutter analyze` 无告警，`flutter test` 59/59（新增媒体信息解析、选项渲染、版本选择后播放参数的测试）。
+- 未做：章节点击跳转（需要给 `/api/local/play` 增加起始位置参数）；合集编辑仍缺后端接口。
+
+## 17. 代码审查修复：P0 发布链路与更新器安全（2026-12-09 续）
+
+对应 [11-ui-migration-code-review.md](11-ui-migration-code-review.md) 的 P0。
+
+### 17.1 发布产物（H1）
+
+- Flutter 任务先 `tar -czf ui-<os>-<arch>.tar.gz ui-<tag>` 再上传；`binaries` 下载后 `tar -xzf` 进压缩包。`upload-artifact` 会丢文件权限与符号链接，tar 包把可执行位和 macOS framework 链接完整带过去。
+- 最终 zip / tar.gz / .deb / .rpm / .pkg 都从带权限的目录生成；Linux / macOS 的 `meowflix_ui` 不再是 0644。
+
+### 17.2 macOS 架构（H2）
+
+- 不再声称通用界面：Flutter 任务只在 Apple Silicon 上构建 macOS 界面，`darwin/amd64` 包不再复用 arm64 界面（没有界面，回落内嵌网页）。
+- 通用 `.pkg` 仍包含两个架构的 Go 守护进程；postinstall 在 Intel Mac 上删除 `/usr/local/lib/meowflix/ui-*`，让回落行为明确。
+- 06 / 07 / `README-macOS.txt` 已同步说明「界面仅 Apple Silicon」。
+
+### 17.3 自愈与清理（H3、H4）
+
+- 新增 `internal/uidir`：`ui-<version>/` 的命名、平台可执行文件路径、系统安装目录只在这里定义，`instance` 与 `update` 都改用它（同时解决可维护性条目 12）。
+- `ShellInstalled` 改为确认目录里确实存在当前平台的界面可执行文件；残缺目录不再阻止自愈。
+- `installShellDir` 先复制到同目录的 `.tmp-*`，再删除旧目录并 `rename`，中断不会留下「看起来已安装」的半成品。
+- `PruneShellDirs` 只删除包含界面可执行文件的 `ui-*` 目录；`ui-assets/`、`ui-old/` 之类无关目录不会被碰。
+- `copyTree` 改为逐文件显式关闭句柄。
+
+### 17.4 闸门与打包细节（M2、M3、L6）
+
+- 打 tag 时 `release.yml` 的 Flutter 任务先跑 `flutter analyze` + `flutter test`，再构建。
+- Linux 包声明 GTK / lzma 依赖（deb：`libgtk-3-0`、`liblzma5`；rpm：`gtk3`、`xz-libs`）。
+- NSIS 卸载改为每次删除后重新 `FindFirst`，避免枚举中途删除导致旧 `ui-*` 残留，并加 50 次上限。
+- `release.yml` 顶层权限降为 `contents: read`，只有 `release` 任务持有 `contents: write`。
+- macOS 卸载说明补上 `/usr/local/lib/meowflix`。
+
+### 17.5 验证与未做
+
+- 新增 uidir 测试 3 个、更新器测试 2 个（残缺目录不算已安装、无关 `ui-assets` 不被删）；`go build ./...` / `go vet` / `go test ./...` 通过。
+- 未做：真实 tag 发版验证（需要推 tag 后在 Linux/macOS 上解包确认）；nfpm 对整棵树强制 0755 的低优先级问题仍保留。
+
+## 18. 代码审查修复：P1 功能回退（2026-12-09 续）
+
+### 18.1 搜索覆盖所有类型（H5）
+
+- `MediaSource` 新增 `search(query)`，`LocalSource` 改打 `/api/local/search?q=`，该接口同时查电影、剧集和分集（旧网页用的就是它）。搜索页不再走 `/api/local/items?search=`（那个接口缺省只查电影）。
+- 类型页（`/genre/:name`）此前也只有电影：`LocalSource.items` 在「kind 为空 + genre 非空」时分两次请求 movie / series，合并后按评分排序再分页，和旧网页一致。
+- 测试：新增一个 JSON 适配器，验证搜索返回剧集、类型页合并两种类型并按评分排序。
+
+### 18.2 滚动中刷新不再丢（H6）
+
+- `GridNotifier.refresh()` 在 `_busy` 时不再直接返回，而是记 `_pendingRefresh`；在途的 `loadMore()` 结束后补跑一次刷新，并用刷新后的 state 覆盖旧数据。
+- 测试：用一个受控的 `_SlowSource` 在请求未完成时触发 refresh，确认会再发一次请求且最终显示新数据。
+
+## 19. 代码审查修复：P2 契约对齐（2026-12-09 续）
+
+- **M4 重连校验 `api_level`**：`ApiClient.createSession` 现在返回 `api_level`；事件流重连发现与 `Session.apiLevel` 不一致时不再发送旧请求，状态变为 `versionMismatch`，状态条显示「版本不匹配」。
+- **M5 Unix 孤儿界面**：实例记录消失（守护进程退出或更新）超过 45 秒时界面进程 `exit(0)`；Windows 仍由 kill-on-close 作业负责。
+- **M6 `library` revision / ids 对齐**：界面采纳服务端 revision（服务端重启归零也会触发刷新），并按事件里的 `ids` 只失效对应的详情页；`resync` 不再手动加 revision，等快照里的权威值。守护进程的 revision 在没有订阅者时也递增（L1）。
+- **M7 合集 404**：`LocalSource.collection` 把 404 映射成 `null`，页面显示「条目不存在」而不是「加载失败」。
+- **M9 播放条错误**：暂停/停止/拖动失败时弹出 SnackBar，不再静默吞掉。
+- **M10 暂停状态对账**：`player.Handle` 增加 `Paused()`。mpv 读取观察到的 `pause` 属性，VLC 读取 status.xml 的 `state`；`LocalPlaystate` 先问播放器真实状态再决定 Pause/Unpause，用户用播放器快捷键暂停后不会发反方向命令。MPC/PotPlayer/generic 仍报 unknown，退回最后命令的乐观值。
+- **M11 id 解析**：本地接口要求数字 id；非数字 id 在发请求前抛 `ApiException`，不再发送 `{"id": null}` 换一个 400。
+- 测试：VLC 暂停状态测试、合集 404 与非数字 id 测试；`go test ./...`、`flutter test` 64/64 通过。
+- 未做：**M8**（`scrape` / `trakt` / `config` 事件的消费者）随批次 E 的设置页一起补；L2/L3/L4/L5 等低优先级项留待后续。
+
+## 20. 代码审查修复：P3 可维护性（2026-12-09 续）
+
+- **目录规则收敛**（P3-12，已在 17.3 落地）：`internal/uidir` 是 `ui-<version>/`、平台可执行文件名和系统安装目录的唯一来源，`instance` 与 `update` 不再各写一份。
+- **能力位改读来源**（P3-13）：`sourceCapsProvider` 改为 `ref.watch(mediaSourceProvider).caps`，不再从 `status.local` 猜；`LocalSource.caps` 从死代码变成入口开关的依据。
+- **`_Message` 去重**（P3-13）：五个页面里的同一份空态/错误组件提取为 `core/widgets/message_view.dart`，页面改为 `MessageView`。
+- **播放状态模型化**（P3-14）：新增 `NowPlaying`（`item_id/title/player/position/duration/paused`）及 `fromJson` 测试；`nowPlayingProvider` 从 `Map<String, dynamic>?` 改为类型化 Notifier，播放条不再按字符串取字段，字段改名会在解析测试里报错。
+- **网格注释**（P3-15）：`GridNotifier` 的注释不再声称「只保留可见单元格」，改为如实说明列表在 provider 生命周期内驻留、海报由图片缓存 LRU 管理。`autoDispose` 本次未改（会牵动分页状态与现有测试），留作后续。
+- **未做**：`detail_page.dart` 拆分、音频语言表移出 widget 并进 i18n、07 文档按批次重构；这些不影响功能，留待单独整理。
+- 验证：`flutter analyze` 无告警，`flutter test` 65/65 通过。
+
+## 21. 批次 E：设置表单（2026-12-09 续）
+
+- 新增 `ConfigDocument`（`GET /api/config` 的 config/exists/parse_error/revision），`configProvider` 改为类型化且 autoDispose。
+- 新增 `SettingsTab` 基类与 `SettingsDraft`：按分类只克隆自己负责的 section，记录基线判断 dirty；保存时把 section 连同加载时的 `revision` 发给 `PUT /api/config`，409 显示「配置文件已被其他窗口修改」，未保存时收到新配置只提示、不覆盖用户编辑。
+- 新增通用控件：`SettingsSection` / `SettingsField` / `SettingsTextField` / `SettingsToggle` / `SettingsSelect` / `SettingsSaveBar` / `SettingsNotice`。
+- 已实现分类：
+  - **常规**：`ui.enabled/listen/theme/language/nav/shell`，`log.level/file/mask_sensitive`，`tray.enabled/icon`；
+  - **播放**：`players.default/fullscreen/exe`（mpv/VLC/MPC-HP/PotPlayer/generic 路径），`playback.path_check/one_instance`；
+  - **媒体服务器**：`server.enabled/type/address/username/password/api_key/device_name/skip_tls_verify`；
+  - **媒体库**：`library.genre_shelves/ambient/top_fade/genre_rows/nav_genres`（列表用逗号编辑）；
+  - **更新**：`update.*` 字段 + 当前版本/最新版本/可安装/说明 + 「检查更新」「安装更新」按钮；
+  - **关于**：状态、版本、commit、构建时间、配置路径、API 级别、本地条目、连接状态、提示与错误，以及「重新加载配置」。
+- 设置页右侧不再每题都显示状态卡；状态卡只属于「关于」。刮削分类暂显示占位提示。
+- 编辑 `ui.listen` 保存后，守护进程会先返回响应再关闭旧服务；界面用事件流重连续航（13.1）。
+- 验证：`flutter analyze` 无告警，`flutter test` 69/69（`SettingsDraft` 3 个单测 + 通用页组件测试）。
+- 未做：刮削分类与进度、Trakt 设备授权、日志查看；`config` / `scrape` / `trakt` 事件仍未作为数据源消费（M8），随后续设置页补。
+
+## 22. 批次 E：刮削分类与扫描进度（2026-12-09 续）
+
+- 新增类型化模型 `ScrapeStatus` / `ScrapeSettings` / `LibraryFolder`；`scrapeStatusProvider` 从 `Map` 改为类型化 Notifier，`scrape` 事件现在真正被解析消费（审查 M8 的 scrape 部分），不再只是写进一个没人读的 map。
+- 新增 `scrapeSettingsProvider`（`GET /api/library/settings`）与 `librariesProvider`（`GET /api/libraries`）。
+- 刮削分类页 `scrape_page.dart`：
+  - **TMDB**：API Key（留空保留现有，显示已配置/未配置）、API 地址、图片地址、元数据语言、写 NFO、下载图片；保存走 `PUT /api/library/settings`。
+  - **媒体库目录**：列出 5 个现有目录（名称/路径/类型/启用开关），支持扫描单个目录、删除（带确认）和新增目录（名称/路径/类型）。
+  - **扫描**：扫描全部、取消、修复元数据；显示索引计数（电影/剧集/分集）、阶段（扫描目录/匹配/写入）、进度条、已匹配/失败、当前文件，以及识别/修复后台任务的进度；TMDB 未配置时给出提示。
+  - 进度完全来自 `scrape` 事件（守护进程每 2 秒节流 + 开始/结束/识别/修复发布），页面不轮询。
+- 验证：`flutter analyze` 无告警，`flutter test` 74/74（新增 ScrapeStatus/ScrapeSettings/LibraryFolder 解析测试与刮削页组件测试）。
+- 未做：未匹配列表与手动匹配界面、目录选择器（当前手输路径）、Trakt 设备授权、日志查看；`config` / `trakt` 事件的消费者仍待补。
+
+## 23. 批次 E：Trakt 设备授权（2026-12-09 续）
+
+- **轮询下沉到守护进程**：`TraktStartDevice` 拿到 device code 后启动后台轮询（按 Trakt 给的 interval，`slow_down` 时退避），授权成功/过期/拒绝都通过 `trakt` 事件发布；界面不再调用 `/api/trakt/device/poll`（旧网页仍可用该端点）。
+- `ui.TraktStatus` 增加 `device_code / user_code / verification_url`：授权进行中时状态里带出挑战，页面刷新或重新打开都能继续显示，不需要重新申请。
+- 更换 Trakt 凭据或断开连接会清掉进行中的挑战。
+- Flutter 新增类型化 `TraktStatus`，`traktStatusProvider` 改为解析 `trakt` 事件（审查 M8 的 trakt 部分）。
+- 设置页新增 **Trakt** 分类：
+  - 填写并保存 Client ID / Client Secret（Secret 已设置时留空保留）；
+  - 「开始授权」→ 显示等待提示、授权码（大字）、「打开授权页面」（`url_launcher` 外部浏览器）；
+  - 授权成功后事件把状态改为已连接，页面显示「断开连接」；
+  - 未配置时提示先保存凭据，错误通过提示条显示。
+- 验证：`flutter analyze` 无告警，`flutter test` 77/77（TraktStatus 解析、等待授权页、已连接页组件测试）。
+- 本机 Trakt 未配置凭据，因此没有发起真实授权；真实 Trakt 授权需要用户填写 Client ID / Secret 后走一遍。
+- 未做：日志查看；`config` 事件的负载消费（仍在每次事件后 `invalidate` 重新拉取）；未匹配列表与手动匹配。
+
+## 24. 批次 E：日志查看（2026-12-09 续）
+
+- `ui.Backend` 增加 `LogTail(lines)`；新路由 `GET /api/log?lines=N`（默认 200，上限 2000）返回 `{text}`。实现只读取日志文件末尾最多 256 KiB 并丢弃不完整的第一行，避免大日志把整个文件读进界面；日志走控制台（未配置 `log.file`）时返回 503 并说明原因。
+- Flutter 新增 `logProvider`（autoDispose），「关于」页增加「最近日志」卡片：等宽字体、可选中复制、240px 高可滚动区域，带「重新加载」。
+- 配置热重载冲突提示此前已完成（`revision` 409 + 提示条），至此批次 E 的「日志查看、配置热重载冲突提示」两项都齐了。
+- 验证：Go 侧新增 `TestLogTailRoute`；本机 `GET /api/log?lines=5` 返回 640 字符；`flutter analyze` 无告警，`flutter test` 78/78（新增 About 页状态 + 日志组件测试）。
+- 批次 E 剩余：刮削页的未匹配列表 / 手动匹配；`config` 事件仍只做 invalidate（M8 的 config 部分）。
+
+## 25. 批次 E：未匹配条目与手动匹配（2026-12-09 续）
+
+- 新增 `UnmatchedItem` / `ScrapeHit` 模型；`unmatchedProvider` 并行拉取 `state=unmatched` 与 `state=failed` 两类条目（各上限 80），`scrapeSearchProvider` 走 `/api/scrape/search`。
+- 刮削页新增「未匹配条目」卡片：海报缩略图、标题、年份与状态（未匹配 / 匹配失败）、「匹配」按钮；列表为空时显示「没有待匹配条目」。
+- 「匹配」弹窗：预填条目标题，回车或点搜索查 TMDB，结果列表带海报/年份/简介；选中后 `POST /api/scrape/match {id, tmdb_id}` 把工作交给后台识别队列，弹窗关闭并提示「已加入识别队列」。
+- `library` 事件会失效未匹配列表和媒体库列表，扫描/识别结束后无需手动刷新；识别进度继续显示在扫描卡里。
+- 验证：`flutter analyze` 无告警，`flutter test` 79/79（UnmatchedItem/ScrapeHit 解析、刮削页未匹配卡片组件测试）。本机媒体库当前 0 个未匹配/失败条目，因此弹窗的真实 TMDB 搜索未在实例上走一遍。
+
+## 26. 审查 M8 收口：消费 `config` 事件负载（2026-12-09 续）
+
+- 新增 `configDocProvider`：连接快照里的 `config` 事件带完整 `configDoc`，现在被解析并保存；`configProvider` 优先返回这份推送文档，不再额外发一次 `GET /api/config`。
+- 配置重载的 `config` 事件是空对象：清除推送文档并让 `configProvider` 重新读一次文件，保证设置页看到的是刚应用的配置。
+- 设置页保存/手动重新加载后会主动清掉推送文档再拉取，避免「保存后读到旧快照」。
+- 至此 M8 的三个事件消费者都齐了：`scrape`（扫描/识别进度）、`trakt`（设备授权与连接状态）、`config`（配置文档）。
+- 验证：`flutter analyze` 无告警，`flutter test` 81/81（新增 ConfigDocument 解析与「推送文档跳过 HTTP」测试）。
+
+## 27. 审查收尾：favorite 事件、SSE 写超时、详情选择复位（2026-12-09 续）
+
+- **收藏走 Backend（补齐事件发布）**：`localFavorite` 不再直接写 store，改为 `Backend.LocalFavorite`；守护进程保存后 `publishLibrary(itemID)`，详情页的乐观状态和列表里的收藏货架都会被 `library` 事件纠正/刷新（与 `LocalWatched` 一致）。
+- **SSE 写超时（L3）**：事件流在每次发送事件/心跳前 `http.NewResponseController(w).SetWriteDeadline(30s)`；不读数据的客户端不会再让发送 goroutine 永久阻塞。
+- **详情选择复位（L4）**：
+  - 切换到另一个条目时清空 `_versionPath` / `_audio`，不会把上一部片的版本/音轨带到新条目；
+  - `_MediaOptions` 在切换版本、探测尚未返回时保留上一次成功的信息，选项区不再整块闪没再出现。
+- **L5 的收敛**：收藏/已看现在都会触发 `library` 事件，详情页重新拉取后以服务端值为准。
+- 验证：Go 侧新增 `TestLocalFavoriteRoute`；`go test ./...`、`flutter analyze`、`flutter test` 81/81 通过。
+
+## 28. 按 12 组件设计文档优化界面（2026-12-09 续）
+
+- **令牌与主题**（`core/theme/tokens.dart`）：按 [12-ui-component-design.md](12-ui-component-design.md) 补齐页面组 / 舞台组 / 语义组颜色、字号 12–40、间距 4–64、圆角 6/10/14、控件高 36、顶栏 56、播放条 72、120/220ms 与 `Cubic(0.16,1,0.3,1)`；`copyWith` 从 `=> this` 改为真正的覆盖，`lerp` 覆盖所有字段。
+- **主题**：新增 `textTheme`（正文 15/1.6，标题 600）、按钮主题（36px、pill、1px 描边；主按钮 accent）、芯片主题（28px、paper-3、12px）、输入框主题（36px、1px muted 描边、6px 圆角、焦点 accent）、开关、分隔线、滚动条、页面切换；舞台颜色作为 `MeowTokens` 的独立字段，不随明暗变化。
+- **组件**：
+  - 海报卡：2:3、10px 圆角、标题 13/600、数字 12 灰色 + tabular-nums，悬浮上浮 2px（220ms ease-out），徽标 22px、进度 3px；元信息不再用 `·` 连接。
+  - 网格统一为 168px / 16 / 24（`core/widgets/meow_grid.dart`），浏览、搜索、合集共用。
+  - 空态 / 错误态：`MessageView` 改成 `.state` 面板（paper-2、14px 圆角、17px 标题、最大 48ch 说明）。
+  - 正在播放条：72px、paper-2、顶部 1px 分隔、标题 13/600、时间 12 tabular、滑块 accent；去掉「正在播放 · 标题」的点连接。
+  - 设置表单：字段标签 13/600、提示 12、输入/下拉 36px、保存条贴底并带顶部分隔。
+  - 详情页：标题 28/600、评分/年份/时长/状态用 12 间距的 Wrap（数字 tabular）、类型改为芯片；播放按钮走主题；剧集行按 `.list-row` 重排（160px 剧照、集号 44px 内联同色、标题 15/600、13px 简介、上下边框）；季节芯片 28px。
+  - 首页舞台：标题 40/600、舞台色 scrim / ink、元信息 12 间距；顶栏 56px、导航项 36px、来源徽标 28px。
+- 验证：`flutter analyze` 无告警，`flutter test` 83/83（新增令牌 `copyWith` 与主题测试；详情页元信息断言改为独立字段）。
+- 未做：局部间距仍有字面量；设置分类仍用侧栏列表而非 `.cat-row`；`docs/ui-preview/` 是设计源文件，未改动。
+
+## 29. 可选云母材质与沉浸式顶栏（2026-12-09 续）
+
+### 29.1 `ui.backdrop: off | mica`
+
+- 配置新增 `ui.backdrop`（默认 `off`）；`GET /api/status` 增加 `backdrop` 字段，设置页「常规」增加「窗口材质」下拉，保存后热重载即可切换。
+- Flutter 侧引入 `flutter_acrylic`（1.1.4）：
+  - `main()` 调 `Window.initialize()`；握手后根据 `status.backdrop` 和系统版本应用效果。
+  - `WindowBackdrop.isSupported` 要求 Windows 且 build ≥ 22621（Windows 11 22H2）；Windows 10 和其他平台自动保持纯色。
+  - 主题明暗变化时同步 Mica 的 dark 参数。
+- 启用 Mica 时：
+  - Scaffold 背景透明；标题栏、顶栏、侧栏、设置侧栏改为 72% 不透明度的 surface；首页与详情页的页面底色改为 62% 不透明度，Mica 从内容缝隙透出。
+  - 普通页面/卡片保持实心纸张，保证可读性。
+- 本机测试实例已写入 `ui.backdrop: mica`（Windows 11 26300），设置页可随时切回「纯色」。
+- 测试：新增 `supportsMicaVersion` 单测；`flutter analyze` 无告警，`flutter test` 84/84。
+
+### 29.2 首页 / 详情页的沉浸式顶栏
+
+- 首页和详情页在顶部时，作品图延伸到窗口顶端，标题栏和顶栏叠在图上：
+  - 顶栏背景为 `stageScrim` → 透明的渐变，文字/图标使用 `stageInk` / `stageInk2`，当前项与悬浮态用 `stageChip`；
+  - 滚动超过 4px 后顶栏变为毛玻璃：滑过的海报经 `BackdropFilter` 模糊（σ=18），顶栏以 72% 纸面色叠加，保留页面色调；
+  - 两种状态都用 Stack 叠放，页面内容始终从 y=0 开始，切换毛玻璃/透明不会让内容跳动。
+- 侧栏导航模式不套用沉浸式顶栏（保持原有布局）。
+
+### 29.3 滚动后的毛玻璃顶栏
+
+- 沉浸式页面滚出顶部后，原「实心纸面」改为毛玻璃：`ClipRect` + `BackdropFilter(ImageFilter.blur(σ=18))` 包住整个标题栏/顶栏条，`TitleBar`、`TopNav` 增加 `frosted` 参数，背景使用 `headerBg` 72% 不透明度。
+- 与 Mica 共用同一透明度：开启云母时，模糊后的窗口材质与海报一起透出。
+- 非沉浸式页面（顶栏不在内容之上）仍用实心背景，不做模糊，避免无意义的绘制开销。

@@ -140,10 +140,16 @@ type UIConfig struct {
 	// it is installed) | flutter | web (always the embedded page). It is the
 	// rollout switch for the UI migration; see docs/zh-CN/06-flutter-ui-migration.md.
 	Shell string `yaml:"shell" json:"shell"`
+	// Backdrop selects the desktop window material: off (solid paper, the
+	// default) or mica (Windows 11 22H2+; ignored elsewhere).
+	Backdrop string `yaml:"backdrop" json:"backdrop"`
 }
 
 // Shells are the ui.shell values.
 var Shells = []string{"auto", "flutter", "web"}
+
+// Backdrops are the ui.backdrop values.
+var Backdrops = []string{"off", "mica"}
 
 // languageTag accepts "auto" or a BCP-47 style tag: zh, en, ja, zh-CN, pt-BR.
 // The daemon itself only ships Chinese and English copy, but the settings page
@@ -347,7 +353,7 @@ func Default() *Config {
 		Playback: PlaybackConfig{PathCheck: false, OneInstance: false},
 		Players:  PlayersConfig{Default: "mpv", Exe: map[string]string{}},
 		Log:      LogConfig{Level: "info", MaskSensitive: true},
-		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto", Nav: "top"},
+		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto", Nav: "top", Backdrop: "off"},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
 		Library:  LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}, TopFade: true},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
@@ -467,6 +473,9 @@ func (u UIConfig) Validate() error {
 	}
 	if u.Shell != "" && !slices.Contains(Shells, u.Shell) {
 		return fmt.Errorf("ui.shell must be one of %s, got %q", strings.Join(Shells, "|"), u.Shell)
+	}
+	if u.Backdrop != "" && !slices.Contains(Backdrops, u.Backdrop) {
+		return fmt.Errorf("ui.backdrop must be one of %s, got %q", strings.Join(Backdrops, "|"), u.Backdrop)
 	}
 	if !u.Enabled {
 		return nil

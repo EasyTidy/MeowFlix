@@ -10,6 +10,7 @@ class DaemonStatus {
     required this.language,
     required this.theme,
     required this.nav,
+    this.backdrop = '',
     this.error,
     this.notes = const [],
     this.playing = false,
@@ -28,6 +29,7 @@ class DaemonStatus {
   final String language; // auto | zh | en
   final String theme; // auto | light | dark
   final String nav; // top | side
+  final String backdrop; // off | mica
   final String? error;
   final List<String> notes;
   final bool playing;
@@ -45,6 +47,7 @@ class DaemonStatus {
       language: json['language'] as String? ?? 'auto',
       theme: json['theme'] as String? ?? 'auto',
       nav: json['nav'] as String? ?? 'top',
+      backdrop: json['backdrop'] as String? ?? '',
       error: json['error'] as String?,
       notes: (json['notes'] as List?)?.cast<String>() ?? const [],
       playing: json['playing'] as bool? ?? false,

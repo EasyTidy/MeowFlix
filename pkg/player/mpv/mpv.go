@@ -130,6 +130,7 @@ type handle struct {
 	mu      sync.RWMutex
 	posSec  float64
 	durSec  float64
+	paused  bool
 	canSeek bool
 
 	doneOnce sync.Once
@@ -141,6 +142,15 @@ var _ player.Handle = (*handle)(nil)
 // onEvent caches property-change values pushed by mpv.
 func (h *handle) onEvent(ev ipcEvent) {
 	if ev.Event != "property-change" || len(ev.Data) == 0 {
+		return
+	}
+	if ev.ID == obsPause {
+		var paused bool
+		if err := json.Unmarshal(ev.Data, &paused); err == nil {
+			h.mu.Lock()
+			h.paused = paused
+			h.mu.Unlock()
+		}
 		return
 	}
 	var f float64
@@ -179,6 +189,14 @@ func (h *handle) Progress() (posSec, durSec float64, ok bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.posSec, h.durSec, true
+}
+
+// Paused returns the property observed from mpv, so a pause made with mpv's
+// own hotkey is reflected in the shell.
+func (h *handle) Paused() (paused, ok bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.paused, true
 }
 
 // Control forwards a transport command over IPC.

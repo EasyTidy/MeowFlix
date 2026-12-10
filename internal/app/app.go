@@ -53,12 +53,20 @@ type pluginStatus struct {
 type localSession struct {
 	cancel context.CancelFunc
 	handle player.Handle
+	itemID string
+	title  string
+	player string
+
+	mu     sync.Mutex
+	pos    float64
+	dur    float64
+	paused bool
 }
 
 // PlayLocal plays a file from the local scraped library on this machine's
 // player. It reports progress to onProgress (every few seconds and once at
 // the end); the caller stores it.
-func (a *App) PlayLocal(paths []string, title string, startSec float64, audioTrack int,
+func (a *App) PlayLocal(itemID string, paths []string, title string, startSec float64, audioTrack int,
 	onProgress func(pos, dur float64), onDone func(pos, dur float64)) error {
 	if len(paths) == 0 {
 		return errors.New("no file to play")
@@ -80,7 +88,7 @@ func (a *App) PlayLocal(paths []string, title string, startSec float64, audioTra
 		cancel()
 		return err
 	}
-	sess := &localSession{cancel: cancel, handle: h}
+	sess := &localSession{cancel: cancel, handle: h, itemID: itemID, title: title, player: pl.Name(), pos: startSec}
 	a.localMu.Lock()
 	a.localSess = sess
 	a.localMu.Unlock()
@@ -95,6 +103,9 @@ func (a *App) PlayLocal(paths []string, title string, startSec float64, audioTra
 		report := func() {
 			if pos, dur, ok := h.Progress(); ok {
 				lastPos, lastDur = pos, dur
+				sess.mu.Lock()
+				sess.pos, sess.dur = pos, dur
+				sess.mu.Unlock()
 				if onProgress != nil {
 					onProgress(pos, dur)
 				}
@@ -111,13 +122,13 @@ func (a *App) PlayLocal(paths []string, title string, startSec float64, audioTra
 			select {
 			case <-ctx.Done():
 				report()
+				a.clearLocal(sess) // before onDone: the bar hides at once
 				finish()
-				a.clearLocal(sess)
 				return
 			case <-exited:
 				report()
-				finish()
 				a.clearLocal(sess)
+				finish()
 				return
 			case <-ticker.C:
 				report()
@@ -125,6 +136,97 @@ func (a *App) PlayLocal(paths []string, title string, startSec float64, audioTra
 		}
 	})
 	return nil
+}
+
+// LocalNowPlaying describes local-library playback for the now-playing bar, or
+// nil when nothing is playing locally.
+func (a *App) LocalNowPlaying() *playback.NowPlaying {
+	a.localMu.Lock()
+	sess := a.localSess
+	a.localMu.Unlock()
+	if sess == nil {
+		return nil
+	}
+	sess.mu.Lock()
+	paused := sess.paused
+	sess.mu.Unlock()
+	// Prefer the player's own state: pausing with mpv/VLC's hotkeys must show
+	// up in the shell instead of being overwritten by the last command.
+	if p, ok := sess.handle.Paused(); ok {
+		paused = p
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return &playback.NowPlaying{
+		ItemID:   sess.itemID,
+		Title:    sess.title,
+		Player:   sess.player,
+		Position: sess.pos,
+		Duration: sess.dur,
+		Paused:   paused,
+	}
+}
+
+// LocalPlaystate applies a transport command to local-library playback.
+// command is PlayPause | Pause | Resume | Stop | Seek; position is seconds for
+// Seek.
+func (a *App) LocalPlaystate(command string, position float64) error {
+	a.localMu.Lock()
+	sess := a.localSess
+	a.localMu.Unlock()
+	if sess == nil {
+		return errors.New("nothing is playing locally")
+	}
+	switch command {
+	case "PlayPause":
+		// Ask the player first; a pause made with its own hotkeys would make
+		// an optimistic toggle send the opposite command.
+		sess.mu.Lock()
+		paused := sess.paused
+		sess.mu.Unlock()
+		if p, ok := sess.handle.Paused(); ok {
+			paused = p
+		}
+		cmd := player.CtrlPause
+		if paused {
+			cmd = player.CtrlUnpause
+		}
+		if err := sess.handle.Control(player.Control{Cmd: cmd}); err != nil {
+			return err
+		}
+		sess.mu.Lock()
+		sess.paused = !paused
+		sess.mu.Unlock()
+		return nil
+	case "Pause":
+		if err := sess.handle.Control(player.Control{Cmd: player.CtrlPause}); err != nil {
+			return err
+		}
+		sess.mu.Lock()
+		sess.paused = true
+		sess.mu.Unlock()
+		return nil
+	case "Resume":
+		if err := sess.handle.Control(player.Control{Cmd: player.CtrlUnpause}); err != nil {
+			return err
+		}
+		sess.mu.Lock()
+		sess.paused = false
+		sess.mu.Unlock()
+		return nil
+	case "Stop":
+		a.StopLocal()
+		return nil
+	case "Seek":
+		if position < 0 {
+			position = 0
+		}
+		sess.mu.Lock()
+		sess.pos = position
+		sess.mu.Unlock()
+		return sess.handle.Control(player.Control{Cmd: player.CtrlSeekAbsolute, SeekSec: position})
+	}
+	return fmt.Errorf("unsupported local playstate command %q", command)
 }
 
 // safeGo runs fn in a goroutine, turning a panic into a log line instead of

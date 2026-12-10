@@ -7,6 +7,8 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -66,14 +68,21 @@ func (d *Daemon) TraktStatus() ui.TraktStatus {
 	kv, _ := st.Settings()
 	d.traktMu.Lock()
 	lastErr := d.traktErr
+	dev := d.traktDevice
 	d.traktMu.Unlock()
 	cid, sec := kv[keyTraktClientID], kv[keyTraktSecret]
-	return ui.TraktStatus{
+	status := ui.TraktStatus{
 		Configured: cid != "" && sec != "",
 		Connected:  kv[keyTraktAccess] != "",
 		ClientID:   cid, ClientSecretSet: sec != "",
 		Error: lastErr,
 	}
+	if dev != nil {
+		status.DeviceCode = dev.DeviceCode
+		status.UserCode = dev.UserCode
+		status.VerificationURL = dev.VerificationURL
+	}
+	return status
 }
 
 // TraktSaveSettings stores the API application credentials. Passing an empty
@@ -104,8 +113,15 @@ func (d *Daemon) TraktSaveSettings(clientID, clientSecret string) error {
 		updates[keyTraktAccess] = ""
 		updates[keyTraktRefresh] = ""
 		updates[keyTraktExpires] = ""
+		d.traktMu.Lock()
+		d.traktDevice = nil // a pending challenge used the old client
+		d.traktMu.Unlock()
 	}
-	return st.SetSettings(updates)
+	if err := st.SetSettings(updates); err != nil {
+		return err
+	}
+	d.publishTrakt()
+	return nil
 }
 
 // TraktStartDevice begins the OAuth device flow with the saved credentials.
@@ -121,10 +137,80 @@ func (d *Daemon) TraktStartDevice() (*ui.TraktDevice, error) {
 		d.setTraktError(err)
 		return nil, err
 	}
+	d.traktMu.Lock()
+	d.traktDevice = code
+	d.traktErr = ""
+	d.traktMu.Unlock()
+	d.publishTrakt()
+	// Keep polling here: the shell only waits for `trakt` events, so closing
+	// the settings page does not abandon a half-finished authorization.
+	d.safeGo("trakt device authorization", func() { d.pollTraktDevice(c, *code) })
 	return &ui.TraktDevice{
 		DeviceCode: code.DeviceCode, UserCode: code.UserCode,
 		VerificationURL: code.VerificationURL, ExpiresIn: code.ExpiresIn, Interval: code.Interval,
 	}, nil
+}
+
+// pollTraktDevice waits for the user to approve the device code and publishes
+// each outcome. Trakt's device endpoint rejects polls, so the interval comes
+// from the challenge and backs off on slow_down.
+func (d *Daemon) pollTraktDevice(c *trakt.Client, code trakt.DeviceCode) {
+	interval := time.Duration(code.Interval) * time.Second
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	var deadline time.Time
+	if code.ExpiresIn > 0 {
+		deadline = time.Now().Add(time.Duration(code.ExpiresIn) * time.Second)
+	}
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	for {
+		ctx := d.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			d.finishTraktDevice(errors.New("trakt: the device code expired; start again"))
+			return
+		}
+		pollCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		status, err := c.PollDevice(pollCtx, code.DeviceCode)
+		cancel()
+		if err != nil {
+			d.finishTraktDevice(err)
+			return
+		}
+		switch status {
+		case "connected":
+			d.finishTraktDevice(nil)
+			return
+		case "slow_down":
+			interval += 2 * time.Second
+		case "authorization_pending":
+		default:
+			d.finishTraktDevice(fmt.Errorf("trakt: authorization failed (%s)", status))
+			return
+		}
+		timer.Reset(interval)
+	}
+}
+
+func (d *Daemon) finishTraktDevice(err error) {
+	d.traktMu.Lock()
+	d.traktDevice = nil
+	if err != nil {
+		d.traktErr = err.Error()
+	} else {
+		d.traktErr = ""
+	}
+	d.traktMu.Unlock()
+	d.publishTrakt()
 }
 
 // TraktPollDevice checks whether the user approved the device code.
@@ -155,9 +241,16 @@ func (d *Daemon) TraktDisconnect() error {
 		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	d.stopScrobble()
-	return st.SetSettings(map[string]string{
+	if err := st.SetSettings(map[string]string{
 		keyTraktAccess: "", keyTraktRefresh: "", keyTraktExpires: "",
-	})
+	}); err != nil {
+		return err
+	}
+	d.traktMu.Lock()
+	d.traktDevice = nil
+	d.traktMu.Unlock()
+	d.publishTrakt()
+	return nil
 }
 
 func (d *Daemon) setTraktError(err error) {

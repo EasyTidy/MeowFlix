@@ -11,12 +11,14 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime/debug"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/tray"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/internal/update"
@@ -150,6 +153,7 @@ type Daemon struct {
 	traktMu      sync.Mutex
 	traktErr     string
 	traktCurrent *traktScrobble
+	traktDevice  *trakt.DeviceCode // pending OAuth device challenge
 
 	// Owned by the Run goroutine.
 	cfg        *config.Config                // last valid config (env applied)
@@ -171,8 +175,9 @@ type Daemon struct {
 	// events fans state changes out to the desktop shell (ui.EventPublisher).
 	events *ui.EventHub
 
-	mu    sync.Mutex // guards trayT and st
-	trayT tray.Tray
+	mu         sync.Mutex // guards trayT, st and libraryRev
+	trayT      tray.Tray
+	libraryRev int64 // bumped on library changes; part of the event snapshot
 
 	windowJobMu sync.Mutex
 	windowJob   *killJob
@@ -191,6 +196,7 @@ type Daemon struct {
 		theme          string
 		lang           string // ui.language as configured
 		nav            string // ui.nav: top | side
+		backdrop       string // ui.backdrop: off | mica
 		updateCfg      config.UpdateConfig
 	}
 }
@@ -263,6 +269,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.windowJobMu.Unlock()
 	d.reload(true)
+	d.cleanupShellDirs()
+	d.maybeHealShell()
 	if d.opts.OpenSettings {
 		d.openSettings()
 	}
@@ -446,6 +454,7 @@ func (d *Daemon) apply(cfg *config.Config) {
 	d.cfg = cfg
 	d.cfgAtomic.Store(cfg)
 	d.applyShell(cfg)
+	d.publishConfig()
 	d.setStatus(func() { d.st.err = i18n.Msg{} })
 
 	switch {
@@ -486,7 +495,10 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	d.shell = cfg
 	d.configureLog(cfg.Log)
 	i18n.SetDefault(cfg.UI.Language)
-	d.setStatus(func() { d.st.theme, d.st.lang, d.st.nav = cfg.UI.Theme, cfg.UI.Language, cfg.UI.Nav })
+	d.setStatus(func() {
+		d.st.theme, d.st.lang, d.st.nav = cfg.UI.Theme, cfg.UI.Language, cfg.UI.Nav
+		d.st.backdrop = cfg.UI.Backdrop
+	})
 	d.relabelTray()
 	if old == nil || old.UI != cfg.UI {
 		d.configureUI(cfg.UI)
@@ -560,6 +572,51 @@ func (d *Daemon) executable() string {
 // config returns the current config for goroutines outside the supervisor
 // loop (HTTP handlers), or nil before the first valid config was loaded.
 func (d *Daemon) config() *config.Config { return d.cfgAtomic.Load() }
+
+// LogTail implements ui.Backend: the last lines of the log file, reading at
+// most the trailing 256 KiB so a rotated-away giant file cannot be loaded
+// into the shell.
+func (d *Daemon) LogTail(lines int) (string, error) {
+	d.mu.Lock()
+	file := d.st.logFile
+	d.mu.Unlock()
+	if file == "" {
+		return "", errors.New("no log file configured (set log.file)")
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	const maxBytes = 256 << 10
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	start := fi.Size() - maxBytes
+	if start < 0 {
+		start = 0
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return "", err
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return "", err
+	}
+	text := string(data)
+	if start > 0 {
+		// The window may begin mid-line; drop the partial first line.
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = text[i+1:]
+		}
+	}
+	all := strings.Split(strings.TrimRight(text, "\r\n"), "\n")
+	if lines > 0 && len(all) > lines {
+		all = all[len(all)-lines:]
+	}
+	return strings.Join(all, "\n"), nil
+}
 
 // ---- app lifecycle ------------------------------------------------------------
 
@@ -740,6 +797,51 @@ func (d *Daemon) publishTrakt() {
 	d.events.Publish(ui.EventTrakt, d.TraktStatus())
 }
 
+// publishNowPlaying pushes the current local/cast playback state. Local
+// progress ticks call it a few times a second at most, so the bar follows the
+// player without polling.
+func (d *Daemon) publishNowPlaying() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	d.events.Publish(ui.EventNowPlaying, nowPlaying(d.curApp.Load()))
+}
+
+// publishLibrary tells the shell that the local library changed. ids lists the
+// affected items; an empty list means "reload everything" (a scan, a repair
+// pass, or a library being added/removed).
+func (d *Daemon) publishLibrary(ids ...int64) {
+	// The revision advances even with no subscribers, so the reconnect
+	// snapshot is always newer than anything a client saw before.
+	d.mu.Lock()
+	d.libraryRev++
+	rev := d.libraryRev
+	d.mu.Unlock()
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	if ids == nil {
+		ids = []int64{}
+	}
+	d.events.Publish(ui.EventLibrary, ui.LibrarySnapshot{Revision: rev, IDs: ids})
+}
+
+// LibraryRevision implements ui.LibraryRevisioner for the reconnect snapshot.
+func (d *Daemon) LibraryRevision() int64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.libraryRev
+}
+
+// publishConfig tells the shell that the config file was reloaded. The shell
+// refetches GET /api/config; the event carries no data.
+func (d *Daemon) publishConfig() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	d.events.Publish(ui.EventConfig, map[string]any{})
+}
+
 // SubscribeEvents implements ui.EventPublisher.
 func (d *Daemon) SubscribeEvents(fn func(ui.Event)) (cancel func()) {
 	if d.events == nil {
@@ -777,7 +879,12 @@ func nowPlaying(a *app.App) *playback.NowPlaying {
 	if a == nil {
 		return nil
 	}
-	return a.NowPlaying()
+	// A cast session wins, but local-library playback is not tracked by the
+	// cast controller and needs its own snapshot for the now-playing bar.
+	if np := a.NowPlaying(); np != nil {
+		return np
+	}
+	return a.LocalNowPlaying()
 }
 
 // configureScrape opens (or closes) the local scraped-library database.
@@ -944,23 +1051,40 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	scr := d.startTraktScrobble(st, target, start)
 	d.setScrobble(scr)
 	last := time.Now()
-	err = a.PlayLocal(paths, title, start, opts.Audio, func(pos, dur float64) {
+	err = a.PlayLocal(fmt.Sprint(target.ID), paths, title, start, opts.Audio, func(pos, dur float64) {
 		if scr != nil {
 			scr.progress(pos, dur)
 		}
 		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
 			_ = st.SetProgress(target.ID, pos, dur)
 			last = time.Now()
+			d.publishNowPlaying()
 		}
 	}, func(pos, dur float64) {
 		if scr != nil {
 			scr.progress(pos, dur)
 			scr.finish()
 		}
+		// The session is already cleared, so this tells the bar to hide.
+		d.publishNowPlaying()
 	})
 	if err != nil {
 		d.stopScrobble()
+	} else {
+		d.publishNowPlaying()
 	}
+	return err
+}
+
+// LocalPlaystate implements ui.Backend: transport controls for local playback
+// (PlayPause | Pause | Resume | Stop | Seek).
+func (d *Daemon) LocalPlaystate(command string, position float64) error {
+	a := d.curApp.Load()
+	if a == nil {
+		return app.ErrNotConnected
+	}
+	err := a.LocalPlaystate(command, position)
+	d.publishNowPlaying()
 	return err
 }
 
@@ -982,8 +1106,27 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 	}
 	if err == nil {
 		d.traktPushWatched(st, it, watched)
+		if it.Kind == scrape.KindSeries {
+			d.publishLibrary() // all episodes changed
+		} else {
+			d.publishLibrary(itemID)
+		}
 	}
 	return err
+}
+
+// LocalFavorite implements ui.Backend: persist the flag and tell connected
+// shells, so the detail page and the lists settle on the server value.
+func (d *Daemon) LocalFavorite(itemID int64, favorite bool) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if err := st.SetItemFavorite(itemID, favorite); err != nil {
+		return err
+	}
+	d.publishLibrary(itemID)
+	return nil
 }
 
 // LocalStop implements ui.Backend.
@@ -992,6 +1135,7 @@ func (d *Daemon) LocalStop() error {
 	if a := d.curApp.Load(); a != nil {
 		a.StopLocal()
 	}
+	d.publishNowPlaying()
 	return nil
 }
 
@@ -1108,6 +1252,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 		Icon:           d.iconStyle(),
 		Theme:          d.st.theme,
 		Nav:            d.st.nav,
+		Backdrop:       d.st.backdrop,
 		Emby:           embyStatus(d.curApp.Load()),
 		Connected:      a != nil && a.Library() != nil,
 		Local:          d.local.Load() != nil,

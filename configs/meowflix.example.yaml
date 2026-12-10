@@ -84,6 +84,8 @@ ui:
   theme: auto                             # 界面风格：auto 跟随系统 | light 明亮 | dark 暗色
   language: auto                          # 界面语言（设置页 + 托盘菜单）：auto 跟随系统 | zh 中文 | en English
   nav: top                                # 导航栏：top 顶部（默认）| side 侧边（侧边含「媒体库设置」入口）
+  shell: auto                             # 桌面界面：auto 有 Flutter 界面就用 | flutter | web 始终用网页
+  backdrop: off                           # 窗口材质：off 纯色（默认）| mica 云母（仅 Windows 11 22H2+）
 
 # 本地媒体库刮削：扫描媒体目录，解析片名/季集，按 TMDB 匹配后写入 SQLite。
 # 目录既可以是本地磁盘，也可以是已挂载的网盘路径。

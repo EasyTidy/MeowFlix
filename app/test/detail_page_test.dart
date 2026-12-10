@@ -53,13 +53,52 @@ class _DetailSource extends EmptyMediaSource {
 
   final MediaDetail? result;
   final List<String> played = [];
+  final List<String> choices = [];
+  final List<String> watched = [];
+  final List<String> favorites = [];
 
   @override
   Future<MediaDetail?> detail(String id) async => result;
 
   @override
-  Future<void> play(String id, {bool fromStart = false}) async {
+  Future<void> play(
+    String id, {
+    bool fromStart = false,
+    String? path,
+    int audio = 0,
+  }) async {
     played.add('$id/$fromStart');
+    choices.add('${path ?? ''}/$audio');
+  }
+
+  @override
+  Future<MediaInfo> mediaInfo(String id, {String? path}) async {
+    return const MediaInfo(
+      file: 'D:\\Shows\\Demo\\E01.mkv',
+      versions: [
+        MediaVersion(path: 'D:\\Shows\\Demo\\E01.mkv', name: 'E01'),
+        MediaVersion(path: 'D:\\Shows\\Demo\\E01.1080p.mkv', name: 'E01 1080p'),
+      ],
+      audio: [
+        AudioTrack(id: 1, index: 1, codec: 'aac', channels: 2, language: 'eng'),
+        AudioTrack(id: 2, index: 2, codec: 'eac3', channels: 6, language: 'chi', defaultTrack: true),
+      ],
+      chapters: [
+        MediaChapter(start: 0, title: '开场'),
+        MediaChapter(start: 600, title: '第二幕'),
+      ],
+      probeOk: true,
+    );
+  }
+
+  @override
+  Future<void> setWatched(String id, bool watched) async {
+    this.watched.add('$id/$watched');
+  }
+
+  @override
+  Future<void> setFavorite(String id, bool favorite) async {
+    favorites.add('$id/$favorite');
   }
 
   @override
@@ -102,7 +141,10 @@ void main() {
     await _pump(tester);
 
     expect(find.text('示例剧'), findsOneWidget);
-    expect(find.text('2020 · 45 分钟 · Continuing · 剧情'), findsOneWidget);
+    expect(find.text('2020'), findsOneWidget);
+    expect(find.text('45 分钟'), findsOneWidget);
+    expect(find.text('Continuing'), findsOneWidget);
+    expect(find.text('剧情'), findsOneWidget);
     expect(find.text('一句简介'), findsOneWidget);
     // Cast and files sections come from the detail endpoint.
     expect(find.text('演职员'), findsOneWidget);
@@ -120,6 +162,10 @@ void main() {
   testWidgets('switching season swaps the episode list', (tester) async {
     await _pump(tester);
 
+    // The media-options block above the seasons can push it out of the
+    // 600px test viewport.
+    await tester.ensureVisible(find.text('第 2 季'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('第 2 季'));
     await tester.pumpAndSettle();
 
@@ -135,6 +181,44 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(source.played, ['7/true']);
+  });
+
+  testWidgets('shows file versions, audio tracks and chapters',
+      (tester) async {
+    await _pump(tester);
+
+    expect(find.text('版本'), findsOneWidget);
+    expect(find.text('E01 1080p'), findsOneWidget);
+    expect(find.text('音频'), findsOneWidget);
+    expect(find.text('章节'), findsOneWidget);
+    expect(find.text('开场'), findsOneWidget);
+  });
+
+  testWidgets('the chosen file version is sent with the hero play',
+      (tester) async {
+    final source = await _pump(tester);
+
+    await tester.tap(find.text('E01 1080p'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('播放'));
+    await tester.pumpAndSettle();
+
+    expect(source.choices.last, 'D:\\Shows\\Demo\\E01.1080p.mkv/0');
+  });
+
+  testWidgets('watched and favorite buttons update optimistically',
+      (tester) async {
+    final source = await _pump(tester);
+
+    await tester.tap(find.text('标记已看'));
+    await tester.pumpAndSettle();
+    expect(source.watched, ['7/true']);
+    expect(find.text('标记未看'), findsOneWidget);
+
+    await tester.tap(find.text('收藏'));
+    await tester.pumpAndSettle();
+    expect(source.favorites, ['7/true']);
+    expect(find.text('取消收藏'), findsOneWidget);
   });
 
   testWidgets('a missing item shows the not-found message', (tester) async {

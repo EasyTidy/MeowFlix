@@ -1,0 +1,62 @@
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meowflix_ui/core/api/api_client.dart';
+import 'package:meowflix_ui/core/i18n/i18n.dart';
+import 'package:meowflix_ui/core/image/image_cache.dart' as app;
+import 'package:meowflix_ui/core/models/media.dart';
+import 'package:meowflix_ui/core/providers.dart';
+import 'package:meowflix_ui/core/source/media_source.dart';
+import 'package:meowflix_ui/core/theme/tokens.dart';
+import 'package:meowflix_ui/features/collections/collection_page.dart';
+
+class _CollectionSource extends EmptyMediaSource {
+  @override
+  Future<MediaCollection?> collection(String id) async {
+    return const MediaCollection(
+      collection: MediaItem(
+        id: '9',
+        title: '速度与激情',
+        type: 'collection',
+        year: 2001,
+      ),
+      items: [
+        MediaItem(id: '1', title: '速度与激情', type: 'movie', year: 2001),
+        MediaItem(id: '2', title: '速度与激情2', type: 'movie', year: 2003),
+      ],
+    );
+  }
+}
+
+/// No bytes: poster cells paint their placeholder instead of dialling out.
+class _EmptyCache extends app.ImageCache {
+  _EmptyCache() : super(ApiClient(baseUrl: 'http://test/', language: 'zh'));
+
+  @override
+  Future<Uint8List?> load(Uri uri) async => null;
+}
+
+void main() {
+  testWidgets('renders the collection title and its movies', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          mediaSourceProvider.overrideWithValue(_CollectionSource()),
+          app.imageCacheProvider.overrideWithValue(_EmptyCache()),
+          i18nProvider.overrideWithValue(I18n('zh')),
+        ],
+        child: MaterialApp(
+          theme: meowTheme(Brightness.dark),
+          home: const Scaffold(body: CollectionPage(id: '9')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The header and the first movie share a title, so two occurrences.
+    expect(find.text('速度与激情'), findsNWidgets(2));
+    expect(find.text('速度与激情2'), findsOneWidget);
+  });
+}

@@ -5,7 +5,10 @@ import '../../core/i18n/i18n.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/media_card.dart';
+import '../../core/widgets/meow_grid.dart';
+import '../collections/collection_page.dart';
 import 'grid_controller.dart';
+import '../../core/widgets/message_view.dart';
 
 /// Grid pages: recently added, movies, TV, genre and collections. Items load
 /// lazily in pages of 60 and the library event refreshes them in place.
@@ -63,6 +66,9 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.kind == 'collections') {
+      return const CollectionsView();
+    }
     final i18n = ref.watch(i18nProvider);
 
     // A scan finished or the library changed: re-fetch the first page.
@@ -94,7 +100,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
         return const Center(child: CircularProgressIndicator(strokeWidth: 2));
       }
       if (state.error != null) {
-        return _Message(
+        return MessageView(
           icon: Icons.cloud_off_outlined,
           text: i18n.t('common.loadFailed'),
           detail: state.error,
@@ -105,7 +111,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
           ),
         );
       }
-      return _Message(
+      return MessageView(
         icon: Icons.movie_filter_outlined,
         text: i18n.t('grid.empty'),
         detail: i18n.t('grid.emptyHint'),
@@ -115,12 +121,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
     return GridView.builder(
       controller: _scroll,
       padding: const EdgeInsets.only(bottom: 24),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 180,
-        mainAxisSpacing: 18,
-        crossAxisSpacing: 14,
-        childAspectRatio: 2 / 3.45,
-      ),
+      gridDelegate: meowGridDelegate,
       itemCount: state.items.length + (state.loading ? 1 : 0),
       itemBuilder: (context, index) {
         if (index >= state.items.length) {
@@ -171,42 +172,3 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _Message extends StatelessWidget {
-  const _Message({
-    required this.icon,
-    required this.text,
-    this.detail,
-    this.action,
-  });
-
-  final IconData icon;
-  final String text;
-  final String? detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 40, color: tokens.muted),
-          const SizedBox(height: 12),
-          Text(text, style: TextStyle(color: tokens.text, fontSize: 15)),
-          if (detail != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              detail!,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: tokens.muted, fontSize: 12),
-            ),
-          ],
-          if (action != null) ...[const SizedBox(height: 8), action!],
-        ],
-      ),
-    );
-  }
-}
