@@ -17,7 +17,9 @@ namespace {
 // nullopt when the user cancels or COM could not create the dialog.
 std::optional<std::string> PickFolder(HWND owner) {
   const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  const bool uninitialize = SUCCEEDED(initialized);
+  // Only balance our own initialisation. S_FALSE means COM was already set up
+  // (the Flutter engine does this too) and must not be torn down here.
+  const bool uninitialize = initialized == S_OK;
 
   std::optional<std::string> result;
   Microsoft::WRL::ComPtr<IFileOpenDialog> dialog;
