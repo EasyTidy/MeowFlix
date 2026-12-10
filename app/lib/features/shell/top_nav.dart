@@ -2,15 +2,24 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/brand.dart';
+import '../../core/models/emby_server.dart';
 import '../../core/providers.dart';
+import '../../core/source/media_source.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
-import '../../core/widgets/lumen.dart';
 import 'nav_items.dart';
+import 'title_bar.dart';
 
-/// Horizontal navigation bar (`ui.nav: top`, the default). [overStage] makes
-/// it transparent so the home/detail artwork shows behind it; [frosted] keeps
-/// it translucent on top of the shell's backdrop blur once the page scrolls.
+/// The top bar (`ui.nav: top`): brand on the left, the navigation centred on
+/// the window, the tool icons on the right.
+///
+/// The three zones are stacked on top of each other rather than laid out in a
+/// row, because a row would centre the navigation in whatever space the brand
+/// and the tools leave behind. Stacked `Align`s centre it on the window.
+///
+/// On Windows this bar is also the title bar: it carries the window buttons and
+/// the drag region, so the shell no longer draws a separate title strip.
 class TopNav extends ConsumerWidget {
   const TopNav({
     super.key,
@@ -20,9 +29,18 @@ class TopNav extends ConsumerWidget {
     this.frosted = false,
   });
 
+  static const height = MeowTokens.barH;
+
+  /// Entries that live in the toolbar instead of the centre navigation.
+  static const _toolbarPaths = {'/search', '/settings'};
+
   final List<NavItem> items;
   final String location;
+
+  /// Transparent so home/detail artwork shows behind the bar.
   final bool overStage;
+
+  /// Translucent on top of the shell's backdrop blur once a page scrolls.
   final bool frosted;
 
   @override
@@ -30,38 +48,166 @@ class TopNav extends ConsumerWidget {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
     final mica = ref.watch(micaEnabledProvider);
+    final shell = ref.watch(windowShellProvider);
+    final insets = shell.titleBarInsets;
+    final centred = [
+      for (final item in items)
+        if (!_toolbarPaths.contains(item.path)) item,
+    ];
+
     return Container(
-      height: MeowTokens.barH,
+      height: height,
       color: overStage
           ? Colors.transparent
           : (mica || frosted
               ? tokens.headerBg.withValues(alpha: 0.72)
               : tokens.headerBg),
-      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
-      child: Row(
+      padding: EdgeInsets.only(left: insets.left, right: insets.right),
+      child: Stack(
         children: [
-          for (final item in items) ...[
-            _NavButton(
-              label: i18n.t(item.labelKey),
-              icon: item.icon,
-              active: item.isActive(location),
-              overStage: overStage,
-              onTap: () => context.go(item.path),
-            ),
-            const SizedBox(width: 4),
-          ],
-          if (MediaQuery.sizeOf(context).width >= 1000)
-            SizedBox(
-              width: 260,
-              child: LumenSearchField(
-                hint: i18n.t('search.hint'),
-                onTap: () => context.go('/search'),
+          // Everything but the window buttons drags the window; the buttons sit
+          // outside the drag area so a press on close never starts a drag.
+          Positioned.fill(
+            child: shell.dragArea(
+              child: Stack(
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: MeowTokens.spaceLg,
+                      ),
+                      child: _Brand(overStage: overStage),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.center,
+                    child: _NavRow(
+                      key: const ValueKey('top-nav-center'),
+                      items: centred,
+                      location: location,
+                      overStage: overStage,
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    // Clear the window buttons: they are painted over the bar
+                    // rather than laid out in it, so the tools must make room.
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        right: MeowTokens.spaceSm +
+                            (shell.drawsOwnControls ? WindowButtons.width : 0),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _ToolIcon(
+                            icon: Icons.search,
+                            tooltip: i18n.t('nav.search'),
+                            overStage: overStage,
+                            selected: location.startsWith('/search'),
+                            onTap: () => context.go('/search'),
+                          ),
+                          _ToolIcon(
+                            icon: Icons.settings_outlined,
+                            tooltip: i18n.t('nav.settings'),
+                            overStage: overStage,
+                            selected: location.startsWith('/settings'),
+                            onTap: () => context.go('/settings'),
+                          ),
+                          _SourceMenu(overStage: overStage),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          const Spacer(),
-          _SourceBadge(overStage: overStage),
+          ),
+          if (shell.drawsOwnControls)
+            Positioned(
+              top: 0,
+              right: 0,
+              bottom: 0,
+              child: WindowButtons(overStage: overStage, height: height),
+            ),
         ],
       ),
+    );
+  }
+}
+
+/// Logo, wordmark and the build tag, flush left.
+class _Brand extends ConsumerWidget {
+  const _Brand({required this.overStage});
+
+  final bool overStage;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.tokens;
+    final status = ref.watch(statusProvider);
+    final ink = overStage ? tokens.stageInk : tokens.headerText;
+    final muted = overStage ? tokens.stageInk2 : tokens.headerMuted;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () => context.go('/home'),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            BrandLogo(size: 24, style: status?.icon ?? 'classic'),
+            const SizedBox(width: 10),
+            Text(
+              'MeowFlix',
+              style: TextStyle(
+                color: ink,
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+              ),
+            ),
+            if (status != null) ...[
+              const SizedBox(width: 8),
+              Text(
+                status.version,
+                style: TextStyle(color: muted, fontSize: 11),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The centred navigation entries.
+class _NavRow extends ConsumerWidget {
+  const _NavRow({
+    super.key,
+    required this.items,
+    required this.location,
+    required this.overStage,
+  });
+
+  final List<NavItem> items;
+  final String location;
+  final bool overStage;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final i18n = ref.watch(i18nProvider);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final item in items)
+          _NavButton(
+            label: i18n.t(item.labelKey),
+            active: item.isActive(location),
+            overStage: overStage,
+            onTap: () => context.go(item.path),
+          ),
+      ],
     );
   }
 }
@@ -69,14 +215,12 @@ class TopNav extends ConsumerWidget {
 class _NavButton extends StatelessWidget {
   const _NavButton({
     required this.label,
-    required this.icon,
     required this.active,
     required this.overStage,
     required this.onTap,
   });
 
   final String label;
-  final IconData icon;
   final bool active;
   final bool overStage;
   final VoidCallback onTap;
@@ -84,68 +228,335 @@ class _NavButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
-    // R1：选中态是四处允许用金色的场景之一，底色用 accentSoft。
+    final tokens = context.tokens;
+    // R1：选中态是四处允许用金色的场景之一。
     final color = active
         ? p.accent
-        : (overStage ? p.textPrimary : p.textSecondary);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: LumenRadius.rMd,
-      hoverColor: p.hairline,
-      child: Container(
-        height: LumenSizes.buttonHeightSm,
-        padding: const EdgeInsets.symmetric(horizontal: LumenSpace.sm),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: active ? p.accentSoft : null,
-          borderRadius: LumenRadius.rMd,
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(width: LumenSpace.xs),
-            Text(
-              label,
-              style: LumenType.label.copyWith(
-                color: color,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-              ),
+        : (overStage ? tokens.stageInk2 : p.textSecondary);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: LumenSizes.buttonHeightSm,
+          margin: const EdgeInsets.symmetric(horizontal: 2),
+          padding: const EdgeInsets.symmetric(horizontal: LumenSpace.md),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? p.accentSoft : null,
+            borderRadius: LumenRadius.rMd,
+          ),
+          child: Text(
+            label,
+            style: LumenType.label.copyWith(
+              color: color,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Shows which library is active. Switching lives in the settings page until
-/// the source picker lands.
-class _SourceBadge extends ConsumerWidget {
-  const _SourceBadge({required this.overStage});
+/// A 40×40 tool icon. Its own widget so the stage palette (white icons over
+/// artwork) does not depend on the theme's secondary text colour.
+class _ToolIcon extends StatefulWidget {
+  const _ToolIcon({
+    required this.icon,
+    required this.tooltip,
+    required this.overStage,
+    required this.onTap,
+    this.selected = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final bool overStage;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_ToolIcon> createState() => _ToolIconState();
+}
+
+class _ToolIconState extends State<_ToolIcon> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
+    final color = widget.selected
+        ? p.accent
+        : (widget.overStage ? tokens.stageInk2 : tokens.muted);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Tooltip(
+          message: widget.tooltip,
+          waitDuration: const Duration(milliseconds: 500),
+          child: Container(
+            width: 40,
+            height: 40,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: widget.selected
+                  ? p.accentSoft
+                  : (_hover
+                      ? (widget.overStage ? tokens.stageChip : tokens.chipHover)
+                      : Colors.transparent),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(widget.icon, size: 19, color: color),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The library button: a menu with the local index and every saved media
+/// server. Picking a server also makes it the daemon's current one, which is
+/// the same runtime switch the settings page performs.
+class _SourceMenu extends ConsumerStatefulWidget {
+  const _SourceMenu({required this.overStage});
 
   final bool overStage;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final status = ref.watch(statusProvider);
+  ConsumerState<_SourceMenu> createState() => _SourceMenuState();
+}
+
+class _SourceMenuState extends ConsumerState<_SourceMenu> {
+  static const _width = 260.0;
+  static const _rowHeight = 44.0;
+
+  final _link = LayerLink();
+  final _portal = OverlayPortalController();
+
+  bool get _open => _portal.isShowing;
+
+  void _toggle() => _open ? _portal.hide() : _portal.show();
+
+  Future<void> _pickLocal() async {
+    _portal.hide();
+    ref.read(sourceModeProvider.notifier).state = SourceMode.local;
+    ref.invalidate(mediaSourceProvider);
+  }
+
+  Future<void> _pickServer(EmbyServers saved, EmbyServer server) async {
+    _portal.hide();
+    final mode = ref.read(sourceModeProvider);
+    // Already reading this server: only the pinned mode needs fixing.
+    if (mode != SourceMode.lib) {
+      ref.read(sourceModeProvider.notifier).state = SourceMode.lib;
+    }
+    if (saved.currentId == server.id) {
+      ref.invalidate(mediaSourceProvider);
+      return;
+    }
+    try {
+      await ref
+          .read(apiClientProvider)
+          .post<void>('api/emby/servers/current', body: {'id': server.id});
+      ref.invalidate(embyServersProvider);
+      ref.invalidate(mediaSourceProvider);
+    } on Object catch (error) {
+      if (!mounted) return;
+      final i18n = ref.read(i18nProvider);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(i18n.t('settings.sourceSwitchFailed', {'msg': '$error'})),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final i18n = ref.watch(i18nProvider);
     final tokens = context.tokens;
-    final local = status?.local ?? false;
-    final label =
-        local ? i18n.t('shell.localLibrary') : i18n.t('shell.mediaServer');
-    return Container(
-      height: 28,
-      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: overStage ? tokens.stageChip : tokens.chip,
-        borderRadius: BorderRadius.circular(999),
+    final useLib = ref.watch(useLibSourceProvider);
+    final saved = ref.watch(embyServersProvider).valueOrNull;
+    final servers = saved?.servers ?? const <EmbyServer>[];
+    final current = saved?.selected?.name ?? saved?.configAddress ?? '';
+
+    final label = useLib
+        ? (current.isEmpty ? i18n.t('shell.mediaServer') : current)
+        : i18n.t('shell.localLibrary');
+
+    final rows = <Widget>[
+      _SourceRow(
+        label: i18n.t('shell.localLibrary'),
+        selected: !useLib,
+        onTap: _pickLocal,
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: overStage ? tokens.stageInk2 : tokens.muted,
-          fontSize: MeowTokens.textXs,
+      const SizedBox(height: 4),
+      Container(
+        height: 1,
+        margin: const EdgeInsets.symmetric(horizontal: 10),
+        color: tokens.border,
+      ),
+      const SizedBox(height: 4),
+      if (servers.isEmpty)
+        _SourceRow(
+          label: (saved?.configAddress.isNotEmpty ?? false)
+              ? saved!.configAddress
+              : i18n.t('settings.sourceNotConnected'),
+          selected: useLib && current.isNotEmpty,
+          // A server only named in the config file has no row to switch to.
+          onTap: null,
+        )
+      else
+        for (final server in servers)
+          _SourceRow(
+            label: server.name,
+            detail: server.address,
+            selected: useLib && saved?.currentId == server.id,
+            onTap: () => _pickServer(saved!, server),
+          ),
+    ];
+
+    return OverlayPortal(
+      controller: _portal,
+      overlayLocation: OverlayChildLocation.rootOverlay,
+      overlayChildBuilder: (context) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _portal.hide(),
+            ),
+          ),
+          CompositedTransformFollower(
+            link: _link,
+            showWhenUnlinked: false,
+            targetAnchor: Alignment.bottomRight,
+            followerAnchor: Alignment.topRight,
+            offset: const Offset(0, LumenSpace.sm),
+            child: _SourceCard(rows: rows),
+          ),
+        ],
+      ),
+      child: CompositedTransformTarget(
+        link: _link,
+        child: _ToolIcon(
+          icon: Icons.video_library_outlined,
+          tooltip: label,
+          overStage: widget.overStage,
+          selected: _open,
+          onTap: _toggle,
+        ),
+      ),
+    );
+  }
+}
+
+class _SourceCard extends StatelessWidget {
+  const _SourceCard({required this.rows});
+
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return Container(
+      width: _SourceMenuState._width,
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(
+        color: p.overlay,
+        borderRadius: LumenRadius.rSm,
+        border: Border.all(color: p.hairline),
+        boxShadow: LumenShadow.e3,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: rows,
+      ),
+    );
+  }
+}
+
+class _SourceRow extends StatefulWidget {
+  const _SourceRow({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.detail,
+  });
+
+  final String label;
+  final String? detail;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  State<_SourceRow> createState() => _SourceRowState();
+}
+
+class _SourceRowState extends State<_SourceRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    final enabled = widget.onTap != null;
+    final ink = widget.selected
+        ? p.accent
+        : (enabled ? p.textPrimary : p.textTertiary);
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          height: _SourceMenuState._rowHeight,
+          margin: const EdgeInsets.symmetric(horizontal: 6),
+          padding: const EdgeInsets.symmetric(horizontal: LumenSpace.sm),
+          decoration: BoxDecoration(
+            color: _hover && enabled ? p.hairline : null,
+            borderRadius: LumenRadius.rSm,
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 24,
+                child: widget.selected
+                    ? Icon(Icons.check, size: 16, color: p.accent)
+                    : null,
+              ),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: LumenType.body.copyWith(color: ink),
+                    ),
+                    if (widget.detail case final detail? when detail.isNotEmpty)
+                      Text(
+                        detail,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: LumenType.caption
+                            .copyWith(color: p.textTertiary),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

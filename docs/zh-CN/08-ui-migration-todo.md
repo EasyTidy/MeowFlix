@@ -57,6 +57,7 @@
 - [x] 多语言骨架：稳定英文 key + 按语言分文件 + 三级回退，加语言只需一个文件 + 一行注册（见 07 文档第 8、9 节与 09-i18n.md）
 - [x] `WindowShell` 接口 + `window_manager` 实现
 - [x] 外壳：顶栏 / 侧栏两种导航、标题栏、状态提示条、正在播放条
+- [x] 顶栏单行化：品牌靠左、导航以窗口水平居中、工具栏靠右；搜索 / 设置 / 媒体库改成图标，媒体库图标下拉可切本地或 Emby（多服务器可直接选，走 `POST /api/emby/servers/current`）；Windows 的窗口按钮并入同一行
 - [x] `PageChrome` 单一框架来源 + 路由 → 页面类别映射
 - [x] 路由表（设置页 tab 路径化，修 L32）
 - [x] 连接等待页（45s 超时、版本不匹配提示）
@@ -114,7 +115,7 @@
 | `go build ./...` | 通过 |
 | `go test ./internal/ui ./internal/daemon ./internal/config` | 通过 |
 | `flutter analyze` | No issues found |
-| `flutter test` | 119 / 119 通过（含 Lumen token、设置页卡片导航与行布局断言、`LibSource` 数据形状与端点映射、下拉焦点外环、「配置文件服务器」、品牌标识、合集编辑与按人搜索回归） |
+| `flutter test` | 124 / 124 通过（含 Lumen token、设置页卡片导航与行布局断言、`LibSource` 数据形状与端点映射、下拉焦点外环、「配置文件服务器」、品牌标识、合集编辑、按人搜索与顶栏三段布局回归） |
 | `flutter build windows --debug` | 通过（12-10 13:00）：junction 回退补丁绕过开发者模式限制；真机截图确认首页 / 电影页 |
 | Lumen UI 落地 | 通过：`analyze` 无告警、119 项测试通过、widget golden 截图核对；偏差见 07 文档第 30 节 |
 | 设置页改版 | 通过：分类卡片 + `/settings/<id>` 面包屑、共享行组件，真机核对 4 个路由（07 §30.6） |

@@ -60,7 +60,7 @@ class TitleBar extends ConsumerWidget {
           ),
         ),
         const Spacer(),
-        if (shell.drawsOwnControls) _WindowButtons(overStage: overStage),
+        if (shell.drawsOwnControls) WindowButtons(overStage: overStage),
       ],
     );
 
@@ -76,10 +76,21 @@ class TitleBar extends ConsumerWidget {
   }
 }
 
-class _WindowButtons extends ConsumerWidget {
-  const _WindowButtons({required this.overStage});
+/// Minimise / maximise / close, drawn at the right edge of the title strip or
+/// of the top bar (which is the title strip on Windows).
+class WindowButtons extends ConsumerWidget {
+  const WindowButtons({
+    super.key,
+    required this.overStage,
+    this.height = TitleBar.height,
+  });
+
+  /// Width of the three buttons; the top bar reserves this much so its own
+  /// tool icons never sit underneath them.
+  static const width = 3 * 46.0;
 
   final bool overStage;
+  final double height;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -89,13 +100,26 @@ class _WindowButtons extends ConsumerWidget {
     final hover = overStage ? tokens.stageChip : tokens.chipHover;
     return Row(
       children: [
-        _Button(icon: Icons.remove, onTap: shell.minimize, color: color, hover: hover),
-        _Button(icon: Icons.crop_square, onTap: shell.toggleMaximize, color: color, hover: hover),
+        _Button(
+          icon: Icons.remove,
+          onTap: shell.minimize,
+          color: color,
+          hover: hover,
+          height: height,
+        ),
+        _Button(
+          icon: Icons.crop_square,
+          onTap: shell.toggleMaximize,
+          color: color,
+          hover: hover,
+          height: height,
+        ),
         _Button(
           icon: Icons.close,
           onTap: shell.close,
           color: color,
           hover: hover,
+          height: height,
           isClose: true,
         ),
       ],
@@ -109,6 +133,7 @@ class _Button extends StatefulWidget {
     required this.onTap,
     required this.color,
     required this.hover,
+    required this.height,
     this.isClose = false,
   });
 
@@ -116,6 +141,7 @@ class _Button extends StatefulWidget {
   final Future<void> Function() onTap;
   final Color color;
   final Color hover;
+  final double height;
   final bool isClose;
 
   @override
@@ -139,7 +165,7 @@ class _ButtonState extends State<_Button> {
         onTap: () => widget.onTap(),
         child: Container(
           width: 46,
-          height: TitleBar.height,
+          height: widget.height,
           color: bg,
           child: Icon(
             widget.icon,

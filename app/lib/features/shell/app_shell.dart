@@ -37,18 +37,19 @@ class AppShell extends ConsumerWidget {
     final overStage =
         hasStage && !chrome.isSide && ref.watch(stageOverlayProvider);
 
+    // In top mode the bar is the title strip too: the brand, the window
+    // buttons and the drag region all live in [TopNav], so only side mode
+    // still needs a separate [TitleBar].
     Widget strip({required bool overStage, required bool frosted}) => Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TitleBar(overStage: overStage, frosted: frosted),
             const StatusBanner(),
-            if (!chrome.isSide)
-              TopNav(
-                items: items,
-                location: location,
-                overStage: overStage,
-                frosted: frosted,
-              ),
+            TopNav(
+              items: items,
+              location: location,
+              overStage: overStage,
+              frosted: frosted,
+            ),
           ],
         );
 
@@ -86,7 +87,7 @@ class AppShell extends ConsumerWidget {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          tokens.stageScrim.withValues(alpha: 0.78),
+                          tokens.stageScrim.withValues(alpha: 0.5),
                           tokens.stageScrim.withValues(alpha: 0),
                         ],
                       ),

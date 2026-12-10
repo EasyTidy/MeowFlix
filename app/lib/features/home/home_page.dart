@@ -220,7 +220,7 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                                       begin: Alignment.topCenter,
                                       end: Alignment.bottomCenter,
                                       colors: [
-                                        tokens.stageScrim.withValues(alpha: 0.75),
+                                        tokens.stageScrim.withValues(alpha: 0.55),
                                         tokens.stageScrim.withValues(alpha: 0),
                                       ],
                                     ),
@@ -287,8 +287,9 @@ class _Slide extends StatelessWidget {
           ref: item.backdrop ?? item.poster,
           icon: Icons.panorama_outlined,
         ),
-        // LUMEN-SPEC §4.2: five-stop horizontal veil; R3: text only over a
-        // bottom scrim that deepens from 40% to 92% opacity.
+        // LUMEN-SPEC §4.2: horizontal veil for the copy block. It ends before
+        // the right edge so the artwork keeps its own colour there — a veil
+        // that reaches 1.0 washes the whole frame out.
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -296,15 +297,16 @@ class _Slide extends StatelessWidget {
               end: Alignment.centerRight,
               colors: [
                 p.canvas,
-                p.canvas.withValues(alpha: 0.92),
-                p.canvas.withValues(alpha: 0.55),
-                p.canvas.withValues(alpha: 0.10),
-                p.canvas.withValues(alpha: 0.35),
+                p.canvas.withValues(alpha: 0.90),
+                p.canvas.withValues(alpha: 0.52),
+                p.canvas.withValues(alpha: 0.06),
+                p.canvas.withValues(alpha: 0),
               ],
-              stops: const [0, 0.22, 0.48, 0.75, 1],
+              stops: const [0, 0.16, 0.38, 0.62, 1],
             ),
           ),
         ),
+        // Bottom scrim: only the copy's lower third needs it.
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -312,9 +314,9 @@ class _Slide extends StatelessWidget {
               end: Alignment.bottomCenter,
               colors: [
                 p.canvas.withValues(alpha: 0),
-                p.canvas.withValues(alpha: 0.92),
+                p.canvas.withValues(alpha: 0.88),
               ],
-              stops: const [0.4, 1],
+              stops: const [0.52, 1],
             ),
           ),
         ),

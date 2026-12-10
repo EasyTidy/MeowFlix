@@ -1028,7 +1028,7 @@ func nonNil[T any](s []T) []T {
 | 检查 | 结果 |
 |---|---|
 | `flutter analyze` | No issues found（app 与 `docs/design/lumen_ui`） |
-| `flutter test` | 119 / 119 通过，新增 9 例 `lib_source_test.dart`（形状映射、查询参数、resume 当 hero、季参数、搜索、播放与传输端点、不支持操作的报错、图片 URL 宽度）、1 例 `LumenSelect` 焦点外环回归、1 例「配置文件服务器显示已连接」、3 例品牌标识、2 例合集编辑与 3 例本地合集端点 |
+| `flutter test` | 124 / 124 通过，新增 9 例 `lib_source_test.dart`（形状映射、查询参数、resume 当 hero、季参数、搜索、播放与传输端点、不支持操作的报错、图片 URL 宽度）、1 例 `LumenSelect` 焦点外环回归、1 例「配置文件服务器显示已连接」、3 例品牌标识、2 例合集编辑、3 例本地合集端点与 5 例顶栏布局 |
 | 设计稿包 | 8 处 `package:flutter/material.dart` 换 `material_ui` 并补依赖；顺带修掉此前从未被分析的嵌套类 / 缺字段 / 多余空断言 |
 
 **品牌标识**：标题栏与等待页原本各画一个铜金渐变圆当占位。改为 `core/brand.dart` 的 `BrandLogo`，读仓库根 `assets/logo-{classic,line,night,screen}.png`（拷到 `app/assets/logos/`），样式取 `status.icon`（即 `tray.icon`），未知值回落 classic——与托盘图标保持同一套。窗口图标同步换成同一张：`app_icon.ico` 用 16/24/32/48/64/128 的**未压缩 BMP 条目** + 256 的 PNG 条目（全部用 PNG 时 `System.Drawing.Icon` 这类 GDI+ 消费者会解出花屏，Windows 也只保证 256 支持 PNG），macOS `AppIcon.appiconset` 的 7 张按 `Contents.json` 尺寸重生成。
@@ -1077,6 +1077,23 @@ TMDB 合集是从刮削结果派生出来的（`items.collection_id`），每次
 | 手动合集 API | 新建 → 加 3 部 → 详情 `editable=true` → 列表可见 → 删除后 GET 回 404；UTF-8 名称、改名、TMDB id 写 409 均实测 |
 | 按人搜索 | 给演示条目写入 `{"name":"测试演员"}` 后 `by=person` 命中 1 条、同词按标题命中 0 条，随后还原数据 |
 | 媒体服务器已看 | 直连 Emby 读 `UserData.Played`：标记前 False → 经 `/api/library/watched` 置 True → 取消回 False |
-| `flutter analyze` / `flutter test` | No issues；119 / 119 |
+| `flutter analyze` / `flutter test` | No issues；124 / 124 |
 | 真机 | `/collections` 显示「新建合集」与手动合集；`/collection/{id}` 显示添加/改名/删除与逐卡移除 |
+
+### 30.9 顶栏单行化与 hero 提亮（2026-12-10）
+
+用户给了一张参考图：一行之内「品牌靠左、导航居中、工具靠右」，导航只有首页/电影/剧集/合集/最近观看，右边是搜索、设置、媒体库三个图标。
+
+**为什么用 Stack 而不是 Row**：Row 会把导航居中在「品牌和工具之外的剩余空间」里，右工具一多导航就偏左。改成三个 `Positioned.fill + Align` 叠在一起，`Alignment.center` 对齐的是整条 bar（也就是整个窗口）的水平中心，品牌与工具各占自己那一侧，互不影响。测试断言 `top-nav-center` 的中心落在 `窗口宽 / 2 ± 1px`。
+
+**标题栏并入顶栏**：原本 34px 标题条（品牌 + 窗口按钮）+ 68px 顶栏两行，现在顶栏自己就是标题栏——品牌、`dragArea`、窗口按钮都在里面。侧栏模式下仍走原来的 `TitleBar`，所以两套导航各自只有一行品牌。窗口按钮用 `Positioned` 叠在右侧而不是参与布局，因此工具栏的右内边距要手动让出 `3 × 46px`：最早没让，截图里齿轮/Library 图标和最小化/关闭按钮叠在同一个像素上（测试断言 `settings.right < minimise.left` 才能挡住）。
+
+**搜索 / 设置 / 媒体库图标化**：`navItems()` 仍带 `/search` 与 `/settings`（侧栏需要），顶栏在渲染时过滤掉这两项，改在右侧画放大镜与齿轮，当前路由前缀匹配时高亮。媒体库图标是自绘的 `OverlayPortal` 菜单（和 `LumenSelect` 同一套贴边逻辑，锚点改成右下对齐）：第一行「本地媒体库」，分隔线后逐个列出 `GET /api/emby/servers` 的服务器；点本地写 `sourceMode = local`，点服务器写 `sourceMode = lib` 并在不是当前服务器时 `POST /api/emby/servers/current`，然后 invalidate 服务器列表与来源。配置文件里写死的服务器没有行可选，只显示地址。
+
+**hero 偏暗**：首页 billboard 的横向渐隐原来终点是 `canvas@0.35`，整幅画右半边都被压了一层；改成 `[1, 0.90, 0.52, 0.06, 0]`、`stops [0, 0.16, 0.38, 0.62, 1]`，右侧 38% 保持原色。底部压暗起点从 40% 抬到 52%，顶部渐隐 0.75 → 0.55，顶栏遮罩 0.78 → 0.5。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze` / `flutter test` | No issues；124 / 124（新增 5 例顶栏：三段位置、图标化、菜单内容、菜单不出界、窗口按钮不重叠） |
+| 真机 | 首页顶栏如图：`MeowFlix dev` 靠左、导航正中、右侧搜索/齿轮/媒体库 + 最小化/最大化/关闭，互不重叠 |
 

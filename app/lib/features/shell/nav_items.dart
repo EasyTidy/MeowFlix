@@ -30,7 +30,6 @@ List<NavItem> navItems(WidgetRef ref) {
   final caps = ref.watch(sourceCapsProvider);
   return [
     const NavItem(labelKey: 'nav.home', path: '/home', icon: Icons.home_outlined, exact: true),
-    const NavItem(labelKey: 'nav.recent', path: '/recent', icon: Icons.history),
     const NavItem(labelKey: 'nav.movies', path: '/movies', icon: Icons.movie_outlined),
     const NavItem(labelKey: 'nav.tv', path: '/tv', icon: Icons.live_tv_outlined),
     if (caps.collections)
@@ -39,6 +38,9 @@ List<NavItem> navItems(WidgetRef ref) {
         path: '/collections',
         icon: Icons.collections_bookmark_outlined,
       ),
+    const NavItem(labelKey: 'nav.recent', path: '/recent', icon: Icons.history),
+    // The top bar shows these two as icons on the right; the side bar has no
+    // toolbar of its own, so it keeps them as entries.
     const NavItem(labelKey: 'nav.search', path: '/search', icon: Icons.search),
     const NavItem(labelKey: 'nav.settings', path: '/settings', icon: Icons.settings_outlined),
   ];
