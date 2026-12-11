@@ -1,55 +1,130 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'theme_scheme.dart';
+
 /// Lumen 设计令牌，数值来自 `docs/design/lumen_ui/LUMEN-SPEC.md` §2。
 ///
 /// showcase 的 CSS 只作关键片段参考：hero 高度、禁用态透明度、e1 阴影等
 /// CSS 与规范冲突，一律以这里的规范值为准。设计目录本身保持不动。
-abstract final class LumenColors {
-  static const void_ = Color(0xFF08090C);
-  static const surface = Color(0xFF101218);
-  static const surfaceRaised = Color(0xFF171A22);
-  static const surfaceOverlay = Color(0xFF1F232C);
-  static const hairline = Color(0x12FFFFFF);
-  static const hairlineStrong = Color(0x29FFFFFF);
-  static const textPrimary = Color(0xFFF4F5F7);
-  static const textSecondary = Color(0xFF9AA1AF);
-  static const textTertiary = Color(0xFF626878);
-  static const textInverse = Color(0xFF0A0B0E);
+/// 默认暗色：中性近黑 + 铜金，来自 `docs/design/dark-gold.html`。
+abstract final class LumenColorsDarkGold {
+  static const void_ = Color(0xFF0F0F0F);
+  static const surface = Color(0xFF161616);
+  static const surfaceRaised = Color(0xFF1D1D1D);
+  static const surfaceOverlay = Color(0xFF262626);
+  static const hairline = Color(0xFF2A2A2A);
+  static const hairlineStrong = Color(0x42FFFFFF);
+  static const textPrimary = Color(0xFFF0F0F0);
+  static const textSecondary = Color(0xFFA8A8A8);
+  static const textTertiary = Color(0xFF808080);
+  static const textInverse = Color(0xFF1A1611);
+  static const accent = Color(0xFFE8B45F);
+  static const accentPressed = Color(0xFFD19E48);
+  static const accentSoft = Color(0x1FE8B45F);
+  static const onAccent = Color(0xFF1A1611);
+  static const info = Color(0xFF6E9CF6);
+  static const success = Color(0xFF5FBF8B);
+  static const warning = Color(0xFFE0A44A);
+  static const danger = Color(0xFFEE736A);
+  static const dangerSoft = Color(0x1FEE736A);
+  static const star = Color(0xFFE8B45F);
+}
+
+/// 暖夜暗色：暖棕黑 + 铜金，来自 `docs/design/index(1).html` 的暗色方案。
+abstract final class LumenColorsDarkWarm {
+  static const void_ = Color(0xFF100E0C);
+  static const surface = Color(0xFF1A1714);
+  static const surfaceRaised = Color(0xFF23201C);
+  static const surfaceOverlay = Color(0xFF2A2721);
+  static const hairline = Color(0xFF35312B);
+  static const hairlineStrong = Color(0x4DFFFFFF);
+  static const textPrimary = Color(0xFFEDE9E2);
+  static const textSecondary = Color(0xFFADA79E);
+  static const textTertiary = Color(0xFF7C7770);
+  static const textInverse = Color(0xFF14130F);
   static const accent = Color(0xFFE8B45F);
   static const accentPressed = Color(0xFFD19E48);
   static const accentSoft = Color(0x1FE8B45F);
   static const onAccent = Color(0xFF1A1305);
   static const info = Color(0xFF6E9CF6);
-  static const success = Color(0xFF4FC49A);
-  static const warning = Color(0xFFF0B429);
-  static const danger = Color(0xFFF2555A);
-  static const dangerSoft = Color(0x1FF2555A);
+  static const success = Color(0xFF5FBF8B);
+  static const warning = Color(0xFFE0A44A);
+  static const danger = Color(0xFFEE736A);
+  static const dangerSoft = Color(0x1FEE736A);
+  static const star = Color(0xFFE8B45F);
 }
 
-/// 浅色映射必须是顶层类：Dart 不允许在类中声明类，设计目录里的
-/// `LumenColors.Light` 无法通过编译。语义不变，只是换了存放位置。
-abstract final class LumenColorsLight {
-  // 浅色不追求纯白：纯白在页面上会显得刺眼，改用一组暖米灰，
-  // 侧栏/顶栏/弹层分别比画布亮一档。
-  static const void_ = Color(0xFFF2F0EA);
-  static const surface = Color(0xFFFAF8F3);
-  static const surfaceRaised = Color(0xFFF2EFE9);
-  static const surfaceOverlay = Color(0xFFFCFAF6);
-  static const hairline = Color(0x14000000);
-  static const hairlineStrong = Color(0x29000000);
-  static const textPrimary = Color(0xFF14161B);
-  static const textSecondary = Color(0xFF5C6270);
-  static const textTertiary = Color(0xFF8A909E);
-  static const accent = Color(0xFFB67A22);
-  // 规范 §2.2 未列浅色 accentPressed；取 showcase/style.css 的等价映射。
-  static const accentPressed = Color(0xFF9D6716);
-  static const accentSoft = Color(0x1FB67A22);
+/// 纯黑暗色：OLED 黑 + 铜金，来自 `docs/design/oled-full.html`。
+abstract final class LumenColorsOled {
+  static const void_ = Color(0xFF000000);
+  static const surface = Color(0xFF050505);
+  static const surfaceRaised = Color(0xFF0C0C0C);
+  static const surfaceOverlay = Color(0xFF161616);
+  static const hairline = Color(0xFF1C1C1C);
+  static const hairlineStrong = Color(0x1FFFFFFF);
+  static const textPrimary = Color(0xFFF7F7F7);
+  static const textSecondary = Color(0xFFAAAAAA);
+  static const textTertiary = Color(0xFF7A7A7A);
+  static const textInverse = Color(0xFF14100A);
+  static const accent = Color(0xFFF2C46B);
+  static const accentPressed = Color(0xFFDBAD55);
+  static const accentSoft = Color(0xFF241F13);
+  static const onAccent = Color(0xFF14100A);
+  static const info = Color(0xFF7A9FD4);
+  static const success = Color(0xFF4FB77D);
+  static const warning = Color(0xFFE0A44A);
+  static const danger = Color(0xFFEE736A);
+  static const dangerSoft = Color(0x1FEE736A);
+  static const star = Color(0xFFF2C46B);
+}
+
+/// 素白亮色：中性浅灰 + 靛蓝，来自 `docs/design/light-full.html`。
+abstract final class LumenColorsLightFull {
+  static const void_ = Color(0xFFEDEDED);
+  static const surface = Color(0xFFF6F6F6);
+  static const surfaceRaised = Color(0xFFFFFFFF);
+  static const surfaceOverlay = Color(0xFFFFFFFF);
+  static const hairline = Color(0xFFDFDFDF);
+  static const hairlineStrong = Color(0xFFCDCDCD);
+  static const textPrimary = Color(0xFF171717);
+  static const textSecondary = Color(0xFF565656);
+  static const textTertiary = Color(0xFF6B6B6B);
+  static const textInverse = Color(0xFFFFFFFF);
+  static const accent = Color(0xFF3B3FA8);
+  static const accentPressed = Color(0xFF26297A);
+  static const accentSoft = Color(0xFFECEDFA);
+  static const onAccent = Color(0xFFFFFFFF);
+  static const info = Color(0xFF2A6FA8);
+  static const success = Color(0xFF1F7A4D);
+  static const warning = Color(0xFF8C5A10);
+  static const danger = Color(0xFFB5342C);
+  static const dangerSoft = Color(0x1FB5342C);
+  static const star = Color(0xFFD9A441);
+}
+
+/// 暖沙亮色：暖米灰 + 靛蓝，来自 `docs/design/index(1).html` 的亮色方案。
+abstract final class LumenColorsLightWarm {
+  static const void_ = Color(0xFFDED8CD);
+  static const surface = Color(0xFFEFEBE4);
+  static const surfaceRaised = Color(0xFFF8F5F0);
+  static const surfaceOverlay = Color(0xFFFDFCFA);
+  static const hairline = Color(0xFFD6D0C6);
+  static const hairlineStrong = Color(0x381A1917);
+  static const textPrimary = Color(0xFF1A1917);
+  static const textSecondary = Color(0xFF575249);
+  static const textTertiary = Color(0xFF66625A);
+  static const textInverse = Color(0xFFFDFCFA);
+  static const accent = Color(0xFF3B3FA8);
+  // 设计文件未列浅色按下态；在靛蓝基础上压暗一档。
+  static const accentPressed = Color(0xFF2F3390);
+  static const accentSoft = Color(0x1F3B3FA8);
   static const onAccent = Color(0xFFFFFFFF);
   static const info = Color(0xFF6E9CF6);
-  static const success = Color(0xFF4FC49A);
-  static const warning = Color(0xFFF0B429);
-  static const danger = Color(0xFFD8383E);
-  static const dangerSoft = Color(0x1FD8383E);
+  static const success = Color(0xFF27703F);
+  static const warning = Color(0xFF8C5600);
+  static const danger = Color(0xFFB5342C);
+  static const dangerSoft = Color(0x1FB5342C);
+  static const star = Color(0xFFD9A441);
 }
 
 abstract final class LumenSpace {
@@ -182,6 +257,7 @@ abstract final class LumenMaterial {
   static const blurOverlay = 32.0;
   static const blurCard = 12.0;
   static const scrim = Color(0xEB08090C);
+
   /// 主按钮顶部那道 16% 白高光；没有它铜金会显成棕色。
   static const sheen = LinearGradient(
     begin: Alignment.topCenter,
@@ -214,6 +290,7 @@ class LumenPalette extends ThemeExtension<LumenPalette> {
     required this.warning,
     required this.danger,
     required this.dangerSoft,
+    required this.star,
   });
 
   final Color canvas, surface, raised, overlay, hairline, hairlineStrong;
@@ -221,37 +298,130 @@ class LumenPalette extends ThemeExtension<LumenPalette> {
   final Color accent, accentPressed, accentSoft, onAccent;
   final Color info, success, warning, danger, dangerSoft;
 
-  static LumenPalette of(BuildContext context) =>
-      Theme.of(context).extension<LumenPalette>() ?? paletteFor(Brightness.dark);
+  /// Rating stars stay gold even on the indigo light schemes.
+  final Color star;
 
-  static LumenPalette paletteFor(Brightness brightness) {
-    final dark = brightness == Brightness.dark;
-    return LumenPalette(
-      canvas: dark ? LumenColors.void_ : LumenColorsLight.void_,
-      surface: dark ? LumenColors.surface : LumenColorsLight.surface,
-      raised: dark ? LumenColors.surfaceRaised : LumenColorsLight.surfaceRaised,
-      overlay: dark ? LumenColors.surfaceOverlay : LumenColorsLight.surfaceOverlay,
-      hairline: dark ? LumenColors.hairline : LumenColorsLight.hairline,
-      hairlineStrong:
-          dark ? LumenColors.hairlineStrong : LumenColorsLight.hairlineStrong,
-      textPrimary:
-          dark ? LumenColors.textPrimary : LumenColorsLight.textPrimary,
-      textSecondary:
-          dark ? LumenColors.textSecondary : LumenColorsLight.textSecondary,
-      textTertiary:
-          dark ? LumenColors.textTertiary : LumenColorsLight.textTertiary,
-      accent: dark ? LumenColors.accent : LumenColorsLight.accent,
-      accentPressed:
-          dark ? LumenColors.accentPressed : LumenColorsLight.accentPressed,
-      accentSoft: dark ? LumenColors.accentSoft : LumenColorsLight.accentSoft,
-      onAccent: dark ? LumenColors.onAccent : LumenColorsLight.onAccent,
-      info: dark ? LumenColors.info : LumenColorsLight.info,
-      success: dark ? LumenColors.success : LumenColorsLight.success,
-      warning: dark ? LumenColors.warning : LumenColorsLight.warning,
-      danger: dark ? LumenColors.danger : LumenColorsLight.danger,
-      dangerSoft: dark ? LumenColors.dangerSoft : LumenColorsLight.dangerSoft,
-    );
-  }
+  static LumenPalette of(BuildContext context) =>
+      Theme.of(context).extension<LumenPalette>() ??
+      paletteFor(MeowTheme.darkGold);
+
+  static LumenPalette paletteFor(MeowTheme scheme) => switch (scheme) {
+    MeowTheme.darkGold => _darkGold,
+    MeowTheme.darkWarm => _darkWarm,
+    MeowTheme.lightFull => _lightFull,
+    MeowTheme.lightWarm => _lightWarm,
+    MeowTheme.oled => _oled,
+  };
+
+  static const _darkGold = LumenPalette(
+    canvas: LumenColorsDarkGold.void_,
+    surface: LumenColorsDarkGold.surface,
+    raised: LumenColorsDarkGold.surfaceRaised,
+    overlay: LumenColorsDarkGold.surfaceOverlay,
+    hairline: LumenColorsDarkGold.hairline,
+    hairlineStrong: LumenColorsDarkGold.hairlineStrong,
+    textPrimary: LumenColorsDarkGold.textPrimary,
+    textSecondary: LumenColorsDarkGold.textSecondary,
+    textTertiary: LumenColorsDarkGold.textTertiary,
+    accent: LumenColorsDarkGold.accent,
+    accentPressed: LumenColorsDarkGold.accentPressed,
+    accentSoft: LumenColorsDarkGold.accentSoft,
+    onAccent: LumenColorsDarkGold.onAccent,
+    info: LumenColorsDarkGold.info,
+    success: LumenColorsDarkGold.success,
+    warning: LumenColorsDarkGold.warning,
+    danger: LumenColorsDarkGold.danger,
+    dangerSoft: LumenColorsDarkGold.dangerSoft,
+    star: LumenColorsDarkGold.star,
+  );
+
+  static const _darkWarm = LumenPalette(
+    canvas: LumenColorsDarkWarm.void_,
+    surface: LumenColorsDarkWarm.surface,
+    raised: LumenColorsDarkWarm.surfaceRaised,
+    overlay: LumenColorsDarkWarm.surfaceOverlay,
+    hairline: LumenColorsDarkWarm.hairline,
+    hairlineStrong: LumenColorsDarkWarm.hairlineStrong,
+    textPrimary: LumenColorsDarkWarm.textPrimary,
+    textSecondary: LumenColorsDarkWarm.textSecondary,
+    textTertiary: LumenColorsDarkWarm.textTertiary,
+    accent: LumenColorsDarkWarm.accent,
+    accentPressed: LumenColorsDarkWarm.accentPressed,
+    accentSoft: LumenColorsDarkWarm.accentSoft,
+    onAccent: LumenColorsDarkWarm.onAccent,
+    info: LumenColorsDarkWarm.info,
+    success: LumenColorsDarkWarm.success,
+    warning: LumenColorsDarkWarm.warning,
+    danger: LumenColorsDarkWarm.danger,
+    dangerSoft: LumenColorsDarkWarm.dangerSoft,
+    star: LumenColorsDarkWarm.star,
+  );
+
+  static const _lightFull = LumenPalette(
+    canvas: LumenColorsLightFull.void_,
+    surface: LumenColorsLightFull.surface,
+    raised: LumenColorsLightFull.surfaceRaised,
+    overlay: LumenColorsLightFull.surfaceOverlay,
+    hairline: LumenColorsLightFull.hairline,
+    hairlineStrong: LumenColorsLightFull.hairlineStrong,
+    textPrimary: LumenColorsLightFull.textPrimary,
+    textSecondary: LumenColorsLightFull.textSecondary,
+    textTertiary: LumenColorsLightFull.textTertiary,
+    accent: LumenColorsLightFull.accent,
+    accentPressed: LumenColorsLightFull.accentPressed,
+    accentSoft: LumenColorsLightFull.accentSoft,
+    onAccent: LumenColorsLightFull.onAccent,
+    info: LumenColorsLightFull.info,
+    success: LumenColorsLightFull.success,
+    warning: LumenColorsLightFull.warning,
+    danger: LumenColorsLightFull.danger,
+    dangerSoft: LumenColorsLightFull.dangerSoft,
+    star: LumenColorsLightFull.star,
+  );
+
+  static const _oled = LumenPalette(
+    canvas: LumenColorsOled.void_,
+    surface: LumenColorsOled.surface,
+    raised: LumenColorsOled.surfaceRaised,
+    overlay: LumenColorsOled.surfaceOverlay,
+    hairline: LumenColorsOled.hairline,
+    hairlineStrong: LumenColorsOled.hairlineStrong,
+    textPrimary: LumenColorsOled.textPrimary,
+    textSecondary: LumenColorsOled.textSecondary,
+    textTertiary: LumenColorsOled.textTertiary,
+    accent: LumenColorsOled.accent,
+    accentPressed: LumenColorsOled.accentPressed,
+    accentSoft: LumenColorsOled.accentSoft,
+    onAccent: LumenColorsOled.onAccent,
+    info: LumenColorsOled.info,
+    success: LumenColorsOled.success,
+    warning: LumenColorsOled.warning,
+    danger: LumenColorsOled.danger,
+    dangerSoft: LumenColorsOled.dangerSoft,
+    star: LumenColorsOled.star,
+  );
+
+  static const _lightWarm = LumenPalette(
+    canvas: LumenColorsLightWarm.void_,
+    surface: LumenColorsLightWarm.surface,
+    raised: LumenColorsLightWarm.surfaceRaised,
+    overlay: LumenColorsLightWarm.surfaceOverlay,
+    hairline: LumenColorsLightWarm.hairline,
+    hairlineStrong: LumenColorsLightWarm.hairlineStrong,
+    textPrimary: LumenColorsLightWarm.textPrimary,
+    textSecondary: LumenColorsLightWarm.textSecondary,
+    textTertiary: LumenColorsLightWarm.textTertiary,
+    accent: LumenColorsLightWarm.accent,
+    accentPressed: LumenColorsLightWarm.accentPressed,
+    accentSoft: LumenColorsLightWarm.accentSoft,
+    onAccent: LumenColorsLightWarm.onAccent,
+    info: LumenColorsLightWarm.info,
+    success: LumenColorsLightWarm.success,
+    warning: LumenColorsLightWarm.warning,
+    danger: LumenColorsLightWarm.danger,
+    dangerSoft: LumenColorsLightWarm.dangerSoft,
+    star: LumenColorsLightWarm.star,
+  );
 
   @override
   LumenPalette copyWith({
@@ -273,27 +443,28 @@ class LumenPalette extends ThemeExtension<LumenPalette> {
     Color? warning,
     Color? danger,
     Color? dangerSoft,
-  }) =>
-      LumenPalette(
-        canvas: canvas ?? this.canvas,
-        surface: surface ?? this.surface,
-        raised: raised ?? this.raised,
-        overlay: overlay ?? this.overlay,
-        hairline: hairline ?? this.hairline,
-        hairlineStrong: hairlineStrong ?? this.hairlineStrong,
-        textPrimary: textPrimary ?? this.textPrimary,
-        textSecondary: textSecondary ?? this.textSecondary,
-        textTertiary: textTertiary ?? this.textTertiary,
-        accent: accent ?? this.accent,
-        accentPressed: accentPressed ?? this.accentPressed,
-        accentSoft: accentSoft ?? this.accentSoft,
-        onAccent: onAccent ?? this.onAccent,
-        info: info ?? this.info,
-        success: success ?? this.success,
-        warning: warning ?? this.warning,
-        danger: danger ?? this.danger,
-        dangerSoft: dangerSoft ?? this.dangerSoft,
-      );
+    Color? star,
+  }) => LumenPalette(
+    canvas: canvas ?? this.canvas,
+    surface: surface ?? this.surface,
+    raised: raised ?? this.raised,
+    overlay: overlay ?? this.overlay,
+    hairline: hairline ?? this.hairline,
+    hairlineStrong: hairlineStrong ?? this.hairlineStrong,
+    textPrimary: textPrimary ?? this.textPrimary,
+    textSecondary: textSecondary ?? this.textSecondary,
+    textTertiary: textTertiary ?? this.textTertiary,
+    accent: accent ?? this.accent,
+    accentPressed: accentPressed ?? this.accentPressed,
+    accentSoft: accentSoft ?? this.accentSoft,
+    onAccent: onAccent ?? this.onAccent,
+    info: info ?? this.info,
+    success: success ?? this.success,
+    warning: warning ?? this.warning,
+    danger: danger ?? this.danger,
+    dangerSoft: dangerSoft ?? this.dangerSoft,
+    star: star ?? this.star,
+  );
 
   @override
   LumenPalette lerp(ThemeExtension<LumenPalette>? other, double t) {
@@ -318,6 +489,7 @@ class LumenPalette extends ThemeExtension<LumenPalette> {
       warning: mix(warning, other.warning),
       danger: mix(danger, other.danger),
       dangerSoft: mix(dangerSoft, other.dangerSoft),
+      star: mix(star, other.star),
     );
   }
 }
@@ -325,11 +497,12 @@ class LumenPalette extends ThemeExtension<LumenPalette> {
 /// 规范 §5 的 ThemeData 装配。业务代码用 `LumenPalette.of(context)`，
 /// 不直接读 `LumenColors`——否则浅色模式下的 danger 等语义色不会切换。
 ThemeData lumenTheme(
-  Brightness brightness, {
+  MeowTheme theme, {
   String? fontFamily,
   List<String>? fontFamilyFallback,
 }) {
-  final p = LumenPalette.paletteFor(brightness);
+  final p = LumenPalette.paletteFor(theme);
+  final brightness = theme.brightness;
   final scheme = ColorScheme(
     brightness: brightness,
     primary: p.accent,
@@ -354,13 +527,15 @@ ThemeData lumenTheme(
     scaffoldBackgroundColor: p.canvas,
     extensions: [p],
     fontFamily: fontFamily,
-    fontFamilyFallback: fontFamilyFallback ?? const [
-      'Inter',
-      'PingFang SC',
-      'Noto Sans SC',
-      'Noto Sans CJK SC',
-      'system-ui',
-    ],
+    fontFamilyFallback:
+        fontFamilyFallback ??
+        const [
+          'Inter',
+          'PingFang SC',
+          'Noto Sans SC',
+          'Noto Sans CJK SC',
+          'system-ui',
+        ],
     visualDensity: VisualDensity.standard,
     splashFactory: NoSplash.splashFactory,
     textTheme: TextTheme(
@@ -461,7 +636,9 @@ ThemeData lumenTheme(
       backgroundColor: p.raised,
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(LumenRadius.lg)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(LumenRadius.lg),
+        ),
       ),
     ),
   );

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io' show exit;
 import 'dart:ui' show Color;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bootstrap/bootstrap.dart';
@@ -542,16 +541,12 @@ final detailProvider = FutureProvider.family<MediaDetail?, String>((ref, id) {
   return ref.watch(mediaSourceProvider).detail(id);
 }, dependencies: [mediaSourceProvider, sessionProvider]);
 
-/// Effective brightness: a page-level override, then the user's choice, then
-/// `ui.theme`, then the system. One computation point for the whole app.
-final effectiveThemeProvider = Provider<Brightness>((ref) {
+/// The fixed colour scheme from `ui.theme`. `MeowTheme.fromId` also maps the
+/// legacy auto/light/dark values, so an old config or an older daemon still
+/// lands on a valid scheme.
+final effectiveThemeProvider = Provider<MeowTheme>((ref) {
   final status = ref.watch(statusProvider);
-  final theme = status?.theme ?? 'auto';
-  return switch (theme) {
-    'light' => Brightness.light,
-    'dark' => Brightness.dark,
-    _ => PlatformDispatcher.instance.platformBrightness,
-  };
+  return MeowTheme.fromId(status?.theme);
 });
 
 /// The resolved app font from `ui.font`. Only Windows honours the setting;
@@ -567,11 +562,13 @@ final appFontProvider = Provider<({String? family, List<String> fallback})>((
 /// The window material state: (mica active, dark). Mica only counts when the
 /// config asks for it and the OS supports it, so every surface can fall back
 /// to solid paper on one condition.
-final windowBackdropProvider = Provider<(bool, bool)>((ref) {
+final windowBackdropProvider = Provider<(bool, bool, Color)>((ref) {
   final status = ref.watch(statusProvider);
   final mica = status?.backdrop == 'mica' && WindowBackdrop.isSupported;
-  final dark = ref.watch(effectiveThemeProvider) == Brightness.dark;
-  return (mica, dark);
+  final scheme = ref.watch(effectiveThemeProvider);
+  // The solid fallback / title-bar colour follows the selected scheme.
+  final canvas = MeowTokens.forScheme(scheme).bg;
+  return (mica, scheme.isDark, canvas);
 });
 
 /// Whether the shell should draw translucent surfaces over the system
@@ -606,7 +603,7 @@ final pageChromeProvider = Provider.family<PageChrome, String>((ref, location) {
   return PageChrome(
     nav: status?.nav == 'side' ? NavPosition.side : NavPosition.top,
     page: pageKindFor(location),
-    brightness: ref.watch(effectiveThemeProvider),
+    brightness: ref.watch(effectiveThemeProvider).brightness,
   );
 });
 

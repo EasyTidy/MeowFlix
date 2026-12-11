@@ -120,7 +120,7 @@ class _BootstrapState extends State<_Bootstrap> {
     if (session == null) {
       return MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: meowTheme(Brightness.dark),
+        theme: meowTheme(MeowTheme.darkGold),
         home: ConnectingPage(
           language: _language,
           reason: _reason,
@@ -150,22 +150,26 @@ class _App extends ConsumerWidget {
     // Start the event stream as soon as the session exists.
     ref.watch(eventStreamProvider(session));
     final router = ref.watch(routerProvider);
-    final brightness = ref.watch(effectiveThemeProvider);
+    final scheme = ref.watch(effectiveThemeProvider);
     final font = ref.watch(appFontProvider);
     // Apply the optional Mica material when ui.backdrop or the theme changes;
     // the post-frame call covers the value that already exists on first build.
     final backdrop = ref.watch(windowBackdropProvider);
-    ref.listen<(bool, bool)>(windowBackdropProvider, (_, next) {
-      WindowBackdrop.apply(mica: next.$1, dark: next.$2);
+    ref.listen<(bool, bool, Color)>(windowBackdropProvider, (_, next) {
+      WindowBackdrop.apply(mica: next.$1, dark: next.$2, color: next.$3);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      WindowBackdrop.apply(mica: backdrop.$1, dark: backdrop.$2);
+      WindowBackdrop.apply(
+        mica: backdrop.$1,
+        dark: backdrop.$2,
+        color: backdrop.$3,
+      );
     });
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
       title: 'MeowFlix',
       theme: meowTheme(
-        brightness,
+        scheme,
         fontFamily: font.family,
         fontFamilyFallback: font.fallback,
       ),

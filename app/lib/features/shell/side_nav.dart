@@ -49,8 +49,10 @@ class SideNav extends ConsumerWidget {
 
     return AnimatedContainer(
       key: const Key('side-nav-rail'),
-      duration: LumenMotion.base,
-      curve: LumenMotion.standard,
+      // A touch longer than the other micro-interactions so the overshoot has
+      // time to settle: the rail springs past its target and bounces back.
+      duration: const Duration(milliseconds: 340),
+      curve: Curves.easeOutBack,
       width: collapsed ? 72 : 224,
       color: mica ? tokens.headerBg.withValues(alpha: 0.72) : tokens.headerBg,
       child: Column(

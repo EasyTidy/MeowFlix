@@ -38,8 +38,9 @@ const SECTIONS = [
   { title: t("界面与托盘"), tab: "general", fields: [
     { path: "ui.language", label: t("界面语言"), type: "select", options: ["auto", "zh", "en"],
       labels: { auto: t("跟随系统"), zh: "中文", en: "English" }, hint: t("右上角 文/A 按钮可在本窗口临时切换") },
-    { path: "ui.theme", label: t("界面风格"), type: "select", options: ["auto", "light", "dark"],
-      labels: { auto: t("跟随系统"), light: t("明亮"), dark: t("暗色") }, hint: t("右上角 ◐ 按钮可在本窗口临时切换") },
+    { path: "ui.theme", label: t("界面风格"), type: "select", options: ["dark_gold", "dark_warm", "light_full", "light_warm", "oled"],
+      labels: { dark_gold: t("曜石金"), dark_warm: t("暖夜金"), light_full: t("素白靛"), light_warm: t("暖沙靛"), oled: t("纯黑金") },
+      hint: t("五套固定配色；右上角 ◐ 按钮可在本窗口临时切换明暗") },
     { path: "ui.nav", label: t("导航栏位置"), type: "select", options: ["top", "side"],
       labels: { top: t("顶部"), side: t("侧边") }, hint: t("侧边导航会显示媒体库设置入口") },
     { path: "tray.enabled", label: t("显示托盘图标"), type: "bool", hint: t("仅 Windows。以服务方式运行时不显示") },
@@ -129,7 +130,12 @@ function rowsEditor(container, rows, makeRow) {
 
 function renderField(f, cfg) {
   const id = "f-" + f.path.replace(/\./g, "-");
-  const val = get(cfg, f.path);
+  let val = get(cfg, f.path);
+  if (f.path === "ui.theme") {
+    // Old files may still say auto/light/dark; show the closest new scheme so
+    // saving the form migrates the value.
+    val = val === "dark" ? "dark_warm" : val === "light" ? "light_warm" : (!val || val === "auto" ? "dark_gold" : val);
+  }
   const wrap = el("div", { class: "field" }, el("label", { for: id }, f.label));
   const box = el("div");
   let read;

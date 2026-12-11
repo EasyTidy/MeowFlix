@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
+import '../../core/theme/theme_scheme.dart';
 import 'settings_draft.dart';
 import 'settings_tab.dart';
 import 'settings_widgets.dart';
@@ -23,8 +24,9 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
   List<Widget> buildFields(BuildContext context, SettingsDraft draft) {
     final i18n = ref.watch(i18nProvider);
 
-    List<(String, String)> options(List<String> values) =>
-        [for (final v in values) (v, i18n.t('option.$v'))];
+    List<(String, String)> options(List<String> values) => [
+      for (final v in values) (v, i18n.t('option.$v')),
+    ];
 
     final language = draft.get('ui', 'language', 'auto');
     final languages = ['auto', 'zh', 'en'];
@@ -63,8 +65,12 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
           SettingsField(
             label: i18n.t('settings.theme'),
             child: SettingsSelect<String>(
-              value: draft.get('ui', 'theme', 'auto'),
-              options: options(['auto', 'light', 'dark']),
+              // Legacy auto/light/dark values display as their closest scheme.
+              value: MeowTheme.fromId(draft.get('ui', 'theme', 'dark_gold')).id,
+              options: [
+                for (final scheme in MeowTheme.all)
+                  (scheme.id, i18n.t('theme.${scheme.name}')),
+              ],
               onChanged: (v) => setState(() => draft.set('ui', 'theme', v)),
             ),
           ),
@@ -131,8 +137,7 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
             label: i18n.t('settings.imageCache'),
             helper: i18n.t('settings.imageCacheHint'),
             value: draft.get('ui', 'image_cache', true),
-            onChanged: (v) =>
-                setState(() => draft.set('ui', 'image_cache', v)),
+            onChanged: (v) => setState(() => draft.set('ui', 'image_cache', v)),
           ),
           if (draft.get('ui', 'image_cache', true))
             SettingsField(

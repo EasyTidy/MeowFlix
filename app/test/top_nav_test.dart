@@ -79,7 +79,7 @@ Future<ProviderContainer> _pump(
     UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
-        theme: meowTheme(Brightness.dark),
+        theme: meowTheme(MeowTheme.darkWarm),
         home: const Scaffold(
           body: TopNav(items: _items, location: '/home'),
         ),

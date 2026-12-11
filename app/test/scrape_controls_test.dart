@@ -114,7 +114,7 @@ void main() {
           mediaSourceProvider.overrideWithValue(const EmptyMediaSource()),
         ],
         child: MaterialApp.router(
-          theme: meowTheme(Brightness.dark),
+          theme: meowTheme(MeowTheme.darkWarm),
           routerConfig: router,
         ),
       ),

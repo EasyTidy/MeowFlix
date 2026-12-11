@@ -81,7 +81,7 @@ log:
 ui:
   enabled: true
   listen: 127.0.0.1:18096
-  theme: auto                             # 界面风格：auto 跟随系统 | light 明亮 | dark 暗色
+  theme: dark_gold                        # 界面风格：dark_gold 曜石金（默认）| dark_warm 暖夜金 | light_full 素白靛 | light_warm 暖沙靛 | oled 纯黑金
   language: auto                          # 界面语言（设置页 + 托盘菜单）：auto 跟随系统 | zh 中文 | en English
   nav: top                                # 导航栏：top 顶部（默认）| side 侧边（侧边含「媒体库设置」入口）
   shell: auto                             # 桌面界面：auto 有 Flutter 界面就用 | flutter | web 始终用网页

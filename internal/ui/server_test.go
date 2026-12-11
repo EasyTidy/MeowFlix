@@ -33,7 +33,7 @@ func (f *fakeBackend) Status(string) Status {
 	f.statusCalls.Add(1)
 	return Status{
 		APIVersion: APIVersion, Version: "1.2.3", State: "running",
-		Icon: "default", Theme: "dark", Language: "zh", Nav: "top",
+		Icon: "default", Theme: "dark_gold", Language: "zh", Nav: "top",
 		ImageCache: true, ImageCacheDays: 30,
 	}
 }

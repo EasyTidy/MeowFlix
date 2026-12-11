@@ -1,8 +1,9 @@
 "use strict";
 // Applies the color theme before first paint (loaded synchronously in
-// <head>), so a dark page never flashes white. "auto" follows the system.
-// The configured theme (ui.theme) arrives with the status; the header
-// toggle saves an override in localStorage.
+// <head>), so a dark page never flashes white. ui.theme is one of four fixed
+// schemes; the web page itself only distinguishes light/dark, so the scheme
+// is mapped to that pair here. The header toggle saves an override in
+// localStorage.
 (function () {
   const KEY = "meowflix-theme";
   // Window title bar color of the Edge/Chrome app window; must equal
@@ -16,10 +17,18 @@
   // library look" path instead of a stale in-memory cache.
   let temporary = null;
 
+  // Maps the four fixed ui.theme schemes (and the legacy values) to the web
+  // page's two visual modes.
+  function schemeColor(v) {
+    if (v === "light" || v === "light_full" || v === "light_warm") return "light";
+    if (v === "dark" || v === "dark_gold" || v === "dark_warm" || v === "oled") return "dark";
+    return null;
+  }
   function effective() {
     if (temporary === "light" || temporary === "dark") return temporary;
     const pref = localStorage.getItem(KEY) || configured;
-    if (pref === "light" || pref === "dark") return pref;
+    const picked = schemeColor(pref);
+    if (picked) return picked;
     return media.matches ? "dark" : "light";
   }
   function apply() {
@@ -79,7 +88,7 @@
       temporary = null;
       const next = effective() === "dark" ? "light" : "dark";
       // Matching the configured/system choice needs no override.
-      const base = configured === "auto" ? (media.matches ? "dark" : "light") : configured;
+      const base = schemeColor(configured) || (media.matches ? "dark" : "light");
       if (next === base) localStorage.removeItem(KEY); else localStorage.setItem(KEY, next);
       apply();
     },
@@ -107,8 +116,8 @@
       return true;
     },
     current: effective,
-    // isAuto reports whether ui.theme is the "follow system" default.
-    isAuto() { return configured === "auto"; },
+    // isAuto reports whether ui.theme has no fixed brightness (legacy "auto").
+    isAuto() { return schemeColor(configured) === null; },
     // isOverridden reports an explicit choice from the header toggle.
     isOverridden() { return localStorage.getItem(KEY) !== null; },
   };

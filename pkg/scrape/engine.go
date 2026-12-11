@@ -83,6 +83,15 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		_ = e.Store.FinishRun(run)
 		return nil, err
 	}
+	// Files the user split out of a multi-version item are not part of the
+	// scan any more; their rows stay in place and are protected on publish.
+	if overrides, oerr := e.Store.OverriddenPaths(lib.ID); oerr != nil {
+		run.Status, run.Message = "failed", oerr.Error()
+		_ = e.Store.FinishRun(run)
+		return nil, oerr
+	} else if len(overrides) > 0 {
+		stripOverriddenPaths(scanRes, overrides)
+	}
 	all := scanRes.All()
 	total := len(all)
 	progress(Progress{LibraryID: lib.ID, Phase: "scan", Total: total,
@@ -262,6 +271,30 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		return nil, err
 	}
 	return &Result{Library: lib, Run: run, Scan: scanRes, Export: exportStats}, nil
+}
+
+// stripOverriddenPaths removes manually split files from a scan result. Their
+// rows already exist in the store and are kept by ReplaceItems because of the
+// path_overrides rows.
+func stripOverriddenPaths(res *ScanResult, overrides map[string]struct{}) {
+	filter := func(items []*Item) []*Item {
+		out := items[:0]
+		for _, it := range items {
+			kept := it.Paths[:0]
+			for _, p := range it.Paths {
+				if _, split := overrides[p]; !split {
+					kept = append(kept, p)
+				}
+			}
+			it.Paths = kept
+			if len(it.Paths) > 0 {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	res.Movies = filter(res.Movies)
+	res.Episodes = filter(res.Episodes)
 }
 
 // publishFinal writes the authoritative result of a pass. Only a complete scan

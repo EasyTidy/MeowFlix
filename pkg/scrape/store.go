@@ -1,7 +1,9 @@
 package scrape
 
 import (
+	"crypto/sha1"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -96,6 +98,11 @@ CREATE TABLE IF NOT EXISTS manual_collection_items (
 	item_id       INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
 	added_at      INTEGER NOT NULL,
 	PRIMARY KEY (collection_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS path_overrides (
+	path       TEXT PRIMARY KEY,
+	item_id    INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+	library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS scrape_runs (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -547,7 +554,10 @@ func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
 			return err
 		}
 	}
-	rows, err := tx.Query(`SELECT key FROM items WHERE library_id = ?`, libraryID)
+	// Split rows are not part of the scan; keep them so a manual split
+	// survives the next complete rescan.
+	rows, err := tx.Query(`SELECT key FROM items WHERE library_id = ? AND id NOT IN
+		(SELECT item_id FROM path_overrides WHERE library_id = ?)`, libraryID, libraryID)
 	if err != nil {
 		return err
 	}
@@ -793,6 +803,107 @@ func (s *Store) GetItem(id int64) (*Item, error) {
 	return &it, nil
 }
 
+// SplitItem detaches one file from a multi-version movie and stores it as its
+// own unmatched item. The path override keeps the scanner from merging it back
+// on the next scan, so the user can identify it separately in the scrape page.
+func (s *Store) SplitItem(itemID int64, path string) (*Item, error) {
+	it, err := s.GetItem(itemID)
+	if err != nil {
+		return nil, err
+	}
+	if it.Kind != KindMovie {
+		return nil, fmt.Errorf("scrape: only movie versions can be split")
+	}
+	index := -1
+	for i, p := range it.Paths {
+		if p == path {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return nil, fmt.Errorf("scrape: file is not a version of item %d", itemID)
+	}
+	if len(it.Paths) < 2 {
+		return nil, fmt.Errorf("scrape: cannot split the only file of an item")
+	}
+	remaining := append([]string(nil), it.Paths[:index]...)
+	remaining = append(remaining, it.Paths[index+1:]...)
+
+	sum := sha1.Sum([]byte(path))
+	key := "split:" + hex.EncodeToString(sum[:8])
+	title, year := it.Title, it.Year
+	if p := ParseName(filepath.Base(path)); p.Title != "" && !meaninglessTitle(p.Title) {
+		title, year = p.Title, p.Year
+	}
+	now := time.Now().Unix()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(
+		`UPDATE items SET paths = ?, updated_at = ? WHERE id = ?`,
+		jsonString(remaining), now, itemID,
+	); err != nil {
+		return nil, err
+	}
+	res, err := tx.Exec(`INSERT INTO items
+		(library_id, key, kind, title, year, paths, match_state, updated_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		it.LibraryID, key, KindMovie, title, year,
+		jsonString([]string{path}), MatchUnmatched, now, now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	newID, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(
+		`INSERT OR REPLACE INTO path_overrides (path, item_id, library_id) VALUES (?, ?, ?)`,
+		path, newID, it.LibraryID,
+	); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &Item{
+		ID:        newID,
+		LibraryID: it.LibraryID,
+		Key:       key,
+		Kind:      KindMovie,
+		Title:     title,
+		Year:      year,
+		Paths:     []string{path},
+		State:     MatchUnmatched,
+	}, nil
+}
+
+// OverriddenPaths returns the files that were manually split into their own
+// items. A scan removes them from its result so the versions are not merged
+// back; the split rows are kept by ReplaceItems.
+func (s *Store) OverriddenPaths(libraryID int64) (map[string]struct{}, error) {
+	rows, err := s.db.Query(`SELECT path FROM path_overrides WHERE library_id = ?`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]struct{}{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		out[path] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
 const itemColumns = `SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
 	paths, tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
 	collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite, created_at FROM items`
@@ -1035,10 +1146,14 @@ func (s *Store) ResumeEpisode(libraryID int64, seriesKey string) (Item, float64,
 	if seriesKey == "" {
 		return Item{}, 0, 0, false, nil
 	}
-	row := s.db.QueryRow(itemColumns+` WHERE kind = 'episode' AND series_key = ? AND library_id = ?
+	// Prefer an episode in the same library, but do not require it: a series
+	// re-added under a new library id (or imported from another root) still
+	// needs to resume on the episode the viewer actually stopped in.
+	row := s.db.QueryRow(itemColumns+` WHERE kind = 'episode' AND series_key = ?
 		AND id IN (SELECT item_id FROM play_history
 			WHERE position > 0 AND (duration <= 0 OR position < duration * 0.95))
-		ORDER BY (SELECT updated_at FROM play_history WHERE item_id = items.id) DESC
+		ORDER BY (library_id = ?) DESC,
+			(SELECT updated_at FROM play_history WHERE item_id = items.id) DESC
 		LIMIT 1`, seriesKey, libraryID)
 	it, err := scanItem(row)
 	if err == sql.ErrNoRows {

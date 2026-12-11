@@ -77,7 +77,7 @@ Future<GoRouter> _pumpSettings(WidgetTester tester) async {
   await tester.pumpWidget(
     _scope(
       MaterialApp.router(
-        theme: meowTheme(Brightness.dark),
+        theme: meowTheme(MeowTheme.darkWarm),
         routerConfig: router,
       ),
     ),
@@ -144,7 +144,7 @@ void main() {
     await tester.pumpWidget(
       _scope(
         MaterialApp(
-          theme: meowTheme(Brightness.dark),
+          theme: meowTheme(MeowTheme.darkWarm),
           home: const Scaffold(body: GeneralSettingsPage()),
         ),
       ),
@@ -170,7 +170,7 @@ void main() {
     Future<void> pumpRow(WidgetTester tester, double width) {
       return tester.pumpWidget(
         MaterialApp(
-          theme: meowTheme(Brightness.dark),
+          theme: meowTheme(MeowTheme.darkWarm),
           home: Scaffold(
             body: Align(
               alignment: Alignment.topLeft,
@@ -232,7 +232,7 @@ void main() {
           ),
         ],
         child: MaterialApp.router(
-          theme: meowTheme(Brightness.dark),
+          theme: meowTheme(MeowTheme.darkWarm),
           routerConfig: router,
         ),
       ),

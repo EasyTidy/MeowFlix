@@ -109,7 +109,7 @@ Future<_Harness> _pump(
         i18nProvider.overrideWithValue(I18n('zh')),
       ],
       child: MaterialApp.router(
-        theme: meowTheme(Brightness.dark),
+        theme: meowTheme(MeowTheme.darkWarm),
         routerConfig: router,
       ),
     ),

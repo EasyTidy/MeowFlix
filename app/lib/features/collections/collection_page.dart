@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
+import '../../core/media_actions.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
@@ -193,6 +194,7 @@ class CollectionPage extends ConsumerWidget {
                       )
                     : _grid(
                         collection.items,
+                        onPlay: (item) => playMedia(context, ref, item),
                         onRemove:
                             editable ? (item) => _remove(ref, item) : null,
                         removeTooltip: i18n.t('collection.remove'),
@@ -281,6 +283,7 @@ class CollectionPage extends ConsumerWidget {
 Widget _grid(
   List<MediaItem> items, {
   void Function(MediaItem)? onTap,
+  void Function(MediaItem)? onPlay,
   void Function(MediaItem)? onRemove,
   String? removeTooltip,
 }) {
@@ -293,6 +296,7 @@ Widget _grid(
       final card = MediaCard(
         item: item,
         onTap: onTap == null ? null : () => onTap(item),
+        onPlay: onPlay == null ? null : () => onPlay(item),
       );
       if (onRemove == null) return card;
       // Hover-only remove button so a box set can be pruned without leaving the

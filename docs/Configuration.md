@@ -152,7 +152,7 @@ log:
 ui:
   enabled: true
   listen: 127.0.0.1:18096      # loopback addresses only
-  theme: auto                  # auto (follow the system) | light | dark
+  theme: dark_gold             # dark_gold (default) | dark_warm | light_full | light_warm | oled
   language: auto               # auto (follow the system) | zh | en
   image_cache: true            # cache posters/stills on disk between launches
   image_cache_days: 30         # entry lifetime in days; renewed silently near expiry

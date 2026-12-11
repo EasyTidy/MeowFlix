@@ -79,6 +79,8 @@ class _HomeViewState extends ConsumerState<_HomeView> {
   Timer? _timer;
   int _index = 0;
   bool _busy = false;
+  bool _hoverLeft = false;
+  bool _hoverRight = false;
 
   int get _count => widget.feed.featured.length;
 
@@ -270,34 +272,79 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                               ),
                             ),
                           // Manual switching; the auto-advance restarts from
-                          // the new page through onPageChanged.
+                          // the new page through onPageChanged. The arrows only
+                          // appear while the pointer is near their edge.
                           if (featured.length > 1) ...[
                             Positioned(
-                              left: 12,
+                              left: 0,
                               top: 0,
                               bottom: 0,
-                              child: Center(
-                                child: _CarouselArrow(
-                                  icon: Icons.chevron_left_rounded,
-                                  onTap: () => _pages.previousPage(
-                                    duration:
-                                        const Duration(milliseconds: 450),
-                                    curve: Curves.easeOutCubic,
+                              width: 64,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: SizedBox(
+                                  width: 64,
+                                  height: 96,
+                                  child: MouseRegion(
+                                    opaque: true,
+                                    onEnter: (_) =>
+                                        setState(() => _hoverLeft = true),
+                                    onExit: (_) =>
+                                        setState(() => _hoverLeft = false),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Padding(
+                                        padding:
+                                            const EdgeInsets.only(left: 6),
+                                        child: _CarouselArrow(
+                                          icon: Icons.chevron_left_rounded,
+                                          visible: _hoverLeft,
+                                          onTap: () => _pages.previousPage(
+                                            duration: const Duration(
+                                              milliseconds: 450,
+                                            ),
+                                            curve: Curves.easeOutCubic,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                             Positioned(
-                              right: 12,
+                              right: 0,
                               top: 0,
                               bottom: 0,
-                              child: Center(
-                                child: _CarouselArrow(
-                                  icon: Icons.chevron_right_rounded,
-                                  onTap: () => _pages.nextPage(
-                                    duration:
-                                        const Duration(milliseconds: 450),
-                                    curve: Curves.easeOutCubic,
+                              width: 64,
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: SizedBox(
+                                  width: 64,
+                                  height: 96,
+                                  child: MouseRegion(
+                                    opaque: true,
+                                    onEnter: (_) =>
+                                        setState(() => _hoverRight = true),
+                                    onExit: (_) =>
+                                        setState(() => _hoverRight = false),
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      child: Padding(
+                                        padding:
+                                            const EdgeInsets.only(right: 6),
+                                        child: _CarouselArrow(
+                                          icon: Icons.chevron_right_rounded,
+                                          visible: _hoverRight,
+                                          onTap: () => _pages.nextPage(
+                                            duration: const Duration(
+                                              milliseconds: 450,
+                                            ),
+                                            curve: Curves.easeOutCubic,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -320,6 +367,18 @@ class _HomeViewState extends ConsumerState<_HomeView> {
       },
     );
   }
+}
+
+/// mm:ss (or h:mm:ss) for the hero's resume label.
+String _formatClock(int seconds) {
+  final hours = seconds ~/ 3600;
+  final minutes = (seconds % 3600) ~/ 60;
+  final rest = seconds % 60;
+  final ss = rest.toString().padLeft(2, '0');
+  if (hours > 0) {
+    return '$hours:${minutes.toString().padLeft(2, '0')}:$ss';
+  }
+  return '$minutes:$ss';
 }
 
 /// One billboard slide: the title block over the shared page backdrop.
@@ -422,7 +481,9 @@ class _Slide extends StatelessWidget {
                 children: [
                   LumenButton(
                     label: item.resumable
-                        ? i18n.t('common.resume')
+                        ? i18n.t('common.resumeAt', {
+                            'time': _formatClock(item.positionSeconds ?? 0),
+                          })
                         : i18n.t('common.play'),
                     icon: Icons.play_arrow_rounded,
                     loading: busy,
@@ -447,10 +508,17 @@ class _Slide extends StatelessWidget {
 /// Round chevron over the billboard artwork; dark glass so it works on both
 /// bright and dark stills.
 class _CarouselArrow extends StatefulWidget {
-  const _CarouselArrow({required this.icon, required this.onTap});
+  const _CarouselArrow({
+    required this.icon,
+    required this.onTap,
+    this.visible = true,
+  });
 
   final IconData icon;
   final VoidCallback onTap;
+
+  /// Faded out (and click-through) until the pointer is near this side.
+  final bool visible;
 
   @override
   State<_CarouselArrow> createState() => _CarouselArrowState();
@@ -461,25 +529,33 @@ class _CarouselArrowState extends State<_CarouselArrow> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: LumenMotion.fast,
-          curve: LumenMotion.standard,
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Colors.black.withValues(alpha: _hover ? 0.55 : 0.30),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: _hover ? 0.30 : 0.16),
+    return IgnorePointer(
+      ignoring: !widget.visible,
+      child: AnimatedOpacity(
+        opacity: widget.visible ? 1 : 0,
+        duration: LumenMotion.fast,
+        curve: LumenMotion.standard,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: GestureDetector(
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: LumenMotion.fast,
+              curve: LumenMotion.standard,
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.black.withValues(alpha: _hover ? 0.55 : 0.30),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: _hover ? 0.30 : 0.16),
+                ),
+              ),
+              child: Icon(widget.icon, size: 22, color: Colors.white),
             ),
           ),
-          child: Icon(widget.icon, size: 22, color: Colors.white),
         ),
       ),
     );
@@ -516,14 +592,64 @@ class _Dots extends StatelessWidget {
   }
 }
 
-class _Shelf extends ConsumerWidget {
+class _Shelf extends ConsumerStatefulWidget {
   const _Shelf({required this.shelf});
 
   final HomeShelf shelf;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_Shelf> createState() => _ShelfState();
+}
+
+class _ShelfState extends ConsumerState<_Shelf> {
+  final _scroll = ScrollController();
+  bool _canLeft = false;
+  bool _canRight = false;
+  bool _hover = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_syncArrows);
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_syncArrows);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _syncArrows() {
+    if (!mounted || !_scroll.hasClients) return;
+    final position = _scroll.position;
+    final left = position.pixels > 0.5;
+    final right = position.pixels < position.maxScrollExtent - 0.5;
+    if (left != _canLeft || right != _canRight) {
+      setState(() {
+        _canLeft = left;
+        _canRight = right;
+      });
+    }
+  }
+
+  void _page(double direction) {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    final target = (position.pixels +
+            position.viewportDimension * 0.85 * direction)
+        .clamp(0.0, position.maxScrollExtent);
+    _scroll.animateTo(
+      target,
+      duration: LumenMotion.slow,
+      curve: LumenMotion.emphasized,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
+    final shelf = widget.shelf;
     // A collection card opens that collection's own page and has nothing to
     // play; every other shelf plays in place on hover.
     final toCollections = shelf.kind == 'collections';
@@ -532,6 +658,7 @@ class _Shelf extends ConsumerWidget {
     final cellWidth = wide ? 236.0 : 138.0;
     // PC 内容边距 clamp(28px, 3.2vw, 56px)（规范 §4.4）。
     final edge = (MediaQuery.sizeOf(context).width * 0.032).clamp(28.0, 56.0);
+    final rowHeight = wide ? 176.0 : 246.0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -543,33 +670,132 @@ class _Shelf extends ConsumerWidget {
           ),
         ),
         SizedBox(
-          height: wide ? 176 : 246,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: edge),
-            itemCount: shelf.items.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 14),
-            itemBuilder: (context, index) {
-              final item = shelf.items[index];
-              return SizedBox(
-                width: cellWidth,
-                child: MediaCard(
-                  item: item,
-                  imageWidth: cellWidth,
-                  wide: wide,
-                  onPlay: toCollections
-                      ? null
-                      : () => playMedia(context, ref, item),
-                  // A collection card opens that collection, not the list.
-                  onTap: toCollections
-                      ? () => context.go('/collection/${item.id}')
-                      : null,
+          height: rowHeight,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // The arrows depend on the laid-out widths; refresh after every
+              // frame so a window resize also reveals or hides them.
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => _syncArrows(),
+              );
+              return MouseRegion(
+                onEnter: (_) => setState(() => _hover = true),
+                onExit: (_) => setState(() => _hover = false),
+                child: Stack(
+                  children: [
+                    ListView.separated(
+                      controller: _scroll,
+                      scrollDirection: Axis.horizontal,
+                      padding: EdgeInsets.symmetric(horizontal: edge),
+                      itemCount: shelf.items.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 14),
+                      itemBuilder: (context, index) {
+                        final item = shelf.items[index];
+                        return SizedBox(
+                          width: cellWidth,
+                          child: MediaCard(
+                            item: item,
+                            imageWidth: cellWidth,
+                            wide: wide,
+                            onPlay: toCollections
+                                ? null
+                                : () => playMedia(context, ref, item),
+                            // A collection card opens that collection, not
+                            // the list.
+                            onTap: toCollections
+                                ? () => context.go('/collection/${item.id}')
+                                : null,
+                          ),
+                        );
+                      },
+                    ),
+                    if (_canLeft)
+                      Positioned(
+                        left: 6,
+                        top: (rowHeight - 34) / 2,
+                        child: IgnorePointer(
+                          ignoring: !_hover,
+                          child: AnimatedOpacity(
+                            opacity: _hover ? 1 : 0,
+                            duration: LumenMotion.fast,
+                            curve: LumenMotion.standard,
+                            child: _ShelfArrow(
+                              icon: Icons.chevron_left_rounded,
+                              onTap: () => _page(-1),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_canRight)
+                      Positioned(
+                        right: 6,
+                        top: (rowHeight - 34) / 2,
+                        child: IgnorePointer(
+                          ignoring: !_hover,
+                          child: AnimatedOpacity(
+                            opacity: _hover ? 1 : 0,
+                            duration: LumenMotion.fast,
+                            curve: LumenMotion.standard,
+                            child: _ShelfArrow(
+                              icon: Icons.chevron_right_rounded,
+                              onTap: () => _page(1),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               );
             },
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Page-step arrows over a horizontal shelf. A raised round button so it stays
+/// readable on both the page background and the artwork underneath.
+class _ShelfArrow extends StatefulWidget {
+  const _ShelfArrow({required this.icon, required this.onTap});
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  State<_ShelfArrow> createState() => _ShelfArrowState();
+}
+
+class _ShelfArrowState extends State<_ShelfArrow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: LumenMotion.fast,
+          curve: LumenMotion.standard,
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: _hover ? p.raised : p.overlay.withValues(alpha: 0.88),
+            border: Border.all(color: p.hairlineStrong),
+            boxShadow: LumenShadow.e1,
+          ),
+          child: Icon(
+            widget.icon,
+            size: 20,
+            color: _hover ? p.accent : p.textPrimary,
+          ),
+        ),
+      ),
     );
   }
 }

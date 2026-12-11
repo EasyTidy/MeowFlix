@@ -1113,3 +1113,25 @@ TMDB 合集是从刮削结果派生出来的（`items.collection_id`），每次
 | `go build ./...` / `go test ./...` | 全通过（新增 1 例 image cache 配置校验；API 契约 `status.json` 增加 `image_cache` / `image_cache_days`） |
 | `flutter analyze` / `flutter test` | No issues；142 / 142（新增 8 例磁盘缓存：容器往返、过期删除、静默续期、启动清理、损坏条目、无魔数、不同 URL、缓存键） |
 | 真机 | 首页加载后生成 16 个 `.mfc`（约 1.1 MB），魔数 `MFCIMG01`，`expires = created + 30 天`；重启前后 17 → 17 个文件，重写 0、新增 0，全部命中磁盘缓存 |
+
+## 32. 五套固定主题（2026-12-11）
+
+`ui.theme` 从 auto/light/dark 改为五套固定配色，默认 `dark_gold`：
+
+| id | 名称 | 来源 | 强调色 |
+|---|---|---|---|
+| `dark_gold` | 曜石金（默认） | `docs/design/dark-gold.html` | 铜金 `#E8B45F` |
+| `dark_warm` | 暖夜金 | `docs/design/index(1).html` 暗色 | 铜金 `#E8B45F` |
+| `light_full` | 素白靛 | `docs/design/light-full.html` | 靛蓝 `#3B3FA8` / 白字 |
+| `light_warm` | 暖沙靛 | `docs/design/index(1).html` 亮色 | 靛蓝 `#3B3FA8` / 白字 |
+| `oled` | 纯黑金 | `docs/design/oled-full.html` | 亮铜金 `#F2C46B` |
+
+- Flutter：`MeowTheme` 枚举 + `LumenPalette.paletteFor(scheme)`；每套调色板各自 const，`meowTheme(scheme)` 同时挂 `LumenPalette` 与 `MeowTokens`。`LumenRating` 使用独立的 `star` 色，靛蓝亮色主题下星级仍是金色。
+- 旧值 `auto/light/dark` 仍被接受：`dark → dark_warm`、`light → light_warm`、`auto/空 → dark_gold`，旧配置或旧 daemon 不会报错。
+- 设置页与网页设置页都列出五套名称；网页自身仍只分 light/dark，按方案亮度映射。
+- 页面切换动画同时调整：进入 260ms / 返回 200ms，`emphasized` 缓出，新页淡入上浮、旧页交叉淡出到 55%。
+
+| 检查 | 结果 |
+|---|---|
+| `go test ./internal/config ./internal/ui ./internal/daemon` | 通过（主题取值含旧值校验） |
+| `flutter analyze` / `flutter test --no-pub` | No issues；150 / 150 |

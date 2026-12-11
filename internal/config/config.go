@@ -177,8 +177,12 @@ const (
 // may provide more, so the config must not reject a tag the UI already speaks.
 var languageTag = regexp.MustCompile(`^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$`)
 
-// Themes are the settings page color themes; "auto" follows the system.
-var Themes = []string{"auto", "light", "dark"}
+// Themes are the four fixed ui.theme colour schemes. The pre-four-scheme
+// auto/light/dark values are still accepted so an existing config keeps
+// working; the UIs map them to the closest scheme.
+var Themes = []string{"dark_gold", "dark_warm", "light_full", "light_warm", "oled"}
+
+var legacyThemes = []string{"auto", "light", "dark"}
 
 // Navs are the ui.nav layouts; top is the original header bar.
 var Navs = []string{"top", "side"}
@@ -374,7 +378,7 @@ func Default() *Config {
 		Playback: PlaybackConfig{PathCheck: false, OneInstance: false},
 		Players:  PlayersConfig{Default: "mpv", Exe: map[string]string{}},
 		Log:      LogConfig{Level: "info", MaskSensitive: true},
-		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto", Nav: "top", Backdrop: "off", ImageCache: true, ImageCacheDays: DefaultImageCacheDays},
+		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "dark_gold", Language: "auto", Nav: "top", Backdrop: "off", ImageCache: true, ImageCacheDays: DefaultImageCacheDays},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
 		Library:  LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}, TopFade: true},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
@@ -486,7 +490,7 @@ func (u UIConfig) Validate() error {
 	if u.Language != "" && u.Language != "auto" && !languageTag.MatchString(u.Language) {
 		return fmt.Errorf(`ui.language must be "auto" or a language tag such as zh, en or zh-CN, got %q`, u.Language)
 	}
-	if u.Theme != "" && !slices.Contains(Themes, u.Theme) {
+	if u.Theme != "" && !slices.Contains(Themes, u.Theme) && !slices.Contains(legacyThemes, u.Theme) {
 		return fmt.Errorf("ui.theme must be one of %s, got %q", strings.Join(Themes, "|"), u.Theme)
 	}
 	if u.Nav != "" && !slices.Contains(Navs, u.Nav) {

@@ -43,7 +43,8 @@ const Map<String, String> enMessages = {
   'collection.nameHint': 'Collection name',
   'collection.rename': 'Rename',
   'collection.delete': 'Delete collection',
-  'collection.deleteConfirm': 'Delete “{name}”? The movies stay in the library.',
+  'collection.deleteConfirm':
+      'Delete “{name}”? The movies stay in the library.',
   'collection.addItems': 'Add movies',
   'collection.searchHint': 'Search for movies to add…',
   'collection.remove': 'Remove from collection',
@@ -69,6 +70,7 @@ const Map<String, String> enMessages = {
   'common.loadFailed': 'Failed to load',
   'common.play': 'Play',
   'common.resume': 'Resume',
+  'common.resumeAt': 'Resume ({time})',
   'common.watched': 'Watched',
 
   // Home: billboard and shelves.
@@ -90,6 +92,12 @@ const Map<String, String> enMessages = {
   'detail.favorite': 'Favorite',
   'detail.unfavorite': 'Unfavorite',
   'detail.versions': 'Version',
+  'detail.splitVersion': 'Split version',
+  'detail.splitVersionConfirm':
+      'Split “{name}” into its own item? You can re-identify it on the scrape page.',
+  'detail.splitVersionAction': 'Split',
+  'detail.splitVersionDone': 'Split; re-identify it on the scrape page',
+  'detail.splitVersionFailed': 'Split failed: {msg}',
   'detail.audio': 'Audio',
   'detail.chapters': 'Chapters',
   'detail.episodeShort': 'E{n}',
@@ -119,8 +127,10 @@ const Map<String, String> enMessages = {
   'settings.update': 'Updates',
   'settings.about': 'About',
   'settings.generalDesc': 'Interface, language, logging and the tray',
-  'settings.playbackDesc': 'Default player, player paths and playback behaviour',
-  'settings.serverDesc': 'The Emby, Jellyfin or Plex server the casting plugin connects to',
+  'settings.playbackDesc':
+      'Default player, player paths and playback behaviour',
+  'settings.serverDesc':
+      'The Emby, Jellyfin or Plex server the casting plugin connects to',
   'settings.scrapeDesc': 'TMDB, library folders, scanning and manual matching',
   'settings.traktDesc': 'Trakt app credentials and account authorization',
   'settings.libraryDesc': 'Home shelves, genres and artwork ambience',
@@ -133,10 +143,14 @@ const Map<String, String> enMessages = {
   'common.unsaved': 'Unsaved changes',
   'settings.interface': 'Interface',
   'settings.enabled': 'Enabled',
-  'settings.enabledHint':
-      'Off: the shell can no longer reach the daemon; restart the daemon after changing it',
+  'settings.enabledHint': 'Off: the shell can no longer reach the daemon; restart the daemon after changing it',
   'settings.listen': 'Listen address',
   'settings.theme': 'Theme',
+  'theme.darkGold': 'Obsidian Gold',
+  'theme.darkWarm': 'Ember Gold',
+  'theme.lightFull': 'Paper Indigo',
+  'theme.lightWarm': 'Sand Indigo',
+  'theme.oled': 'OLED Gold',
   'settings.language': 'Language',
   'settings.nav': 'Navigation',
   'settings.backdrop': 'Window material',
@@ -218,7 +232,8 @@ const Map<String, String> enMessages = {
   'settings.sourceFromConfig': 'Config file: {address} · {state}',
   'settings.sourceSwitchFailed': 'Could not switch server: {msg}',
   'settings.parseError': 'Config parse error: {msg}',
-  'settings.configChanged': 'The config changed in another window. Reload before saving.',
+  'settings.configChanged':
+      'The config changed in another window. Reload before saving.',
   'common.add': 'Add',
   'common.delete': 'Delete',
   'common.cancel': 'Cancel',
@@ -245,7 +260,8 @@ const Map<String, String> enMessages = {
   'settings.repairFixed': 'Fixed {n}',
   'shell.viewScanProgress': 'View scan progress',
   'settings.trakt': 'Trakt',
-  'settings.traktHint': 'Create an API app on trakt.tv, then paste its Client ID / Secret',
+  'settings.traktHint':
+      'Create an API app on trakt.tv, then paste its Client ID / Secret',
   'settings.traktClientId': 'Client ID',
   'settings.traktClientSecret': 'Client Secret',
   'settings.traktSecretSet': 'Secret set',
@@ -294,12 +310,14 @@ const Map<String, String> enMessages = {
   'settings.phase.scan': 'Scanning folders',
   'settings.phase.match': 'Matching metadata',
   'settings.phase.write': 'Writing files',
-  'settings.scanHint': 'The first scan can take a while; it runs in the background',
+  'settings.scanHint':
+      'The first scan can take a while; it runs in the background',
   'settings.scanRunning': 'Scanning',
   'settings.identifyRunning': 'Identifying',
   'settings.repairRunning': 'Repairing',
   'settings.tmdbNeeded': 'Set a TMDB key before scanning starts',
-  'settings.deleteLibraryConfirm': 'Delete "{name}"? Indexed items stay until the next scan.',
+  'settings.deleteLibraryConfirm':
+      'Delete "{name}"? Indexed items stay until the next scan.',
   'option.auto': 'Auto',
   'option.light': 'Light',
   'option.dark': 'Dark',

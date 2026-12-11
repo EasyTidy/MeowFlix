@@ -489,3 +489,59 @@ func TestListItemsByPerson(t *testing.T) {
 		t.Fatalf("unknown person matched %d items", len(n))
 	}
 }
+
+func TestStoreSplitItemSurvivesRescan(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{{
+		Key: "m:1", Kind: KindMovie, Title: "Once Upon a Time in China",
+		Year: 1992, Paths: []string{"/media/a.mkv", "/media/b.mkv"},
+		State: MatchAuto, TMDBID: 1,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 1 {
+		t.Fatalf("movies: %+v %v", movies, err)
+	}
+	original := movies[0]
+
+	split, err := st.SplitItem(original.ID, "/media/b.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if split.ID == 0 || split.State != MatchUnmatched || len(split.Paths) != 1 || split.Paths[0] != "/media/b.mkv" {
+		t.Fatalf("split item = %+v", split)
+	}
+	got, err := st.GetItem(original.ID)
+	if err != nil || len(got.Paths) != 1 || got.Paths[0] != "/media/a.mkv" {
+		t.Fatalf("original after split: %+v %v", got, err)
+	}
+	overrides, err := st.OverriddenPaths(lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := overrides["/media/b.mkv"]; !ok {
+		t.Fatalf("override missing: %+v", overrides)
+	}
+
+	// A complete rescan only contains the remaining version; the split row
+	// must not be deleted.
+	if err := st.ReplaceItems(lib.ID, []*Item{{
+		Key: "m:1", Kind: KindMovie, Title: "Once Upon a Time in China",
+		Year: 1992, Paths: []string{"/media/a.mkv"}, State: MatchAuto, TMDBID: 1,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(after) != 2 {
+		t.Fatalf("split item deleted on rescan: %+v %v", after, err)
+	}
+}

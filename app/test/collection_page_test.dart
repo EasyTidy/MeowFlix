@@ -77,7 +77,7 @@ void main() {
           i18nProvider.overrideWithValue(I18n('zh')),
         ],
         child: MaterialApp(
-          theme: meowTheme(Brightness.dark),
+          theme: meowTheme(MeowTheme.darkWarm),
           home: const Scaffold(body: CollectionPage(id: '9')),
         ),
       ),
@@ -102,7 +102,7 @@ void main() {
           i18nProvider.overrideWithValue(I18n('zh')),
         ],
         child: MaterialApp(
-          theme: meowTheme(Brightness.dark),
+          theme: meowTheme(MeowTheme.darkWarm),
           home: const Scaffold(body: CollectionPage(id: '1099511627777')),
         ),
       ),

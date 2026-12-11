@@ -26,6 +26,7 @@ import (
 type LocalLibrary interface {
 	ListItems(scrape.Query) ([]scrape.Item, int, error)
 	GetItem(int64) (*scrape.Item, error)
+	SplitItem(id int64, path string) (*scrape.Item, error)
 	Counts(int64) (map[scrape.Kind]int, error)
 	Genres(libraryID int64) ([]string, error)
 	Collections(libraryID int64) ([]scrape.Collection, error)
@@ -129,6 +130,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/local/watched", h.localWatched)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
+	mux.HandleFunc("POST /api/local/split", h.localSplit)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
 	mux.HandleFunc("POST /api/local/playstate", h.localPlaystate)
 	mux.HandleFunc("POST /api/local/stop", h.localStop)
@@ -990,6 +992,30 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	out = h.decorateWatch(st, out)
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": len(out)})
+}
+
+// localSplit detaches one file from a multi-version movie so a wrong merge can
+// be corrected and the file identified separately.
+func (h *handler) localSplit(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	var req struct {
+		ID   int64  `json:"id"`
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == 0 || req.Path == "" {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("split needs id and path"))
+		return
+	}
+	it, err := st.SplitItem(req.ID, req.Path)
+	if err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h.toLocalItem(*it))
 }
 
 func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {

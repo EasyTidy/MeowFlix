@@ -12,25 +12,39 @@ import 'core/providers.dart';
 import 'core/theme/lumen.dart';
 import 'features/shell/app_shell.dart';
 
-/// A soft cross-fade with a small upward drift, instead of the platform zoom
+/// A soft cross-fade with a short upward drift, instead of the platform zoom
 /// transition. Page switches stay inside the shell, so only the content moves.
+///
+/// The incoming page fades in on an emphasised ease-out while the outgoing one
+/// eases back to 55%, so the two pages read as one motion instead of a hard cut
+/// under a fading page. Kept under 300 ms so desktop navigation stays snappy.
 CustomTransitionPage<void> _fadePage(GoRouterState state, Widget child) {
   return CustomTransitionPage<void>(
     key: state.pageKey,
     child: child,
-    transitionDuration: LumenMotion.base,
-    reverseTransitionDuration: LumenMotion.fast,
+    transitionDuration: const Duration(milliseconds: 260),
+    reverseTransitionDuration: const Duration(milliseconds: 200),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      final curved =
-          CurvedAnimation(parent: animation, curve: LumenMotion.standard);
+      final enter = CurvedAnimation(
+        parent: animation,
+        curve: LumenMotion.emphasized,
+        reverseCurve: LumenMotion.standard,
+      );
+      final behind = CurvedAnimation(
+        parent: secondaryAnimation,
+        curve: LumenMotion.standard,
+      );
       return FadeTransition(
-        opacity: curved,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, 0.02),
-            end: Offset.zero,
-          ).animate(curved),
-          child: child,
+        opacity: Tween<double>(begin: 1, end: 0.55).animate(behind),
+        child: FadeTransition(
+          opacity: enter,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.012),
+              end: Offset.zero,
+            ).animate(enter),
+            child: child,
+          ),
         ),
       );
     },

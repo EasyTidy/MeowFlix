@@ -2,6 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'lumen.dart';
+import 'theme_scheme.dart';
+
+export 'theme_scheme.dart';
 
 /// Colour tokens from docs/zh-CN/12-ui-component-design.md. Every widget reads
 /// these, never a hard-coded colour, so the light / dark pair stays in one
@@ -66,8 +69,8 @@ class MeowTokens extends ThemeExtension<MeowTokens> {
   final Color stageRule;
 
   /// Lumen 的单一强调色：铜金只给播放、主操作、选中态、进度。
-  static const accent = LumenColors.accent;
-  static const accent2 = LumenColors.accentPressed;
+  static const accent = LumenColorsDarkGold.accent;
+  static const accent2 = LumenColorsDarkGold.accentPressed;
 
   // 字阶对齐 LUMEN-SPEC §2.3：caption / label / body / headline / title /
   // display / PC display。
@@ -104,61 +107,42 @@ class MeowTokens extends ThemeExtension<MeowTokens> {
   static const easeOut = LumenMotion.standard;
   static const emphasized = LumenMotion.emphasized;
 
-  static const light = MeowTokens(
-    bg: LumenColorsLight.void_,
-    card: LumenColorsLight.surface,
-    text: LumenColorsLight.textPrimary,
-    muted: LumenColorsLight.textSecondary,
-    border: LumenColorsLight.hairline,
-    headerBg: LumenColorsLight.surface,
-    headerText: LumenColorsLight.textPrimary,
-    headerMuted: LumenColorsLight.textSecondary,
-    chip: LumenColorsLight.surfaceRaised,
-    chipHover: LumenColorsLight.surfaceOverlay,
-    overview: LumenColorsLight.textSecondary,
-    star: LumenColorsLight.accent,
-    placeholder: LumenColorsLight.surfaceRaised,
-    ok: LumenColorsLight.success,
-    warn: LumenColorsLight.warning,
-    err: LumenColorsLight.danger,
-    accentInk: LumenColorsLight.onAccent,
-    accentText: LumenColorsLight.accent,
-    focus: LumenColorsLight.accent,
-    onPlaceholder: LumenColorsLight.textTertiary,
-    stageScrim: Color(0xFF14161A),
-    stageInk: Color(0xFFF5F6F7),
-    stageInk2: Color(0xFFD0D4D9),
-    stageChip: Color(0xFF2A2E34),
-    stageRule: Color(0xFF5A5F66),
+  /// Builds the legacy token view of a palette. The four schemes differ only
+  /// in their page/stage colours; the mapping stays in one place.
+  factory MeowTokens.fromPalette(LumenPalette p) => MeowTokens(
+    bg: p.canvas,
+    card: p.surface,
+    text: p.textPrimary,
+    muted: p.textSecondary,
+    border: p.hairline,
+    headerBg: p.surface,
+    headerText: p.textPrimary,
+    headerMuted: p.textSecondary,
+    chip: p.raised,
+    chipHover: p.overlay,
+    overview: p.textSecondary,
+    star: p.star,
+    placeholder: p.raised,
+    ok: p.success,
+    warn: p.warning,
+    err: p.danger,
+    accentInk: p.onAccent,
+    accentText: p.accent,
+    focus: p.accent,
+    onPlaceholder: p.textTertiary,
+    stageScrim: const Color(0xFF14161A),
+    stageInk: const Color(0xFFF5F6F7),
+    stageInk2: const Color(0xFFD0D4D9),
+    stageChip: const Color(0xFF2A2E34),
+    stageRule: const Color(0xFF5A5F66),
   );
 
-  static const dark = MeowTokens(
-    bg: LumenColors.void_,
-    card: LumenColors.surface,
-    text: LumenColors.textPrimary,
-    muted: LumenColors.textSecondary,
-    border: LumenColors.hairline,
-    headerBg: LumenColors.surface,
-    headerText: LumenColors.textPrimary,
-    headerMuted: LumenColors.textSecondary,
-    chip: LumenColors.surfaceRaised,
-    chipHover: LumenColors.surfaceOverlay,
-    overview: LumenColors.textSecondary,
-    star: LumenColors.accent,
-    placeholder: LumenColors.surfaceRaised,
-    ok: LumenColors.success,
-    warn: LumenColors.warning,
-    err: LumenColors.danger,
-    accentInk: LumenColors.onAccent,
-    accentText: LumenColors.accent,
-    focus: LumenColors.accent,
-    onPlaceholder: LumenColors.textTertiary,
-    stageScrim: Color(0xFF14161A),
-    stageInk: Color(0xFFF5F6F7),
-    stageInk2: Color(0xFFD0D4D9),
-    stageChip: Color(0xFF2A2E34),
-    stageRule: Color(0xFF5A5F66),
-  );
+  static MeowTokens forScheme(MeowTheme scheme) =>
+      MeowTokens.fromPalette(LumenPalette.paletteFor(scheme));
+
+  /// Compatibility getters for code that only knows light/dark.
+  static final light = forScheme(MeowTheme.lightWarm);
+  static final dark = forScheme(MeowTheme.darkWarm);
 
   @override
   MeowTokens copyWith({
@@ -254,23 +238,24 @@ class MeowTokens extends ThemeExtension<MeowTokens> {
 /// Convenience accessor: `context.tokens.bg`.
 extension MeowTokensContext on BuildContext {
   MeowTokens get tokens =>
-      Theme.of(this).extension<MeowTokens>() ?? MeowTokens.light;
+      Theme.of(this).extension<MeowTokens>() ??
+      MeowTokens.forScheme(MeowTheme.darkGold);
 }
 
-/// Builds the app theme for [brightness] with the tokens attached.
+/// Builds the app theme for [scheme] with the tokens attached.
 /// [fontFamily] / [fontFamilyFallback] override the platform default stack;
 /// when omitted the original per-platform fonts are used.
 ThemeData meowTheme(
-  Brightness brightness, {
+  MeowTheme scheme, {
   String? fontFamily,
   List<String>? fontFamilyFallback,
 }) {
-  final t = brightness == Brightness.dark ? MeowTokens.dark : MeowTokens.light;
-  final p = LumenPalette.paletteFor(brightness);
+  final t = MeowTokens.forScheme(scheme);
+  final p = LumenPalette.paletteFor(scheme);
   // Lumen 的 ThemeData 提供颜色/字阶/圆角/按钮；这里只保留平台相关的
   // 字体、滚动条、窗口切换动画，以及 app 仍在用的 MeowTokens 扩展。
   return lumenTheme(
-    brightness,
+    scheme,
     fontFamily: fontFamily ?? _fontFamily,
     fontFamilyFallback: fontFamilyFallback ?? _fontFallback,
   ).copyWith(
@@ -278,11 +263,13 @@ ThemeData meowTheme(
     switchTheme: SwitchThemeData(
       // 40×24 轨道、20px 拇指由 LumenSwitch 自绘；这里只兜住 Material 版。
       thumbColor: WidgetStateProperty.resolveWith(
-        (states) =>
-            states.contains(WidgetState.selected) ? Colors.white : p.textPrimary,
+        (states) => states.contains(WidgetState.selected)
+            ? Colors.white
+            : p.textPrimary,
       ),
       trackColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.selected) ? p.accent : p.overlay,
+        (states) =>
+            states.contains(WidgetState.selected) ? p.accent : p.overlay,
       ),
     ),
     scrollbarTheme: ScrollbarThemeData(
@@ -317,10 +304,10 @@ ThemeData meowTheme(
 String? get _fontFamily => _platformFamily(defaultTargetPlatform);
 
 String? _platformFamily(TargetPlatform p) => switch (p) {
-      TargetPlatform.windows => 'Microsoft YaHei UI',
-      TargetPlatform.macOS => 'PingFang SC',
-      _ => 'Noto Sans CJK SC',
-    };
+  TargetPlatform.windows => 'Microsoft YaHei UI',
+  TargetPlatform.macOS => 'PingFang SC',
+  _ => 'Noto Sans CJK SC',
+};
 
 const _fontFallback = <String>[
   'Microsoft YaHei UI',

@@ -38,7 +38,7 @@ void main() {
           mediaSourceProvider.overrideWithValue(_MenuSource()),
         ],
         child: MaterialApp(
-          theme: meowTheme(Brightness.dark),
+          theme: meowTheme(MeowTheme.darkWarm),
           home: const Scaffold(
             body: Center(
               child: SizedBox(

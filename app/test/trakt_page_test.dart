@@ -28,7 +28,7 @@ Future<void> _pump(WidgetTester tester, TraktStatus status) async {
         i18nProvider.overrideWithValue(I18n('zh')),
       ],
       child: MaterialApp(
-        theme: meowTheme(Brightness.dark),
+        theme: meowTheme(MeowTheme.darkWarm),
         home: const Scaffold(body: TraktSettingsPage()),
       ),
     ),

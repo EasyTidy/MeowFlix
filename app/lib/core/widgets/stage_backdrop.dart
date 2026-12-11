@@ -330,17 +330,12 @@ class _StageBackdropState extends ConsumerState<StageBackdrop> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Sit the still a little higher; the uncovered strip at the bottom
-          // is already under the dark gradient.
-          Transform.translate(
-            offset: const Offset(0, -24),
-            child: widget.crossFadeKey == null
-                ? still
-                : AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 650),
-                    child: still,
-                  ),
-          ),
+          widget.crossFadeKey == null
+              ? still
+              : AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 650),
+                  child: still,
+                ),
           // Light theme keeps the still bright: a white wash lifts it towards
           // the page and lets dark copy sit on it.
           if (lightTheme)

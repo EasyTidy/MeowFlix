@@ -28,6 +28,26 @@ func TestUIConfigLanguageValidate(t *testing.T) {
 	}
 }
 
+func TestUIConfigTheme(t *testing.T) {
+	for _, v := range Themes {
+		if err := (UIConfig{Theme: v}).Validate(); err != nil {
+			t.Errorf("theme %q: %v", v, err)
+		}
+	}
+	// Legacy files keep working; the UIs map the value to a scheme.
+	for _, v := range legacyThemes {
+		if err := (UIConfig{Theme: v}).Validate(); err != nil {
+			t.Errorf("legacy theme %q: %v", v, err)
+		}
+	}
+	if err := (UIConfig{Theme: "sepia"}).Validate(); err == nil {
+		t.Fatal("unknown theme accepted")
+	}
+	if got := Default().UI.Theme; got != "dark_gold" {
+		t.Fatalf("default theme = %q, want dark_gold", got)
+	}
+}
+
 func TestUIConfigImageCache(t *testing.T) {
 	// Missing key: Default() fills in one month, and an explicit 0 also means
 	// "unspecified" so old configs keep working.

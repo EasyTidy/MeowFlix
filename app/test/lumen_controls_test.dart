@@ -7,7 +7,7 @@ const _themes = [('auto', '自动'), ('light', '浅色'), ('dark', '深色')];
 
 Widget _host(Widget child, {Alignment alignment = Alignment.topLeft}) {
   return MaterialApp(
-    theme: meowTheme(Brightness.dark),
+    theme: meowTheme(MeowTheme.darkWarm),
     home: Scaffold(
       body: Align(
         alignment: alignment,

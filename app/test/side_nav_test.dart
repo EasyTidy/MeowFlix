@@ -50,7 +50,7 @@ Future<void> _pump(
     UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
-        theme: meowTheme(Brightness.dark),
+        theme: meowTheme(MeowTheme.darkWarm),
         home: Scaffold(
           body: SizedBox(
             height: 800,

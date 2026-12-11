@@ -1,8 +1,7 @@
 import 'dart:io';
+import 'dart:ui' show Color;
 
 import 'package:flutter_acrylic/flutter_acrylic.dart' as acrylic;
-
-import '../theme/tokens.dart';
 
 /// Optional Windows window material. Mica needs Windows 11 22H2 (build
 /// 22621+); everywhere else the window stays solid paper. The effect is
@@ -12,6 +11,7 @@ class WindowBackdrop {
 
   static acrylic.WindowEffect? _effect;
   static bool? _dark;
+  static Color? _color;
   static bool _busy = false;
 
   static bool get isSupported {
@@ -40,19 +40,20 @@ class WindowBackdrop {
 
   /// Applies (or removes) Mica. Falls back to a solid window whenever the
   /// operating system cannot show it.
-  static Future<void> apply({required bool mica, required bool dark}) async {
+  static Future<void> apply({
+    required bool mica,
+    required bool dark,
+    required Color color,
+  }) async {
     if (!Platform.isWindows || _busy) return;
     final effect = mica && isSupported
         ? acrylic.WindowEffect.mica
         : acrylic.WindowEffect.solid;
-    if (_effect == effect && _dark == dark) return;
+    if (_effect == effect && _dark == dark && _color == color) return;
     _busy = true;
     try {
-      await acrylic.Window.setEffect(
-        effect: effect,
-        dark: dark,
-        color: dark ? MeowTokens.dark.bg : MeowTokens.light.bg,
-      );
+      await acrylic.Window.setEffect(effect: effect, dark: dark, color: color);
+      _color = color;
       _effect = effect;
       _dark = dark;
     } on Object {
