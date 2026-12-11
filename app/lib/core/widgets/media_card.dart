@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../features/settings/scrape_match_dialog.dart';
 import '../i18n/i18n.dart';
 import '../models/media.dart';
 import '../providers.dart';
@@ -46,6 +47,7 @@ class _MediaCardState extends ConsumerState<MediaCard> {
   late bool _played = widget.item.played;
   late bool _favorite = widget.item.favorite;
   bool _busy = false;
+  bool _menuOpen = false;
 
   @override
   void didUpdateWidget(MediaCard old) {
@@ -104,38 +106,73 @@ class _MediaCardState extends ConsumerState<MediaCard> {
     }
   }
 
-  Future<void> _showMenu() async {
-    final i18n = ref.read(i18nProvider);
-    List<MediaItem> collections = const [];
+  /// Scraper endpoints take a numeric local-library id. Emby ids are not
+  /// guaranteed to be numeric, so the menu only offers these actions locally.
+  int? get _localId => int.tryParse(widget.item.id);
+
+  Future<void> _postScrape(
+    String path,
+    Map<String, dynamic> body,
+    String message,
+  ) async {
     try {
-      collections = await ref.read(mediaSourceProvider).collections();
-    } on Object {
-      // A source without collections still gets the detail row.
+      await ref.read(apiClientProvider).post<void>(path, body: body);
+      ref.invalidate(scrapeItemsProvider);
+      _toast(message);
+    } on Object catch (error) {
+      _toast('$error');
     }
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => _CardMenuDialog(
-        title: widget.item.title,
-        collections: collections,
-        i18n: i18n,
-        onOpenDetail: () {
-          Navigator.of(dialogContext).pop();
-          context.go('/item/${widget.item.id}');
-        },
-        onAddTo: (collection) async {
-          Navigator.of(dialogContext).pop();
-          try {
-            await ref
-                .read(mediaSourceProvider)
-                .addToCollection(collection.id, widget.item.id);
-            _toast(i18n.t('card.addedToCollection', {'name': collection.title}));
-          } on Object catch (error) {
-            _toast('$error');
-          }
-        },
-      ),
+  }
+
+  Future<void> _identify() async {
+    final id = _localId;
+    if (id == null || !mounted) return;
+    final tmdbId = await showScrapeMatchDialog(context, title: widget.item.title);
+    if (tmdbId == null || !mounted) return;
+    await _postScrape(
+      'api/scrape/match',
+      {'id': id, 'tmdb_id': tmdbId},
+      ref.read(i18nProvider).t('settings.matchQueued'),
     );
+  }
+
+  Future<void> _refreshMetadata() async {
+    final id = _localId;
+    if (id == null) return;
+    await _postScrape(
+      'api/scrape/refresh',
+      {'id': id},
+      ref.read(i18nProvider).t('settings.refreshQueued'),
+    );
+  }
+
+  Future<void> _addTo(MediaItem collection) async {
+    final i18n = ref.read(i18nProvider);
+    try {
+      await ref
+          .read(mediaSourceProvider)
+          .addToCollection(collection.id, widget.item.id);
+      _toast(i18n.t('card.addedToCollection', {'name': collection.title}));
+    } on Object catch (error) {
+      _toast('$error');
+    }
+  }
+
+  /// The ⋯ menu, shown anchored to the button (Emby-style). Collections load
+  /// inside the menu via [collectionsProvider] so the menu opens instantly.
+  Widget _menu(VoidCallback close) => _CardMenu(
+        title: widget.item.title,
+        close: close,
+        canScrape: _localId != null,
+        onOpenDetail: () => context.go('/item/${widget.item.id}'),
+        onIdentify: _identify,
+        onRefreshMetadata: _refreshMetadata,
+        onAddTo: _addTo,
+      );
+
+  void _onMenuOpenChanged(bool open) {
+    if (_menuOpen == open) return;
+    setState(() => _menuOpen = open);
   }
 
   @override
@@ -165,7 +202,9 @@ class _MediaCardState extends ConsumerState<MediaCard> {
         onPlay: widget.onPlay,
         onToggleWatched: _toggleWatched,
         onToggleFavorite: _toggleFavorite,
-        onMenu: _showMenu,
+        onMenu: _menu,
+        forceActionsVisible: _menuOpen,
+        onMenuOpenChanged: _onMenuOpenChanged,
       );
     }
     return LumenPosterCard(
@@ -180,7 +219,9 @@ class _MediaCardState extends ConsumerState<MediaCard> {
       onPlay: widget.onPlay,
       onToggleWatched: _toggleWatched,
       onToggleFavorite: _toggleFavorite,
-      onMenu: _showMenu,
+      onMenu: _menu,
+      forceActionsVisible: _menuOpen,
+      onMenuOpenChanged: _onMenuOpenChanged,
     );
   }
 
@@ -202,87 +243,120 @@ class _MediaCardState extends ConsumerState<MediaCard> {
   }
 }
 
-/// The card's overflow menu: detail plus adding the movie to one of the
-/// hand-built collections. Kept as a dialog rather than a floating menu so it
-/// works from inside the grid's scroll area.
-class _CardMenuDialog extends StatelessWidget {
-  const _CardMenuDialog({
+/// The card's overflow menu content, shown anchored to the ⋯ button
+/// (Emby-style). Collections load here via [collectionsProvider] so the menu
+/// opens without a pre-fetch; each action closes the menu before running.
+class _CardMenu extends ConsumerWidget {
+  const _CardMenu({
     required this.title,
-    required this.collections,
-    required this.i18n,
+    required this.close,
+    required this.canScrape,
     required this.onOpenDetail,
+    required this.onIdentify,
+    required this.onRefreshMetadata,
     required this.onAddTo,
   });
 
   final String title;
-  final List<MediaItem> collections;
-  final I18n i18n;
+  final VoidCallback close;
+  final bool canScrape;
   final VoidCallback onOpenDetail;
+  final VoidCallback onIdentify;
+  final VoidCallback onRefreshMetadata;
   final void Function(MediaItem collection) onAddTo;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final i18n = ref.watch(i18nProvider);
     final p = LumenPalette.of(context);
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      child: Container(
-        width: 380,
-        padding: const EdgeInsets.all(LumenSpace.lg),
-        decoration: BoxDecoration(
-          color: p.surface,
-          borderRadius: LumenRadius.rLg,
-          border: Border.all(color: p.hairline),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: LumenType.title.copyWith(color: p.textPrimary),
-            ),
-            const SizedBox(height: LumenSpace.md),
+    return Padding(
+      padding: const EdgeInsets.all(LumenSpace.lg),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: LumenType.title.copyWith(color: p.textPrimary),
+          ),
+          const SizedBox(height: LumenSpace.md),
+          _MenuRow(
+            icon: Icons.info_outline,
+            label: i18n.t('page.detail'),
+            onTap: () {
+              close();
+              onOpenDetail();
+            },
+          ),
+          if (canScrape) ...[
+            const SizedBox(height: LumenSpace.sm),
             _MenuRow(
-              icon: Icons.info_outline,
-              label: i18n.t('page.detail'),
-              onTap: onOpenDetail,
+              icon: Icons.travel_explore_outlined,
+              label: i18n.t('card.identify'),
+              onTap: () {
+                close();
+                onIdentify();
+              },
             ),
-            const SizedBox(height: LumenSpace.lg),
-            Text(
-              i18n.t('card.addToCollection'),
-              style: LumenType.caption.copyWith(color: p.textTertiary),
+            const SizedBox(height: LumenSpace.sm),
+            _MenuRow(
+              icon: Icons.autorenew_outlined,
+              label: i18n.t('card.refreshMetadata'),
+              onTap: () {
+                close();
+                onRefreshMetadata();
+              },
             ),
-            const SizedBox(height: LumenSpace.xs),
-            if (collections.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: LumenSpace.sm),
-                child: Text(
-                  i18n.t('card.noCollections'),
-                  style: LumenType.body.copyWith(color: p.textSecondary),
-                ),
-              )
-            else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 240),
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final collection in collections)
-                      _MenuRow(
-                        icon: Icons.collections_bookmark_outlined,
-                        label: collection.title,
-                        onTap: () => onAddTo(collection),
-                      ),
-                  ],
-                ),
-              ),
           ],
-        ),
+          const SizedBox(height: LumenSpace.lg),
+          Text(
+            i18n.t('card.addToCollection'),
+            style: LumenType.caption.copyWith(color: p.textTertiary),
+          ),
+          const SizedBox(height: LumenSpace.xs),
+          ref.watch(collectionsProvider).when(
+                loading: () => const Padding(
+                  padding: EdgeInsets.symmetric(vertical: LumenSpace.md),
+                  child: Center(
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                ),
+                error: (_, __) => _noCollections(i18n, p),
+                data: (collections) => collections.isEmpty
+                    ? _noCollections(i18n, p)
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final collection in collections)
+                            _MenuRow(
+                              icon: Icons.collections_bookmark_outlined,
+                              label: collection.title,
+                              onTap: () {
+                                close();
+                                onAddTo(collection);
+                              },
+                            ),
+                        ],
+                      ),
+              ),
+        ],
       ),
     );
   }
+
+  Widget _noCollections(I18n i18n, LumenPalette p) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: LumenSpace.sm),
+        child: Text(
+          i18n.t('card.noCollections'),
+          style: LumenType.body.copyWith(color: p.textSecondary),
+        ),
+      );
 }
 
 class _MenuRow extends StatefulWidget {

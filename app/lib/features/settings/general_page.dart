@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -58,6 +60,25 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
               onChanged: (v) => setState(() => draft.set('ui', 'theme', v)),
             ),
           ),
+          // The bundled Source Han Sans and the curated system faces are only
+          // meaningful on Windows; other platforms keep their native stack.
+          if (defaultTargetPlatform == TargetPlatform.windows)
+            SettingsField(
+              label: i18n.t('settings.font'),
+              child: SettingsSelect<String>(
+                value: draft.get('ui', 'font', ''),
+                options: [
+                  ('', i18n.t('option.sourceHanSans')),
+                  ('microsoft_yahei', i18n.t('option.microsoftYahei')),
+                  ('simsun', i18n.t('option.simsun')),
+                  ('simhei', i18n.t('option.simhei')),
+                  ('dengxian', i18n.t('option.dengxian')),
+                  ('kaiti', i18n.t('option.kaiti')),
+                  ('fangsong', i18n.t('option.fangsong')),
+                ],
+                onChanged: (v) => setState(() => draft.set('ui', 'font', v)),
+              ),
+            ),
           SettingsField(
             label: i18n.t('settings.language'),
             child: SettingsSelect<String>(

@@ -138,6 +138,7 @@ class _App extends ConsumerWidget {
     ref.watch(eventStreamProvider(session));
     final router = ref.watch(routerProvider);
     final brightness = ref.watch(effectiveThemeProvider);
+    final font = ref.watch(appFontProvider);
     // Apply the optional Mica material when ui.backdrop or the theme changes;
     // the post-frame call covers the value that already exists on first build.
     final backdrop = ref.watch(windowBackdropProvider);
@@ -150,7 +151,11 @@ class _App extends ConsumerWidget {
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
       title: 'MeowFlix',
-      theme: meowTheme(brightness),
+      theme: meowTheme(
+        brightness,
+        fontFamily: font.family,
+        fontFamilyFallback: font.fallback,
+      ),
       routerConfig: router,
     );
   }

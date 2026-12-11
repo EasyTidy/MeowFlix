@@ -44,10 +44,23 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v6
+      # Read the pin ourselves: flutter-action's `flutter-version-file` runs
+      # through yq and silently falls back to `any` when yq is missing (which
+      # happens on the ARM runners), and `any` cannot be resolved when the
+      # requested architecture has no release in the manifest.
+      - name: Read Flutter version
+        id: flutter_version
+        shell: bash
+        run: |
+          version=$(tr -d '\r\n ' < "$GITHUB_WORKSPACE/app/.flutter-version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version-file: app/.flutter-version
+          flutter-version: ${{ steps.flutter_version.outputs.version }}
+          # Flutter publishes no arm64 Windows SDK; x64 is the only option
+          # (and Windows runs it on ARM machines through emulation).
+          architecture: x64
           cache: true
       - run: flutter pub get
       - run: flutter analyze

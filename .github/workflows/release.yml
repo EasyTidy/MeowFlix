@@ -30,10 +30,11 @@ jobs:
   # ---------------------------------------------------------------------------
   # Flutter desktop shell. Flutter cannot cross-compile, so each target is
   # built on a native runner and uploaded as ui-<goos>-<goarch>.tar.gz.
-  # Windows ARM64 reuses the x64 shell (Windows emulates it). macOS is built
-  # for Apple Silicon only; the Intel package intentionally carries no shell
-  # and uses the embedded page (Flutter cannot cross-build a universal app on
-  # a single runner).
+  # `flutter-arch` is the SDK architecture, not the package one: Flutter
+  # publishes no arm64 SDK for Windows or Linux, so those runners use x64.
+  # Windows ARM64 reuses the x64 shell (Windows emulates it); the Linux ARM64
+  # package carries no shell and falls back to the embedded page. macOS is
+  # built for Apple Silicon only, and the Intel package has no shell either.
   # ---------------------------------------------------------------------------
   flutter:
     name: Flutter (${{ matrix.goos }}/${{ matrix.goarch }})
@@ -43,10 +44,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, goos: windows, goarch: amd64 }
-          - { os: ubuntu-latest, goos: linux, goarch: amd64 }
-          - { os: ubuntu-24.04-arm, goos: linux, goarch: arm64 }
-          - { os: macos-latest, goos: darwin, goarch: arm64 }
+          - { os: windows-latest, goos: windows, goarch: amd64, flutter-arch: x64 }
+          - { os: ubuntu-latest, goos: linux, goarch: amd64, flutter-arch: x64 }
+          - { os: macos-latest, goos: darwin, goarch: arm64, flutter-arch: arm64 }
     steps:
       - uses: actions/checkout@v6
 
@@ -56,10 +56,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
 
+      # Read the pin ourselves: flutter-action's `flutter-version-file` goes
+      # through yq and falls back to `any` when yq is unavailable on the
+      # runner. `any` then resolves to null for an architecture with no
+      # matching release, which is exactly the ARM-runner failure.
+      - name: Read Flutter version
+        id: flutter_version
+        shell: bash
+        run: |
+          version=$(tr -d '\r\n ' < "$GITHUB_WORKSPACE/app/.flutter-version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version-file: app/.flutter-version
+          flutter-version: ${{ steps.flutter_version.outputs.version }}
+          architecture: ${{ matrix.flutter-arch }}
           cache: true
 
       # A tag must not publish Dart that does not analyze or whose tests fail;
@@ -174,8 +185,8 @@ jobs:
           cp "meowflix${{ matrix.ext }}" "$STAGE/"
           # The Flutter shell built by the `flutter` job, when this target has
           # one. Windows ARM64 reuses the x64 build (emulated by Windows).
-          # macOS ships the Apple Silicon shell only; the Intel package has no
-          # shell and falls back to the embedded page.
+          # Flutter publishes no Linux arm64 SDK, so linux/arm64 has no shell
+          # and falls back to the embedded page, like macOS/Intel.
           UI_ART="ui-${GOOS}-${GOARCH}"
           case "${GOOS}/${GOARCH}" in
             windows/arm64) UI_ART="ui-windows-amd64" ;;

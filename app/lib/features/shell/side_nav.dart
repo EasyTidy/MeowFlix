@@ -79,7 +79,7 @@ class _SideItem extends StatelessWidget {
               style: TextStyle(
                 color: color,
                 fontSize: MeowTokens.textSm,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
               ),
             ),
           ],

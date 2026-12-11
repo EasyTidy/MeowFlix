@@ -258,15 +258,21 @@ extension MeowTokensContext on BuildContext {
 }
 
 /// Builds the app theme for [brightness] with the tokens attached.
-ThemeData meowTheme(Brightness brightness) {
+/// [fontFamily] / [fontFamilyFallback] override the platform default stack;
+/// when omitted the original per-platform fonts are used.
+ThemeData meowTheme(
+  Brightness brightness, {
+  String? fontFamily,
+  List<String>? fontFamilyFallback,
+}) {
   final t = brightness == Brightness.dark ? MeowTokens.dark : MeowTokens.light;
   final p = LumenPalette.paletteFor(brightness);
   // Lumen 的 ThemeData 提供颜色/字阶/圆角/按钮；这里只保留平台相关的
   // 字体、滚动条、窗口切换动画，以及 app 仍在用的 MeowTokens 扩展。
   return lumenTheme(
     brightness,
-    fontFamily: _fontFamily,
-    fontFamilyFallback: _fontFallback,
+    fontFamily: fontFamily ?? _fontFamily,
+    fontFamilyFallback: fontFamilyFallback ?? _fontFallback,
   ).copyWith(
     extensions: [t, p],
     switchTheme: SwitchThemeData(
@@ -308,7 +314,9 @@ ThemeData meowTheme(Brightness brightness) {
 
 /// Platform font stacks: the CJK fallbacks keep Chinese glyphs from falling
 /// back to a Japanese face (see the migration doc's font risk).
-String? get _fontFamily => switch (defaultTargetPlatform) {
+String? get _fontFamily => _platformFamily(defaultTargetPlatform);
+
+String? _platformFamily(TargetPlatform p) => switch (p) {
       TargetPlatform.windows => 'Microsoft YaHei UI',
       TargetPlatform.macOS => 'PingFang SC',
       _ => 'Noto Sans CJK SC',
@@ -320,3 +328,34 @@ const _fontFallback = <String>[
   'Noto Sans CJK SC',
   'Segoe UI',
 ];
+
+/// Family name of the bundled Source Han Sans / Noto Sans SC variable font.
+const bundledFontFamily = 'NotoSansSC';
+
+/// Resolves the `ui.font` config value to the (family, fallback) pair the
+/// theme should use. Only Windows honours the setting; every other platform
+/// keeps its original per-platform stack. The bundled font is always kept in
+/// the fallback so a system-only face still renders Chinese glyphs.
+({String? family, List<String> fallback}) resolveAppFont(
+  String font, {
+  TargetPlatform? platform,
+}) {
+  final p = platform ?? defaultTargetPlatform;
+  if (p != TargetPlatform.windows) {
+    return (family: _platformFamily(p), fallback: _fontFallback);
+  }
+  final family = switch (font) {
+    'microsoft_yahei' => 'Microsoft YaHei UI',
+    'simsun' => 'SimSun',
+    'simhei' => 'SimHei',
+    'dengxian' => 'DengXian',
+    'kaiti' => 'KaiTi',
+    'fangsong' => 'FangSong',
+    // "" (default) and unknown values fall back to the bundled Source Han Sans.
+    _ => bundledFontFamily,
+  };
+  return (
+    family: family,
+    fallback: const <String>[bundledFontFamily, ..._fontFallback],
+  );
+}

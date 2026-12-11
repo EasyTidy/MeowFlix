@@ -20,6 +20,7 @@ import 'source/lib_source.dart';
 import 'source/local_source.dart';
 import 'source/media_source.dart';
 import 'theme/page_chrome.dart';
+import 'theme/tokens.dart';
 import 'window/backdrop.dart';
 import 'window/window_shell.dart';
 import 'window/window_shell_impl.dart';
@@ -333,26 +334,25 @@ final logProvider = FutureProvider.autoDispose<String>((ref) async {
   return json['text'] as String? ?? '';
 }, dependencies: [apiClientProvider, sessionProvider]);
 
-/// Movies/series that still need a manual TMDB match (unmatched + failed).
-final unmatchedProvider =
-    FutureProvider.autoDispose<List<UnmatchedItem>>((ref) async {
-  final client = ref.watch(apiClientProvider);
-  Future<List<UnmatchedItem>> fetch(String state) async {
-    final json = await client.get<Map<String, dynamic>>(
-      'api/scrape/items',
-      query: {'state': state, 'limit': 80},
-    );
-    final raw = json['items'];
-    return raw is List
-        ? raw
-            .whereType<Map<String, dynamic>>()
-            .map(UnmatchedItem.fromJson)
-            .where((item) => item.id > 0)
-            .toList()
-        : const [];
-  }
-
-  return [...await fetch('unmatched'), ...await fetch('failed')];
+/// Movies/series filtered by match state. An empty [state] means all states;
+/// otherwise it is one of `unmatched`, `auto`, `manual`, `failed`.
+final scrapeItemsProvider =
+    FutureProvider.autoDispose.family<List<UnmatchedItem>, String>((
+  ref,
+  state,
+) async {
+  final json = await ref.watch(apiClientProvider).get<Map<String, dynamic>>(
+        'api/scrape/items',
+        query: {'state': state, 'limit': 100},
+      );
+  final raw = json['items'];
+  return raw is List
+      ? raw
+          .whereType<Map<String, dynamic>>()
+          .map(UnmatchedItem.fromJson)
+          .where((item) => item.id > 0)
+          .toList()
+      : const [];
 }, dependencies: [apiClientProvider, sessionProvider]);
 
 /// TMDB search results for the manual match dialog.
@@ -511,6 +511,16 @@ final effectiveThemeProvider = Provider<Brightness>((ref) {
     'dark' => Brightness.dark,
     _ => PlatformDispatcher.instance.platformBrightness,
   };
+});
+
+/// The resolved app font from `ui.font`. Only Windows honours the setting;
+/// every other platform keeps its original stack. Read by the app root to
+/// assemble the theme.
+final appFontProvider = Provider<({String? family, List<String> fallback})>((
+  ref,
+) {
+  final status = ref.watch(statusProvider);
+  return resolveAppFont(status?.font ?? '');
 });
 
 /// The window material state: (mica active, dark). Mica only counts when the

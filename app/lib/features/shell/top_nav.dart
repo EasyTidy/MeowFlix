@@ -344,11 +344,11 @@ class _NavButtonState extends State<_NavButton> {
             curve: LumenMotion.standard,
             style: LumenType.label.copyWith(
               color: color,
-              // Microsoft YaHei UI only ships Regular and Bold, so medium
-              // weights are synthesised and render with uneven strokes at
-              // 150% scaling. Use the real regular face everywhere and let
-              // the accent colour and pill carry the selection.
-              fontWeight: FontWeight.w400,
+              // AnimatedDefaultTextStyle replaces the ambient default style,
+              // which would drop the theme font and fall back to the system
+              // face. Carry the ambient family across so the labels keep it.
+              fontFamily: DefaultTextStyle.of(context).style.fontFamily,
+              fontWeight: FontWeight.w500,
             ),
             child: Text(widget.label),
           ),

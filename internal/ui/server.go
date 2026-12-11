@@ -70,6 +70,7 @@ type Status struct {
 	TopFade     bool                 `json:"top_fade"`
 	Ambient     string               `json:"ambient,omitempty"`
 	Backdrop    string               `json:"backdrop,omitempty"` // ui.backdrop: off | mica
+	Font        string               `json:"font,omitempty"`     // ui.font: "" (bundled) | system family
 	Emby        *EmbyStatus          `json:"emby,omitempty"`
 	Connected   bool                 `json:"connected"` // authenticated with the media server
 	Local       bool                 `json:"local"`     // scraped local library available

@@ -14,6 +14,7 @@ class DaemonStatus {
     this.ambient = 'follow',
     this.icon = 'classic',
     this.backdrop = '',
+    this.font = '',
     this.error,
     this.notes = const [],
     this.playing = false,
@@ -40,6 +41,7 @@ class DaemonStatus {
   final String ambient;
   final String icon; // logo style: classic | line | night | screen
   final String backdrop; // off | mica
+  final String font; // ui.font: "" (bundled Source Han Sans) | system family
   final String? error;
   final List<String> notes;
   final bool playing;
@@ -69,6 +71,7 @@ class DaemonStatus {
       ambient: json['ambient'] as String? ?? 'follow',
       icon: json['icon'] as String? ?? 'classic',
       backdrop: json['backdrop'] as String? ?? '',
+      font: json['font'] as String? ?? '',
       error: json['error'] as String?,
       notes: (json['notes'] as List?)?.cast<String>() ?? const [],
       playing: json['playing'] as bool? ?? false,

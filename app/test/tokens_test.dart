@@ -23,4 +23,45 @@ void main() {
     expect(theme.chipTheme.labelStyle?.fontSize, MeowTokens.textSm);
     expect(theme.scrollbarTheme.thumbColor?.resolve({}), isNotNull);
   });
+
+  group('resolveAppFont', () {
+    test('defaults to the bundled Source Han Sans on Windows', () {
+      final font = resolveAppFont('', platform: TargetPlatform.windows);
+      expect(font.family, bundledFontFamily);
+      expect(font.fallback, contains(bundledFontFamily));
+    });
+
+    test('maps the curated system faces on Windows', () {
+      expect(
+        resolveAppFont('microsoft_yahei', platform: TargetPlatform.windows).family,
+        'Microsoft YaHei UI',
+      );
+      expect(
+        resolveAppFont('simsun', platform: TargetPlatform.windows).family,
+        'SimSun',
+      );
+      expect(
+        resolveAppFont('fangsong', platform: TargetPlatform.windows).family,
+        'FangSong',
+      );
+    });
+
+    test('unknown Windows values fall back to the bundled font', () {
+      expect(
+        resolveAppFont('not-a-font', platform: TargetPlatform.windows).family,
+        bundledFontFamily,
+      );
+    });
+
+    test('ignores the setting on other platforms', () {
+      expect(
+        resolveAppFont('microsoft_yahei', platform: TargetPlatform.macOS).family,
+        'PingFang SC',
+      );
+      expect(
+        resolveAppFont('', platform: TargetPlatform.linux).family,
+        'Noto Sans CJK SC',
+      );
+    });
+  });
 }

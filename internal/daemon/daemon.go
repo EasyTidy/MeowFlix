@@ -199,6 +199,7 @@ type Daemon struct {
 		topFade        bool   // library.top_fade: header melts into the artwork
 		ambient        string // library.ambient: follow | theme
 		backdrop       string // ui.backdrop: off | mica
+		font           string // ui.font: "" (bundled) | system family
 		updateCfg      config.UpdateConfig
 	}
 }
@@ -501,6 +502,7 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 		d.st.theme, d.st.lang, d.st.nav = cfg.UI.Theme, cfg.UI.Language, cfg.UI.Nav
 		d.st.topFade, d.st.ambient = cfg.Library.TopFade, cfg.Library.Ambient
 		d.st.backdrop = cfg.UI.Backdrop
+		d.st.font = cfg.UI.Font
 	})
 	d.relabelTray()
 	if old == nil || old.UI != cfg.UI {
@@ -1266,6 +1268,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 		TopFade:        d.st.topFade,
 		Ambient:        d.st.ambient,
 		Backdrop:       d.st.backdrop,
+		Font:           d.st.font,
 		Emby:           embyStatus(d.curApp.Load()),
 		Connected:      a != nil && a.Library() != nil,
 		Local:          d.local.Load() != nil,

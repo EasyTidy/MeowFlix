@@ -1313,6 +1313,137 @@ class _LumenSkeletonState extends State<LumenSkeleton>
   }
 }
 
+/// Anchors a dropdown menu to a trigger widget, opening below it (or above
+/// when the space below is too short). Dismisses on outside tap and Escape.
+/// Mirrors [LumenSelect]'s overlay mechanics so the menu can rise above the
+/// shell chrome; the caller supplies content via [menu], which is built lazily
+/// and receives a [close] callback.
+class LumenMenuAnchor extends StatefulWidget {
+  const LumenMenuAnchor({
+    super.key,
+    required this.trigger,
+    required this.menu,
+    this.width = 280,
+    this.onOpenChanged,
+  });
+
+  /// Builds the trigger; the [open] callback must be wired to its tap.
+  final Widget Function(VoidCallback open) trigger;
+
+  /// Builds the menu content; built only while open.
+  final Widget Function(VoidCallback close) menu;
+
+  final double width;
+
+  /// Notified when the menu opens or closes, so callers can keep the anchor
+  /// (e.g. a hover-revealed trigger) alive while the menu is shown.
+  final ValueChanged<bool>? onOpenChanged;
+
+  @override
+  State<LumenMenuAnchor> createState() => _LumenMenuAnchorState();
+}
+
+class _LumenMenuAnchorState extends State<LumenMenuAnchor> {
+  static const _gap = LumenSpace.sm;
+  static const _maxMenuHeight = 440.0;
+
+  final _link = LayerLink();
+  final _portal = OverlayPortalController();
+  final _focus = FocusNode();
+  bool _opensUp = false;
+  double _menuMaxHeight = _maxMenuHeight;
+
+  bool get _open => _portal.isShowing;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _show() {
+    final trigger = context.findRenderObject()! as RenderBox;
+    final overlay = Overlay.of(context, rootOverlay: true)
+        .context
+        .findRenderObject()! as RenderBox;
+    final top = trigger.localToGlobal(Offset.zero, ancestor: overlay).dy;
+    final below = overlay.size.height - top - trigger.size.height - _gap * 2;
+    final above = top - _gap * 2;
+    final up = below < _maxMenuHeight && above > below;
+    setState(() {
+      _opensUp = up;
+      _menuMaxHeight = math.min(
+        _maxMenuHeight,
+        math.max(up ? above : below, 120.0),
+      );
+    });
+    _focus.requestFocus();
+    _portal.show();
+    widget.onOpenChanged?.call(true);
+  }
+
+  void _close() {
+    if (!_open) return;
+    _portal.hide();
+    _focus.unfocus();
+    widget.onOpenChanged?.call(false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return OverlayPortal(
+      controller: _portal,
+      overlayLocation: OverlayChildLocation.rootOverlay,
+      overlayChildBuilder: (context) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _close,
+            ),
+          ),
+          CompositedTransformFollower(
+            link: _link,
+            showWhenUnlinked: false,
+            targetAnchor: _opensUp ? Alignment.topLeft : Alignment.bottomLeft,
+            followerAnchor: _opensUp ? Alignment.bottomLeft : Alignment.topLeft,
+            offset: Offset(0, _opensUp ? -_gap : _gap),
+            child: _menuContainer(context),
+          ),
+        ],
+      ),
+      child: CompositedTransformTarget(
+        link: _link,
+        child: FocusableActionDetector(
+          focusNode: _focus,
+          actions: {
+            DismissIntent: CallbackAction<DismissIntent>(
+              onInvoke: (_) => _close(),
+            ),
+          },
+          child: widget.trigger(_show),
+        ),
+      ),
+    );
+  }
+
+  Widget _menuContainer(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return Container(
+      width: widget.width,
+      constraints: BoxConstraints(maxHeight: _menuMaxHeight),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: p.overlay,
+        borderRadius: LumenRadius.rSm,
+        border: Border.all(color: p.hairline),
+        boxShadow: LumenShadow.e3,
+      ),
+      child: SingleChildScrollView(child: widget.menu(_close)),
+    );
+  }
+}
+
 /// Hover-only card actions in the artwork's top-right corner: watched,
 /// favourite and the overflow menu. Each button is skipped when its callback
 /// is null, and owns its tap so it never opens the card's detail page.
@@ -1325,6 +1456,7 @@ class LumenCardActions extends StatelessWidget {
     this.onToggleWatched,
     this.onToggleFavorite,
     this.onMenu,
+    this.onMenuOpenChanged,
   });
 
   final bool visible;
@@ -1332,7 +1464,12 @@ class LumenCardActions extends StatelessWidget {
   final bool favorite;
   final VoidCallback? onToggleWatched;
   final VoidCallback? onToggleFavorite;
-  final VoidCallback? onMenu;
+
+  /// Builds the overflow menu's content; shown anchored to the ⋯ button.
+  final Widget Function(VoidCallback close)? onMenu;
+
+  /// Notified when the overflow menu opens or closes.
+  final ValueChanged<bool>? onMenuOpenChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -1350,10 +1487,14 @@ class LumenCardActions extends StatelessWidget {
           onTap: onToggleFavorite!,
         ),
       if (onMenu != null)
-        _CardActionButton(
-          icon: Icons.more_horiz,
-          active: false,
-          onTap: onMenu!,
+        LumenMenuAnchor(
+          trigger: (open) => _CardActionButton(
+            icon: Icons.more_horiz,
+            active: false,
+            onTap: open,
+          ),
+          menu: onMenu!,
+          onOpenChanged: onMenuOpenChanged,
         ),
     ];
     if (items.isEmpty) return const SizedBox.shrink();
@@ -1431,6 +1572,8 @@ class LumenPosterCard extends StatefulWidget {
     this.onToggleWatched,
     this.onToggleFavorite,
     this.onMenu,
+    this.forceActionsVisible = false,
+    this.onMenuOpenChanged,
   });
 
   final String title;
@@ -1448,7 +1591,16 @@ class LumenPosterCard extends StatefulWidget {
   /// Hover-only card actions; null hides the matching button.
   final VoidCallback? onToggleWatched;
   final VoidCallback? onToggleFavorite;
-  final VoidCallback? onMenu;
+
+  /// Builds the overflow menu's content; shown anchored to the ⋯ button.
+  final Widget Function(VoidCallback close)? onMenu;
+
+  /// Keeps the hover actions visible even when the pointer leaves the card,
+  /// so the overflow menu's anchor stays alive while it is open.
+  final bool forceActionsVisible;
+
+  /// Notified when the overflow menu opens or closes.
+  final ValueChanged<bool>? onMenuOpenChanged;
 
   @override
   State<LumenPosterCard> createState() => _LumenPosterCardState();
@@ -1500,12 +1652,13 @@ class _LumenPosterCardState extends State<LumenPosterCard> {
                         top: LumenSpace.sm,
                         right: LumenSpace.sm,
                         child: LumenCardActions(
-                          visible: _hover,
+                          visible: _hover || widget.forceActionsVisible,
                           played: widget.played,
                           favorite: widget.favorite,
                           onToggleWatched: widget.onToggleWatched,
                           onToggleFavorite: widget.onToggleFavorite,
                           onMenu: widget.onMenu,
+                          onMenuOpenChanged: widget.onMenuOpenChanged,
                         ),
                       ),
                       if (widget.onPlay != null)
@@ -1574,6 +1727,8 @@ class LumenWideCard extends StatefulWidget {
     this.onToggleWatched,
     this.onToggleFavorite,
     this.onMenu,
+    this.forceActionsVisible = false,
+    this.onMenuOpenChanged,
   });
 
   final String title;
@@ -1592,7 +1747,16 @@ class LumenWideCard extends StatefulWidget {
   /// Hover-only card actions; null hides the matching button.
   final VoidCallback? onToggleWatched;
   final VoidCallback? onToggleFavorite;
-  final VoidCallback? onMenu;
+
+  /// Builds the overflow menu's content; shown anchored to the ⋯ button.
+  final Widget Function(VoidCallback close)? onMenu;
+
+  /// Keeps the hover actions visible even when the pointer leaves the card,
+  /// so the overflow menu's anchor stays alive while it is open.
+  final bool forceActionsVisible;
+
+  /// Notified when the overflow menu opens or closes.
+  final ValueChanged<bool>? onMenuOpenChanged;
 
   @override
   State<LumenWideCard> createState() => _LumenWideCardState();
@@ -1644,12 +1808,13 @@ class _LumenWideCardState extends State<LumenWideCard> {
                         top: LumenSpace.sm,
                         right: LumenSpace.sm,
                         child: LumenCardActions(
-                          visible: _hover,
+                          visible: _hover || widget.forceActionsVisible,
                           played: widget.played,
                           favorite: widget.favorite,
                           onToggleWatched: widget.onToggleWatched,
                           onToggleFavorite: widget.onToggleFavorite,
                           onMenu: widget.onMenu,
+                          onMenuOpenChanged: widget.onMenuOpenChanged,
                         ),
                       ),
                       if (widget.onPlay != null)

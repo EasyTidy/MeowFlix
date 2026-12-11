@@ -9,6 +9,7 @@ import '../../core/theme/page_chrome.dart';
 import '../../core/theme/tokens.dart';
 import 'nav_items.dart';
 import 'now_playing_bar.dart';
+import 'scan_bubble.dart';
 import 'side_nav.dart';
 import 'status_banner.dart';
 import 'title_bar.dart';
@@ -148,6 +149,12 @@ class AppShell extends ConsumerWidget {
             right: 0,
             bottom: 0,
             child: NowPlayingBar(),
+          ),
+          // Sits above the now-playing strip, visible from every page.
+          Positioned(
+            right: LumenSpace.xl,
+            bottom: MeowTokens.nowBarH + LumenSpace.md,
+            child: const ScanBubble(),
           ),
         ],
       ),

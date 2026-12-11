@@ -5,6 +5,7 @@ import 'package:meowflix_ui/core/i18n/i18n.dart';
 import 'package:meowflix_ui/core/models/scrape.dart';
 import 'package:meowflix_ui/core/providers.dart';
 import 'package:meowflix_ui/core/theme/tokens.dart';
+import 'package:meowflix_ui/core/widgets/lumen.dart';
 import 'package:meowflix_ui/features/settings/scrape_page.dart';
 
 class _FixedScrapeStatus extends ScrapeStatusNotifier {
@@ -45,7 +46,7 @@ void main() {
               ),
             ],
           ),
-          unmatchedProvider.overrideWith(
+          scrapeItemsProvider('unmatched').overrideWith(
             (ref) async => const [
               UnmatchedItem(id: 5, title: '未识别影片', year: 2020),
             ],
@@ -76,5 +77,51 @@ void main() {
     expect(find.text('扫描全部'), findsOneWidget);
     expect(find.text('未匹配条目'), findsOneWidget);
     expect(find.text('未识别影片'), findsOneWidget);
+  });
+
+  testWidgets('match-state filter switches the item list', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          scrapeSettingsProvider.overrideWith(
+            (ref) async => const ScrapeSettings(keySet: true),
+          ),
+          librariesProvider.overrideWith((ref) async => const []),
+          scrapeItemsProvider('unmatched').overrideWith(
+            (ref) async => const [
+              UnmatchedItem(id: 5, title: '未识别影片'),
+            ],
+          ),
+          scrapeItemsProvider('auto').overrideWith(
+            (ref) async => const [
+              UnmatchedItem(id: 6, title: '自动匹配影片', state: 'auto'),
+            ],
+          ),
+          scrapeStatusProvider.overrideWith(
+            () => _FixedScrapeStatus(const ScrapeStatus(tmdb: true)),
+          ),
+          i18nProvider.overrideWithValue(I18n('zh')),
+        ],
+        child: MaterialApp(
+          theme: meowTheme(Brightness.dark),
+          home: const Scaffold(body: ScrapeSettingsPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('未识别影片'), findsOneWidget);
+
+    // TMDB language, library kind, then the match-state filter.
+    await tester.tap(find.byType(LumenSelect<String>).at(2));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自动匹配'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('自动匹配影片'), findsOneWidget);
   });
 }

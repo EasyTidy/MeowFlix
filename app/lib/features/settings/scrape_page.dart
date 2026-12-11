@@ -10,6 +10,7 @@ import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
 import '../../core/widgets/message_view.dart';
 import '../../core/window/window_dialogs.dart';
+import 'scrape_match_dialog.dart';
 import 'settings_widgets.dart';
 
 /// TMDB settings, library folders and scan progress. Scraper settings live in
@@ -40,6 +41,9 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
 
   bool _initialized = false;
   bool _saving = false;
+
+  /// Match-state filter for the item list: '', unmatched, auto, manual, failed.
+  String _filterState = 'unmatched';
 
   String _tmdbKey = '';
   String _tmdbApi = '';
@@ -216,10 +220,10 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     final i18n = ref.watch(i18nProvider);
     final settingsAsync = ref.watch(scrapeSettingsProvider);
     final librariesAsync = ref.watch(librariesProvider);
-    final unmatchedAsync = ref.watch(unmatchedProvider);
+    final itemsAsync = ref.watch(scrapeItemsProvider(_filterState));
     final status = ref.watch(scrapeStatusProvider);
     ref.listen<int>(libraryRevisionProvider, (_, __) {
-      ref.invalidate(unmatchedProvider);
+      ref.invalidate(scrapeItemsProvider);
       ref.invalidate(librariesProvider);
     });
 
@@ -252,35 +256,36 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
           data: (libraries) => _librariesSection(i18n, libraries),
         ),
         _scanSection(i18n, status),
-        unmatchedAsync.when(
+        itemsAsync.when(
           loading: () => const SizedBox.shrink(),
           error: (error, _) => SettingsNotice(text: '$error', error: true),
-          data: (items) => _unmatchedSection(i18n, items),
+          data: (items) => _itemsSection(i18n, items),
         ),
       ],
     );
   }
 
   Future<void> _openMatch(UnmatchedItem item) async {
-    final hit = await showDialog<ScrapeHit>(
-      context: context,
-      builder: (_) => _MatchDialog(item: item),
-    );
-    if (hit == null) return;
+    final tmdbId = await showScrapeMatchDialog(context, title: item.title);
+    if (tmdbId == null) return;
     try {
       await ref.read(apiClientProvider).post<void>(
             'api/scrape/match',
-            body: {'id': item.id, 'tmdb_id': hit.id},
+            body: {'id': item.id, 'tmdb_id': tmdbId},
           );
-      ref.invalidate(unmatchedProvider);
+      ref.invalidate(scrapeItemsProvider);
       _toast(ref.read(i18nProvider).t('settings.matchQueued'));
     } on Object catch (error) {
       _toast('$error');
     }
   }
 
-  String _stateLabel(I18n i18n, String state) =>
-      state == 'failed' ? i18n.t('settings.stateFailed') : i18n.t('settings.stateUnmatched');
+  String _stateLabel(I18n i18n, String state) => switch (state) {
+        'failed' => i18n.t('settings.stateFailed'),
+        'auto' => i18n.t('settings.stateAuto'),
+        'manual' => i18n.t('settings.stateManual'),
+        _ => i18n.t('settings.stateUnmatched'),
+      };
 
   /// 36×48 的海报缩略：行高 64 里放得下，也不喧宾夺主。
   Widget _thumb(ImageRef? ref, {required IconData fallback}) {
@@ -294,11 +299,25 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     );
   }
 
-  Widget _unmatchedSection(I18n i18n, List<UnmatchedItem> items) {
+  Widget _itemsSection(I18n i18n, List<UnmatchedItem> items) {
     final p = LumenPalette.of(context);
     return SettingsSection(
       title: i18n.t('settings.unmatched'),
       children: [
+        SettingsField(
+          label: i18n.t('settings.filterState'),
+          child: SettingsSelect<String>(
+            value: _filterState,
+            options: [
+              ('unmatched', i18n.t('settings.stateUnmatched')),
+              ('auto', i18n.t('settings.stateAuto')),
+              ('manual', i18n.t('settings.stateManual')),
+              ('failed', i18n.t('settings.stateFailed')),
+              ('', i18n.t('settings.stateAll')),
+            ],
+            onChanged: (value) => setState(() => _filterState = value),
+          ),
+        ),
         if (items.isEmpty)
           SettingsRow(
             label: i18n.t('settings.unmatchedEmpty'),
@@ -331,7 +350,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
               variant: LumenButtonVariant.ghost,
               size: LumenButtonSize.medium,
               icon: Icons.refresh,
-              onPressed: () => ref.invalidate(unmatchedProvider),
+              onPressed: () => ref.invalidate(scrapeItemsProvider),
             ),
           ],
         ),
@@ -614,149 +633,3 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   }
 }
 
-/// TMDB search dialog for one unmatched item. Picking a result returns it to
-/// the caller, which posts the manual match.
-class _MatchDialog extends ConsumerStatefulWidget {
-  const _MatchDialog({required this.item});
-
-  final UnmatchedItem item;
-
-  @override
-  ConsumerState<_MatchDialog> createState() => _MatchDialogState();
-}
-
-class _MatchDialogState extends ConsumerState<_MatchDialog> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.item.title);
-  late String _query = widget.item.title.trim();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _search() {
-    final query = _controller.text.trim();
-    if (query != _query) setState(() => _query = query);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final i18n = ref.watch(i18nProvider);
-    final p = LumenPalette.of(context);
-    final results = ref.watch(scrapeSearchProvider(_query));
-
-    return AlertDialog(
-      title: Text(i18n.t('settings.match')),
-      content: SizedBox(
-        width: 560,
-        height: 480,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: LumenTextField(
-                    controller: _controller,
-                    hint: i18n.t('settings.searchTMDB'),
-                    onSubmitted: (_) => _search(),
-                  ),
-                ),
-                const SizedBox(width: LumenSpace.sm),
-                LumenButton(
-                  label: i18n.t('settings.search'),
-                  variant: LumenButtonVariant.secondary,
-                  size: LumenButtonSize.medium,
-                  icon: Icons.search,
-                  onPressed: _search,
-                ),
-              ],
-            ),
-            const SizedBox(height: LumenSpace.md),
-            Expanded(
-              child: results.when(
-                loading: () => const Center(
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                ),
-                error: (error, _) => Center(
-                  child: Text(
-                    '$error',
-                    style: SettingsText.secondary(context)
-                        .copyWith(color: p.danger),
-                  ),
-                ),
-                data: (hits) {
-                  if (hits.isEmpty) {
-                    return Center(
-                      child: Text(
-                        i18n.t('settings.noResults'),
-                        style: SettingsText.secondary(context),
-                      ),
-                    );
-                  }
-                  return ListView.separated(
-                    itemCount: hits.length,
-                    separatorBuilder: (_, __) =>
-                        Divider(height: 1, color: p.hairline),
-                    itemBuilder: (context, index) {
-                      final hit = hits[index];
-                      final subtitle = [
-                        if (hit.year > 0) '${hit.year}',
-                        if (hit.overview.isNotEmpty) hit.overview,
-                      ].join(' · ');
-                      return ListTile(
-                        leading: ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: SizedBox(
-                            width: 40,
-                            height: 60,
-                            child: MeowImage(
-                              ref: hit.poster == null || hit.poster!.isEmpty
-                                  ? null
-                                  : ImageRef(path: hit.poster!),
-                              width: 80,
-                              icon: Icons.movie_outlined,
-                            ),
-                          ),
-                        ),
-                        title: Text(
-                          hit.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: SettingsText.body(context),
-                        ),
-                        subtitle: subtitle.isEmpty
-                            ? null
-                            : Text(
-                                subtitle,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: SettingsText.secondary(context),
-                              ),
-                        onTap: () => Navigator.of(context).pop(hit),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        LumenButton(
-          label: i18n.t('common.cancel'),
-          variant: LumenButtonVariant.ghost,
-          size: LumenButtonSize.medium,
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ],
-    );
-  }
-}

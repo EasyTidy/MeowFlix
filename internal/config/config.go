@@ -144,6 +144,10 @@ type UIConfig struct {
 	// Backdrop selects the desktop window material: off (solid paper, the
 	// default) or mica (Windows 11 22H2+; ignored elsewhere).
 	Backdrop string `yaml:"backdrop" json:"backdrop"`
+	// Font selects the desktop shell font. Only the Windows shell honours it;
+	// other platforms keep their native stack. Empty = the bundled Source Han
+	// Sans (思源黑体 / Noto Sans SC); otherwise one of Fonts (a system family).
+	Font string `yaml:"font" json:"font"`
 }
 
 // Shells are the ui.shell values.
@@ -151,6 +155,11 @@ var Shells = []string{"auto", "flutter", "web"}
 
 // Backdrops are the ui.backdrop values.
 var Backdrops = []string{"off", "mica"}
+
+// Fonts are the ui.font values the Windows shell offers as system fonts.
+// The bundled Source Han Sans is the default and is selected by leaving
+// ui.font empty.
+var Fonts = []string{"microsoft_yahei", "simsun", "simhei", "dengxian", "kaiti", "fangsong"}
 
 // languageTag accepts "auto" or a BCP-47 style tag: zh, en, ja, zh-CN, pt-BR.
 // The daemon itself only ships Chinese and English copy, but the settings page
@@ -477,6 +486,9 @@ func (u UIConfig) Validate() error {
 	}
 	if u.Backdrop != "" && !slices.Contains(Backdrops, u.Backdrop) {
 		return fmt.Errorf("ui.backdrop must be one of %s, got %q", strings.Join(Backdrops, "|"), u.Backdrop)
+	}
+	if u.Font != "" && !slices.Contains(Fonts, u.Font) {
+		return fmt.Errorf("ui.font must be one of %s, got %q", strings.Join(Fonts, "|"), u.Font)
 	}
 	if !u.Enabled {
 		return nil
