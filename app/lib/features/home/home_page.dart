@@ -246,7 +246,7 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                                       colors: [
                                         lightTheme
                                             ? Colors.white
-                                                .withValues(alpha: 0.55)
+                                                .withValues(alpha: 0.35)
                                             : tokens.stageScrim
                                                 .withValues(alpha: 0.55),
                                         lightTheme

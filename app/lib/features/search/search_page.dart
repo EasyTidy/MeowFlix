@@ -44,18 +44,15 @@ typedef SearchRequest = ({
   bool useServer,
 });
 
-final searchResultsProvider =
-    FutureProvider.autoDispose.family<List<MediaItem>, SearchRequest>(
-        (ref, request) {
-  final q = request.query.trim();
-  final kinds = parseKinds(request.kinds) ?? defaultSearchKinds;
-  if (q.isEmpty || kinds.isEmpty) return const <MediaItem>[];
-  return ref.watch(searchSourceProvider(request.useServer)).search(
-        q,
-        byPerson: request.byPerson,
-        kinds: kinds,
-      );
-}, dependencies: [searchSourceProvider, sessionProvider]);
+final searchResultsProvider = FutureProvider.autoDispose
+    .family<List<MediaItem>, SearchRequest>((ref, request) {
+      final q = request.query.trim();
+      final kinds = parseKinds(request.kinds) ?? defaultSearchKinds;
+      if (q.isEmpty || kinds.isEmpty) return const <MediaItem>[];
+      return ref
+          .watch(searchSourceProvider(request.useServer))
+          .search(q, byPerson: request.byPerson, kinds: kinds);
+    }, dependencies: [searchSourceProvider, sessionProvider]);
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({
@@ -159,7 +156,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     // rebuild the page; keep the caret in the field so the user can refine
     // the query without clicking again.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus.requestFocus();
+      if (mounted && _focus.context != null) _focus.requestFocus();
     });
   }
 
@@ -222,7 +219,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       final i18n = ref.read(i18nProvider);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(i18n.t('settings.sourceSwitchFailed', {'msg': '$error'})),
+          content: Text(
+            i18n.t('settings.sourceSwitchFailed', {'msg': '$error'}),
+          ),
         ),
       );
     }
@@ -231,7 +230,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void _clear() {
     _controller.clear();
     _submit('');
-    _focus.requestFocus();
+    if (_focus.context != null) _focus.requestFocus();
   }
 
   @override
@@ -247,6 +246,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Widget build(BuildContext context) {
     final i18n = ref.watch(i18nProvider);
     final tokens = context.tokens;
+    // In the side layout the rail owns the search input, so the page only
+    // draws the filters and the results.
+    final sideSearch = ref.watch(pageChromeProvider('/search')).isSide;
     final request = (
       query: _query,
       byPerson: _byPerson,
@@ -261,56 +263,68 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Align(
-            alignment: Alignment.center,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: TextField(
-                controller: _controller,
-                focusNode: _focus,
-                autofocus: true,
-                // Enter submits instead of dropping focus; the field stays
-                // usable for refining the query.
-                onEditingComplete: () {},
-                // Desktop Flutter selects the whole field on focus, which
-                // after a submit looks like the query was highlighted for
-                // replacement. Keep the caret where the user left it.
-                selectAllOnFocus: false,
-                textInputAction: TextInputAction.search,
-                onSubmitted: _submit,
-                style: TextStyle(color: tokens.text, fontSize: 14),
-                decoration: InputDecoration(
-                  hintText: i18n.t('search.hint'),
-                  hintStyle: TextStyle(color: tokens.muted, fontSize: 14),
-                  prefixIcon: Icon(Icons.search, size: 20, color: tokens.muted),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          icon: Icon(Icons.clear, size: 18, color: tokens.muted),
-                          onPressed: _clear,
-                        ),
-                  filled: true,
-                  fillColor: tokens.card,
-                  isDense: true,
-                  contentPadding:
-                      const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(999),
-                    borderSide: BorderSide(color: tokens.border),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(999),
-                    borderSide: BorderSide(color: tokens.border),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(999),
-                    borderSide: BorderSide(color: tokens.focus, width: 1.4),
+          if (!sideSearch) ...[
+            Align(
+              alignment: Alignment.center,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: TextField(
+                  controller: _controller,
+                  focusNode: _focus,
+                  autofocus: true,
+                  // Enter submits instead of dropping focus; the field stays
+                  // usable for refining the query.
+                  onEditingComplete: () {},
+                  // Desktop Flutter selects the whole field on focus, which
+                  // after a submit looks like the query was highlighted for
+                  // replacement. Keep the caret where the user left it.
+                  selectAllOnFocus: false,
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: _submit,
+                  style: TextStyle(color: tokens.text, fontSize: 14),
+                  decoration: InputDecoration(
+                    hintText: i18n.t('search.hint'),
+                    hintStyle: TextStyle(color: tokens.muted, fontSize: 14),
+                    prefixIcon: Icon(
+                      Icons.search,
+                      size: 20,
+                      color: tokens.muted,
+                    ),
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: Icon(
+                              Icons.clear,
+                              size: 18,
+                              color: tokens.muted,
+                            ),
+                            onPressed: _clear,
+                          ),
+                    filled: true,
+                    fillColor: tokens.card,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      vertical: 14,
+                      horizontal: 8,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(999),
+                      borderSide: BorderSide(color: tokens.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(999),
+                      borderSide: BorderSide(color: tokens.border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(999),
+                      borderSide: BorderSide(color: tokens.focus, width: 1.4),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
+            const SizedBox(height: 12),
+          ],
           _filters(i18n, tokens),
           const SizedBox(height: 14),
           if (_byPerson && _query.isNotEmpty) ...[
@@ -372,7 +386,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _serverPicker(EmbyServers saved) {
-    final options = [for (final server in saved.servers) (server.id, server.name)];
+    final options = [
+      for (final server in saved.servers) (server.id, server.name),
+    ];
     if (options.isEmpty) return const SizedBox.shrink();
     final current = _serverId != 0 ? _serverId : (saved.selected?.id ?? 0);
     final known = options.any((option) => option.$1 == current);
@@ -437,8 +453,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 padding: const EdgeInsets.only(bottom: 24),
                 gridDelegate: meowGridDelegate,
                 itemCount: items.length,
-                itemBuilder: (context, index) =>
-                    MediaCard(item: items[index]),
+                itemBuilder: (context, index) => MediaCard(item: items[index]),
               ),
             ),
           ],

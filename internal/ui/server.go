@@ -67,18 +67,20 @@ type Status struct {
 	Nav            string   `json:"nav"`      // ui.nav: top | side
 	// TopFade / Ambient mirror library.top_fade and library.ambient so the
 	// shell can style the top bar and the page fades.
-	TopFade     bool                 `json:"top_fade"`
-	Ambient     string               `json:"ambient,omitempty"`
-	Backdrop    string               `json:"backdrop,omitempty"` // ui.backdrop: off | mica
-	Font        string               `json:"font,omitempty"`     // ui.font: "" (bundled) | system family
-	Emby        *EmbyStatus          `json:"emby,omitempty"`
-	Connected   bool                 `json:"connected"` // authenticated with the media server
-	Local       bool                 `json:"local"`     // scraped local library available
-	LocalItems  int                  `json:"local_items,omitempty"`
-	NowPlaying  *playback.NowPlaying `json:"now_playing,omitempty"`
-	Update      *update.Result       `json:"update,omitempty"`
-	UpdateError string               `json:"update_error,omitempty"`
-	Updating    bool                 `json:"updating"`
+	TopFade        bool                 `json:"top_fade"`
+	Ambient        string               `json:"ambient,omitempty"`
+	Backdrop       string               `json:"backdrop,omitempty"`         // ui.backdrop: off | mica
+	Font           string               `json:"font,omitempty"`             // ui.font: "" (bundled) | system family
+	ImageCache     bool                 `json:"image_cache"`                // ui.image_cache
+	ImageCacheDays int                  `json:"image_cache_days,omitempty"` // ui.image_cache_days
+	Emby           *EmbyStatus          `json:"emby,omitempty"`
+	Connected      bool                 `json:"connected"` // authenticated with the media server
+	Local          bool                 `json:"local"`     // scraped local library available
+	LocalItems     int                  `json:"local_items,omitempty"`
+	NowPlaying     *playback.NowPlaying `json:"now_playing,omitempty"`
+	Update         *update.Result       `json:"update,omitempty"`
+	UpdateError    string               `json:"update_error,omitempty"`
+	Updating       bool                 `json:"updating"`
 }
 
 // EmbyStatus is the state of the optional Emby casting plugin, shown in the

@@ -57,27 +57,6 @@ class TopNav extends ConsumerWidget {
   /// Translucent on top of the shell's backdrop blur once a page scrolls.
   final bool frosted;
 
-  /// Pages opened on top of the main sections get a back arrow in the bar.
-  static bool _isInnerPage(String location) =>
-      location.startsWith('/item/') ||
-      location.startsWith('/collection/') ||
-      location.startsWith('/search');
-
-  static void _goBack(BuildContext context, WidgetRef ref) {
-    // The route stack is replaced on every navigation, so the recorded trail
-    // is the only reliable answer to "where did I come from".
-    final target = ref.read(navHistoryProvider.notifier).takeBack();
-    if (target != null) {
-      context.go(target);
-      return;
-    }
-    if (context.canPop()) {
-      context.pop();
-      return;
-    }
-    context.go('/home');
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
@@ -140,12 +119,12 @@ class TopNav extends ConsumerWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (_isInnerPage(location)) ...[
+                          if (isInnerPage(location)) ...[
                             _ToolIcon(
                               icon: Icons.arrow_back_rounded,
                               tooltip: i18n.t('common.back'),
                               overStage: overStage,
-                              onTap: () => _goBack(context, ref),
+                              onTap: () => goBack(context, ref),
                             ),
                             const SizedBox(width: MeowTokens.spaceSm),
                           ],

@@ -148,6 +148,11 @@ type UIConfig struct {
 	// other platforms keep their native stack. Empty = the bundled Source Han
 	// Sans (思源黑体 / Noto Sans SC); otherwise one of Fonts (a system family).
 	Font string `yaml:"font" json:"font"`
+	// ImageCache keeps posters and stills on disk between launches so the
+	// shell does not re-download them every time. ImageCacheDays is the entry
+	// lifetime in days; an entry read near its expiry is renewed silently.
+	ImageCache     bool `yaml:"image_cache" json:"image_cache"`
+	ImageCacheDays int  `yaml:"image_cache_days" json:"image_cache_days"`
 }
 
 // Shells are the ui.shell values.
@@ -160,6 +165,12 @@ var Backdrops = []string{"off", "mica"}
 // The bundled Source Han Sans is the default and is selected by leaving
 // ui.font empty.
 var Fonts = []string{"microsoft_yahei", "simsun", "simhei", "dengxian", "kaiti", "fangsong"}
+
+// Image cache defaults: one month, renewed silently near expiry.
+const (
+	DefaultImageCacheDays = 30
+	MaxImageCacheDays     = 3650
+)
 
 // languageTag accepts "auto" or a BCP-47 style tag: zh, en, ja, zh-CN, pt-BR.
 // The daemon itself only ships Chinese and English copy, but the settings page
@@ -363,7 +374,7 @@ func Default() *Config {
 		Playback: PlaybackConfig{PathCheck: false, OneInstance: false},
 		Players:  PlayersConfig{Default: "mpv", Exe: map[string]string{}},
 		Log:      LogConfig{Level: "info", MaskSensitive: true},
-		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto", Nav: "top", Backdrop: "off"},
+		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto", Nav: "top", Backdrop: "off", ImageCache: true, ImageCacheDays: DefaultImageCacheDays},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
 		Library:  LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}, TopFade: true},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
@@ -489,6 +500,9 @@ func (u UIConfig) Validate() error {
 	}
 	if u.Font != "" && !slices.Contains(Fonts, u.Font) {
 		return fmt.Errorf("ui.font must be one of %s, got %q", strings.Join(Fonts, "|"), u.Font)
+	}
+	if u.ImageCacheDays != 0 && (u.ImageCacheDays < 1 || u.ImageCacheDays > MaxImageCacheDays) {
+		return fmt.Errorf("ui.image_cache_days must be between 1 and %d, got %d", MaxImageCacheDays, u.ImageCacheDays)
 	}
 	if !u.Enabled {
 		return nil

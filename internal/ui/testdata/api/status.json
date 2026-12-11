@@ -5,6 +5,8 @@
   "config_path": "",
   "connected": false,
   "icon": "default",
+  "image_cache": true,
+  "image_cache_days": 30,
   "language": "zh",
   "local": false,
   "nav": "top",

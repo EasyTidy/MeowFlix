@@ -19,7 +19,9 @@ void main() {
         "nav": "side",
         "notes": ["a", "b"],
         "local": true,
-        "connected": false
+        "connected": false,
+        "image_cache": false,
+        "image_cache_days": 90
       }
       ''') as Map<String, dynamic>;
       final status = DaemonStatus.fromJson(json);
@@ -30,6 +32,8 @@ void main() {
       expect(status.notes, ['a', 'b']);
       expect(status.local, isTrue);
       expect(status.connected, isFalse);
+      expect(status.imageCache, isFalse);
+      expect(status.imageCacheDays, 90);
     });
 
     test('missing fields fall back to defaults', () {
@@ -38,6 +42,8 @@ void main() {
       expect(status.state, 'starting');
       expect(status.theme, 'auto');
       expect(status.nav, 'top');
+      expect(status.imageCache, isTrue);
+      expect(status.imageCacheDays, 30);
     });
   });
 

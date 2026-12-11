@@ -15,6 +15,8 @@ class DaemonStatus {
     this.icon = 'classic',
     this.backdrop = '',
     this.font = '',
+    this.imageCache = true,
+    this.imageCacheDays = 30,
     this.error,
     this.notes = const [],
     this.playing = false,
@@ -42,6 +44,12 @@ class DaemonStatus {
   final String icon; // logo style: classic | line | night | screen
   final String backdrop; // off | mica
   final String font; // ui.font: "" (bundled Source Han Sans) | system family
+
+  /// ui.image_cache: keep artwork in the on-disk cache between launches.
+  final bool imageCache;
+
+  /// ui.image_cache_days: how long an on-disk image entry stays valid.
+  final int imageCacheDays;
   final String? error;
   final List<String> notes;
   final bool playing;
@@ -72,6 +80,8 @@ class DaemonStatus {
       icon: json['icon'] as String? ?? 'classic',
       backdrop: json['backdrop'] as String? ?? '',
       font: json['font'] as String? ?? '',
+      imageCache: json['image_cache'] as bool? ?? true,
+      imageCacheDays: (json['image_cache_days'] as num?)?.toInt() ?? 30,
       error: json['error'] as String?,
       notes: (json['notes'] as List?)?.cast<String>() ?? const [],
       playing: json['playing'] as bool? ?? false,

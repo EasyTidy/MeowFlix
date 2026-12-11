@@ -16,6 +16,9 @@ const Map<String, String> enMessages = {
   'nav.collections': 'Collections',
   'nav.search': 'Search',
   'nav.settings': 'Settings',
+  'nav.library': 'Library',
+  'nav.collapse': 'Collapse navigation',
+  'nav.expand': 'Expand navigation',
   'page.home': 'Home',
   'page.recent': 'Recently added',
   'page.movies': 'Movies',
@@ -139,6 +142,13 @@ const Map<String, String> enMessages = {
   'settings.backdrop': 'Window material',
   'settings.backdropHint': 'Mica needs Windows 11 22H2 or newer',
   'settings.font': 'Font',
+  'settings.imageCache': 'Image cache',
+  'settings.imageCacheHint':
+      'Keep posters and stills on disk; lapsed entries are downloaded again',
+  'settings.imageCacheDays': 'Cache lifetime',
+  'settings.imageCacheDaysHint':
+      'Entries are renewed silently when they are close to expiring',
+  'settings.days': '{n} days',
   'option.off': 'Solid',
   'option.mica': 'Mica',
   'option.sourceHanSans': 'Source Han Sans (思源黑体)',

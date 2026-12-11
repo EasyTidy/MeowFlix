@@ -8,6 +8,7 @@ import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/window/window_hover.dart';
+import 'nav_items.dart';
 
 /// The window title strip. On Windows the app draws it (and the window
 /// buttons); on macOS the traffic lights sit in the inset and the buttons are
@@ -17,20 +18,31 @@ import '../../core/window/window_hover.dart';
 /// the top bar (the shell draws the scrim gradient for the whole strip).
 /// [frosted] keeps the bar translucent on top of the shell's backdrop blur.
 class TitleBar extends ConsumerWidget {
-  const TitleBar({super.key, this.overStage = false, this.frosted = false});
+  const TitleBar({
+    super.key,
+    this.overStage = false,
+    this.frosted = false,
+    this.location,
+  });
 
   static const height = 34.0;
   final bool overStage;
   final bool frosted;
 
+  /// Current route. Inner pages get a back arrow; the side layout has no top
+  /// bar to host one.
+  final String? location;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final shell = ref.watch(windowShellProvider);
     final tokens = context.tokens;
+    final i18n = ref.watch(i18nProvider);
     final status = ref.watch(statusProvider);
     final mica = ref.watch(micaEnabledProvider);
-    final headerMuted =
-        overStage ? tokens.stageInk2 : tokens.headerMuted;
+    final headerMuted = overStage ? tokens.stageInk2 : tokens.headerMuted;
+    final showBack = location != null && isInnerPage(location!);
+    final collapsed = ref.watch(sideNavCollapsedProvider);
 
     if (!shell.drawsOwnControls && shell.titleBarInsets == EdgeInsets.zero) {
       // Linux: the system title bar already says "MeowFlix".
@@ -39,8 +51,25 @@ class TitleBar extends ConsumerWidget {
 
     final row = Row(
       children: [
+        // On inner pages the back arrow comes first, then the pane toggle,
+        // then the brand (as in the reference).
+        if (showBack)
+          _TitleIconButton(
+            icon: Icons.arrow_back_rounded,
+            tooltip: i18n.t('common.back'),
+            color: headerMuted,
+            hover: overStage ? tokens.stageChip : tokens.chipHover,
+            onTap: () => goBack(context, ref),
+          ),
+        _TitleIconButton(
+          icon: Icons.menu_rounded,
+          tooltip: collapsed ? i18n.t('nav.expand') : i18n.t('nav.collapse'),
+          color: headerMuted,
+          hover: overStage ? tokens.stageChip : tokens.chipHover,
+          onTap: () => ref.read(sideNavCollapsedProvider.notifier).toggle(),
+        ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          padding: const EdgeInsets.only(left: 4, right: 12),
           child: Row(
             children: [
               BrandLogo(size: 16, style: status?.icon ?? 'classic'),
@@ -73,8 +102,8 @@ class TitleBar extends ConsumerWidget {
       color: overStage
           ? Colors.transparent
           : (mica || frosted
-              ? tokens.headerBg.withValues(alpha: 0.72)
-              : tokens.headerBg),
+                ? tokens.headerBg.withValues(alpha: 0.72)
+                : tokens.headerBg),
       child: shell.dragArea(child: row),
     );
   }
@@ -206,6 +235,58 @@ class _ButtonState extends State<_Button> {
             widget.icon,
             size: 12,
             color: hovered && widget.isClose ? tokens.accentInk : widget.color,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact icon button for the side layout's title strip. It sits in the drag
+/// area, so it is a plain gesture target (no ink) and has its own hover.
+class _TitleIconButton extends StatefulWidget {
+  const _TitleIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.color,
+    required this.hover,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final Color color;
+  final Color hover;
+  final VoidCallback onTap;
+
+  @override
+  State<_TitleIconButton> createState() => _TitleIconButtonState();
+}
+
+class _TitleIconButtonState extends State<_TitleIconButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 6, right: 2),
+      child: Tooltip(
+        message: widget.tooltip,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: GestureDetector(
+            onTap: widget.onTap,
+            child: Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: _hover ? widget.hover : Colors.transparent,
+                borderRadius: LumenRadius.rXs,
+              ),
+              child: Icon(widget.icon, size: 16, color: widget.color),
+            ),
           ),
         ),
       ),

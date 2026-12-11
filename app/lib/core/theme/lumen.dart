@@ -29,10 +29,12 @@ abstract final class LumenColors {
 /// 浅色映射必须是顶层类：Dart 不允许在类中声明类，设计目录里的
 /// `LumenColors.Light` 无法通过编译。语义不变，只是换了存放位置。
 abstract final class LumenColorsLight {
-  static const void_ = Color(0xFFF6F5F2);
-  static const surface = Color(0xFFFFFFFF);
-  static const surfaceRaised = Color(0xFFFBFAF7);
-  static const surfaceOverlay = Color(0xFFFFFFFF);
+  // 浅色不追求纯白：纯白在页面上会显得刺眼，改用一组暖米灰，
+  // 侧栏/顶栏/弹层分别比画布亮一档。
+  static const void_ = Color(0xFFF2F0EA);
+  static const surface = Color(0xFFFAF8F3);
+  static const surfaceRaised = Color(0xFFF2EFE9);
+  static const surfaceOverlay = Color(0xFFFCFAF6);
   static const hairline = Color(0x14000000);
   static const hairlineStrong = Color(0x29000000);
   static const textPrimary = Color(0xFF14161B);

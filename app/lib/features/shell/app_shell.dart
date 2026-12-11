@@ -70,7 +70,7 @@ class AppShell extends ConsumerWidget {
     if (chrome.isSide) {
       body = Column(
         children: [
-          const TitleBar(),
+          TitleBar(location: location),
           const StatusBanner(),
           Expanded(
             child: Row(

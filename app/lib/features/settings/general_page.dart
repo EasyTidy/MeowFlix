@@ -31,6 +31,14 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
     if (!languages.contains(language)) {
       languages.add(language);
     }
+    // A hand-edited config may hold a lifetime that is not one of the presets;
+    // keep it selectable instead of silently showing a different value.
+    final cacheDays = draft.getInt('ui', 'image_cache_days', 30);
+    final cacheDayOptions = [7, 15, 30, 60, 90, 180, 365];
+    if (!cacheDayOptions.contains(cacheDays)) {
+      cacheDayOptions.add(cacheDays);
+      cacheDayOptions.sort();
+    }
 
     return [
       SettingsSection(
@@ -119,6 +127,27 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
               onChanged: (v) => setState(() => draft.set('ui', 'backdrop', v)),
             ),
           ),
+          SettingsToggle(
+            label: i18n.t('settings.imageCache'),
+            helper: i18n.t('settings.imageCacheHint'),
+            value: draft.get('ui', 'image_cache', true),
+            onChanged: (v) =>
+                setState(() => draft.set('ui', 'image_cache', v)),
+          ),
+          if (draft.get('ui', 'image_cache', true))
+            SettingsField(
+              label: i18n.t('settings.imageCacheDays'),
+              helper: i18n.t('settings.imageCacheDaysHint'),
+              child: SettingsSelect<int>(
+                value: cacheDays,
+                options: [
+                  for (final days in cacheDayOptions)
+                    (days, i18n.t('settings.days', {'n': days})),
+                ],
+                onChanged: (v) =>
+                    setState(() => draft.set('ui', 'image_cache_days', v)),
+              ),
+            ),
         ],
       ),
       SettingsSection(

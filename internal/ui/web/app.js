@@ -47,6 +47,8 @@ const SECTIONS = [
       options: [["classic", t("经典")], ["screen", t("屏幕猫")], ["line", t("线条")], ["night", t("夜猫")]] },
     { path: "ui.enabled", label: t("启用设置页"), type: "bool", hint: t("关闭后只能编辑配置文件来修改设置") },
     { path: "ui.listen", label: t("设置页监听地址"), type: "text", hint: t("只能是本机回环地址，如 127.0.0.1:18096") },
+    { path: "ui.image_cache", label: t("图片缓存"), type: "bool", hint: t("海报与剧照缓存到本地，减少重复网络请求") },
+    { path: "ui.image_cache_days", label: t("缓存时长（天）"), type: "number", min: 1, hint: t("默认 30 天，快到期时自动续期") },
   ]},
   { title: t("自动更新"), tab: "general", fields: [
     { path: "update.enabled", label: t("定期检查更新"), type: "bool" },

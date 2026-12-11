@@ -27,3 +27,21 @@ func TestUIConfigLanguageValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestUIConfigImageCache(t *testing.T) {
+	// Missing key: Default() fills in one month, and an explicit 0 also means
+	// "unspecified" so old configs keep working.
+	if got := Default().UI; !got.ImageCache || got.ImageCacheDays != DefaultImageCacheDays {
+		t.Fatalf("defaults = %+v, want image cache on and %d days", got, DefaultImageCacheDays)
+	}
+	for _, days := range []int{0, 1, 30, MaxImageCacheDays} {
+		if err := (UIConfig{ImageCacheDays: days}).Validate(); err != nil {
+			t.Errorf("days %d: %v", days, err)
+		}
+	}
+	for _, days := range []int{-1, MaxImageCacheDays + 1} {
+		if err := (UIConfig{ImageCacheDays: days}).Validate(); err == nil {
+			t.Errorf("days %d accepted", days)
+		}
+	}
+}

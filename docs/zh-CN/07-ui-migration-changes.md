@@ -1097,3 +1097,19 @@ TMDB 合集是从刮削结果派生出来的（`items.collection_id`），每次
 | `flutter analyze` / `flutter test` | No issues；124 / 124（新增 5 例顶栏：三段位置、图标化、菜单内容、菜单不出界、窗口按钮不重叠） |
 | 真机 | 首页顶栏如图：`MeowFlix dev` 靠左、导航正中、右侧搜索/齿轮/媒体库 + 最小化/最大化/关闭，互不重叠 |
 
+
+## 31. 图片磁盘缓存与设置项（2026-12-11）
+
+**缓存格式**：`<配置目录>/cache/images/<16 位 FNV-1a>.mfc`。文件不是裸图片，而是自描述容器：8 字节魔数 `MFCIMG01`、元数据长度、载荷 FNV-1a 校验和、JSON 元数据（URL、创建/过期/续期时间）、原始图片字节。扩展名与魔数让图片查看器、缩略图服务不会把它当成图片，只有本程序会读写。
+
+**TTL 与续期**：默认 30 天（`ui.image_cache_days`）。读取命中时，如果剩余有效期 ≤ 7 天，就在原地把过期时间延长 30 天，不回源、不联网；每个周期只续一次。软件关闭期间没有读取，条目到期后下次启动 `purgeExpired()` 删除，用到时重新下载。
+
+**缓存键**：只取 URL 的 path + query，丢掉回环地址和端口，daemon 换端口后缓存仍然有效。
+
+**设置项**：`ui.image_cache`（默认 true）与 `ui.image_cache_days`（默认 30，1–3650）。Flutter「设置 → 常规 → 界面与语言」新增「图片缓存」开关与「缓存时长」下拉；状态事件把两个值发给界面，`imageCacheSettingsProvider` 只在值变化时重建缓存。网页设置页同步加了两个字段。
+
+| 检查 | 结果 |
+|---|---|
+| `go build ./...` / `go test ./...` | 全通过（新增 1 例 image cache 配置校验；API 契约 `status.json` 增加 `image_cache` / `image_cache_days`） |
+| `flutter analyze` / `flutter test` | No issues；142 / 142（新增 8 例磁盘缓存：容器往返、过期删除、静默续期、启动清理、损坏条目、无魔数、不同 URL、缓存键） |
+| 真机 | 首页加载后生成 16 个 `.mfc`（约 1.1 MB），魔数 `MFCIMG01`，`expires = created + 30 天`；重启前后 17 → 17 个文件，重写 0、新增 0，全部命中磁盘缓存 |

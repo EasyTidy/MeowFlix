@@ -177,8 +177,8 @@ type Daemon struct {
 
 	mu           sync.Mutex // guards trayT, trayStarting, st and libraryRev
 	trayT        tray.Tray
-	trayStarting bool // a background tray.Start is in flight
-	libraryRev int64 // bumped on library changes; part of the event snapshot
+	trayStarting bool  // a background tray.Start is in flight
+	libraryRev   int64 // bumped on library changes; part of the event snapshot
 
 	windowJobMu sync.Mutex
 	windowJob   *killJob
@@ -201,6 +201,8 @@ type Daemon struct {
 		ambient        string // library.ambient: follow | theme
 		backdrop       string // ui.backdrop: off | mica
 		font           string // ui.font: "" (bundled) | system family
+		imageCache     bool   // ui.image_cache
+		imageCacheDays int    // ui.image_cache_days
 		updateCfg      config.UpdateConfig
 	}
 }
@@ -504,6 +506,11 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 		d.st.topFade, d.st.ambient = cfg.Library.TopFade, cfg.Library.Ambient
 		d.st.backdrop = cfg.UI.Backdrop
 		d.st.font = cfg.UI.Font
+		d.st.imageCache = cfg.UI.ImageCache
+		d.st.imageCacheDays = cfg.UI.ImageCacheDays
+		if d.st.imageCacheDays <= 0 {
+			d.st.imageCacheDays = config.DefaultImageCacheDays
+		}
 	})
 	d.relabelTray()
 	if old == nil || old.UI != cfg.UI {
@@ -1270,6 +1277,8 @@ func (d *Daemon) Status(lang string) ui.Status {
 		Ambient:        d.st.ambient,
 		Backdrop:       d.st.backdrop,
 		Font:           d.st.font,
+		ImageCache:     d.st.imageCache,
+		ImageCacheDays: d.st.imageCacheDays,
 		Emby:           embyStatus(d.curApp.Load()),
 		Connected:      a != nil && a.Library() != nil,
 		Local:          d.local.Load() != nil,

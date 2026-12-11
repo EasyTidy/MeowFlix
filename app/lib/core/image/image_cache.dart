@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -8,16 +10,18 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api_client.dart';
 import '../models/media.dart';
 import '../providers.dart'
-    show apiClientProvider, mediaSourceProvider, sessionProvider;
+    show apiClientProvider, mediaSourceProvider, sessionProvider, statusProvider;
 import '../theme/tokens.dart';
+import 'disk_image_cache.dart';
 
 /// Bounded in-memory cache of poster bytes. A 5,000-item grid only ever has a
 /// few dozen cells on screen, so keeping the last [_maxEntries] is enough to
 /// avoid re-fetching while scrolling without letting memory grow forever.
 class ImageCache {
-  ImageCache(this._client);
+  ImageCache(this._client, {this.disk});
 
   final ApiClient _client;
+  final DiskImageCache? disk;
   final Dio _dio = Dio();
   final LinkedHashMap<String, Uint8List> _entries =
       LinkedHashMap<String, Uint8List>();
@@ -27,10 +31,20 @@ class ImageCache {
 
   int get length => _entries.length;
 
-  Uint8List? peek(Uri uri) => _entries[uri.toString()];
+  /// The loopback port can change between daemon runs, so only path + query
+  /// identify an image; dropping the origin keeps the on-disk cache useful
+  /// across launches.
+  static String cacheKey(Uri uri) {
+    if (uri.scheme == 'http' || uri.scheme == 'https') {
+      return uri.hasQuery ? '${uri.path}?${uri.query}' : uri.path;
+    }
+    return uri.toString();
+  }
+
+  Uint8List? peek(Uri uri) => _entries[cacheKey(uri)];
 
   Future<Uint8List?> load(Uri uri) {
-    final key = uri.toString();
+    final key = cacheKey(uri);
     final cached = _entries[key];
     if (cached != null) return Future.value(cached);
     final pending = _inflight[key];
@@ -42,6 +56,16 @@ class ImageCache {
   }
 
   Future<Uint8List?> _fetch(String key, Uri uri) async {
+    // The disk layer outlives the process; a hit here is returned without
+    // touching the daemon at all. A broken cache must never stop the network
+    // path, so failures here are swallowed separately.
+    try {
+      final stored = await disk?.read(key);
+      if (stored != null && stored.isNotEmpty) return _remember(key, stored);
+    } catch (_) {
+      // Fall through to the daemon.
+    }
+
     try {
       final resp = await _dio.get<List<int>>(
         uri.toString(),
@@ -53,10 +77,8 @@ class ImageCache {
       final data = resp.data;
       if (data == null || data.isEmpty) return null;
       final bytes = Uint8List.fromList(data);
-      _entries[key] = bytes;
-      while (_entries.length > _maxEntries) {
-        _entries.remove(_entries.keys.first);
-      }
+      _remember(key, bytes);
+      unawaited(disk?.write(key, bytes));
       return bytes;
     } catch (_) {
       return null;
@@ -65,12 +87,55 @@ class ImageCache {
     }
   }
 
+  Uint8List _remember(String key, Uint8List bytes) {
+    _entries[key] = bytes;
+    while (_entries.length > _maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+    return bytes;
+  }
+
   void clear() => _entries.clear();
 }
 
+/// Image disk-cache settings from the daemon status (`ui.image_cache` and
+/// `ui.image_cache_days`). Dart records compare by value, so the image cache
+/// is rebuilt only when one of these two values changes, not on every status
+/// event.
+final imageCacheSettingsProvider = Provider<({bool enabled, int days})>((ref) {
+  final status = ref.watch(statusProvider);
+  final days = status?.imageCacheDays ?? 30;
+  return (
+    enabled: status?.imageCache ?? true,
+    days: days > 0 ? days : 30,
+  );
+});
+
 final imageCacheProvider = Provider<ImageCache>((ref) {
-  return ImageCache(ref.watch(apiClientProvider));
+  final session = ref.watch(sessionProvider);
+  final settings = ref.watch(imageCacheSettingsProvider);
+  DiskImageCache? disk;
+  if (settings.enabled) {
+    disk = DiskImageCache(
+      directory: _imageCacheDirectory(session.configPath),
+      ttl: Duration(days: settings.days),
+    );
+    // Creates the directory and drops entries that lapsed while the app was
+    // closed; runs in the background so the first frame is not blocked.
+    unawaited(disk.prepare());
+  }
+  return ImageCache(ref.watch(apiClientProvider), disk: disk);
 }, dependencies: [apiClientProvider, sessionProvider]);
+
+/// `<config dir>/cache/images`. The config directory is the app's data
+/// directory (instance record, log, database all live there), so this cache is
+/// cleaned up with the rest of the app's state.
+Directory _imageCacheDirectory(String configPath) {
+  final root = File(configPath).absolute.parent.path;
+  return Directory(
+    '$root${Platform.pathSeparator}cache${Platform.pathSeparator}images',
+  );
+}
 
 /// A poster/backdrop cell that shows a neutral tile until the bytes arrive.
 /// Failures stay neutral instead of surfacing an error, so one missing image
