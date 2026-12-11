@@ -49,31 +49,35 @@ const APIVersion = 1
 
 // Status is the daemon state shown on the page.
 type Status struct {
-	APIVersion     int                  `json:"api_level"`
-	Version        string               `json:"version"`
-	Commit         string               `json:"commit"`
-	BuildDate      string               `json:"build_date"`
-	ConfigPath     string               `json:"config_path"`
-	State          string               `json:"state"` // starting | running | retrying | config_error | stopped
-	Error          string               `json:"error,omitempty"`
-	Playing        bool                 `json:"playing"`
-	PendingReload  bool                 `json:"pending_reload"`
-	PendingRestart bool                 `json:"pending_restart"`
-	Notes          []string             `json:"notes,omitempty"`
-	EnvOverrides   []string             `json:"env_overrides,omitempty"`
-	Icon           string               `json:"icon"`     // logo style in use
-	Theme          string               `json:"theme"`    // ui.theme: auto | light | dark
-	Language       string               `json:"language"` // ui.language: auto | zh | en
-	Nav            string               `json:"nav"`      // ui.nav: top | side
-	Backdrop       string               `json:"backdrop,omitempty"` // ui.backdrop: off | mica
-	Emby           *EmbyStatus          `json:"emby,omitempty"`
-	Connected      bool                 `json:"connected"` // authenticated with the media server
-	Local          bool                 `json:"local"`     // scraped local library available
-	LocalItems     int                  `json:"local_items,omitempty"`
-	NowPlaying     *playback.NowPlaying `json:"now_playing,omitempty"`
-	Update         *update.Result       `json:"update,omitempty"`
-	UpdateError    string               `json:"update_error,omitempty"`
-	Updating       bool                 `json:"updating"`
+	APIVersion     int      `json:"api_level"`
+	Version        string   `json:"version"`
+	Commit         string   `json:"commit"`
+	BuildDate      string   `json:"build_date"`
+	ConfigPath     string   `json:"config_path"`
+	State          string   `json:"state"` // starting | running | retrying | config_error | stopped
+	Error          string   `json:"error,omitempty"`
+	Playing        bool     `json:"playing"`
+	PendingReload  bool     `json:"pending_reload"`
+	PendingRestart bool     `json:"pending_restart"`
+	Notes          []string `json:"notes,omitempty"`
+	EnvOverrides   []string `json:"env_overrides,omitempty"`
+	Icon           string   `json:"icon"`     // logo style in use
+	Theme          string   `json:"theme"`    // ui.theme: auto | light | dark
+	Language       string   `json:"language"` // ui.language: auto | zh | en
+	Nav            string   `json:"nav"`      // ui.nav: top | side
+	// TopFade / Ambient mirror library.top_fade and library.ambient so the
+	// shell can style the top bar and the page fades.
+	TopFade     bool                 `json:"top_fade"`
+	Ambient     string               `json:"ambient,omitempty"`
+	Backdrop    string               `json:"backdrop,omitempty"` // ui.backdrop: off | mica
+	Emby        *EmbyStatus          `json:"emby,omitempty"`
+	Connected   bool                 `json:"connected"` // authenticated with the media server
+	Local       bool                 `json:"local"`     // scraped local library available
+	LocalItems  int                  `json:"local_items,omitempty"`
+	NowPlaying  *playback.NowPlaying `json:"now_playing,omitempty"`
+	Update      *update.Result       `json:"update,omitempty"`
+	UpdateError string               `json:"update_error,omitempty"`
+	Updating    bool                 `json:"updating"`
 }
 
 // EmbyStatus is the state of the optional Emby casting plugin, shown in the

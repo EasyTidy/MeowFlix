@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show FontFeature, ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -1312,7 +1313,109 @@ class _LumenSkeletonState extends State<LumenSkeleton>
   }
 }
 
+/// Hover-only card actions in the artwork's top-right corner: watched,
+/// favourite and the overflow menu. Each button is skipped when its callback
+/// is null, and owns its tap so it never opens the card's detail page.
+class LumenCardActions extends StatelessWidget {
+  const LumenCardActions({
+    super.key,
+    required this.visible,
+    required this.played,
+    required this.favorite,
+    this.onToggleWatched,
+    this.onToggleFavorite,
+    this.onMenu,
+  });
+
+  final bool visible;
+  final bool played;
+  final bool favorite;
+  final VoidCallback? onToggleWatched;
+  final VoidCallback? onToggleFavorite;
+  final VoidCallback? onMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <Widget>[
+      if (onToggleWatched != null)
+        _CardActionButton(
+          icon: played ? Icons.check_circle : Icons.check_circle_outline,
+          active: played,
+          onTap: onToggleWatched!,
+        ),
+      if (onToggleFavorite != null)
+        _CardActionButton(
+          icon: favorite ? Icons.favorite : Icons.favorite_border,
+          active: favorite,
+          onTap: onToggleFavorite!,
+        ),
+      if (onMenu != null)
+        _CardActionButton(
+          icon: Icons.more_horiz,
+          active: false,
+          onTap: onMenu!,
+        ),
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+    return IgnorePointer(
+      ignoring: !visible,
+      child: AnimatedOpacity(
+        opacity: visible ? 1 : 0,
+        duration: LumenMotion.fast,
+        curve: LumenMotion.standard,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              items[i],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CardActionButton extends StatelessWidget {
+  const _CardActionButton({
+    required this.icon,
+    required this.active,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 28,
+          height: 28,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            color: Color(0x8C000000),
+          ),
+          child: Icon(
+            icon,
+            size: 16,
+            color: active ? p.accent : Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 2:3 海报卡：圆角 14，标题在图外，贴底 2px 进度（规范 §3.15）。
+/// 给了 [onPlay] 时，悬停会浮出迷你播放键（规范 §3.6）。
 class LumenPosterCard extends StatefulWidget {
   const LumenPosterCard({
     super.key,
@@ -1321,8 +1424,13 @@ class LumenPosterCard extends StatefulWidget {
     this.ref,
     this.progress = 0,
     this.played = false,
+    this.favorite = false,
     this.imageWidth = 180,
     this.onTap,
+    this.onPlay,
+    this.onToggleWatched,
+    this.onToggleFavorite,
+    this.onMenu,
   });
 
   final String title;
@@ -1330,8 +1438,17 @@ class LumenPosterCard extends StatefulWidget {
   final ImageRef? ref;
   final double progress;
   final bool played;
+  final bool favorite;
   final double imageWidth;
   final VoidCallback? onTap;
+
+  /// Plays the item without leaving the card; null hides the hover button.
+  final VoidCallback? onPlay;
+
+  /// Hover-only card actions; null hides the matching button.
+  final VoidCallback? onToggleWatched;
+  final VoidCallback? onToggleFavorite;
+  final VoidCallback? onMenu;
 
   @override
   State<LumenPosterCard> createState() => _LumenPosterCardState();
@@ -1379,6 +1496,27 @@ class _LumenPosterCardState extends State<LumenPosterCard> {
                           left: LumenSpace.sm,
                           child: LumenBadge('✓', tone: LumenBadgeTone.solid),
                         ),
+                      Positioned(
+                        top: LumenSpace.sm,
+                        right: LumenSpace.sm,
+                        child: LumenCardActions(
+                          visible: _hover,
+                          played: widget.played,
+                          favorite: widget.favorite,
+                          onToggleWatched: widget.onToggleWatched,
+                          onToggleFavorite: widget.onToggleFavorite,
+                          onMenu: widget.onMenu,
+                        ),
+                      ),
+                      if (widget.onPlay != null)
+                        Positioned.fill(
+                          child: Center(
+                            child: LumenHoverPlay(
+                              visible: _hover,
+                              onTap: widget.onPlay!,
+                            ),
+                          ),
+                        ),
                       if (widget.progress > 0)
                         Positioned(
                           left: 0,
@@ -1411,6 +1549,222 @@ class _LumenPosterCardState extends State<LumenPosterCard> {
                   style: LumenType.caption.copyWith(color: p.textTertiary),
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 16:9 继续观看卡：圆角 14，居中迷你播放键，右下角剩余时间，贴底进度
+/// （规范 §3.7）。
+class LumenWideCard extends StatefulWidget {
+  const LumenWideCard({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.ref,
+    this.progress = 0,
+    this.played = false,
+    this.favorite = false,
+    this.imageWidth = 236,
+    this.remaining,
+    this.onTap,
+    this.onPlay,
+    this.onToggleWatched,
+    this.onToggleFavorite,
+    this.onMenu,
+  });
+
+  final String title;
+  final String? subtitle;
+  final ImageRef? ref;
+  final double progress;
+  final bool played;
+  final bool favorite;
+  final double imageWidth;
+
+  /// Already formatted remaining time; null hides the label.
+  final String? remaining;
+  final VoidCallback? onTap;
+  final VoidCallback? onPlay;
+
+  /// Hover-only card actions; null hides the matching button.
+  final VoidCallback? onToggleWatched;
+  final VoidCallback? onToggleFavorite;
+  final VoidCallback? onMenu;
+
+  @override
+  State<LumenWideCard> createState() => _LumenWideCardState();
+}
+
+class _LumenWideCardState extends State<LumenWideCard> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: LumenMotion.fast,
+          curve: LumenMotion.standard,
+          transform: Matrix4.translationValues(0, _hover ? -2 : 0, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: LumenRadius.rMd,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Container(color: p.raised),
+                      MeowImage(ref: widget.ref, width: widget.imageWidth),
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0x00000000), Color(0xB3000000)],
+                            stops: [0.45, 1],
+                          ),
+                        ),
+                      ),
+                      if (widget.played)
+                        const Positioned(
+                          top: LumenSpace.sm,
+                          left: LumenSpace.sm,
+                          child: LumenBadge('✓', tone: LumenBadgeTone.solid),
+                        ),
+                      Positioned(
+                        top: LumenSpace.sm,
+                        right: LumenSpace.sm,
+                        child: LumenCardActions(
+                          visible: _hover,
+                          played: widget.played,
+                          favorite: widget.favorite,
+                          onToggleWatched: widget.onToggleWatched,
+                          onToggleFavorite: widget.onToggleFavorite,
+                          onMenu: widget.onMenu,
+                        ),
+                      ),
+                      if (widget.onPlay != null)
+                        Positioned.fill(
+                          child: Center(
+                            child: LumenHoverPlay(
+                              visible: _hover,
+                              size: 44,
+                              onTap: widget.onPlay!,
+                            ),
+                          ),
+                        ),
+                      if (widget.remaining != null)
+                        Positioned(
+                          right: LumenSpace.sm,
+                          bottom: LumenSpace.sm,
+                          child: Text(
+                            widget.remaining!,
+                            style: LumenType.caption.copyWith(
+                              fontSize: 10.5,
+                              color: Colors.white.withValues(alpha: 0.9),
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (widget.progress > 0)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: LumenProgress(
+                            value: widget.progress,
+                            inline: true,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: LumenSpace.sm),
+              Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: LumenType.label.copyWith(
+                  fontSize: 13.5,
+                  color: _hover ? p.accent : p.textPrimary,
+                ),
+              ),
+              if (widget.subtitle != null && widget.subtitle!.isNotEmpty)
+                Text(
+                  widget.subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LumenType.caption.copyWith(color: p.textTertiary),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 规范 §3.6 迷你播放键：40（或 44）圆，黑 42% + 12 模糊，hover 时
+/// opacity 0→1、scale .9→1。不可见时不接收点击。
+class LumenHoverPlay extends StatelessWidget {
+  const LumenHoverPlay({
+    super.key,
+    required this.visible,
+    required this.onTap,
+    this.size = LumenSizes.miniPlay,
+  });
+
+  final bool visible;
+  final VoidCallback onTap;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !visible,
+      child: AnimatedOpacity(
+        opacity: visible ? 1 : 0,
+        duration: LumenMotion.fast,
+        curve: LumenMotion.standard,
+        child: AnimatedScale(
+          scale: visible ? 1 : 0.9,
+          duration: LumenMotion.base,
+          curve: LumenMotion.standard,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              onTap: onTap,
+              child: ClipOval(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(
+                    sigmaX: LumenMaterial.blurCard,
+                    sigmaY: LumenMaterial.blurCard,
+                  ),
+                  child: Container(
+                    width: size,
+                    height: size,
+                    color: const Color(0x6B000000),
+                    child: Icon(
+                      Icons.play_arrow_rounded,
+                      size: size * 0.55,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),

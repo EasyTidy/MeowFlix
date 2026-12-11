@@ -34,8 +34,11 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
       SettingsSection(
         title: i18n.t('settings.interface'),
         children: [
+          // The built-in page/API server. This is what the shell itself talks
+          // to; turning it off locks every client out.
           SettingsToggle(
             label: i18n.t('settings.enabled'),
+            helper: i18n.t('settings.enabledHint'),
             value: draft.get('ui', 'enabled', true),
             onChanged: (v) => setState(() => draft.set('ui', 'enabled', v)),
           ),

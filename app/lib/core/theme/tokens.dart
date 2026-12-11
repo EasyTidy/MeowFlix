@@ -285,6 +285,17 @@ ThemeData meowTheme(Brightness brightness) {
       thickness: const WidgetStatePropertyAll(8),
       crossAxisMargin: 2,
     ),
+    // The default white Material tooltip clashes with the dark shell.
+    tooltipTheme: TooltipThemeData(
+      waitDuration: const Duration(milliseconds: 400),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: p.overlay,
+        borderRadius: LumenRadius.rXs,
+        border: Border.all(color: p.hairline),
+      ),
+      textStyle: LumenType.caption.copyWith(color: p.textPrimary),
+    ),
     pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
         TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),

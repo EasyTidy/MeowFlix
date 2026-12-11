@@ -45,8 +45,9 @@ type Config struct {
 type LibraryConfig struct {
 	GenreShelves bool     `yaml:"genre_shelves" json:"genre_shelves"`
 	GenreRows    []string `yaml:"genre_rows" json:"genre_rows"` // empty = pick the most common genres
-	// Ambient selects the colour the home artwork fades into:
-	// follow (sample the artwork), dark, or light.
+	// Ambient selects the colour the home artwork fades into: follow (sample
+	// the artwork's dominant colour) or theme (the page's own colours). The
+	// older dark/light values are still accepted as theme.
 	Ambient string `yaml:"ambient" json:"ambient"`
 	// NavGenres lists the genre shortcuts shown in the side navigation.
 	// Empty (the default) keeps that section hidden.
@@ -64,9 +65,9 @@ func (l LibraryConfig) Validate() error {
 		}
 	}
 	switch l.Ambient {
-	case "", "follow", "dark", "light":
+	case "", "follow", "theme", "dark", "light":
 	default:
-		return fmt.Errorf("library.ambient must be follow, dark or light")
+		return fmt.Errorf("library.ambient must be follow or theme")
 	}
 	return nil
 }

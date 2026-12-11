@@ -52,65 +52,79 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
 
     final clockStyle = LumenType.numeric.copyWith(color: p.textSecondary);
 
-    return Container(
-      height: MeowTokens.nowBarH,
-      // R2：层级不靠 1px 分割线。
-      decoration: BoxDecoration(color: p.surface),
-      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
-      child: Row(
-        children: [
-          LumenIconButton(
-            icon: paused ? Icons.play_arrow : Icons.pause,
-            tooltip: i18n.t(paused ? 'shell.resume' : 'shell.pause'),
-            selected: true,
-            onTap: () => _control('PlayPause'),
-          ),
-          const SizedBox(width: MeowTokens.spaceXs),
-          Flexible(
-            flex: 2,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960),
+          child: Container(
+            height: MeowTokens.nowBarH,
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: LumenRadius.rLg,
+              border: Border.all(color: p.hairline),
+              boxShadow: LumenShadow.e2,
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceXl),
+            child: Row(
               children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: LumenType.label.copyWith(
-                    color: p.textPrimary,
-                    fontWeight: FontWeight.w600,
+                LumenIconButton(
+                  icon: paused ? Icons.play_arrow : Icons.pause,
+                  tooltip: i18n.t(paused ? 'shell.resume' : 'shell.pause'),
+                  selected: true,
+                  onTap: () => _control('PlayPause'),
+                ),
+                const SizedBox(width: MeowTokens.spaceXs),
+                Flexible(
+                  flex: 2,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: LumenType.label.copyWith(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        i18n.t('shell.nowPlaying'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: LumenType.caption.copyWith(
+                          color: p.textTertiary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                Text(
-                  i18n.t('shell.nowPlaying'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: LumenType.caption.copyWith(color: p.textTertiary),
+                const SizedBox(width: MeowTokens.spaceMd),
+                Text(_clock(shown), style: clockStyle),
+                Expanded(
+                  flex: 3,
+                  // R2：播放条用 3px 三层进度条，不用 Slider 的轨道 + 圆形拇指。
+                  child: LumenProgress(
+                    value: progress,
+                    onSeek: (v) => setState(() => _dragging = v * duration),
+                    onSeekEnd: (v) {
+                      setState(() => _dragging = null);
+                      _control('Seek', position: v * duration);
+                    },
+                  ),
+                ),
+                Text(_clock(duration), style: clockStyle),
+                LumenIconButton(
+                  icon: Icons.stop,
+                  tooltip: i18n.t('shell.stop'),
+                  onTap: () => _control('Stop'),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: MeowTokens.spaceMd),
-          Text(_clock(shown), style: clockStyle),
-          Expanded(
-            flex: 3,
-            // R2：播放条用 3px 三层进度条，不用 Slider 的轨道 + 圆形拇指。
-            child: LumenProgress(
-              value: progress,
-              onSeek: (v) => setState(() => _dragging = v * duration),
-              onSeekEnd: (v) {
-                setState(() => _dragging = null);
-                _control('Seek', position: v * duration);
-              },
-            ),
-          ),
-          Text(_clock(duration), style: clockStyle),
-          LumenIconButton(
-            icon: Icons.stop,
-            tooltip: i18n.t('shell.stop'),
-            onTap: () => _control('Stop'),
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -9,7 +9,9 @@ class DaemonStatus {
     required this.state,
     required this.language,
     required this.theme,
-    required     this.nav,
+    required this.nav,
+    this.topFade = true,
+    this.ambient = 'follow',
     this.icon = 'classic',
     this.backdrop = '',
     this.error,
@@ -30,6 +32,12 @@ class DaemonStatus {
   final String language; // auto | zh | en
   final String theme; // auto | light | dark
   final String nav; // top | side
+
+  /// library.top_fade: the top bar melts into the artwork.
+  final bool topFade;
+
+  /// library.ambient: follow (artwork's dominant colour) | theme.
+  final String ambient;
   final String icon; // logo style: classic | line | night | screen
   final String backdrop; // off | mica
   final String? error;
@@ -41,6 +49,14 @@ class DaemonStatus {
 
   bool get isRunning => state == 'running';
 
+  /// `server.enabled`: the optional media-server integration is on. When the
+  /// status does not say (older daemon, first frame) the switch stays visible.
+  bool get mediaServerEnabled {
+    final emby = raw['emby'];
+    if (emby is Map) return emby['enabled'] != false;
+    return true;
+  }
+
   factory DaemonStatus.fromJson(Map<String, dynamic> json) {
     return DaemonStatus(
       apiLevel: (json['api_level'] as num?)?.toInt() ?? 0,
@@ -49,6 +65,8 @@ class DaemonStatus {
       language: json['language'] as String? ?? 'auto',
       theme: json['theme'] as String? ?? 'auto',
       nav: json['nav'] as String? ?? 'top',
+      topFade: json['top_fade'] as bool? ?? true,
+      ambient: json['ambient'] as String? ?? 'follow',
       icon: json['icon'] as String? ?? 'classic',
       backdrop: json['backdrop'] as String? ?? '',
       error: json['error'] as String?,

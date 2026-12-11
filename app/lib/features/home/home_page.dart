@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
 import '../../core/image/image_cache.dart';
+import '../../core/media_actions.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/ambient.dart';
@@ -14,6 +15,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/widgets/lumen.dart';
 import '../../core/widgets/media_card.dart';
 import '../../core/widgets/message_view.dart';
+import '../../core/widgets/stage_backdrop.dart';
 
 /// The home page: a billboard that cycles through the featured items, the
 /// colour sampled from the current backdrop, and the daemon-built shelves.
@@ -66,12 +68,19 @@ class _HomeView extends ConsumerStatefulWidget {
 }
 
 class _HomeViewState extends ConsumerState<_HomeView> {
-  final PageController _pages = PageController();
+  /// Infinite page view: the billboard always moves forward, so wrapping from
+  /// the last slide to the first is an ordinary swipe instead of animating
+  /// backwards through every page.
+  late final PageController _pages = PageController(
+    initialPage: widget.feed.featured.length * 1000,
+  );
   final ScrollController _scroll = ScrollController();
   StateController<bool>? _overlay;
   Timer? _timer;
   int _index = 0;
   bool _busy = false;
+
+  int get _count => widget.feed.featured.length;
 
   @override
   void initState() {
@@ -92,13 +101,24 @@ class _HomeViewState extends ConsumerState<_HomeView> {
     if (_overlay?.state != over) _overlay?.state = over;
   }
 
+  /// Hands the artwork's dominant colour to the shell so the top bar and the
+  /// stage fades share it. Deferred: build must not write providers.
+  void _publishTint(Color? tint) {
+    if (ref.read(stageTintProvider) == tint) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(stageTintProvider.notifier).state = tint;
+    });
+  }
+
   @override
   void dispose() {
     // Unmount runs inside the build phase, where Riverpod forbids writing a
     // provider. Defer the reset to a microtask, after the tree settles.
     final overlay = _overlay;
     scheduleMicrotask(() {
-      if (overlay != null && overlay.state) overlay.state = false;
+      // The container may already be gone (tests, hot restart).
+      if (overlay == null || !overlay.mounted) return;
+      if (overlay.state) overlay.state = false;
     });
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
@@ -111,12 +131,10 @@ class _HomeViewState extends ConsumerState<_HomeView> {
   /// needs no timer at all.
   void _schedule() {
     _timer?.cancel();
-    if (widget.feed.featured.length < 2) return;
+    if (_count < 2) return;
     _timer = Timer.periodic(const Duration(seconds: 8), (_) {
       if (!mounted || !_pages.hasClients) return;
-      final next = (_index + 1) % widget.feed.featured.length;
-      _pages.animateToPage(
-        next,
+      _pages.nextPage(
         duration: const Duration(milliseconds: 650),
         curve: Curves.easeOutCubic,
       );
@@ -150,15 +168,21 @@ class _HomeViewState extends ConsumerState<_HomeView> {
         ? null
         : featured[_index.clamp(0, featured.length - 1)];
     final backdrop = current?.backdrop ?? current?.poster;
-    // `ambient: follow` samples the artwork; dark/light keep the flat page.
-    final tint = feed.ambient == 'follow' && backdrop != null
+    // `library.ambient: follow` samples the artwork and runs the page fades
+    // through its dominant colour; `theme` keeps the plain page colours.
+    final follow = (ref.watch(statusProvider)?.ambient ?? 'follow') == 'follow';
+    final tint = follow && backdrop != null
         ? ref.watch(ambientColorProvider(backdrop)).valueOrNull
         : null;
+    _publishTint(tint);
 
     return LayoutBuilder(
       builder: (context, constraints) {
         // LUMEN-SPEC §4.4: hero = clamp(500px, 72vh, 720px).
         final billboard = (constraints.maxHeight * 0.72).clamp(500.0, 720.0);
+        // The billboard's top fade is dark on the dark theme and white on the
+        // light one, matching the shared stage backdrop's bright treatment.
+        final lightTheme = Theme.of(context).brightness == Brightness.light;
         return Stack(
           children: [
             Positioned.fill(
@@ -166,22 +190,20 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                 color: mica ? tokens.bg.withValues(alpha: 0.62) : tokens.bg,
               ),
             ),
-            if (tint != null)
+            // The featured artwork is the page backdrop, not just the
+            // billboard: it runs on behind the shelves and darkens towards the
+            // bottom, so the copy and the first row sit on the picture instead
+            // of on a black band below it.
+            // The featured artwork is the page backdrop, not just the
+            // billboard: the shared stage backdrop keeps it running behind the
+            // shelves and melts it into the page (see StageBackdrop).
+            if (backdrop != null)
               Positioned.fill(
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          tint.withValues(alpha: 0.22),
-                          tint.withValues(alpha: 0),
-                        ],
-                        stops: const [0, 0.6],
-                      ),
-                    ),
-                  ),
+                child: StageBackdrop(
+                  backdrop: backdrop,
+                  scroll: _scroll,
+                  crossFadeKey: backdrop,
+                  tint: tint,
                 ),
               ),
             CustomScrollView(
@@ -195,17 +217,21 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                         children: [
                           PageView.builder(
                             controller: _pages,
-                            itemCount: featured.length,
-                            onPageChanged: (index) {
-                              setState(() => _index = index);
+                            // No itemCount: the view loops forever and the
+                            // slide is chosen modulo the featured count.
+                            onPageChanged: (page) {
+                              setState(() => _index = page % _count);
                               _schedule();
                             },
-                            itemBuilder: (context, index) => _Slide(
-                              item: featured[index],
-                              busy: _busy,
-                              i18n: ref.watch(i18nProvider),
-                              onPlay: () => _play(featured[index]),
-                            ),
+                            itemBuilder: (context, page) {
+                              final item = featured[page % _count];
+                              return _Slide(
+                                item: item,
+                                busy: _busy,
+                                i18n: ref.watch(i18nProvider),
+                                onPlay: () => _play(item),
+                              );
+                            },
                           ),
                           if (feed.topFade)
                             Positioned(
@@ -220,8 +246,15 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                                       begin: Alignment.topCenter,
                                       end: Alignment.bottomCenter,
                                       colors: [
-                                        tokens.stageScrim.withValues(alpha: 0.55),
-                                        tokens.stageScrim.withValues(alpha: 0),
+                                        lightTheme
+                                            ? Colors.white
+                                                .withValues(alpha: 0.55)
+                                            : tokens.stageScrim
+                                                .withValues(alpha: 0.55),
+                                        lightTheme
+                                            ? Colors.white.withValues(alpha: 0)
+                                            : tokens.stageScrim
+                                                .withValues(alpha: 0),
                                       ],
                                     ),
                                   ),
@@ -238,6 +271,40 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                                 index: _index,
                               ),
                             ),
+                          // Manual switching; the auto-advance restarts from
+                          // the new page through onPageChanged.
+                          if (featured.length > 1) ...[
+                            Positioned(
+                              left: 12,
+                              top: 0,
+                              bottom: 0,
+                              child: Center(
+                                child: _CarouselArrow(
+                                  icon: Icons.chevron_left_rounded,
+                                  onTap: () => _pages.previousPage(
+                                    duration:
+                                        const Duration(milliseconds: 450),
+                                    curve: Curves.easeOutCubic,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              right: 12,
+                              top: 0,
+                              bottom: 0,
+                              child: Center(
+                                child: _CarouselArrow(
+                                  icon: Icons.chevron_right_rounded,
+                                  onTap: () => _pages.nextPage(
+                                    duration:
+                                        const Duration(milliseconds: 450),
+                                    curve: Curves.easeOutCubic,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -257,8 +324,7 @@ class _HomeViewState extends ConsumerState<_HomeView> {
   }
 }
 
-/// One billboard slide: artwork, the two fades that make the copy readable, and
-/// the title block.
+/// One billboard slide: the title block over the shared page backdrop.
 class _Slide extends StatelessWidget {
   const _Slide({
     required this.item,
@@ -283,43 +349,8 @@ class _Slide extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        MeowImage(
-          ref: item.backdrop ?? item.poster,
-          icon: Icons.panorama_outlined,
-        ),
-        // LUMEN-SPEC §4.2: horizontal veil for the copy block. It ends before
-        // the right edge so the artwork keeps its own colour there — a veil
-        // that reaches 1.0 washes the whole frame out.
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              colors: [
-                p.canvas,
-                p.canvas.withValues(alpha: 0.90),
-                p.canvas.withValues(alpha: 0.52),
-                p.canvas.withValues(alpha: 0.06),
-                p.canvas.withValues(alpha: 0),
-              ],
-              stops: const [0, 0.16, 0.38, 0.62, 1],
-            ),
-          ),
-        ),
-        // Bottom scrim: only the copy's lower third needs it.
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                p.canvas.withValues(alpha: 0),
-                p.canvas.withValues(alpha: 0.88),
-              ],
-              stops: const [0.52, 1],
-            ),
-          ),
-        ),
+        // The artwork and its copy veil live in the page backdrop (see
+        // _HomeViewState), so a slide only paints its own copy block.
         Positioned(
           left: (MediaQuery.sizeOf(context).width * 0.04).clamp(28.0, 68.0),
           right: (MediaQuery.sizeOf(context).width * 0.04).clamp(28.0, 68.0),
@@ -327,15 +358,35 @@ class _Slide extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                item.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: LumenType.display.copyWith(
-                  color: p.textPrimary,
-                  fontSize: MediaQuery.sizeOf(context).width >= 1000 ? 38 : 32,
+              // The daemon only supplies artwork for matched titles; otherwise
+              // the plain name keeps the billboard complete.
+              if (item.logo != null)
+                Semantics(
+                  label: item.title,
+                  image: true,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.sizeOf(context).width * 0.45,
+                      maxHeight: 96,
+                    ),
+                    child: MeowImage(
+                      ref: item.logo,
+                      height: 76,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                )
+              else
+                Text(
+                  item.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: LumenType.display.copyWith(
+                    color: p.textPrimary,
+                    fontSize:
+                        MediaQuery.sizeOf(context).width >= 1000 ? 38 : 32,
+                  ),
                 ),
-              ),
               if (meta.isNotEmpty || item.rating != null) ...[
                 const SizedBox(height: LumenSpace.sm),
                 Wrap(
@@ -347,9 +398,25 @@ class _Slide extends StatelessWidget {
                     for (final part in meta)
                       Text(
                         part,
-                        style: LumenType.numeric.copyWith(color: p.textSecondary),
+                        style: LumenType.numeric.copyWith(
+                          color: p.textSecondary,
+                        ),
                       ),
                   ],
+                ),
+              ],
+              if ((item.overview ?? '').isNotEmpty) ...[
+                const SizedBox(height: LumenSpace.sm),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 620),
+                  child: Text(
+                    item.overview!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: LumenType.body.copyWith(
+                      color: p.textPrimary.withValues(alpha: 0.85),
+                    ),
+                  ),
                 ),
               ],
               const SizedBox(height: LumenSpace.lg),
@@ -375,6 +442,48 @@ class _Slide extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Round chevron over the billboard artwork; dark glass so it works on both
+/// bright and dark stills.
+class _CarouselArrow extends StatefulWidget {
+  const _CarouselArrow({required this.icon, required this.onTap});
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  State<_CarouselArrow> createState() => _CarouselArrowState();
+}
+
+class _CarouselArrowState extends State<_CarouselArrow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: LumenMotion.fast,
+          curve: LumenMotion.standard,
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.black.withValues(alpha: _hover ? 0.55 : 0.30),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: _hover ? 0.30 : 0.16),
+            ),
+          ),
+          child: Icon(widget.icon, size: 22, color: Colors.white),
+        ),
+      ),
     );
   }
 }
@@ -409,16 +518,20 @@ class _Dots extends StatelessWidget {
   }
 }
 
-class _Shelf extends StatelessWidget {
+class _Shelf extends ConsumerWidget {
   const _Shelf({required this.shelf});
 
   final HomeShelf shelf;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = LumenPalette.of(context);
-    // Collections have no detail endpoint yet; their card opens the grid.
+    // A collection card opens that collection's own page and has nothing to
+    // play; every other shelf plays in place on hover.
     final toCollections = shelf.kind == 'collections';
+    // Continuing episodes get the 16:9 card（规范 §3.7）.
+    final wide = shelf.kind == 'continue';
+    final cellWidth = wide ? 236.0 : 138.0;
     // PC 内容边距 clamp(28px, 3.2vw, 56px)（规范 §4.4）。
     final edge = (MediaQuery.sizeOf(context).width * 0.032).clamp(28.0, 56.0);
     return Column(
@@ -432,7 +545,7 @@ class _Shelf extends StatelessWidget {
           ),
         ),
         SizedBox(
-          height: 246,
+          height: wide ? 176 : 246,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: EdgeInsets.symmetric(horizontal: edge),
@@ -441,12 +554,17 @@ class _Shelf extends StatelessWidget {
             itemBuilder: (context, index) {
               final item = shelf.items[index];
               return SizedBox(
-                width: 138,
+                width: cellWidth,
                 child: MediaCard(
                   item: item,
-                  imageWidth: 138,
+                  imageWidth: cellWidth,
+                  wide: wide,
+                  onPlay: toCollections
+                      ? null
+                      : () => playMedia(context, ref, item),
+                  // A collection card opens that collection, not the list.
                   onTap: toCollections
-                      ? () => context.go('/collections')
+                      ? () => context.go('/collection/${item.id}')
                       : null,
                 ),
               );

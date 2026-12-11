@@ -9,6 +9,7 @@ import 'core/i18n/i18n.dart';
 import 'core/providers.dart';
 import 'core/theme/tokens.dart';
 import 'core/window/backdrop.dart';
+import 'core/window/window_hover.dart';
 import 'core/window/window_shell_impl.dart';
 import 'features/connecting/connecting_page.dart';
 import 'router.dart';
@@ -20,6 +21,7 @@ const expectedApiLevel = 1;
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final launch = LaunchArgs.parse(args);
+  MaximizeButtonHover.bind();
   await WindowManagerShell.initialize();
   // Registers the platform channel; the actual material is applied once the
   // daemon reports ui.backdrop.

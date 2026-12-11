@@ -10,6 +10,17 @@
 // A class abstraction for a high DPI-aware Win32 Window. Intended to be
 // inherited from by classes that wish to specialize with custom
 // rendering and input handling
+// Makes |view_hwnd| (the Flutter view child window, which covers the whole
+// client area and therefore wins hit testing) report HTMAXBUTTON over the
+// shell's maximize button. Without this, Windows 11 never learns that the
+// pointer is on a maximize button and the snap layouts flyout stays hidden.
+void AttachMaximizeButtonHitTest(HWND view_hwnd);
+
+// Called with the runner's view of the maximize button hover state. That
+// button is non-client, so Flutter itself never sees mouse enter/exit there;
+// the shell forwards this to Dart so the button can still highlight.
+void SetMaximizeButtonHoverCallback(std::function<void(bool)> callback);
+
 class Win32Window {
  public:
   struct Point {

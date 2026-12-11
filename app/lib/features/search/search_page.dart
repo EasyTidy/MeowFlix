@@ -262,9 +262,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Align(
-            alignment: Alignment.centerLeft,
-            child: SizedBox(
-              width: 440,
+            alignment: Alignment.center,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
               child: TextField(
                 controller: _controller,
                 focusNode: _focus,
@@ -293,10 +293,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   fillColor: tokens.card,
                   isDense: true,
                   contentPadding:
-                      const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                      const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide.none,
+                    borderRadius: BorderRadius.circular(999),
+                    borderSide: BorderSide(color: tokens.border),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(999),
+                    borderSide: BorderSide(color: tokens.border),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(999),
+                    borderSide: BorderSide(color: tokens.focus, width: 1.4),
                   ),
                 ),
               ),
@@ -416,11 +424,24 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             detail: i18n.t('search.emptyHint'),
           );
         }
-        return GridView.builder(
-          padding: const EdgeInsets.only(bottom: 24),
-          gridDelegate: meowGridDelegate,
-          itemCount: items.length,
-          itemBuilder: (context, index) => MediaCard(item: items[index]),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              i18n.t('search.loaded', {'n': items.length}),
+              style: TextStyle(color: context.tokens.muted, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: GridView.builder(
+                padding: const EdgeInsets.only(bottom: 24),
+                gridDelegate: meowGridDelegate,
+                itemCount: items.length,
+                itemBuilder: (context, index) =>
+                    MediaCard(item: items[index]),
+              ),
+            ),
+          ],
         );
       },
     );

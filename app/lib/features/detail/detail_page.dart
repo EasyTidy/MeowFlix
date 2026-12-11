@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +13,7 @@ import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/lumen.dart';
 import '../../core/widgets/message_view.dart';
+import '../../core/widgets/stage_backdrop.dart';
 
 /// One detail page for both sources. Seasons, episodes and cast come from the
 /// same `/api/local/item/{id}` call the old page used; nothing here branches on
@@ -104,10 +107,26 @@ class _DetailViewState extends ConsumerState<_DetailView> {
 
   @override
   void dispose() {
-    _setOverlay(false);
+    // Unmount runs inside the build phase, where Riverpod forbids writing a
+    // provider. Defer the reset to a microtask, after the tree settles.
+    final overlay = _overlay;
+    scheduleMicrotask(() {
+      // The container may already be gone (tests, hot restart).
+      if (overlay == null || !overlay.mounted) return;
+      if (overlay.state) overlay.state = false;
+    });
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// Hands the artwork's dominant colour to the shell for the top bar and the
+  /// stage fades. Deferred: build must not write providers.
+  void _publishTint(Color? tint) {
+    if (ref.read(stageTintProvider) == tint) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(stageTintProvider.notifier).state = tint;
+    });
   }
 
   @override
@@ -224,10 +243,14 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     final mica = ref.watch(micaEnabledProvider);
     final detail = widget.detail;
     final item = detail.item;
-    final backdrop = item.backdrop;
-    final ambient = backdrop == null
-        ? null
-        : ref.watch(ambientColorProvider(backdrop)).valueOrNull;
+    final backdrop = item.backdrop ?? item.poster;
+    // `library.ambient: follow` runs the page fades through the artwork's
+    // dominant colour; `theme` keeps the plain page colours.
+    final follow = (ref.watch(statusProvider)?.ambient ?? 'follow') == 'follow';
+    final tint = follow && backdrop != null
+        ? ref.watch(ambientColorProvider(backdrop)).valueOrNull
+        : null;
+    _publishTint(tint);
     final episodes =
         _season == null ? const <MediaItem>[] : detail.episodesOf(_season!);
 
@@ -238,14 +261,16 @@ class _DetailViewState extends ConsumerState<_DetailView> {
             color: mica ? tokens.bg.withValues(alpha: 0.62) : tokens.bg,
           ),
         ),
+        // Same stage treatment as the home billboard: the still fills the page,
+        // dissolves into a blurred copy behind the content and is covered by
+        // the page colour as the page scrolls.
         if (backdrop != null)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            // LUMEN-SPEC §4.4: detail hero = clamp(400px, 52vh, 530px).
-            height: (MediaQuery.sizeOf(context).height * 0.52).clamp(400.0, 530.0),
-            child: _Hero(backdrop: backdrop, ambient: ambient),
+          Positioned.fill(
+            child: StageBackdrop(
+              backdrop: backdrop,
+              scroll: _scroll,
+              tint: tint,
+            ),
           ),
         SingleChildScrollView(
           controller: _scroll,
@@ -286,6 +311,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                   ],
                 ),
               ),
+              _Chapters(itemId: item.id, path: _versionPath),
               if (episodes.isNotEmpty) ...[
                 const SizedBox(height: 28),
                 _SectionTitle(text: i18n.t('detail.seasons')),
@@ -345,51 +371,6 @@ class _DetailViewState extends ConsumerState<_DetailView> {
 
 /// Backdrop with the page colour fading in from the bottom and, when the
 /// artwork allows it, a sampled tint behind the title area.
-class _Hero extends StatelessWidget {
-  const _Hero({required this.backdrop, this.ambient});
-
-  final ImageRef backdrop;
-  final Color? ambient;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final tint = ambient;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        MeowImage(ref: backdrop, icon: Icons.image_outlined),
-        if (tint != null)
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  tint.withValues(alpha: 0.30),
-                  tint.withValues(alpha: 0.10),
-                ],
-              ),
-            ),
-          ),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                tokens.bg.withValues(alpha: 0),
-                tokens.bg.withValues(alpha: 0.92),
-              ],
-              stops: const [0.4, 1],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _Poster extends StatelessWidget {
   const _Poster({required this.item});
 
@@ -531,7 +512,7 @@ class _Info extends StatelessWidget {
             child: Text(
               item.overview!,
               style: LumenType.body.copyWith(
-                color: p.textSecondary,
+                color: p.textPrimary.withValues(alpha: 0.92),
                 height: 1.85,
               ),
             ),
@@ -598,7 +579,6 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
     if (info == null) return const SizedBox.shrink();
 
     final i18n = ref.watch(i18nProvider);
-    final tokens = context.tokens;
     final selectedFile = _path ?? info.file;
     final selectedAudio = _audio > 0
         ? _audio
@@ -609,7 +589,7 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
                 .id;
     final showVersions = info.versions.length > 1;
     final showAudio = info.audio.length > 1;
-    if (!showVersions && !showAudio && info.chapters.isEmpty) {
+    if (!showVersions && !showAudio) {
       return const SizedBox.shrink();
     }
 
@@ -627,17 +607,10 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
                 runSpacing: 6,
                 children: [
                   for (final v in info.versions)
-                    ChoiceChip(
-                      label: Text(v.name),
-                      labelStyle: TextStyle(
-                        color: v.path == selectedFile
-                            ? tokens.text
-                            : tokens.muted,
-                        fontSize: MeowTokens.textXs,
-                      ),
+                    _VersionChip(
+                      label: v.name,
                       selected: v.path == selectedFile,
-                      side: BorderSide.none,
-                      onSelected: (_) => _pickVersion(v.path),
+                      onTap: () => _pickVersion(v.path),
                     ),
                 ],
               ),
@@ -645,87 +618,34 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
           if (showAudio)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: _optionRow(
-                context,
-                i18n.t('detail.audio'),
-                DropdownButton<int>(
-                  value: selectedAudio,
-                  isDense: true,
-                  dropdownColor: context.tokens.card,
-                  style: TextStyle(
-                    color: context.tokens.text,
-                    fontSize: 13,
-                  ),
-                  items: [
-                    for (final a in info.audio)
-                      DropdownMenuItem(
-                        value: a.id,
-                        child: Text(_audioLabel(a, i18n)),
+              // Compact row: the select hugs its label instead of stretching
+              // across the whole info column.
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 56,
+                    child: Text(
+                      i18n.t('detail.audio'),
+                      style: TextStyle(
+                        color: context.tokens.muted,
+                        fontSize: 12,
                       ),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) _pickAudio(v);
-                  },
-                ),
-              ),
-            ),
-          if (info.chapters.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text(
-              i18n.t('detail.chapters'),
-              style: TextStyle(
-                color: context.tokens.text,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 84,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: info.chapters.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 10),
-                itemBuilder: (context, i) {
-                  final chapter = info.chapters[i];
-                  final title = chapter.title?.isNotEmpty == true
-                      ? chapter.title!
-                      : i18n.t('detail.chapter', {'n': i + 1});
-                  return Container(
-                    width: 150,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: context.tokens.card,
-                      borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: context.tokens.text,
-                            fontSize: 12,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _chapterClock(chapter.start),
-                          style: TextStyle(
-                            color: context.tokens.muted,
-                            fontSize: 11,
-                          ),
-                        ),
+                  ),
+                  SizedBox(
+                    width: 340,
+                    child: LumenSelect<int>(
+                      value: selectedAudio,
+                      options: [
+                        for (final a in info.audio)
+                          (a.id, _audioLabel(a, i18n)),
                       ],
+                      onChanged: _pickAudio,
                     ),
-                  );
-                },
+                  ),
+                ],
               ),
             ),
-          ],
         ],
       ),
     );
@@ -796,13 +716,229 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
     return label.isEmpty ? i18n.t('detail.audioTrack', {'n': a.id}) : label;
   }
 
-  static String _chapterClock(double seconds) {
-    final total = seconds.isFinite && seconds > 0 ? seconds.floor() : 0;
-    final h = total ~/ 3600;
-    final m = (total % 3600) ~/ 60;
-    final s = total % 60;
-    String p(int n) => n.toString().padLeft(2, '0');
-    return '${p(h)}:${p(m)}:${p(s)}';
+}
+
+String _chapterClock(double seconds) {
+  final total = seconds.isFinite && seconds > 0 ? seconds.floor() : 0;
+  final h = total ~/ 3600;
+  final m = (total % 3600) ~/ 60;
+  final s = total % 60;
+  String p(int n) => n.toString().padLeft(2, '0');
+  return '${p(h)}:${p(m)}:${p(s)}';
+}
+
+/// Chapter cards for the probed file. They sit below the synopsis and follow
+/// the selected version, so a different file gets its own chapter list.
+class _Chapters extends ConsumerStatefulWidget {
+  const _Chapters({required this.itemId, this.path});
+
+  final String itemId;
+  final String? path;
+
+  @override
+  ConsumerState<_Chapters> createState() => _ChaptersState();
+}
+
+class _ChaptersState extends ConsumerState<_Chapters> {
+  /// `title` is sometimes just the start clock; the card shows that below, so
+  /// fall back to the chapter number for those.
+  static final _timestamp = RegExp(r'^\d{1,2}:\d{2}:\d{2}(\.\d+)?$');
+
+  final ScrollController _list = ScrollController();
+
+  @override
+  void dispose() {
+    _list.dispose();
+    super.dispose();
+  }
+
+  void _scrollBy(double delta) {
+    if (!_list.hasClients) return;
+    final target =
+        (_list.offset + delta).clamp(0.0, _list.position.maxScrollExtent);
+    _list.animateTo(
+      target,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info =
+        ref.watch(mediaInfoProvider((widget.itemId, widget.path))).valueOrNull;
+    if (info == null || info.chapters.isEmpty) return const SizedBox.shrink();
+    final i18n = ref.watch(i18nProvider);
+    final p = LumenPalette.of(context);
+    final edge = (MediaQuery.sizeOf(context).width * 0.032).clamp(28.0, 56.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(edge, 28, edge, 12),
+          child: Row(
+            children: [
+              Text(
+                i18n.t('detail.chapters'),
+                style: LumenType.headline.copyWith(color: p.textPrimary),
+              ),
+              const Spacer(),
+              // Manual paging for the chapter strip.
+              _ChapterArrow(
+                icon: Icons.chevron_left_rounded,
+                onTap: () => _scrollBy(-516),
+              ),
+              const SizedBox(width: 8),
+              _ChapterArrow(
+                icon: Icons.chevron_right_rounded,
+                onTap: () => _scrollBy(516),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 196,
+          child: ListView.separated(
+            controller: _list,
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.symmetric(horizontal: edge),
+            itemCount: info.chapters.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 14),
+            itemBuilder: (context, i) {
+              final chapter = info.chapters[i];
+              final raw =
+                  chapter.title?.isNotEmpty == true ? chapter.title! : '';
+              final title = raw.isEmpty || _timestamp.hasMatch(raw)
+                  ? i18n.t('detail.chapter', {'n': i + 1})
+                  : raw;
+              return SizedBox(
+                width: 240,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Container(
+                        width: double.infinity,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: p.raised,
+                          borderRadius: LumenRadius.rMd,
+                          border: Border.all(color: p.hairline),
+                        ),
+                        child: Icon(
+                          Icons.menu_book_outlined,
+                          size: 30,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: LumenSpace.sm),
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: LumenType.label.copyWith(
+                        fontSize: 13.5,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      _chapterClock(chapter.start),
+                      style: LumenType.caption.copyWith(color: p.textTertiary),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Round chevron for the chapter strip header; sized to sit beside the section
+/// title without competing with it.
+class _ChapterArrow extends StatefulWidget {
+  const _ChapterArrow({required this.icon, required this.onTap});
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  State<_ChapterArrow> createState() => _ChapterArrowState();
+}
+
+class _ChapterArrowState extends State<_ChapterArrow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: LumenMotion.fast,
+          curve: LumenMotion.standard,
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: p.raised,
+            border: Border.all(
+              color: _hover ? p.hairlineStrong : p.hairline,
+            ),
+          ),
+          child: Icon(widget.icon, size: 20, color: p.textSecondary),
+        ),
+      ),
+    );
+  }
+}
+
+/// A file-version pill. Material's ChoiceChip brings its own Material colours
+/// and shape, which never match the rest of the page.
+class _VersionChip extends StatelessWidget {
+  const _VersionChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(
+            color: selected ? p.accentSoft : p.canvas.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(LumenRadius.full),
+            border: Border.all(
+              color: selected ? p.accent : p.hairline,
+            ),
+          ),
+          child: Text(
+            label,
+            style: LumenType.caption.copyWith(
+              fontSize: 11.5,
+              color: selected ? p.accent : p.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -814,10 +950,10 @@ class _GenreChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    // No alignment here: a Container with alignment expands to the loose
+    // constraints a Wrap hands it, which turned every chip into a full row.
     return Container(
-      height: 28,
-      padding: const EdgeInsets.symmetric(horizontal: MeowTokens.spaceSm),
-      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: tokens.chip,
         borderRadius: BorderRadius.circular(999),
@@ -867,22 +1003,31 @@ class _SeasonBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final edge = (MediaQuery.sizeOf(context).width * 0.032).clamp(28.0, 56.0);
+    // Hug the labels instead of stretching across the whole row: one season
+    // should not read as a full-width bar.
+    final width = (seasons.length * 112.0 + 6).clamp(150.0, 640.0);
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: edge),
-      // LumenSegmented 的滑块是移动过去的，不是 chip 背景色切换。
-      child: LumenSegmented<int>(
-        values: seasons,
-        labelOf: (season) => season == 0
-            ? i18n.t('detail.specials')
-            : i18n.t('detail.season', {'n': season}),
-        selected: selected ?? seasons.first,
-        onChanged: onSelect,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        // LumenSegmented 的滑块是移动过去的，不是 chip 背景色切换。
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: width),
+          child: LumenSegmented<int>(
+            values: seasons,
+            labelOf: (season) => season == 0
+                ? i18n.t('detail.specials')
+                : i18n.t('detail.season', {'n': season}),
+            selected: selected ?? seasons.first,
+            onChanged: onSelect,
+          ),
+        ),
       ),
     );
   }
 }
 
-class _EpisodeTile extends StatelessWidget {
+class _EpisodeTile extends ConsumerWidget {
   const _EpisodeTile({
     required this.episode,
     required this.fallback,
@@ -896,11 +1041,12 @@ class _EpisodeTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = LumenPalette.of(context);
+    final i18n = ref.watch(i18nProvider);
     final edge = (MediaQuery.sizeOf(context).width * 0.032).clamp(28.0, 56.0);
-    final label = episode.season != null && episode.episode != null
-        ? 'S${episode.season}E${episode.episode}'
+    final label = episode.episode != null
+        ? i18n.t('detail.episodeShort', {'n': episode.episode})
         : '';
 
     // R2：层级不靠 1px 分割线，靠留白与 hover 底色。
@@ -932,7 +1078,7 @@ class _EpisodeTile extends StatelessWidget {
                     children: [
                       if (label.isNotEmpty)
                         SizedBox(
-                          width: 44,
+                          width: 52,
                           child: Text(
                             label,
                             style: LumenType.numeric.copyWith(

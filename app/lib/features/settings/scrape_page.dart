@@ -9,6 +9,7 @@ import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
 import '../../core/widgets/message_view.dart';
+import '../../core/window/window_dialogs.dart';
 import 'settings_widgets.dart';
 
 /// TMDB settings, library folders and scan progress. Scraper settings live in
@@ -22,6 +23,21 @@ class ScrapeSettingsPage extends ConsumerStatefulWidget {
 }
 
 class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
+  /// TMDB language tags. The dialog edits them as a select instead of raw
+  /// text; a config holding something else is kept as an extra option.
+  static const _tmdbLanguages = <(String, String)>[
+    ('zh-CN', '简体中文'),
+    ('zh-TW', '繁體中文'),
+    ('en-US', 'English'),
+    ('ja-JP', '日本語'),
+    ('ko-KR', '한국어'),
+    ('fr-FR', 'Français'),
+    ('de-DE', 'Deutsch'),
+    ('es-ES', 'Español'),
+    ('ru-RU', 'Русский'),
+    ('pt-BR', 'Português'),
+  ];
+
   bool _initialized = false;
   bool _saving = false;
 
@@ -116,6 +132,23 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     } on Object catch (error) {
       _toast('$error');
     }
+  }
+
+  /// Native folder picker; also suggests the folder name when the name field
+  /// is still empty.
+  Future<void> _pickLibraryFolder() async {
+    final path = await pickFolder();
+    if (path == null || !mounted) return;
+    _libPath.text = path;
+    if (_libName.text.trim().isEmpty) {
+      final parts = path
+          .replaceAll('\\', '/')
+          .split('/')
+          .where((part) => part.isNotEmpty)
+          .toList();
+      if (parts.isNotEmpty) _libName.text = parts.last;
+    }
+    setState(() {});
   }
 
   Future<void> _setLibraryEnabled(LibraryFolder library, bool enabled) async {
@@ -343,9 +376,18 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
         ),
         SettingsField(
           label: i18n.t('settings.tmdbLanguage'),
-          child: SettingsTextField(
-            value: _tmdbLanguage,
-            hint: 'zh-CN',
+          child: SettingsSelect<String>(
+            value: _tmdbLanguage.isEmpty
+                ? 'zh-CN'
+                : (_tmdbLanguages.any((o) => o.$1 == _tmdbLanguage)
+                    ? _tmdbLanguage
+                    : _tmdbLanguage),
+            options: [
+              ..._tmdbLanguages,
+              if (_tmdbLanguage.isNotEmpty &&
+                  !_tmdbLanguages.any((o) => o.$1 == _tmdbLanguage))
+                (_tmdbLanguage, _tmdbLanguage),
+            ],
             onChanged: (v) => setState(() => _tmdbLanguage = v),
           ),
         ),
@@ -429,10 +471,24 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
         ),
         SettingsField(
           label: i18n.t('settings.libraryPath'),
-          child: LumenTextField(
-            controller: _libPath,
-            hint: i18n.t('settings.libraryPath'),
-            onChanged: (_) => setState(() {}),
+          child: Row(
+            children: [
+              Expanded(
+                child: LumenTextField(
+                  controller: _libPath,
+                  hint: i18n.t('settings.libraryPath'),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(width: LumenSpace.sm),
+              LumenButton(
+                label: i18n.t('settings.browse'),
+                icon: Icons.folder_open_outlined,
+                variant: LumenButtonVariant.secondary,
+                size: LumenButtonSize.medium,
+                onPressed: _pickLibraryFolder,
+              ),
+            ],
           ),
         ),
         SettingsField(
