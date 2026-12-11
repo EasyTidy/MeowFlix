@@ -90,35 +90,53 @@ func (d *Daemon) configureTray(c config.TrayConfig) {
 	}
 	d.mu.Lock()
 	running := d.trayT
+	starting := d.trayStarting
 	d.mu.Unlock()
 	if running != nil {
 		running.SetIcon(c.IconStyle()) // the only setting left that can differ
 		return
 	}
-	t, err := tray.Start(tray.Options{
-		Tooltip:         "MeowFlix",
-		Icon:            c.IconStyle(),
-		OnOpenSettings:  d.openSettings,
-		OnCheckUpdate:   func() { _, _ = d.CheckUpdate(d.ctx) },
-		OnInstallUpdate: func() { _ = d.InstallUpdate(d.ctx) },
-		OnReload:        d.Reload,
-		OnOpenLog:       d.openLog,
-		OnQuit:          d.Quit,
-	})
-	switch {
-	case errors.Is(err, tray.ErrUnsupported):
-		d.log.Debug("tray icon not supported on this platform")
-		return
-	case errors.Is(err, tray.ErrRestartRequired):
-		d.setNote("tray", i18n.M(i18n.KeyDaemonTrayAfterRestart))
-		return
-	case err != nil:
-		d.log.Warn("tray icon unavailable", slog.String("err", err.Error()))
-		return
+	if starting {
+		return // a background start is already under way
 	}
-	d.setStatus(func() { d.trayT = t })
-	d.setNote("tray", i18n.Msg{})
-	d.refreshTray()
+	d.setStatus(func() { d.trayStarting = true })
+
+	// The systray message loop takes up to ten seconds to come up. Starting it
+	// inline would block the config-save request (and daemon startup) for that
+	// long, which is what made enabling the tray feel like a hang.
+	d.safeGo("tray start", func() {
+		defer d.setStatus(func() { d.trayStarting = false })
+		t, err := tray.Start(tray.Options{
+			Tooltip:         "MeowFlix",
+			Icon:            c.IconStyle(),
+			OnOpenSettings:  d.openSettings,
+			OnCheckUpdate:   func() { _, _ = d.CheckUpdate(d.ctx) },
+			OnInstallUpdate: func() { _ = d.InstallUpdate(d.ctx) },
+			OnReload:        d.Reload,
+			OnOpenLog:       d.openLog,
+			OnQuit:          d.Quit,
+		})
+		switch {
+		case errors.Is(err, tray.ErrUnsupported):
+			d.log.Debug("tray icon not supported on this platform")
+			return
+		case errors.Is(err, tray.ErrRestartRequired):
+			d.setNote("tray", i18n.M(i18n.KeyDaemonTrayAfterRestart))
+			return
+		case err != nil:
+			d.log.Warn("tray icon unavailable", slog.String("err", err.Error()))
+			return
+		}
+		// The tray may have been turned off while the message loop was coming
+		// up; close it instead of leaving a stray icon.
+		if cfg := d.config(); cfg == nil || !cfg.Tray.Enabled {
+			t.Close()
+			return
+		}
+		d.setStatus(func() { d.trayT = t })
+		d.setNote("tray", i18n.Msg{})
+		d.refreshTray()
+	})
 }
 
 var trayStateText = map[string]i18n.Key{

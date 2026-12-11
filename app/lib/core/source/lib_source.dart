@@ -42,10 +42,10 @@ class LibSource implements MediaSource {
   }
 
   static Map<String, dynamic> _query(ItemQuery q) => {
-        if (kindOf(q.kind) case final kind?) 'type': kind,
+        'type': ?kindOf(q.kind),
         if (q.genre != null && q.genre!.isNotEmpty) 'genre': q.genre,
         if (q.library != null && q.library!.isNotEmpty) 'parent': q.library,
-        if (sortOf(q.sort) case final sort?) 'sort': sort,
+        'sort': ?sortOf(q.sort),
         if (sortOf(q.sort) != null) 'order': 'Descending',
         'start': q.offset,
         'limit': q.limit,
@@ -79,7 +79,7 @@ class LibSource implements MediaSource {
   static String _typesParam(Set<String> kinds) {
     final names = <String>[
       for (final kind in kinds)
-        if (_typeNames[kind] case final type?) type,
+        ?_typeNames[kind],
     ]..sort();
     return names.join(',');
   }

@@ -206,7 +206,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   /// chosen server afterwards.
   Future<void> _selectServer(int id) async {
     if (id == 0) return;
-    final saved = ref.read(embyServersProvider).valueOrNull;
+    final saved = ref.read(embyServersProvider).value;
     if (saved != null && saved.currentId == id) return;
     setState(() => _serverId = id);
     _replaceLocation();
@@ -329,7 +329,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   /// Type chips, the person switch and the library switch. Ticked types are
   /// what the daemon is asked for; with no type ticked nothing is searched.
   Widget _filters(I18n i18n, MeowTokens tokens) {
-    final saved = ref.watch(embyServersProvider).valueOrNull;
+    final saved = ref.watch(embyServersProvider).value;
     final servers = saved?.servers ?? const <EmbyServer>[];
     // A server only typed into the config file has no row to pick; the chip
     // alone then means "that server".

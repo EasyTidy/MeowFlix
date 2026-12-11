@@ -73,7 +73,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
     final i18n = ref.watch(i18nProvider);
 
     // A scan finished or the library changed: re-fetch the first page.
-    ref.listen<int>(libraryRevisionProvider, (_, __) {
+    ref.listen<int>(libraryRevisionProvider, (_, _) {
       ref.read(browseGridProvider(_query).notifier).refresh();
     });
 

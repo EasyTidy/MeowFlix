@@ -98,7 +98,7 @@ void main() {
       routes: [
         GoRoute(
           path: '/',
-          builder: (_, __) => const Scaffold(
+          builder: (_, _) => const Scaffold(
             body: Center(
               child: MediaCard(item: MediaItem(id: '5', title: '本地影片')),
             ),
@@ -136,7 +136,7 @@ void main() {
       routes: [
         GoRoute(
           path: '/',
-          builder: (_, __) => const Scaffold(
+          builder: (_, _) => const Scaffold(
             body: Stack(
               children: [
                 Center(child: Text('home page')),
@@ -151,7 +151,7 @@ void main() {
         ),
         GoRoute(
           path: '/settings/scrape',
-          builder: (_, __) =>
+          builder: (_, _) =>
               const Scaffold(body: Center(child: Text('scraper page'))),
         ),
       ],

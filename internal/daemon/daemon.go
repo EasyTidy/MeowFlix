@@ -175,8 +175,9 @@ type Daemon struct {
 	// events fans state changes out to the desktop shell (ui.EventPublisher).
 	events *ui.EventHub
 
-	mu         sync.Mutex // guards trayT, st and libraryRev
-	trayT      tray.Tray
+	mu           sync.Mutex // guards trayT, trayStarting, st and libraryRev
+	trayT        tray.Tray
+	trayStarting bool // a background tray.Start is in flight
 	libraryRev int64 // bumped on library changes; part of the event snapshot
 
 	windowJobMu sync.Mutex

@@ -26,7 +26,7 @@ class HomePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final i18n = ref.watch(i18nProvider);
     // A finished scan changes the billboard and every shelf.
-    ref.listen<int>(libraryRevisionProvider, (_, __) {
+    ref.listen<int>(libraryRevisionProvider, (_, _) {
       ref.invalidate(homeFeedProvider);
     });
 
@@ -75,7 +75,7 @@ class _HomeViewState extends ConsumerState<_HomeView> {
     initialPage: widget.feed.featured.length * 1000,
   );
   final ScrollController _scroll = ScrollController();
-  StateController<bool>? _overlay;
+  StageOverlayNotifier? _overlay;
   Timer? _timer;
   int _index = 0;
   bool _busy = false;
@@ -97,16 +97,14 @@ class _HomeViewState extends ConsumerState<_HomeView> {
 
   void _onScroll() => _setOverlay(_atTop);
 
-  void _setOverlay(bool over) {
-    if (_overlay?.state != over) _overlay?.state = over;
-  }
+  void _setOverlay(bool over) => _overlay?.set(over);
 
   /// Hands the artwork's dominant colour to the shell so the top bar and the
   /// stage fades share it. Deferred: build must not write providers.
   void _publishTint(Color? tint) {
     if (ref.read(stageTintProvider) == tint) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(stageTintProvider.notifier).state = tint;
+      if (mounted) ref.read(stageTintProvider.notifier).set(tint);
     });
   }
 
@@ -116,9 +114,9 @@ class _HomeViewState extends ConsumerState<_HomeView> {
     // provider. Defer the reset to a microtask, after the tree settles.
     final overlay = _overlay;
     scheduleMicrotask(() {
-      // The container may already be gone (tests, hot restart).
-      if (overlay == null || !overlay.mounted) return;
-      if (overlay.state) overlay.state = false;
+      // The container may already be gone (tests, hot restart); reset() is a
+      // no-op in that case.
+      overlay?.reset();
     });
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
@@ -172,7 +170,7 @@ class _HomeViewState extends ConsumerState<_HomeView> {
     // through its dominant colour; `theme` keeps the plain page colours.
     final follow = (ref.watch(statusProvider)?.ambient ?? 'follow') == 'follow';
     final tint = follow && backdrop != null
-        ? ref.watch(ambientColorProvider(backdrop)).valueOrNull
+        ? ref.watch(ambientColorProvider(backdrop)).value
         : null;
     _publishTint(tint);
 
@@ -550,7 +548,7 @@ class _Shelf extends ConsumerWidget {
             scrollDirection: Axis.horizontal,
             padding: EdgeInsets.symmetric(horizontal: edge),
             itemCount: shelf.items.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 14),
+            separatorBuilder: (_, _) => const SizedBox(width: 14),
             itemBuilder: (context, index) {
               final item = shelf.items[index];
               return SizedBox(

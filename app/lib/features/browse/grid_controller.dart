@@ -67,7 +67,12 @@ class GridState {
 /// so a 5,000-item library costs 84 requests. The provider lives for the app's
 /// lifetime, so those MediaItem rows stay in memory (posters are loaded
 /// lazily and held by the image cache's LRU, not by this list).
-class GridNotifier extends FamilyNotifier<GridState, BrowseQuery> {
+class GridNotifier extends Notifier<GridState> {
+  GridNotifier(this.arg);
+
+  /// The family argument: the grid's kind and optional genre.
+  final BrowseQuery arg;
+
   static const int pageSize = 60;
 
   bool _busy = false;
@@ -78,7 +83,7 @@ class GridNotifier extends FamilyNotifier<GridState, BrowseQuery> {
   bool _pendingRefresh = false;
 
   @override
-  GridState build(BrowseQuery arg) {
+  GridState build() {
     Future.microtask(loadMore);
     return const GridState(loading: true);
   }

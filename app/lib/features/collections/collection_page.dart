@@ -19,7 +19,7 @@ class CollectionsView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final i18n = ref.watch(i18nProvider);
-    ref.listen<int>(libraryRevisionProvider, (_, __) {
+    ref.listen<int>(libraryRevisionProvider, (_, _) {
       ref.invalidate(collectionsProvider);
     });
     final async = ref.watch(collectionsProvider);
@@ -34,7 +34,7 @@ class CollectionsView extends ConsumerWidget {
             children: [
               _Header(
                 title: i18n.t('page.collections'),
-                count: async.valueOrNull?.length,
+                count: async.value?.length,
               ),
               const Spacer(),
               if (editable)
@@ -118,7 +118,7 @@ class CollectionPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final i18n = ref.watch(i18nProvider);
-    ref.listen<int>(libraryRevisionProvider, (_, __) {
+    ref.listen<int>(libraryRevisionProvider, (_, _) {
       ref.invalidate(collectionProvider(id));
     });
     final async = ref.watch(collectionProvider(id));

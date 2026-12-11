@@ -327,7 +327,7 @@ class _CardMenu extends ConsumerWidget {
                     ),
                   ),
                 ),
-                error: (_, __) => _noCollections(i18n, p),
+                error: (_, _) => _noCollections(i18n, p),
                 data: (collections) => collections.isEmpty
                     ? _noCollections(i18n, p)
                     : Column(

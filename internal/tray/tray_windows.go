@@ -9,9 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fyne.io/systray"
+	"golang.org/x/sys/windows"
 
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/tray/systray"
 )
 
 var used atomic.Bool
@@ -30,9 +31,19 @@ type winTray struct {
 // Start shows the tray icon. The systray message loop runs on its own locked
 // OS thread, so Start returns once the menu is built.
 func Start(opts Options) (Tray, error) {
-	if used.Swap(true) {
+	// Only latch after a successful start: a failed attempt (no shell access,
+	// a timed-out message loop) must not disable the tray for the rest of the
+	// process. Closing a running tray still needs a restart (the library owns
+	// one locked OS thread), which the daemon surfaces separately.
+	if used.Load() {
 		return nil, ErrRestartRequired
 	}
+	// Per-monitor DPI awareness (V2) keeps the native menu and icon sharp on
+	// scaled displays. The daemon process has no window of its own, so this is
+	// set here, before the tray icon is created.
+	const perMonitorAwareV2 = ^uintptr(3) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (-4)
+	u32 := windows.NewLazySystemDLL("user32.dll")
+	_, _, _ = u32.NewProc("SetProcessDpiAwarenessContext").Call(perMonitorAwareV2)
 	t := &winTray{tooltip: opts.Tooltip}
 	ready := make(chan struct{})
 	go func() {
@@ -46,6 +57,7 @@ func Start(opts Options) (Tray, error) {
 		systray.Quit()
 		return nil, errTimeout
 	}
+	used.Store(true)
 	return t, nil
 }
 

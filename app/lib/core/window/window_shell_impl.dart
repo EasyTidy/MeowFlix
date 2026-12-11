@@ -9,31 +9,36 @@ import 'window_shell.dart';
 /// The window_manager backed implementation. Windows draws its own controls;
 /// macOS and Linux keep the system frame.
 class WindowManagerShell implements WindowShell {
-  WindowManagerShell._();
+  WindowManagerShell._(this._window);
 
   static WindowManagerShell? _instance;
   final _maximized = StreamController<bool>.broadcast();
 
+  /// Null when the native window is not available yet (nativeapi returns null
+  /// rather than throwing); every action then becomes a no-op.
+  final Window? _window;
+
   /// Prepares the window; call once from main() before runApp.
-  static Future<WindowManagerShell> initialize({String title = 'MeowFlix'}) async {
-    await windowManager.ensureInitialized();
+  ///
+  /// The window is hidden here and revealed by [show] after Flutter paints its
+  /// first frame, so the user never sees an empty native window (the runner
+  /// creates it visible).
+  static Future<WindowManagerShell> initialize({
+    String title = 'MeowFlix',
+  }) async {
     final isWindows = Platform.isWindows;
-    await windowManager.waitUntilReadyToShow(
-      WindowOptions(
-        size: const Size(1280, 800),
-        minimumSize: const Size(960, 600),
-        center: true,
-        title: title,
-        backgroundColor: Colors.transparent,
-        skipTaskbar: false,
-        titleBarStyle: isWindows ? TitleBarStyle.hidden : TitleBarStyle.normal,
-      ),
-      () async {
-        await windowManager.show();
-        await windowManager.focus();
-      },
-    );
-    final shell = WindowManagerShell._();
+    final window = WindowManager.instance.getCurrent();
+    if (window != null) {
+      window.title = title;
+      window.setSize(const Size(1280, 800).toNative(), false);
+      window.minimumSize = const Size(960, 600).toNative();
+      window.center();
+      window.backgroundColor = Colors.transparent.toNative();
+      window.titleBarStyle =
+          isWindows ? TitleBarStyle.hidden : TitleBarStyle.normal;
+      window.hide();
+    }
+    final shell = WindowManagerShell._(window);
     _instance = shell;
     return shell;
   }
@@ -51,31 +56,34 @@ class WindowManagerShell implements WindowShell {
   }
 
   @override
-  Widget dragArea({required Widget child}) =>
-      DragToMoveArea(child: child);
+  Widget dragArea({required Widget child}) => DragToMoveArea(child: child);
 
   @override
-  Future<void> minimize() => windowManager.minimize();
+  Future<void> minimize() async => _window?.minimize();
 
   @override
   Future<void> toggleMaximize() async {
-    if (await windowManager.isMaximized()) {
-      await windowManager.unmaximize();
+    final window = _window;
+    if (window == null) return;
+    if (window.isMaximized) {
+      window.unmaximize();
     } else {
-      await windowManager.maximize();
+      window.maximize();
     }
-    _maximized.add(await windowManager.isMaximized());
+    _maximized.add(window.isMaximized);
   }
 
   @override
-  Future<void> close() => windowManager.close();
+  Future<void> close() async => _window?.close();
 
   @override
   Stream<bool> get maximized => _maximized.stream;
 
   @override
   Future<void> show() async {
-    await windowManager.show();
-    await windowManager.focus();
+    final window = _window;
+    if (window == null) return;
+    window.show();
+    window.focus();
   }
 }

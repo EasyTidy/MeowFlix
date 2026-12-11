@@ -29,7 +29,7 @@ class LocalSource implements MediaSource {
   /// The daemon uses `start` for the offset and `movie`/`series` for the kind,
   /// while [ItemQuery] speaks the UI's `offset` and plural `movies`/`tv`.
   static Map<String, dynamic> apiQuery(ItemQuery q) => {
-        if (kindOf(q.kind) case final kind?) 'kind': kind,
+        'kind': ?kindOf(q.kind),
         if (q.sort != null) 'sort': q.sort,
         if (q.genre != null) 'genre': q.genre,
         if (q.library != null) 'library': q.library,

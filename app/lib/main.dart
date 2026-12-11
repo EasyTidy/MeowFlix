@@ -32,6 +32,19 @@ Future<void> main(List<String> args) async {
       child: _Bootstrap(configPath: launch.configPath, route: launch.route),
     ),
   );
+
+  // The native window is created hidden and revealed once Flutter has painted
+  // its first frame, so no empty window flashes on startup. The timer is a
+  // safety net: if the first frame never arrives the window still appears.
+  var revealed = false;
+  void reveal() {
+    if (revealed) return;
+    revealed = true;
+    WindowManagerShell.instance.show();
+  }
+
+  WidgetsBinding.instance.addPostFrameCallback((_) => reveal());
+  Timer(const Duration(seconds: 5), reveal);
 }
 
 /// Connects to the daemon, then hands the session to the app. Shows the

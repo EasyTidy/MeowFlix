@@ -164,7 +164,7 @@ class _MeowImageState extends ConsumerState<MeowImage> {
       height: widget.height,
       fit: widget.fit,
       gaplessPlayback: true,
-      errorBuilder: (_, __, ___) => Container(
+      errorBuilder: (_, _, _) => Container(
         width: widget.width,
         height: widget.height,
         color: tokens.placeholder,

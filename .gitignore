@@ -29,3 +29,4 @@ meowflix.*.yaml
 
 # local scratch dirs (builds, browser profiles)
 .tmp-*/
+/.local-run/

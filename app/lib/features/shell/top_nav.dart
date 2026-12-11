@@ -449,7 +449,7 @@ class _SourceMenuState extends ConsumerState<_SourceMenu> {
 
   Future<void> _pickLocal() async {
     _portal.hide();
-    ref.read(sourceModeProvider.notifier).state = SourceMode.local;
+    ref.read(sourceModeProvider.notifier).set(SourceMode.local);
     ref.invalidate(mediaSourceProvider);
   }
 
@@ -458,7 +458,7 @@ class _SourceMenuState extends ConsumerState<_SourceMenu> {
     final mode = ref.read(sourceModeProvider);
     // Already reading this server: only the pinned mode needs fixing.
     if (mode != SourceMode.lib) {
-      ref.read(sourceModeProvider.notifier).state = SourceMode.lib;
+      ref.read(sourceModeProvider.notifier).set(SourceMode.lib);
     }
     if (saved.currentId == server.id) {
       ref.invalidate(mediaSourceProvider);
@@ -486,7 +486,7 @@ class _SourceMenuState extends ConsumerState<_SourceMenu> {
     final i18n = ref.watch(i18nProvider);
     final tokens = context.tokens;
     final useLib = ref.watch(useLibSourceProvider);
-    final saved = ref.watch(embyServersProvider).valueOrNull;
+    final saved = ref.watch(embyServersProvider).value;
     final servers = saved?.servers ?? const <EmbyServer>[];
     final current = saved?.selected?.name ?? saved?.configAddress ?? '';
 

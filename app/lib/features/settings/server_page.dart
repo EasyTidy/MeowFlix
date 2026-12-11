@@ -76,7 +76,7 @@ class _ServerState extends SettingsTabState<ServerSettingsPage> {
               (SourceMode.lib, i18n.t('settings.sourceLib')),
             ],
             onChanged: (value) =>
-                setState(() => ref.read(sourceModeProvider.notifier).state = value),
+                setState(() => ref.read(sourceModeProvider.notifier).set(value)),
           ),
         ),
         SettingsField(

@@ -175,7 +175,7 @@ void main() {
     final source = _SlowSource();
     final container = containerFor(source);
     final provider = browseGridProvider(query);
-    final sub = container.listen(provider, (_, __) {});
+    final sub = container.listen(provider, (_, _) {});
     addTearDown(sub.close);
 
     // build() starts the first page in a microtask.

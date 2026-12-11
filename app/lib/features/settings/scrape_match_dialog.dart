@@ -150,7 +150,7 @@ class _ScrapeMatchDialogState extends ConsumerState<_ScrapeMatchDialog> {
                   }
                   return ListView.separated(
                     itemCount: hits.length,
-                    separatorBuilder: (_, __) =>
+                    separatorBuilder: (_, _) =>
                         Divider(height: 1, color: p.hairline),
                     itemBuilder: (context, index) {
                       final hit = hits[index];

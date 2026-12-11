@@ -222,7 +222,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     final librariesAsync = ref.watch(librariesProvider);
     final itemsAsync = ref.watch(scrapeItemsProvider(_filterState));
     final status = ref.watch(scrapeStatusProvider);
-    ref.listen<int>(libraryRevisionProvider, (_, __) {
+    ref.listen<int>(libraryRevisionProvider, (_, _) {
       ref.invalidate(scrapeItemsProvider);
       ref.invalidate(librariesProvider);
     });

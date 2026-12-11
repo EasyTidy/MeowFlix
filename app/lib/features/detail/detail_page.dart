@@ -27,7 +27,7 @@ class DetailPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final i18n = ref.watch(i18nProvider);
     // A scan or a manual match changes the item under our feet.
-    ref.listen<int>(libraryRevisionProvider, (_, __) {
+    ref.listen<int>(libraryRevisionProvider, (_, _) {
       ref.invalidate(detailProvider(id));
     });
     final async = ref.watch(detailProvider(id));
@@ -75,7 +75,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
   int? _season;
   bool _busy = false;
   final ScrollController _scroll = ScrollController();
-  StateController<bool>? _overlay;
+  StageOverlayNotifier? _overlay;
   bool _flagBusy = false;
   late bool _watched;
   late bool _favorite;
@@ -101,9 +101,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
 
   void _onScroll() => _setOverlay(_atTop);
 
-  void _setOverlay(bool over) {
-    if (_overlay?.state != over) _overlay?.state = over;
-  }
+  void _setOverlay(bool over) => _overlay?.set(over);
 
   @override
   void dispose() {
@@ -111,9 +109,9 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     // provider. Defer the reset to a microtask, after the tree settles.
     final overlay = _overlay;
     scheduleMicrotask(() {
-      // The container may already be gone (tests, hot restart).
-      if (overlay == null || !overlay.mounted) return;
-      if (overlay.state) overlay.state = false;
+      // The container may already be gone (tests, hot restart); reset() is a
+      // no-op in that case.
+      overlay?.reset();
     });
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
@@ -125,7 +123,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
   void _publishTint(Color? tint) {
     if (ref.read(stageTintProvider) == tint) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(stageTintProvider.notifier).state = tint;
+      if (mounted) ref.read(stageTintProvider.notifier).set(tint);
     });
   }
 
@@ -248,7 +246,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     // dominant colour; `theme` keeps the plain page colours.
     final follow = (ref.watch(statusProvider)?.ambient ?? 'follow') == 'follow';
     final tint = follow && backdrop != null
-        ? ref.watch(ambientColorProvider(backdrop)).valueOrNull
+        ? ref.watch(ambientColorProvider(backdrop)).value
         : null;
     _publishTint(tint);
     final episodes =
@@ -575,7 +573,7 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
   Widget build(BuildContext context) {
     final async = ref.watch(mediaInfoProvider((widget.itemId, _path)));
     if (async.hasValue) _lastInfo = async.value;
-    final info = async.valueOrNull ?? _lastInfo;
+    final info = async.value ?? _lastInfo;
     if (info == null) return const SizedBox.shrink();
 
     final i18n = ref.watch(i18nProvider);
@@ -766,7 +764,7 @@ class _ChaptersState extends ConsumerState<_Chapters> {
   @override
   Widget build(BuildContext context) {
     final info =
-        ref.watch(mediaInfoProvider((widget.itemId, widget.path))).valueOrNull;
+        ref.watch(mediaInfoProvider((widget.itemId, widget.path))).value;
     if (info == null || info.chapters.isEmpty) return const SizedBox.shrink();
     final i18n = ref.watch(i18nProvider);
     final p = LumenPalette.of(context);
@@ -803,7 +801,7 @@ class _ChaptersState extends ConsumerState<_Chapters> {
             scrollDirection: Axis.horizontal,
             padding: EdgeInsets.symmetric(horizontal: edge),
             itemCount: info.chapters.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 14),
+            separatorBuilder: (_, _) => const SizedBox(width: 14),
             itemBuilder: (context, i) {
               final chapter = info.chapters[i];
               final raw =
@@ -1153,7 +1151,7 @@ class _CastRow extends ConsumerWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 32),
         itemCount: people.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 16),
+        separatorBuilder: (_, _) => const SizedBox(width: 16),
         itemBuilder: (context, index) {
           final person = people[index];
           final cell = SizedBox(

@@ -61,7 +61,15 @@ final statusProvider = NotifierProvider<StatusNotifier, DaemonStatus?>(
 /// Dominant colour of the artwork currently on stage, when `library.ambient`
 /// is `follow`. Pages publish it so the shell's top bar and the stage fades
 /// share the artwork's palette.
-final stageTintProvider = StateProvider<Color?>((ref) => null);
+final stageTintProvider =
+    NotifierProvider<StageTintNotifier, Color?>(StageTintNotifier.new);
+
+class StageTintNotifier extends Notifier<Color?> {
+  @override
+  Color? build() => null;
+
+  void set(Color? value) => state = value;
+}
 
 /// Locations the shell has visited, most recent last. Navigation replaces the
 /// route stack (`context.go`), so `canPop()` cannot answer "where did I come
@@ -254,9 +262,9 @@ class EventStreamController {
         final revision = (data['revision'] as num?)?.toInt();
         final current = _ref.read(libraryRevisionProvider);
         if (revision == null) {
-          _ref.read(libraryRevisionProvider.notifier).state = current + 1;
+          _ref.read(libraryRevisionProvider.notifier).set(current + 1);
         } else if (revision != current) {
-          _ref.read(libraryRevisionProvider.notifier).state = revision;
+          _ref.read(libraryRevisionProvider.notifier).set(revision);
         }
         // Specific changed ids only need their detail page refetched; the
         // lists still follow the revision above.
@@ -397,7 +405,15 @@ class TraktStatusNotifier extends Notifier<TraktStatus?> {
 }
 
 /// Bumped by `library` events so list pages refresh in place.
-final libraryRevisionProvider = StateProvider<int>((ref) => 0);
+final libraryRevisionProvider =
+    NotifierProvider<LibraryRevisionNotifier, int>(LibraryRevisionNotifier.new);
+
+class LibraryRevisionNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void set(int value) => state = value;
+}
 
 /// A config document pushed on the snapshot `config` event. When present the
 /// settings page uses it directly; a reload notice clears it so the next read
@@ -424,7 +440,15 @@ final configProvider = FutureProvider.autoDispose<ConfigDocument>((ref) async {
 /// The library backend the shell reads. `auto` prefers the scraped local
 /// library when it is available and falls back to the connected media server;
 /// a pinned choice wins regardless of what the daemon reports.
-final sourceModeProvider = StateProvider<SourceMode>((ref) => SourceMode.auto);
+final sourceModeProvider =
+    NotifierProvider<SourceModeNotifier, SourceMode>(SourceModeNotifier.new);
+
+class SourceModeNotifier extends Notifier<SourceMode> {
+  @override
+  SourceMode build() => SourceMode.auto;
+
+  void set(SourceMode value) => state = value;
+}
 
 /// Whether the shell reads the media server instead of the local library.
 /// Single source of truth: the settings page labels the current source with
@@ -541,7 +565,21 @@ final micaEnabledProvider =
 /// True when a stage page (home/detail) is scrolled to the top, so the shell
 /// can let the artwork show through a transparent top bar. Pages own the
 /// scroll controller and update this; the shell only reads it.
-final stageOverlayProvider = StateProvider<bool>((ref) => false);
+final stageOverlayProvider =
+    NotifierProvider<StageOverlayNotifier, bool>(StageOverlayNotifier.new);
+
+class StageOverlayNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set(bool value) => state = value;
+
+  /// Resets to false, safe to call after the container is gone (tests/hot
+  /// restart) where the notifier is no longer mounted.
+  void reset() {
+    if (ref.mounted && state) state = false;
+  }
+}
 
 /// The frame description, derived from the route and the config.
 final pageChromeProvider = Provider.family<PageChrome, String>((ref, location) {

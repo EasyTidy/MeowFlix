@@ -53,7 +53,7 @@ GoRouter _router() {
     routes: [
       GoRoute(
         path: '/settings',
-        builder: (_, __) => const Scaffold(body: SettingsPage()),
+        builder: (_, _) => const Scaffold(body: SettingsPage()),
         routes: [
           GoRoute(
             path: ':tab',
@@ -101,6 +101,11 @@ class _ConnectedStatus extends StatusNotifier {
         nav: 'top',
         connected: true,
       );
+}
+
+class _FixedSourceMode extends SourceModeNotifier {
+  @override
+  SourceMode build() => SourceMode.lib;
 }
 
 void main() {
@@ -218,7 +223,7 @@ void main() {
           configProvider.overrideWith((ref) async => _config),
           i18nProvider.overrideWithValue(I18n('zh')),
           statusProvider.overrideWith(_ConnectedStatus.new),
-          sourceModeProvider.overrideWith((ref) => SourceMode.lib),
+          sourceModeProvider.overrideWith(_FixedSourceMode.new),
           // A server typed into the settings form lives in the config file, not
           // in the saved-server table this endpoint lists.
           embyServersProvider.overrideWith(
