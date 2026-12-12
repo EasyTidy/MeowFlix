@@ -373,7 +373,7 @@ class _StageBackdropState extends ConsumerState<StageBackdrop> {
                   fadeBase.withValues(alpha: 0.90),
                   fadeBase.withValues(alpha: 0.95),
                   // Land on the page colour so the fade matches the shelves.
-                  p.canvas.withValues(alpha: 0.98),
+                  fadeBase.withValues(alpha: 0.98),
                 ],
                 stops: const [
                   0.40,
@@ -410,7 +410,8 @@ class _StageBackdropState extends ConsumerState<StageBackdrop> {
                 final t = widget.scroll!.hasClients
                     ? (widget.scroll!.offset / 560).clamp(0.0, 1.0)
                     : 0.0;
-                return ColoredBox(color: p.canvas.withValues(alpha: t));
+                // Slide the tinted page over the artwork, not plain canvas.
+                return ColoredBox(color: fadeBase.withValues(alpha: t));
               },
             ),
         ],

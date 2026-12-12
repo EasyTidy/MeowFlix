@@ -248,6 +248,9 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     final tint = follow && backdrop != null
         ? ref.watch(ambientColorProvider(backdrop)).value
         : null;
+    // The page's own colour follows the artwork, so the copy below the hero
+    // sits on the tint instead of plain black.
+    final pageColor = tint ?? tokens.bg;
     _publishTint(tint);
     final episodes =
         _season == null ? const <MediaItem>[] : detail.episodesOf(_season!);
@@ -256,7 +259,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
       children: [
         Positioned.fill(
           child: ColoredBox(
-            color: mica ? tokens.bg.withValues(alpha: 0.62) : tokens.bg,
+            color: mica ? pageColor.withValues(alpha: 0.62) : pageColor,
           ),
         ),
         // Same stage treatment as the home billboard: the still fills the page,

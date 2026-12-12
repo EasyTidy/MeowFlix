@@ -174,6 +174,9 @@ class _HomeViewState extends ConsumerState<_HomeView> {
     final tint = follow && backdrop != null
         ? ref.watch(ambientColorProvider(backdrop)).value
         : null;
+    // With "follow artwork" the page itself is tinted, so the shelves below
+    // the billboard sit on the artwork's colour instead of plain black.
+    final pageColor = tint ?? tokens.bg;
     _publishTint(tint);
 
     return LayoutBuilder(
@@ -187,7 +190,9 @@ class _HomeViewState extends ConsumerState<_HomeView> {
           children: [
             Positioned.fill(
               child: ColoredBox(
-                color: mica ? tokens.bg.withValues(alpha: 0.62) : tokens.bg,
+                color: mica
+                    ? pageColor.withValues(alpha: 0.62)
+                    : pageColor,
               ),
             ),
             // The featured artwork is the page backdrop, not just the
