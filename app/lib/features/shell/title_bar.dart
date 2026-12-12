@@ -39,6 +39,7 @@ class TitleBar extends ConsumerWidget {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
     final status = ref.watch(statusProvider);
+    final mica = ref.watch(micaEnabledProvider);
     final headerMuted = overStage ? tokens.stageInk2 : tokens.headerMuted;
     final showBack = location != null && isInnerPage(location!);
     final collapsed = ref.watch(sideNavCollapsedProvider);
@@ -92,21 +93,76 @@ class TitleBar extends ConsumerWidget {
           ),
         ),
         const Spacer(),
-        if (shell.drawsOwnControls) WindowButtons(overStage: overStage),
+        if (shell.drawsOwnControls)
+          CaptionBackdrop(
+            // DWM paints its own caption glyphs into the Mica frame; keep an
+            // opaque strip behind our buttons so they do not show through.
+            opaque: mica && !overStage && !frosted,
+            color: tokens.headerBg,
+            height: height,
+            child: WindowButtons(overStage: overStage),
+          ),
       ],
     );
 
     return Container(
       height: height,
-      // Solid paper unless the bar floats over stage artwork; the window's
-      // own Mica is left to the page area, so the native caption buttons stay
-      // hidden behind this strip.
       color: overStage
           ? Colors.transparent
-          : (frosted
+          : (mica || frosted
                 ? tokens.headerBg.withValues(alpha: LumenMaterial.micaChromeAlpha)
                 : tokens.headerBg),
       child: shell.dragArea(child: row),
+    );
+  }
+}
+
+/// The caption-button strip. [opaque] paints a backing wider than our own
+/// buttons: DWM draws its caption glyphs in the extended Mica frame, and they
+/// would otherwise show through a translucent bar, offset from ours. The
+/// backing fades in from the left so the seam is not a hard rectangle.
+class CaptionBackdrop extends StatelessWidget {
+  const CaptionBackdrop({
+    super.key,
+    required this.opaque,
+    required this.color,
+    required this.height,
+    required this.child,
+  });
+
+  /// Our buttons are 3×44; the native ones are 3×46. The extra 40 px give
+  /// the native row 12 px of cover plus a 28 px fade into the bar.
+  static const _width = WindowButtons.width + 40;
+
+  final bool opaque;
+  final Color color;
+  final double height;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: _width,
+      height: height,
+      child: Stack(
+        alignment: Alignment.centerRight,
+        children: [
+          if (opaque)
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [color.withValues(alpha: 0), color],
+                    stops: const [0, 0.18],
+                  ),
+                ),
+              ),
+            ),
+          child,
+        ],
+      ),
     );
   }
 }

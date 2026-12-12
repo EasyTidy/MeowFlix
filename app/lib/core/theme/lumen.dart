@@ -264,6 +264,25 @@ abstract final class LumenMaterial {
   static const micaChromeAlpha = 0.72;
   static const micaDialogAlpha = 0.86;
 
+  /// WinUI-style card layer over Mica: a faint white wash in dark mode and a
+  /// faint ink wash in light mode, so the card reads as part of the material
+  /// instead of a solid block pasted on top.
+  static Color micaCardFill(Brightness brightness) =>
+      (brightness == Brightness.dark ? Colors.white : Colors.black)
+          .withValues(alpha: 0.05);
+
+  static Color micaCardFillHover(Brightness brightness) =>
+      (brightness == Brightness.dark ? Colors.white : Colors.black)
+          .withValues(alpha: 0.08);
+
+  static Color micaCardBorder(Brightness brightness) =>
+      (brightness == Brightness.dark ? Colors.white : Colors.black)
+          .withValues(alpha: 0.08);
+
+  static Color micaCardDivider(Brightness brightness) =>
+      (brightness == Brightness.dark ? Colors.white : Colors.black)
+          .withValues(alpha: 0.06);
+
   /// 主按钮顶部那道 16% 白高光；没有它铜金会显成棕色。
   static const sheen = LinearGradient(
     begin: Alignment.topCenter,

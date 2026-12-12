@@ -103,6 +103,7 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final i18n = ref.watch(i18nProvider);
+    final mica = ref.watch(micaEnabledProvider);
     final root = i18n.t('nav.settings');
 
     // An unknown segment falls back to the cards rather than an empty page.
@@ -126,6 +127,7 @@ class SettingsPage extends ConsumerWidget {
                       icon: category.icon,
                       title: i18n.t(category.labelKey),
                       description: i18n.t(category.descriptionKey),
+                      mica: mica,
                       onTap: () => context.go('/settings/${category.id}'),
                     ),
                   ),
@@ -229,12 +231,16 @@ class _CategoryCard extends StatefulWidget {
     required this.icon,
     required this.title,
     required this.description,
+    required this.mica,
     required this.onTap,
   });
 
   final IconData icon;
   final String title;
   final String description;
+
+  /// Whether the card sits over the window's Mica material.
+  final bool mica;
   final VoidCallback onTap;
 
   @override
@@ -248,6 +254,7 @@ class _CategoryCardState extends State<_CategoryCard> {
   @override
   Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
+    final brightness = Theme.of(context).brightness;
     return FocusableActionDetector(
       mouseCursor: SystemMouseCursors.click,
       onShowHoverHighlight: (v) => setState(() => _hover = v),
@@ -266,12 +273,19 @@ class _CategoryCardState extends State<_CategoryCard> {
           height: 72,
           padding: const EdgeInsets.symmetric(horizontal: LumenSpace.lg),
           decoration: BoxDecoration(
-            // Hover lifts the card one surface step, as buttons do.
-            color: _hover ? p.raised : p.surface,
+            // Hover lifts the card one step. Over Mica both steps are a faint
+            // wash instead of a solid surface, so the material shows through.
+            color: widget.mica
+                ? (_hover
+                      ? LumenMaterial.micaCardFillHover(brightness)
+                      : LumenMaterial.micaCardFill(brightness))
+                : (_hover ? p.raised : p.surface),
             borderRadius: LumenRadius.rMd,
             border: Border.all(
               color: _focused
                   ? p.accent
+                  : widget.mica
+                  ? LumenMaterial.micaCardBorder(brightness)
                   : (_hover ? p.hairlineStrong : p.hairline),
             ),
           ),
@@ -283,7 +297,11 @@ class _CategoryCardState extends State<_CategoryCard> {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: _hover ? p.overlay : p.raised,
+                  color: widget.mica
+                      ? (_hover
+                            ? LumenMaterial.micaCardFillHover(brightness)
+                            : LumenMaterial.micaCardFill(brightness))
+                      : (_hover ? p.overlay : p.raised),
                   borderRadius: LumenRadius.rSm,
                 ),
                 child: Icon(widget.icon, size: 20, color: p.textSecondary),

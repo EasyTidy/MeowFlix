@@ -96,7 +96,7 @@ class SettingsScroll extends StatelessWidget {
 
 /// A titled card of related settings. Each child is one row; the card draws
 /// the hairlines between them.
-class SettingsSection extends StatelessWidget {
+class SettingsSection extends ConsumerWidget {
   const SettingsSection({
     super.key,
     required this.title,
@@ -107,8 +107,19 @@ class SettingsSection extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = LumenPalette.of(context);
+    final mica = ref.watch(micaEnabledProvider);
+    final brightness = Theme.of(context).brightness;
+    // Over Mica the card is a faint wash, not a solid surface, so the window
+    // material still reads through it (the WinUI card treatment).
+    final fill = mica ? LumenMaterial.micaCardFill(brightness) : p.surface;
+    final border = mica
+        ? LumenMaterial.micaCardBorder(brightness)
+        : p.hairline;
+    final divider = mica
+        ? LumenMaterial.micaCardDivider(brightness)
+        : p.hairline;
     return Padding(
       padding: const EdgeInsets.only(bottom: LumenSpace.xl),
       child: Column(
@@ -131,15 +142,15 @@ class SettingsSection extends StatelessWidget {
           ),
           Container(
             decoration: BoxDecoration(
-              color: p.surface,
+              color: fill,
               borderRadius: LumenRadius.rMd,
-              border: Border.all(color: p.hairline),
+              border: Border.all(color: border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final (index, child) in children.indexed) ...[
-                  if (index > 0) Container(height: 1, color: p.hairline),
+                  if (index > 0) Container(height: 1, color: divider),
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: SettingsMetrics.cardPadding,
@@ -483,7 +494,11 @@ class SettingsSaveBar extends ConsumerWidget {
     final message = error ?? (dirty ? i18n.t('common.unsaved') : null);
     return Container(
       decoration: BoxDecoration(
-        color: p.canvas,
+        // A chrome strip rather than a solid black band: over Mica it reads
+        // like the title bar and blends with the material.
+        color: ref.watch(micaEnabledProvider)
+            ? p.surface.withValues(alpha: LumenMaterial.micaChromeAlpha)
+            : p.canvas,
         border: Border(top: BorderSide(color: p.hairline)),
       ),
       child: SettingsColumn(

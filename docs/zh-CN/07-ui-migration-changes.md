@@ -1253,3 +1253,23 @@ Dart 3.14 在中文 Windows 上把系统版本报告为 `"Windows 11 专业版" 
 | `flutter analyze --no-pub` | No issues |
 | `flutter test --no-pub` | 154 / 154 通过 |
 | 真机（Windows 11 26300） | 标题栏无重影；设置页背景直接透出原生云母，卡片实心 |
+
+## 37. 侧栏/顶栏云母与设置玻璃卡片（2026-12-12）
+
+### 37.1 侧栏和顶栏
+
+- 侧栏、标题栏、顶栏恢复云母透出（72% `headerBg`）；首页/详情页的沉浸式顶栏逻辑不变。
+- 窗口按钮下新增 `CaptionBackdrop`：在按钮后面垫一条不透明的 `headerBg`，左侧 28px 渐入，宽度比自绘按钮多 40px（原生按钮 3×46，自绘 3×44）。这样 DWM 画在扩展边框里的原生标题栏字形被盖住，又不会留下一个硬边黑块。
+- 试过用 `DwmExtendFrameIntoClientArea(hwnd, {0,0,1,0})` 重置边框来去掉原生按钮，实测云母区会变成纯黑，因此保留扩展边框，只用垫层解决。
+
+### 37.2 设置卡片与保存条
+
+- 云母下的设置分类卡、分组卡改为 WinUI 的 `CardBackgroundFillColorDefault` 思路：不是实心 surface，而是一层极淡的提亮/压暗——暗色主题 `white 5%` 底、`white 8%` 边框、`white 6%` 分隔线，hover 提到 8%；亮色主题改用黑色同比例。
+- 颜色集中在 `LumenMaterial.micaCardFill / micaCardFillHover / micaCardBorder / micaCardDivider`。
+- 设置页底部保存条由实心 `canvas` 改为 72% `surface` 的 chrome 条，和标题栏同一层，云母从背后透出。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 154 / 154 通过 |
+| 真机（Windows 11 26300） | 侧栏/顶栏云母可见；窗口按钮无重影；设置卡片与保存条融入云母 |
