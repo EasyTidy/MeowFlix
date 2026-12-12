@@ -959,9 +959,8 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
     final state = ref.watch(browseGridProvider(_query));
     final count = state.total;
     return Dialog(
-      // The filter sheet sits over a busy poster grid; the theme's 86%
-      // translucent dialog let the artwork bleed through too strongly.
-      backgroundColor: p.surface,
+      // Same solid sheet as every other dialog (see the theme's dialogTheme).
+      backgroundColor: p.overlay,
       child: SizedBox(
         width: 520,
         child: Column(

@@ -6,6 +6,7 @@ import '../../core/i18n/i18n.dart';
 import '../../core/media_actions.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
+import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/lumen.dart';
 import '../../core/widgets/media_card.dart';
@@ -388,7 +389,7 @@ class _NameDialogState extends State<_NameDialog> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return AlertDialog(
-      backgroundColor: tokens.card,
+      backgroundColor: LumenPalette.of(context).overlay,
       title: Text(widget.title, style: TextStyle(color: tokens.text)),
       content: SizedBox(
         width: 360,
@@ -433,7 +434,7 @@ class _ConfirmDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return AlertDialog(
-      backgroundColor: tokens.card,
+      backgroundColor: LumenPalette.of(context).overlay,
       title: Text(title, style: TextStyle(color: tokens.text)),
       content: SizedBox(
         width: 360,
@@ -512,7 +513,7 @@ class _AddItemsDialogState extends ConsumerState<_AddItemsDialog> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return AlertDialog(
-      backgroundColor: tokens.card,
+      backgroundColor: LumenPalette.of(context).overlay,
       title: Text(widget.title, style: TextStyle(color: tokens.text)),
       content: SizedBox(
         width: 480,

@@ -260,9 +260,8 @@ abstract final class LumenMaterial {
 
   /// Paper opacities for the surviving glass surfaces. The main window shows
   /// the system's Mica directly (no app-made page sheet); only the frosted
-  /// stage chrome and dialogs remain translucent.
+  /// stage chrome stays translucent — dialogs are opaque.
   static const micaChromeAlpha = 0.72;
-  static const micaDialogAlpha = 0.86;
 
   /// WinUI-style card layer over Mica: a faint white wash in dark mode and a
   /// faint ink wash in light mode, so the card reads as part of the material
@@ -720,11 +719,10 @@ ThemeData lumenTheme(
       shape: const RoundedRectangleBorder(borderRadius: LumenRadius.rMd),
     ),
     dialogTheme: DialogThemeData(
-      // A translucent sheet over the dialog's blurred backdrop; dialogs that
-      // set their own background (the collection ones) opt out.
-      backgroundColor: mica
-          ? p.overlay.withValues(alpha: LumenMaterial.micaDialogAlpha)
-          : p.overlay,
+      // Dialogs open over a busy poster wall, so the sheet is opaque: the
+      // 86% translucent paper let artwork and body text bleed through. Every
+      // dialog in the app inherits this one solid tone.
+      backgroundColor: p.overlay,
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(borderRadius: LumenRadius.rLg),
     ),
