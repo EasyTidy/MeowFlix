@@ -60,15 +60,18 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
       _future = _fetch();
       _error = null;
     });
-    _future.then((choices) {
-      if (!mounted) return;
-      setState(() {
-        _poster ??= choices.poster;
-        _backdrop ??= choices.backdrop;
-      });
-    }, onError: (_) {
-      // The FutureBuilder renders the error; swallow the unhandled copy.
-    });
+    _future.then(
+      (choices) {
+        if (!mounted) return;
+        setState(() {
+          _poster ??= choices.poster;
+          _backdrop ??= choices.backdrop;
+        });
+      },
+      onError: (_) {
+        // The FutureBuilder renders the error; swallow the unhandled copy.
+      },
+    );
   }
 
   Future<_Choices> _fetch() async {
@@ -83,7 +86,10 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
         final url = entry['url'] as String? ?? '';
         if (path.isEmpty || url.isEmpty) continue;
         out.add(
-          MediaImageChoice(path: path, image: ImageRef(path: url)),
+          MediaImageChoice(
+            path: path,
+            image: ImageRef(path: url),
+          ),
         );
       }
       return out;
@@ -105,18 +111,19 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
     });
     final i18n = ref.read(i18nProvider);
     try {
-      await ref.read(apiClientProvider).post<void>(
-        'api/local/item/images',
-        body: {
-          'id': int.parse(widget.item.id),
-          'poster': _poster ?? '',
-          'backdrop': _backdrop ?? '',
-        },
-      );
+      await ref
+          .read(apiClientProvider)
+          .post<void>(
+            'api/local/item/images',
+            body: {
+              'id': int.parse(widget.item.id),
+              'poster': _poster ?? '',
+              'backdrop': _backdrop ?? '',
+            },
+          );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(i18n.t('editImages.saved'))),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(i18n.t('editImages.saved'))));
       Navigator.of(context).pop(true);
     } on Object catch (error) {
       if (mounted) {
@@ -140,59 +147,58 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Flexible(
-              child: FutureBuilder<_Choices>(
-                future: _future,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState != ConnectionState.done) {
-                    return const SizedBox(
-                      height: 220,
-                      child: Center(
-                        child: SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+            FutureBuilder<_Choices>(
+              future: _future,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const SizedBox(
+                    height: 220,
+                    child: Center(
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  );
+                }
+                if (snapshot.hasError) {
+                  return SizedBox(
+                    height: 220,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          '${snapshot.error}',
+                          textAlign: TextAlign.center,
+                          style: LumenType.body.copyWith(color: p.danger),
                         ),
-                      ),
-                    );
-                  }
-                  if (snapshot.hasError) {
-                    return SizedBox(
-                      height: 220,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            '${snapshot.error}',
-                            textAlign: TextAlign.center,
-                            style: LumenType.body.copyWith(color: p.danger),
-                          ),
-                          const SizedBox(height: LumenSpace.md),
-                          LumenButton(
-                            label: i18n.t('common.reload'),
-                            variant: LumenButtonVariant.secondary,
-                            size: LumenButtonSize.medium,
-                            onPressed: _reload,
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-                  final choices = snapshot.data!;
-                  if (choices.isEmpty) {
-                    return SizedBox(
-                      height: 160,
-                      child: Center(
-                        child: Text(
-                          i18n.t('editImages.empty'),
-                          style: LumenType.body.copyWith(
-                            color: p.textSecondary,
-                          ),
+                        const SizedBox(height: LumenSpace.md),
+                        LumenButton(
+                          label: i18n.t('common.reload'),
+                          variant: LumenButtonVariant.secondary,
+                          size: LumenButtonSize.medium,
+                          onPressed: _reload,
                         ),
+                      ],
+                    ),
+                  );
+                }
+                final choices = snapshot.data!;
+                if (choices.isEmpty) {
+                  return SizedBox(
+                    height: 160,
+                    child: Center(
+                      child: Text(
+                        i18n.t('editImages.empty'),
+                        style: LumenType.body.copyWith(color: p.textSecondary),
                       ),
-                    );
-                  }
-                  return SingleChildScrollView(
+                    ),
+                  );
+                }
+                return ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 520),
+                  child: SingleChildScrollView(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -235,16 +241,13 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
                         ],
                       ],
                     ),
-                  );
-                },
-              ),
+                  ),
+                );
+              },
             ),
             if (_error case final error?) ...[
               const SizedBox(height: LumenSpace.md),
-              Text(
-                error,
-                style: LumenType.caption.copyWith(color: p.danger),
-              ),
+              Text(error, style: LumenType.caption.copyWith(color: p.danger)),
             ],
           ],
         ),
@@ -338,11 +341,7 @@ class _ImageTile extends StatelessWidget {
                         shape: BoxShape.circle,
                         color: p.accent,
                       ),
-                      child: Icon(
-                        Icons.check,
-                        size: 15,
-                        color: p.onAccent,
-                      ),
+                      child: Icon(Icons.check, size: 15, color: p.onAccent),
                     ),
                   ),
               ],

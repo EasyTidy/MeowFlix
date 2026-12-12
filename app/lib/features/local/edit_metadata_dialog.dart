@@ -56,19 +56,20 @@ class _EditMetadataDialogState extends ConsumerState<_EditMetadataDialog> {
     });
     final i18n = ref.read(i18nProvider);
     try {
-      await ref.read(apiClientProvider).post<void>(
-        'api/local/item/metadata',
-        body: {
-          'id': int.parse(widget.item.id),
-          'title': title,
-          'year': int.tryParse(_year.text.trim()) ?? 0,
-          'overview': _overview.text.trim(),
-        },
-      );
+      await ref
+          .read(apiClientProvider)
+          .post<void>(
+            'api/local/item/metadata',
+            body: {
+              'id': int.parse(widget.item.id),
+              'title': title,
+              'year': int.tryParse(_year.text.trim()) ?? 0,
+              'overview': _overview.text.trim(),
+            },
+          );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(i18n.t('editMetadata.saved'))),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(i18n.t('editMetadata.saved'))));
       Navigator.of(context).pop(true);
     } on Object catch (error) {
       if (mounted) {
@@ -116,10 +117,7 @@ class _EditMetadataDialogState extends ConsumerState<_EditMetadataDialog> {
               ),
               if (_error case final error?) ...[
                 const SizedBox(height: LumenSpace.md),
-                Text(
-                  error,
-                  style: LumenType.caption.copyWith(color: p.danger),
-                ),
+                Text(error, style: LumenType.caption.copyWith(color: p.danger)),
               ],
             ],
           ),
