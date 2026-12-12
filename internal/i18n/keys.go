@@ -112,6 +112,10 @@ const (
 	KeyLibraryCollections        Key = "library.collections"
 	KeyLibraryCollectionNotFound Key = "library.collectionNotFound"
 	KeyLibraryFavorites          Key = "library.favorites"
+	KeyLibraryAllMovies          Key = "library.allMovies"
+	KeyLibraryRuleByAdded        Key = "library.ruleByAdded"
+	KeyLibraryRuleGenreNewest    Key = "library.ruleGenreNewest"
+	KeyLibraryAll                Key = "library.all"
 )
 
 // Scraping and metadata.

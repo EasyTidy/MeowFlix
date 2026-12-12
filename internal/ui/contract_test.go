@@ -33,9 +33,12 @@ func (fixtureLib) Genres(int64) ([]string, error)                     { return n
 func (fixtureLib) Collections(int64) ([]scrape.Collection, error)     { return nil, nil }
 func (fixtureLib) Collection(int64) (*scrape.Collection, error)       { return nil, nil }
 func (fixtureLib) Continue(int64, int) ([]scrape.ContinueItem, error) { return nil, nil }
-func (fixtureLib) RandomFeatured(int) ([]scrape.Item, error)          { return nil, nil }
-func (fixtureLib) IndexSignature() (int, int64, error)                { return 0, 0, nil }
-func (fixtureLib) Progress(int64) (float64, float64, bool)            { return 0, 0, false }
+func (fixtureLib) ContinuePage(int64, int, int) ([]scrape.ContinueItem, int, error) {
+	return nil, 0, nil
+}
+func (fixtureLib) RandomFeatured(int) ([]scrape.Item, error) { return nil, nil }
+func (fixtureLib) IndexSignature() (int, int64, error)       { return 0, 0, nil }
+func (fixtureLib) Progress(int64) (float64, float64, bool)   { return 0, 0, false }
 func (fixtureLib) ProgressBatch([]int64) (map[int64]scrape.WatchInfo, error) {
 	return nil, nil
 }

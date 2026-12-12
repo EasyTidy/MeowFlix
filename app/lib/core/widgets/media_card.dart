@@ -222,14 +222,17 @@ class _MediaCardState extends ConsumerState<MediaCard> {
   @override
   Widget build(BuildContext context) {
     final i18n = ref.watch(i18nProvider);
-    final subtitle = [
-      if (widget.item.year != null) '${widget.item.year}',
-      if (widget.item.season != null && widget.item.episode != null)
-        i18n.t('detail.seasonEpisode', {
-          's': widget.item.season,
-          'e': widget.item.episode,
-        }),
-    ].join(' · ');
+    final subtitle = widget.item.itemCount != null &&
+            widget.item.type == 'collection'
+        ? i18n.t('card.itemCount', {'n': widget.item.itemCount})
+        : [
+            if (widget.item.year != null) '${widget.item.year}',
+            if (widget.item.season != null && widget.item.episode != null)
+              i18n.t('detail.seasonEpisode', {
+                's': widget.item.season,
+                'e': widget.item.episode,
+              }),
+          ].join(' · ');
 
     final open = widget.onTap ?? () => context.go('/item/${widget.item.id}');
     final selection = ref.watch(multiSelectProvider);

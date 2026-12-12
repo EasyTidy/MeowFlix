@@ -88,6 +88,10 @@ var enMessages = map[Key]string{
 	KeyLibraryCollections:        "Collections",
 	KeyLibraryCollectionNotFound: "collection not found",
 	KeyLibraryFavorites:          "Favorites",
+	KeyLibraryAllMovies:          "All titles",
+	KeyLibraryRuleByAdded:        "By date added",
+	KeyLibraryRuleGenreNewest:    "Newest in this genre",
+	KeyLibraryAll:                "All",
 
 	KeyScrapeInvalidTMDBID:    "invalid TMDB id",
 	KeyScrapeIdentifyFailed:   "internal error while identifying: %v",

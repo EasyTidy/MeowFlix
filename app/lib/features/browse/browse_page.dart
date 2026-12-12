@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/i18n.dart';
@@ -69,6 +70,7 @@ class BrowsePage extends ConsumerStatefulWidget {
     required this.kind,
     this.genre,
     this.titleText,
+    this.initialQuery,
   });
 
   /// Translation key for the header (`page.movies`).
@@ -77,9 +79,12 @@ class BrowsePage extends ConsumerStatefulWidget {
   /// Overrides the translated header; the genre name comes from the URL.
   final String? titleText;
 
-  /// recent | movies | tv | genre | collections
+  /// recent | movies | tv | genre | collections | all | continue
   final String kind;
   final String? genre;
+
+  /// Initial filter/sort state read from the URL (the `/all` page).
+  final Map<String, String>? initialQuery;
 
   @override
   ConsumerState<BrowsePage> createState() => _BrowsePageState();
@@ -92,10 +97,16 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
   _Filters _filters = const _Filters();
   bool _wideView = false;
 
+  /// Sort/direction for the `/all` page, seeded from and written back to the
+  /// URL so refresh, back and shared links reproduce the same view.
+  String? _urlSort;
+  String? _urlDir;
+
   /// Rebuilt on every build so the scroll listener can use the same query.
   late BrowseQuery _query;
 
-  bool get _filterable => widget.kind == 'movies' || widget.kind == 'tv';
+  bool get _filterable =>
+      widget.kind == 'movies' || widget.kind == 'tv' || widget.kind == 'all';
 
   static const _yearRanges = <String, (int?, int?)>{
     'all': (null, null),
@@ -117,6 +128,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
     return BrowseQuery(
       kind: widget.kind,
       sort: sort,
+      dir: widget.kind == 'all' ? _urlDir : null,
       genre: filters.genre,
       yearFrom: from,
       yearTo: to,
@@ -132,7 +144,56 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
   @override
   void initState() {
     super.initState();
+    final p = widget.initialQuery ?? const <String, String>{};
+    _urlSort = p['sort'];
+    _urlDir = p['dir'];
+    _filters = _Filters(
+      genre: p['genre'],
+      year: p['year'] ?? 'all',
+      rating: p['rating'] ?? 'all',
+      favorite: p['favorite'] == '1',
+      playStatus: _playOf(p['watch']) ?? 'any',
+      certification: p['certification'] ?? '',
+    );
     _scroll.addListener(_onScroll);
+  }
+
+  /// URL `watch=unwatched|inprogress|watched` → the dialog's play status.
+  static String? _playOf(String? watch) => switch (watch) {
+        'unwatched' => 'unplayed',
+        'inprogress' => 'progress',
+        'watched' => 'played',
+        _ => null,
+      };
+
+  static String _watchOf(String play) => switch (play) {
+        'unplayed' => 'unwatched',
+        'progress' => 'inprogress',
+        'played' => 'watched',
+        _ => play,
+      };
+
+  /// Mirror the `/all` filter/sort state into the URL.
+  void _syncUrl() {
+    if (widget.kind != 'all') return;
+    final params = <String, String>{};
+    if (_urlSort != null) params['sort'] = _urlSort!;
+    if (_urlDir != null) params['dir'] = _urlDir!;
+    if (_filters.favorite) params['favorite'] = '1';
+    if (_filters.genre != null) params['genre'] = _filters.genre!;
+    if (_filters.year != 'all') params['year'] = _filters.year;
+    if (_filters.rating != 'all') params['rating'] = _filters.rating;
+    if (_filters.playStatus != 'any') {
+      params['watch'] = _watchOf(_filters.playStatus);
+    }
+    if (_filters.certification.isNotEmpty) {
+      params['certification'] = _filters.certification;
+    }
+    final uri = Uri(
+      path: '/all',
+      queryParameters: params.isEmpty ? null : params,
+    );
+    GoRouter.of(context).replace(uri.toString());
   }
 
   @override
@@ -153,11 +214,17 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
   /// Filters create a fresh grid, so send the list back to the top.
   void _applyFilters(_Filters filters) {
     setState(() => _filters = filters);
+    _syncUrl();
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
   void _applySort(String sort) {
-    ref.read(browseSortProvider.notifier).set(sort);
+    if (widget.kind == 'all') {
+      setState(() => _urlSort = sort);
+      _syncUrl();
+    } else {
+      ref.read(browseSortProvider.notifier).set(sort);
+    }
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
@@ -237,7 +304,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
     }
     final i18n = ref.watch(i18nProvider);
     final local = !ref.watch(useLibSourceProvider);
-    var sort = ref.watch(browseSortProvider).asData?.value ?? 'title';
+    var sort = _urlSort ?? ref.watch(browseSortProvider).asData?.value ?? 'title';
     if (!local && (sort == 'runtime' || sort == 'lastplayed')) {
       sort = 'title';
     }

@@ -720,7 +720,9 @@ func queryWhere(q Query) (string, []any) {
 		where = append(where, "library_id = ?")
 		args = append(args, q.LibraryID)
 	}
-	if q.Kind != "" {
+	if q.Kind == KindAny {
+		where = append(where, "kind IN ('movie','series')")
+	} else if q.Kind != "" {
 		where = append(where, "kind = ?")
 		args = append(args, string(q.Kind))
 	}
@@ -801,6 +803,14 @@ func queryWhere(q Query) (string, []any) {
 		where = append(where, `((items.kind <> 'series' AND `+ownPlayed+`)
 			OR (items.kind = 'series' AND `+epExists+` AND NOT `+epUnfinished+`))`)
 	}
+	if len(q.Exclude) > 0 {
+		placeholders := make([]string, len(q.Exclude))
+		for i, id := range q.Exclude {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		where = append(where, "id NOT IN ("+strings.Join(placeholders, ",")+")")
+	}
 	return strings.Join(where, " AND "), args
 }
 
@@ -811,22 +821,31 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 		return nil, 0, err
 	}
 
-	order := "title COLLATE NOCASE"
+	dir := func(def string) string {
+		switch q.Dir {
+		case "asc":
+			return "ASC"
+		case "desc":
+			return "DESC"
+		}
+		return def
+	}
+	order := "title COLLATE NOCASE " + dir("ASC")
 	switch q.Sort {
 	case SortYear:
-		order = "year DESC, title COLLATE NOCASE"
+		order = "year " + dir("DESC") + ", title COLLATE NOCASE"
 	case SortRating:
-		order = "rating DESC, title COLLATE NOCASE"
+		order = "rating " + dir("DESC") + ", title COLLATE NOCASE"
 	case SortUpdated:
 		// created_at keeps "recently added" meaningful across rescans (an
 		// upsert refreshes updated_at for every row at once).
-		order = "CASE WHEN created_at > 0 THEN created_at ELSE items.updated_at END DESC"
+		order = "CASE WHEN created_at > 0 THEN created_at ELSE items.updated_at END " + dir("DESC")
 	case SortSeasonEp:
-		order = "season, episode"
+		order = "season " + dir("ASC") + ", episode " + dir("ASC")
 	case SortRuntime:
-		order = "runtime DESC, title COLLATE NOCASE"
+		order = "runtime " + dir("DESC") + ", title COLLATE NOCASE"
 	case SortLastPlayed:
-		order = "ph.updated_at IS NULL, ph.updated_at DESC, title COLLATE NOCASE"
+		order = "ph.updated_at IS NULL, ph.updated_at " + dir("DESC") + ", title COLLATE NOCASE"
 	}
 	from := "items"
 	if q.Sort == SortLastPlayed {
@@ -1572,9 +1591,28 @@ func (s *Store) SetProgress(itemID int64, position, duration float64) error {
 
 // Continue lists episodes with unfinished local playback, newest first.
 func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
+	items, _, err := s.ContinuePage(libraryID, 0, limit)
+	return items, err
+}
+
+// ContinuePage is Continue with paging: it returns one page plus the total
+// number of unfinished episodes so the "继续观看 · 全部" page can paginate.
+func (s *Store) ContinuePage(libraryID int64, start, limit int) ([]ContinueItem, int, error) {
 	if limit <= 0 {
 		limit = 12
 	}
+	where := `WHERE h.position > 0 AND (h.duration <= 0 OR h.position < h.duration * 0.95)`
+	args := []any{}
+	if libraryID > 0 {
+		where += ` AND e.library_id = ?`
+		args = append(args, libraryID)
+	}
+
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM play_history h JOIN items e ON e.id = h.item_id `+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
 	q := `SELECT e.id, e.library_id, e.key, e.kind, e.title, e.year, e.end_year, e.status, e.season, e.episode, e.series_key,
 		e.paths, e.tmdb_id, e.overview, e.poster, e.backdrop, e.logo, e.collection_id, e.collection_name,
 		e.collection_poster, e.collection_backdrop, e.collection_checked, e.rating, e.runtime, e.genres,
@@ -1584,18 +1622,12 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 		FROM play_history h
 		JOIN items e ON e.id = h.item_id
 		LEFT JOIN items s ON s.kind = 'series' AND s.key = e.series_key AND s.library_id = e.library_id
-		WHERE h.position > 0 AND (h.duration <= 0 OR h.position < h.duration * 0.95)`
-	args := []any{}
-	if libraryID > 0 {
-		q += ` AND e.library_id = ?`
-		args = append(args, libraryID)
-	}
-	q += ` ORDER BY h.updated_at DESC LIMIT ?`
-	args = append(args, limit)
+		` + where + ` ORDER BY h.updated_at DESC LIMIT ? OFFSET ?`
+	args = append(args, limit, max(start, 0))
 
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	var out []ContinueItem
@@ -1611,7 +1643,7 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 			&c.Position, &c.Duration,
 			&c.SeriesID, &c.SeriesTitle, &c.SeriesPoster, &c.SeriesBackdrop)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		c.Kind = Kind(kind)
 		c.State = MatchState(state)
@@ -1622,7 +1654,7 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 		c.UpdatedAt = time.Unix(updated, 0)
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // ResumeEpisode returns the most recently watched unfinished episode of a

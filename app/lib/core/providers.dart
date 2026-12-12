@@ -617,6 +617,25 @@ final localGenresProvider = FutureProvider.autoDispose<List<String>>((ref) async
   return list is List ? list.whereType<String>().toList() : const [];
 }, dependencies: [apiClientProvider, sessionProvider]);
 
+/// Home-shelf counts for the shelf settings list: `kind` or `kind:genre` → N.
+final localShelvesProvider =
+    FutureProvider.autoDispose<Map<String, int>>((ref) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/local/shelves');
+  final list = json['shelves'];
+  final out = <String, int>{};
+  if (list is List) {
+    for (final e in list.whereType<Map<String, dynamic>>()) {
+      final kind = e['kind'] as String? ?? '';
+      final genre = e['genre'] as String?;
+      final total = (e['total'] as num?)?.toInt() ?? 0;
+      out[genre != null ? '$kind:$genre' : kind] = total;
+    }
+  }
+  return out;
+}, dependencies: [apiClientProvider, sessionProvider]);
+
 /// Movie collections in the library.
 final collectionsProvider = FutureProvider.autoDispose<List<MediaItem>>((ref) {
   return ref.watch(mediaSourceProvider).collections();

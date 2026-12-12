@@ -15,6 +15,11 @@ const (
 	KindMovie   Kind = "movie"
 	KindSeries  Kind = "series"
 	KindEpisode Kind = "episode"
+
+	// KindAny matches movies and series together. It is not a stored value; the
+	// query layer expands it to `kind IN ('movie','series')` so the merged
+	// "全部影片" browse page gets a correct total and pagination from one query.
+	KindAny Kind = "any"
 )
 
 // MatchState records how an item was matched against TMDB.
@@ -168,8 +173,12 @@ type Query struct {
 	// Certification matches the US film/TV rating exactly (PG-13, TV-14...).
 	Certification string
 	Sort          Sort
-	Start         int
-	Limit         int
+	// Dir flips the sort direction: "asc" or "desc" (empty keeps the default).
+	Dir string
+	// Exclude drops these item ids from the result (home cross-shelf dedupe).
+	Exclude []int64
+	Start   int
+	Limit   int
 }
 
 // Sort orders a listing.

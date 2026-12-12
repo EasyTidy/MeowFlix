@@ -10,6 +10,7 @@ class BrowseQuery {
     required this.kind,
     this.genre,
     this.sort,
+    this.dir,
     this.yearFrom,
     this.yearTo,
     this.ratingMin,
@@ -18,13 +19,16 @@ class BrowseQuery {
     this.certification,
   });
 
-  /// recent | movies | tv | genre | collections
+  /// recent | movies | tv | genre | collections | all | continue
   final String kind;
   final String? genre;
 
   /// Listing sort (title | updated | year | rating); null = the daemon's
   /// default. Persisted for the movies/TV pages.
   final String? sort;
+
+  /// asc | desc, or null for the sort's default direction.
+  final String? dir;
   final int? yearFrom;
   final int? yearTo;
   final double? ratingMin;
@@ -35,6 +39,7 @@ class BrowseQuery {
   ItemQuery _filters({String? kind}) => ItemQuery(
         kind: kind,
         sort: sort,
+        dir: dir,
         genre: genre,
         yearFrom: yearFrom,
         yearTo: yearTo,
@@ -49,7 +54,14 @@ class BrowseQuery {
         'tv' => _filters(kind: 'tv'),
         // The daemon has no "recent" route: recency is the updated sort.
         'recent' => const ItemQuery(sort: 'updated'),
-        'genre' => ItemQuery(genre: genre),
+        'genre' => ItemQuery(
+            kind: 'all',
+            genre: genre,
+            sort: sort ?? 'updated',
+            dir: dir,
+          ),
+        'all' => _filters(kind: 'all'),
+        'continue' => _filters(kind: 'continue'),
         _ => const ItemQuery(),
       };
 
@@ -59,6 +71,7 @@ class BrowseQuery {
       other.kind == kind &&
       other.genre == genre &&
       other.sort == sort &&
+      other.dir == dir &&
       other.yearFrom == yearFrom &&
       other.yearTo == yearTo &&
       other.ratingMin == ratingMin &&
@@ -71,6 +84,7 @@ class BrowseQuery {
         kind,
         genre,
         sort,
+        dir,
         yearFrom,
         yearTo,
         ratingMin,

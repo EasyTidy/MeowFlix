@@ -87,6 +87,10 @@ var zhMessages = map[Key]string{
 	KeyLibraryCollections:        "合集",
 	KeyLibraryCollectionNotFound: "合集不存在",
 	KeyLibraryFavorites:          "我的收藏",
+	KeyLibraryAllMovies:          "全部影片",
+	KeyLibraryRuleByAdded:        "按加入时间倒序",
+	KeyLibraryRuleGenreNewest:    "该类型里最新加入的",
+	KeyLibraryAll:                "全部",
 
 	KeyScrapeInvalidTMDBID:    "无效的 TMDB 编号",
 	KeyScrapeIdentifyFailed:   "识别时发生内部错误：%v",

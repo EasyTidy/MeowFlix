@@ -46,7 +46,7 @@ class LibSource implements MediaSource {
         if (q.genre != null && q.genre!.isNotEmpty) 'genre': q.genre,
         if (q.library != null && q.library!.isNotEmpty) 'parent': q.library,
         'sort': ?sortOf(q.sort),
-        if (sortOf(q.sort) != null) 'order': 'Descending',
+        if (sortOf(q.sort) != null) 'order': q.dir == 'asc' ? 'Ascending' : 'Descending',
         'start': q.offset,
         'limit': q.limit,
         if (q.search != null && q.search!.isNotEmpty) 'search': q.search,

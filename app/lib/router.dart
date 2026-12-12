@@ -76,6 +76,24 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
           ),
           GoRoute(
+            path: '/continue',
+            pageBuilder: (_, state) => _fadePage(
+              state,
+              const BrowsePage(titleKey: 'page.continue', kind: 'continue'),
+            ),
+          ),
+          GoRoute(
+            path: '/all',
+            pageBuilder: (_, state) => _fadePage(
+              state,
+              BrowsePage(
+                titleKey: 'page.all',
+                kind: 'all',
+                initialQuery: state.uri.queryParameters,
+              ),
+            ),
+          ),
+          GoRoute(
             path: '/movies',
             pageBuilder: (_, state) => _fadePage(
               state,

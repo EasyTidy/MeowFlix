@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -181,8 +182,9 @@ class _HomeViewState extends ConsumerState<_HomeView> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // LUMEN-SPEC §4.4: hero = clamp(500px, 72vh, 720px).
-        final billboard = (constraints.maxHeight * 0.72).clamp(500.0, 720.0);
+        // LUMEN-SPEC §4.4: hero = clamp(500px, 72vh, 720px). Lowered to 60vh
+        // so the continue-watching title peeks above the fold.
+        final billboard = (constraints.maxHeight * 0.60).clamp(460.0, 660.0);
         // The billboard's top fade is dark on the dark theme and white on the
         // light one, matching the shared stage backdrop's bright treatment.
         final lightTheme = Theme.of(context).brightness == Brightness.light;
@@ -651,6 +653,22 @@ class _ShelfState extends ConsumerState<_Shelf> {
     );
   }
 
+  /// The shelf's "全部 ›" lands on the list that matches this row's rule.
+  void _openAll(BuildContext context) {
+    final shelf = widget.shelf;
+    final path = switch (shelf.kind) {
+      'continue' => '/continue',
+      'recent' => '/recent',
+      'favorites' => '/all?favorite=1',
+      'collections' => '/collections',
+      'genre' => '/genre/${Uri.encodeComponent(shelf.genre ?? shelf.title)}'
+          '?sort=updated',
+      'top' => '/all?sort=rating&dir=desc',
+      _ => '/all',
+    };
+    context.go(path);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
@@ -658,20 +676,48 @@ class _ShelfState extends ConsumerState<_Shelf> {
     // A collection card opens that collection's own page and has nothing to
     // play; every other shelf plays in place on hover.
     final toCollections = shelf.kind == 'collections';
-    // Continuing episodes get the 16:9 card（规范 §3.7）.
+    // Continuing episodes get the 16:9 card（规范 §3.7：PC 286 宽）.
     final wide = shelf.kind == 'continue';
-    final cellWidth = wide ? 236.0 : 138.0;
+    final cellWidth = wide ? 286.0 : 150.0;
     // PC 内容边距 clamp(28px, 3.2vw, 56px)（规范 §4.4）。
     final edge = (MediaQuery.sizeOf(context).width * 0.032).clamp(28.0, 56.0);
-    final rowHeight = wide ? 176.0 : 246.0;
+    final rowHeight = wide ? 200.0 : 264.0;
+    final i18n = ref.watch(i18nProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
           padding: EdgeInsets.fromLTRB(edge, 26, edge, 14),
-          child: Text(
-            shelf.title,
-            style: LumenType.headline.copyWith(color: p.textPrimary),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                shelf.title,
+                style: LumenType.headline.copyWith(color: p.textPrimary),
+              ),
+              if (shelf.rule != null && shelf.rule!.isNotEmpty) ...[
+                const SizedBox(width: 12),
+                Text(
+                  shelf.rule!,
+                  style: LumenType.caption.copyWith(color: p.textTertiary),
+                ),
+              ],
+              const Spacer(),
+              if (shelf.total != null)
+                Text(
+                  i18n.t('home.shelfCount', {'n': shelf.total}),
+                  style: LumenType.caption.copyWith(
+                    color: p.textTertiary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              const SizedBox(width: 14),
+              _AllLink(
+                label: i18n.t('home.all'),
+                onTap: () => _openAll(context),
+              ),
+            ],
           ),
         ),
         SizedBox(
@@ -688,32 +734,72 @@ class _ShelfState extends ConsumerState<_Shelf> {
                 onExit: (_) => setState(() => _hover = false),
                 child: Stack(
                   children: [
-                    ListView.separated(
-                      controller: _scroll,
-                      scrollDirection: Axis.horizontal,
-                      padding: EdgeInsets.symmetric(horizontal: edge),
-                      itemCount: shelf.items.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 14),
-                      itemBuilder: (context, index) {
-                        final item = shelf.items[index];
-                        return SizedBox(
-                          width: cellWidth,
-                          child: MediaCard(
-                            item: item,
-                            imageWidth: cellWidth,
-                            wide: wide,
-                            onPlay: toCollections
-                                ? null
-                                : () => playMedia(context, ref, item),
-                            // A collection card opens that collection, not
-                            // the list.
-                            onTap: toCollections
-                                ? () => context.go('/collection/${item.id}')
-                                : null,
-                          ),
-                        );
+                    Listener(
+                      // A vertical wheel over a horizontal shelf should scroll
+                      // the shelf sideways; without this the wheel does nothing.
+                      onPointerSignal: (event) {
+                        if (event is PointerScrollEvent &&
+                            _scroll.hasClients) {
+                          final delta = event.scrollDelta.dy != 0
+                              ? event.scrollDelta.dy
+                              : event.scrollDelta.dx;
+                          if (delta == 0) return;
+                          final pos = _scroll.position;
+                          final target = (pos.pixels + delta)
+                              .clamp(0.0, pos.maxScrollExtent);
+                          if (target != pos.pixels) _scroll.jumpTo(target);
+                        }
                       },
+                      child: ListView.separated(
+                        controller: _scroll,
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.symmetric(horizontal: edge),
+                        itemCount: shelf.items.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 14),
+                        itemBuilder: (context, index) {
+                          final item = shelf.items[index];
+                          return SizedBox(
+                            width: cellWidth,
+                            child: MediaCard(
+                              item: item,
+                              imageWidth: cellWidth,
+                              wide: wide,
+                              onPlay: toCollections
+                                  ? null
+                                  : () => playMedia(context, ref, item),
+                              // A collection card opens that collection, not
+                              // the list.
+                              onTap: toCollections
+                                  ? () => context.go('/collection/${item.id}')
+                                  : null,
+                            ),
+                          );
+                        },
+                      ),
                     ),
+                    // Right-edge fade: a hard cutoff reads as a bug; fading
+                    // into "there is more" does not.
+                    if (_canRight)
+                      Positioned(
+                        top: 0,
+                        bottom: 0,
+                        right: 0,
+                        width: 96,
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.centerRight,
+                                end: Alignment.centerLeft,
+                                colors: [
+                                  p.canvas,
+                                  p.canvas.withValues(alpha: 0),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     if (_canLeft)
                       Positioned(
                         left: 6,
@@ -755,6 +841,52 @@ class _ShelfState extends ConsumerState<_Shelf> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// "全部 ›" on a shelf header: textSecondary that turns accent on hover.
+class _AllLink extends StatefulWidget {
+  const _AllLink({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_AllLink> createState() => _AllLinkState();
+}
+
+class _AllLinkState extends State<_AllLink> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              widget.label,
+              style: LumenType.label.copyWith(
+                color: _hover ? p.accent : p.textSecondary,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 16,
+              color: _hover ? p.accent : p.textSecondary,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

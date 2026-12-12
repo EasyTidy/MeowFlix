@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
@@ -211,5 +212,97 @@ func TestLocalPrefsSortValidation(t *testing.T) {
 	code, _ = do(t, "PUT", s.URL()+"api/local/prefs", `{"sort":"bogus"}`, map[string]string{"Content-Type": "application/json"})
 	if code != http.StatusBadRequest {
 		t.Fatalf("bogus sort status = %d, want 400", code)
+	}
+}
+
+// TestHomeShelvesConfig checks that library.shelves sets both the build order
+// and which rows are shown: enabled: false keeps a shelf in the list (so the
+// settings page can offer it again) but it must not reach the home page.
+func TestHomeShelvesConfig(t *testing.T) {
+	off := false
+	got := homeShelves(config.LibraryConfig{Shelves: []config.ShelfConfig{
+		{Kind: "recent", Enabled: &off},
+		{Kind: "genre", Genre: "动作"},
+		{Kind: "favorites", Limit: 6},
+	}}, nil)
+	want := []shelfSpec{
+		{kind: "recent", enabled: false},
+		{kind: "genre", genre: "动作", enabled: true},
+		{kind: "favorites", limit: 6, enabled: true},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("shelves = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("shelf %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+// TestHomeShelvesLegacy checks the old genre_shelves / genre_rows keys still
+// produce the default order and pick genres when none are named.
+func TestHomeShelvesLegacy(t *testing.T) {
+	got := homeShelves(config.LibraryConfig{GenreShelves: true}, []string{"动作", "剧情", "喜剧"})
+	kinds := make([]string, 0, len(got))
+	for _, s := range got {
+		kinds = append(kinds, s.kind)
+		if !s.enabled {
+			t.Fatalf("legacy shelf %q disabled", s.kind)
+		}
+	}
+	wantKinds := []string{"continue", "recent", "favorites", "collections", "genre", "genre", "top"}
+	if strings.Join(kinds, ",") != strings.Join(wantKinds, ",") {
+		t.Fatalf("kinds = %v, want %v", kinds, wantKinds)
+	}
+	if got[4].genre != "动作" || got[5].genre != "剧情" {
+		t.Fatalf("genre picks = %q,%q", got[4].genre, got[5].genre)
+	}
+}
+
+// shelfCountBackend overrides the library section so the shelves endpoint can
+// be exercised against a known config.
+type shelfCountBackend struct {
+	*fakeBackend
+	cfg config.LibraryConfig
+}
+
+func (b *shelfCountBackend) LocalSettings() config.LibraryConfig { return b.cfg }
+
+func TestLocalShelvesEndpoint(t *testing.T) {
+	off := false
+	b := &shelfCountBackend{
+		fakeBackend: &fakeBackend{},
+		cfg: config.LibraryConfig{Shelves: []config.ShelfConfig{
+			{Kind: "recent", Enabled: &off},
+			{Kind: "genre", Genre: "动作"},
+		}},
+	}
+	b.local = fixtureLib{}
+	h := &handler{b: b}
+	rec := httptest.NewRecorder()
+	h.localShelves(rec, httptest.NewRequest("GET", "/api/local/shelves", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Shelves []struct {
+			Kind    string `json:"kind"`
+			Genre   string `json:"genre"`
+			Enabled bool   `json:"enabled"`
+			Total   int    `json:"total"`
+		} `json:"shelves"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("body = %s err=%v", rec.Body.String(), err)
+	}
+	if len(out.Shelves) != 2 {
+		t.Fatalf("shelves = %s", rec.Body.String())
+	}
+	if out.Shelves[0].Kind != "recent" || out.Shelves[0].Enabled {
+		t.Fatalf("hidden recent = %+v", out.Shelves[0])
+	}
+	if s := out.Shelves[1]; s.Kind != "genre" || s.Genre != "动作" || !s.Enabled {
+		t.Fatalf("genre shelf = %+v", s)
 	}
 }

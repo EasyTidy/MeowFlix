@@ -45,6 +45,11 @@ type Config struct {
 type LibraryConfig struct {
 	GenreShelves bool     `yaml:"genre_shelves" json:"genre_shelves"`
 	GenreRows    []string `yaml:"genre_rows" json:"genre_rows"` // empty = pick the most common genres
+	// Shelves is the ordered home-shelf list. Empty means the default order
+	// (continue → recent → favorites → collections → genre → top). The old
+	// genre_shelves / genre_rows keys are still read and mapped when Shelves is
+	// absent.
+	Shelves []ShelfConfig `yaml:"shelves" json:"shelves"`
 	// Ambient selects the colour the home artwork fades into: follow (sample
 	// the artwork's dominant colour) or theme (the page's own colours). The
 	// older dark/light values are still accepted as theme.
@@ -57,11 +62,38 @@ type LibraryConfig struct {
 	TopFade bool `yaml:"top_fade" json:"top_fade"`
 }
 
+// ShelfConfig is one home shelf: its kind, the genre for a genre shelf and an
+// optional per-row item limit. Enabled is a pointer so a missing key means
+// "shown": only an explicit enabled: false hides the shelf.
+type ShelfConfig struct {
+	Kind    string `yaml:"kind" json:"kind"` // continue|recent|favorites|collections|genre|top
+	Genre   string `yaml:"genre,omitempty" json:"genre,omitempty"`
+	Limit   int    `yaml:"limit,omitempty" json:"limit,omitempty"`
+	Enabled *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+}
+
+// IsEnabled reports whether the shelf should be rendered on the home page.
+func (s ShelfConfig) IsEnabled() bool { return s.Enabled == nil || *s.Enabled }
+
+// ShelfKinds are the shelf kinds a config may name.
+var ShelfKinds = []string{"continue", "recent", "favorites", "collections", "genre", "top"}
+
 // Validate checks the library section on its own.
 func (l LibraryConfig) Validate() error {
 	for i, g := range l.GenreRows {
 		if strings.TrimSpace(g) == "" {
 			return fmt.Errorf("library.genre_rows[%d] is empty", i)
+		}
+	}
+	for i, s := range l.Shelves {
+		if !slices.Contains(ShelfKinds, s.Kind) {
+			return fmt.Errorf("library.shelves[%d].kind must be one of %s, got %q", i, strings.Join(ShelfKinds, "|"), s.Kind)
+		}
+		if s.Kind == "genre" && strings.TrimSpace(s.Genre) == "" {
+			return fmt.Errorf("library.shelves[%d] (genre) needs a genre name", i)
+		}
+		if s.Limit < 0 {
+			return fmt.Errorf("library.shelves[%d].limit must be >= 0", i)
 		}
 	}
 	switch l.Ambient {
