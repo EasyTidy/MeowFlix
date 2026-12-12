@@ -43,6 +43,8 @@ type LocalLibrary interface {
 	SetItemFavorite(id int64, favorite bool) error
 	SetItemWatched(id int64, watched bool) error
 	SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error
+	SetItemMetadata(id int64, title string, year int, overview string) error
+	SetItemImages(id int64, poster, backdrop string) error
 
 	// Manual collections: the box sets a user builds by hand. Their ids live
 	// above scrape.CollectionManualBase so they share the TMDB id space.
@@ -118,6 +120,9 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/home", h.localHome)
 	mux.HandleFunc("GET /api/local/items", h.localItems)
 	mux.HandleFunc("GET /api/local/item/{id}", h.localItemByID)
+	mux.HandleFunc("POST /api/local/item/metadata", h.localItemMetadata)
+	mux.HandleFunc("GET /api/local/item/{id}/images", h.localItemImages)
+	mux.HandleFunc("POST /api/local/item/images", h.localItemImagesSave)
 	mux.HandleFunc("GET /api/local/search", h.localSearch)
 	mux.HandleFunc("GET /api/local/genres", h.localGenres)
 	mux.HandleFunc("GET /api/local/collections", h.localCollections)
@@ -1041,6 +1046,113 @@ func (h *handler) localCombine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, h.toLocalItem(*it))
+}
+
+// localItemChoice is one TMDB image the user can pick, already proxied.
+type localItemChoice struct {
+	Path string `json:"path"`
+	URL  string `json:"url"`
+}
+
+// localItemChoices is the edit-images dialog payload.
+type localItemChoices struct {
+	Posters   []localItemChoice `json:"posters"`
+	Backdrops []localItemChoice `json:"backdrops"`
+	Poster    string            `json:"poster,omitempty"`   // current TMDB path
+	Backdrop  string            `json:"backdrop,omitempty"` // current TMDB path
+}
+
+// localItemImages lists the poster/backdrop candidates of a matched item.
+func (h *handler) localItemImages(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	it, err := st.GetItem(id)
+	if err != nil {
+		writeErr(w, r, http.StatusNotFound, err)
+		return
+	}
+	posters, backdrops, err := h.b.LocalItemImages(r.Context(), id)
+	if err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	choices := localItemChoices{Poster: it.Poster, Backdrop: it.Backdrop}
+	for _, path := range posters {
+		choices.Posters = append(choices.Posters, localItemChoice{
+			Path: path,
+			URL:  h.localImageURL(path, "w342"),
+		})
+	}
+	for _, path := range backdrops {
+		choices.Backdrops = append(choices.Backdrops, localItemChoice{
+			Path: path,
+			URL:  h.localImageURL(path, "w780"),
+		})
+	}
+	writeJSON(w, http.StatusOK, choices)
+}
+
+// localItemMetadata saves the user-edited title, year and overview.
+func (h *handler) localItemMetadata(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID       int64  `json:"id"`
+		Title    string `json:"title"`
+		Year     int    `json:"year"`
+		Overview string `json:"overview"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("title is required"))
+		return
+	}
+	if req.Year < 0 || req.Year > 3000 {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid year %d", req.Year))
+		return
+	}
+	if err := h.b.EditLocalItem(req.ID, title, req.Year, strings.TrimSpace(req.Overview)); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// localItemImagesSave writes the chosen poster/backdrop TMDB paths.
+func (h *handler) localItemImagesSave(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID       int64  `json:"id"`
+		Poster   string `json:"poster"`
+		Backdrop string `json:"backdrop"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	for _, path := range []string{req.Poster, req.Backdrop} {
+		if path == "" {
+			continue
+		}
+		if !localImagePath.MatchString(path) || strings.Contains(path, "..") {
+			writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidImage))
+			return
+		}
+	}
+	if err := h.b.SetLocalItemImages(req.ID, req.Poster, req.Backdrop); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {

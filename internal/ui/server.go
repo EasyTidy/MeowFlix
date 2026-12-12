@@ -179,6 +179,12 @@ type Backend interface {
 	LocalWatched(itemID int64, watched bool) error
 	// LocalFavorite sets the favorite flag of a local item.
 	LocalFavorite(itemID int64, favorite bool) error
+	// LocalItemImages lists the TMDB poster/backdrop paths for a matched item.
+	LocalItemImages(ctx context.Context, itemID int64) (posters, backdrops []string, err error)
+	// EditLocalItem saves user-edited title/year/overview for a local item.
+	EditLocalItem(itemID int64, title string, year int, overview string) error
+	// SetLocalItemImages writes the chosen poster/backdrop TMDB paths.
+	SetLocalItemImages(itemID int64, poster, backdrop string) error
 	// Trakt integration (local library -> Trakt, one way).
 	TraktStatus() TraktStatus
 	TraktSaveSettings(clientID, clientSecret string) error

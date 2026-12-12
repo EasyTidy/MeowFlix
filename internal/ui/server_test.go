@@ -78,9 +78,14 @@ func (f *fakeBackend) LocalPlaystate(string, float64) error    { return nil }
 func (f *fakeBackend) LogTail(int) (string, error)             { return "line1\nline2", nil }
 func (f *fakeBackend) LocalWatched(int64, bool) error          { return nil }
 func (f *fakeBackend) LocalFavorite(int64, bool) error         { return nil }
-func (f *fakeBackend) TraktStatus() TraktStatus                { return TraktStatus{} }
-func (f *fakeBackend) TraktSaveSettings(string, string) error  { return nil }
-func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error) { return &TraktDevice{}, nil }
+func (f *fakeBackend) LocalItemImages(context.Context, int64) ([]string, []string, error) {
+	return nil, nil, nil
+}
+func (f *fakeBackend) EditLocalItem(int64, string, int, string) error { return nil }
+func (f *fakeBackend) SetLocalItemImages(int64, string, string) error { return nil }
+func (f *fakeBackend) TraktStatus() TraktStatus                       { return TraktStatus{} }
+func (f *fakeBackend) TraktSaveSettings(string, string) error         { return nil }
+func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error)        { return &TraktDevice{}, nil }
 func (f *fakeBackend) TraktPollDevice(string) (TraktPoll, error) {
 	return TraktPoll{}, nil
 }

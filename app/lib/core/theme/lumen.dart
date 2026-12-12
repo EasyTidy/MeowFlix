@@ -588,7 +588,9 @@ ThemeData lumenTheme(
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: p.textSecondary,
+        // Dialogs use text buttons for "cancel"; secondary ink was too dim
+        // against the dialog sheet.
+        foregroundColor: p.textPrimary,
         minimumSize: const Size(0, LumenSizes.buttonHeightSm),
         textStyle: LumenType.label,
       ),

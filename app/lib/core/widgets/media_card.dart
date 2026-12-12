@@ -2,12 +2,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../features/local/edit_images_dialog.dart';
+import '../../features/local/edit_metadata_dialog.dart';
 import '../../features/settings/scrape_match_dialog.dart';
-import '../i18n/i18n.dart';
 import '../models/media.dart';
 import '../providers.dart';
 import '../theme/lumen.dart';
 import 'lumen.dart';
+import 'mica.dart';
 
 /// One media cell. Shared by the grid pages and the home shelves; the Lumen
 /// card keeps the title outside the artwork and the progress bar in one place.
@@ -158,8 +160,49 @@ class _MediaCardState extends ConsumerState<MediaCard> {
     }
   }
 
-  /// The ⋯ menu, shown anchored to the button (Emby-style). Collections load
-  /// inside the menu via [collectionsProvider] so the menu opens instantly.
+  /// The menu's "add to collection" row: pick the collection in a dialog
+  /// instead of listing every collection inside the overflow menu.
+  Future<void> _pickCollection() async {
+    final i18n = ref.read(i18nProvider);
+    List<MediaItem> collections;
+    try {
+      collections = await ref.read(mediaSourceProvider).collections();
+    } on Object catch (error) {
+      _toast(i18n.t('card.collectionsFailed', {'msg': '$error'}));
+      return;
+    }
+    if (!mounted) return;
+    if (collections.isEmpty) {
+      _toast(i18n.t('card.noCollections'));
+      return;
+    }
+    final chosen = await showDialog<MediaItem>(
+      context: context,
+      builder: (dialogContext) => MicaDialogSurface(
+        child: SimpleDialog(
+          title: Text(i18n.t('card.addToCollection')),
+          children: [
+            for (final collection in collections)
+              SimpleDialogOption(
+                onPressed: () => Navigator.of(dialogContext).pop(collection),
+                child: Text(collection.title),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null) await _addTo(chosen);
+  }
+
+  Future<void> _editMetadata() async {
+    await showEditMetadataDialog(context, widget.item);
+  }
+
+  Future<void> _editImages() async {
+    await showEditImagesDialog(context, widget.item);
+  }
+
+  /// The ⋯ menu, shown anchored to the button (Emby-style).
   Widget _menu(VoidCallback close) => _CardMenu(
         title: widget.item.title,
         close: close,
@@ -169,7 +212,9 @@ class _MediaCardState extends ConsumerState<MediaCard> {
             ref.read(multiSelectProvider.notifier).start(widget.item.id),
         onIdentify: _identify,
         onRefreshMetadata: _refreshMetadata,
-        onAddTo: _addTo,
+        onEditMetadata: _editMetadata,
+        onEditImages: _editImages,
+        onAddToCollection: _pickCollection,
       );
 
   void _onMenuOpenChanged(bool open) {
@@ -305,8 +350,7 @@ class _MediaCardState extends ConsumerState<MediaCard> {
 }
 
 /// The card's overflow menu content, shown anchored to the ⋯ button
-/// (Emby-style). Collections load here via [collectionsProvider] so the menu
-/// opens without a pre-fetch; each action closes the menu before running.
+/// (Emby-style). Every action closes the menu before running.
 class _CardMenu extends ConsumerWidget {
   const _CardMenu({
     required this.title,
@@ -316,7 +360,9 @@ class _CardMenu extends ConsumerWidget {
     required this.onMultiSelect,
     required this.onIdentify,
     required this.onRefreshMetadata,
-    required this.onAddTo,
+    required this.onEditMetadata,
+    required this.onEditImages,
+    required this.onAddToCollection,
   });
 
   final String title;
@@ -326,7 +372,9 @@ class _CardMenu extends ConsumerWidget {
   final VoidCallback onMultiSelect;
   final VoidCallback onIdentify;
   final VoidCallback onRefreshMetadata;
-  final void Function(MediaItem collection) onAddTo;
+  final VoidCallback onEditMetadata;
+  final VoidCallback onEditImages;
+  final VoidCallback onAddToCollection;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -381,54 +429,38 @@ class _CardMenu extends ConsumerWidget {
                 onRefreshMetadata();
               },
             ),
+            const SizedBox(height: LumenSpace.sm),
+            _MenuRow(
+              icon: Icons.edit_outlined,
+              label: i18n.t('card.editMetadata'),
+              onTap: () {
+                close();
+                onEditMetadata();
+              },
+            ),
+            const SizedBox(height: LumenSpace.sm),
+            _MenuRow(
+              icon: Icons.image_outlined,
+              label: i18n.t('card.editImages'),
+              onTap: () {
+                close();
+                onEditImages();
+              },
+            ),
           ],
           const SizedBox(height: LumenSpace.lg),
-          Text(
-            i18n.t('card.addToCollection'),
-            style: LumenType.caption.copyWith(color: p.textTertiary),
+          _MenuRow(
+            icon: Icons.playlist_add,
+            label: i18n.t('card.addToCollection'),
+            onTap: () {
+              close();
+              onAddToCollection();
+            },
           ),
-          const SizedBox(height: LumenSpace.xs),
-          ref.watch(collectionsProvider).when(
-                loading: () => const Padding(
-                  padding: EdgeInsets.symmetric(vertical: LumenSpace.md),
-                  child: Center(
-                    child: SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                ),
-                error: (_, _) => _noCollections(i18n, p),
-                data: (collections) => collections.isEmpty
-                    ? _noCollections(i18n, p)
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final collection in collections)
-                            _MenuRow(
-                              icon: Icons.collections_bookmark_outlined,
-                              label: collection.title,
-                              onTap: () {
-                                close();
-                                onAddTo(collection);
-                              },
-                            ),
-                        ],
-                      ),
-              ),
         ],
       ),
     );
   }
-
-  Widget _noCollections(I18n i18n, LumenPalette p) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: LumenSpace.sm),
-        child: Text(
-          i18n.t('card.noCollections'),
-          style: LumenType.body.copyWith(color: p.textSecondary),
-        ),
-      );
 }
 
 class _MenuRow extends StatefulWidget {

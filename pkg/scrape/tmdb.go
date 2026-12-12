@@ -147,7 +147,9 @@ type Credits struct {
 
 // Images is the appended images block of a detail response.
 type Images struct {
-	Logos []Image `json:"logos"`
+	Logos     []Image `json:"logos"`
+	Posters   []Image `json:"posters"`
+	Backdrops []Image `json:"backdrops"`
 }
 
 // MovieDetail is the subset of /movie/{id} we store.

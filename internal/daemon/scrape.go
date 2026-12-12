@@ -258,6 +258,107 @@ func (d *Daemon) ScrapeSearch(ctx context.Context, query, kind string) ([]ui.Scr
 	return out, nil
 }
 
+// LocalItemImages lists the poster and backdrop paths TMDB offers for a
+// matched item, with the item's current choice first. The UI turns each path
+// into a proxied URL; saving writes one back through SetLocalItemImages.
+func (d *Daemon) LocalItemImages(ctx context.Context, itemID int64) (posters, backdrops []string, err error) {
+	st := d.local.Load()
+	if st == nil {
+		return nil, nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if it.TMDBID <= 0 {
+		return nil, nil, i18n.Errorf(i18n.KeyLibraryNotMatched)
+	}
+	m, err := d.newMatcher()
+	if err != nil {
+		return nil, nil, err
+	}
+	if m == nil {
+		return nil, nil, i18n.Errorf(i18n.KeyScrapeNoAPIKey)
+	}
+	tm, ok := m.(*scrape.TMDB)
+	if !ok {
+		return nil, nil, errors.New("unexpected matcher")
+	}
+	var images scrape.Images
+	if it.Kind == scrape.KindSeries || it.Kind == scrape.KindEpisode {
+		detail, derr := tm.TV(ctx, it.TMDBID)
+		if derr != nil {
+			return nil, nil, derr
+		}
+		images = detail.Images
+	} else {
+		detail, derr := tm.Movie(ctx, it.TMDBID)
+		if derr != nil {
+			return nil, nil, derr
+		}
+		images = detail.Images
+	}
+	return imagePaths(images.Posters, it.Poster), imagePaths(images.Backdrops, it.Backdrop), nil
+}
+
+// imagePaths flattens a TMDB image list, keeping the item's current choice
+// first even when the language filter dropped it.
+func imagePaths(list []scrape.Image, current string) []string {
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(list)+1)
+	if current != "" {
+		out = append(out, current)
+		seen[current] = struct{}{}
+	}
+	for _, img := range list {
+		if img.FilePath == "" {
+			continue
+		}
+		if _, ok := seen[img.FilePath]; ok {
+			continue
+		}
+		seen[img.FilePath] = struct{}{}
+		out = append(out, img.FilePath)
+		if len(out) >= 24 {
+			break
+		}
+	}
+	return out
+}
+
+// EditLocalItem saves the user-edited title, year and overview of a local
+// item and publishes the change so open grids and the detail page reload.
+func (d *Daemon) EditLocalItem(itemID int64, title string, year int, overview string) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if _, err := st.GetItem(itemID); err != nil {
+		return err
+	}
+	if err := st.SetItemMetadata(itemID, title, year, overview); err != nil {
+		return err
+	}
+	d.publishLibrary(itemID)
+	return nil
+}
+
+// SetLocalItemImages writes the chosen poster/backdrop paths of a local item.
+func (d *Daemon) SetLocalItemImages(itemID int64, poster, backdrop string) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if _, err := st.GetItem(itemID); err != nil {
+		return err
+	}
+	if err := st.SetItemImages(itemID, poster, backdrop); err != nil {
+		return err
+	}
+	d.publishLibrary(itemID)
+	return nil
+}
+
 // identifyTask is one queued manual identification.
 type identifyTask struct {
 	itemID int64

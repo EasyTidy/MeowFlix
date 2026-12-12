@@ -690,6 +690,7 @@ class _LumenControlFrame extends StatelessWidget {
     required this.hover,
     required this.padding,
     required this.child,
+    this.height = LumenSizes.control,
   });
 
   final bool active;
@@ -697,13 +698,16 @@ class _LumenControlFrame extends StatelessWidget {
   final EdgeInsets padding;
   final Widget child;
 
+  /// Null lets a multi-line field grow past the single-line control height.
+  final double? height;
+
   @override
   Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
     return AnimatedContainer(
       duration: LumenMotion.fast,
       curve: LumenMotion.standard,
-      height: LumenSizes.control,
+      height: height,
       padding: padding,
       decoration: BoxDecoration(
         color: p.raised,
@@ -740,6 +744,8 @@ class LumenTextField extends StatefulWidget {
     this.hint,
     this.obscure = false,
     this.autofocus = false,
+    this.maxLines = 1,
+    this.minLines,
     this.onChanged,
     this.onSubmitted,
   });
@@ -748,6 +754,10 @@ class LumenTextField extends StatefulWidget {
   final String? hint;
   final bool obscure;
   final bool autofocus;
+
+  /// More than one line grows the control; used by the metadata editor.
+  final int maxLines;
+  final int? minLines;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
 
@@ -788,9 +798,12 @@ class _LumenTextFieldState extends State<LumenTextField> {
         child: _LumenControlFrame(
           active: _focus.hasFocus,
           hover: _hover,
+          height: widget.maxLines > 1 ? null : LumenSizes.control,
           padding: EdgeInsets.only(
             left: LumenSpace.md,
             right: widget.obscure ? LumenSpace.xs : LumenSpace.md,
+            top: widget.maxLines > 1 ? LumenSpace.sm : 0,
+            bottom: widget.maxLines > 1 ? LumenSpace.sm : 0,
           ),
           child: Row(
             children: [
@@ -802,6 +815,11 @@ class _LumenTextFieldState extends State<LumenTextField> {
                   enableSuggestions: !widget.obscure,
                   autocorrect: false,
                   autofocus: widget.autofocus,
+                  maxLines: widget.maxLines,
+                  minLines: widget.minLines,
+                  textAlignVertical: widget.maxLines > 1
+                      ? TextAlignVertical.top
+                      : TextAlignVertical.center,
                   onChanged: widget.onChanged,
                   onSubmitted: widget.onSubmitted,
                   cursorColor: p.accent,

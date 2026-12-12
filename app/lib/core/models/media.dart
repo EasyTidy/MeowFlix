@@ -41,6 +41,15 @@ class ImageRef {
   int get hashCode => Object.hash(path, width);
 }
 
+/// One TMDB image offered by the edit-images dialog. [path] is the TMDB path
+/// written back to the item; [image] is the proxied URL used for the preview.
+class MediaImageChoice {
+  const MediaImageChoice({required this.path, required this.image});
+
+  final String path;
+  final ImageRef image;
+}
+
 /// One cast or crew member. Only the detail endpoint returns these.
 class MediaPerson {
   const MediaPerson({required this.name, this.role, this.profile});

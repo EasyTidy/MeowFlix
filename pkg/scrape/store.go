@@ -1473,6 +1473,26 @@ func (s *Store) SetItemFavorite(id int64, favorite bool) error {
 	return err
 }
 
+// SetItemMetadata replaces the user-editable text fields of one item. The
+// match state is left alone: an edited title is a user preference, and the
+// next manual refresh can still overwrite it from TMDB.
+func (s *Store) SetItemMetadata(id int64, title string, year int, overview string) error {
+	_, err := s.db.Exec(
+		`UPDATE items SET title=?, year=?, overview=?, updated_at=? WHERE id=?`,
+		title, year, overview, time.Now().Unix(), id,
+	)
+	return err
+}
+
+// SetItemImages replaces the poster/backdrop TMDB paths of one item.
+func (s *Store) SetItemImages(id int64, poster, backdrop string) error {
+	_, err := s.db.Exec(
+		`UPDATE items SET poster=?, backdrop=?, updated_at=? WHERE id=?`,
+		poster, backdrop, time.Now().Unix(), id,
+	)
+	return err
+}
+
 const collectionAggregate = `SELECT collection_id, MAX(collection_name), MAX(collection_poster),
 	MAX(collection_backdrop), COUNT(*), COALESCE(MIN(NULLIF(year, 0)), 0), COALESCE(MAX(year), 0)
 	FROM items WHERE kind = 'movie' AND collection_id > 0`

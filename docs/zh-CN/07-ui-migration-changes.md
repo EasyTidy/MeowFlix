@@ -1167,3 +1167,32 @@ Dart 3.14 在中文 Windows 上把系统版本报告为 `"Windows 11 专业版" 
 | `flutter analyze --no-pub` | No issues |
 | `flutter test --no-pub` | 151 / 151 通过（新增 1 个版本串测试） |
 | 真机（Windows 11 26300，`ui.backdrop: mica`） | 云母生效；设置页/卡片半透明，删除确认对话框背景磨砂 |
+
+## 34. 卡片菜单改版：合集选择对话框、编辑元数据 / 图像（2026-12-12）
+
+### 34.1 菜单结构
+
+- 「加入合集」从菜单内联的合集列表改为一行按钮；点击关闭菜单并弹出合集选择对话框（云母开启时同样走 `MicaDialogSurface`）。没有合集或加载失败时用 SnackBar 提示。
+- 本地条目（数字 id）新增「编辑元数据」「编辑图像」两行；Emby 条目仍只显示详情/多选。
+
+### 34.2 编辑元数据
+
+- 对话框编辑标题、年份、简介（简介支持多行，`LumenTextField` 新增 `maxLines` / `minLines`，多行时控件高度改为自适应）。
+- 保存走 `POST /api/local/item/metadata`，`Store.SetItemMetadata` 只更新 title / year / overview / updated_at，不动 TMDB id 与匹配状态；守护进程随后 `publishLibrary`，网格与详情页自动刷新。
+
+### 34.3 编辑图像
+
+- `GET /api/local/item/{id}/images` 用条目的 TMDB id 拉取详情（`append_to_response=images`），返回海报（w342）与背景图（w780）候选；当前选中的图排在最前。未匹配、未配置 API Key 分别返回可读错误。
+- `TMDB.Images` 增加 `posters` / `backdrops` 两个数组；`Store.SetItemImages` 写入所选 TMDB 路径；`POST /api/local/item/images` 保存，路径按图片代理同样的规则校验。
+- 对话框分「海报」「背景图」两栏，选中项带金色边框与对勾；保存后同样广播 library 事件。
+
+### 34.4 取消按钮对比度
+
+- 主题 `textButtonTheme` 的前景色由 `textSecondary` 改为 `textPrimary`，对话框里的文字型「取消」不再发灰。
+- 刮削目录删除、TMDB 手动匹配两个对话框的取消按钮由 ghost 改为 secondary（`raised` 底 + `textPrimary` 文字 + 描边）。
+
+| 检查 | 结果 |
+|---|---|
+| `go test ./...` | 通过（新增元数据/图像写入的 store 测试） |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 152 / 152 通过（卡片菜单测试覆盖合集对话框与元数据编辑器） |

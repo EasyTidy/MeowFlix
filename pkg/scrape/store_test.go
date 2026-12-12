@@ -646,3 +646,47 @@ func TestStoreCombineAcrossLibraries(t *testing.T) {
 		t.Fatalf("after combine: %+v %v", all, err)
 	}
 }
+
+func TestStoreSetItemMetadataAndImages(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{{
+		Key: "m:a", Kind: KindMovie, Title: "Old title", Year: 1999,
+		Overview: "old", Poster: "/old.jpg", Backdrop: "/old-bd.jpg",
+		Paths: []string{"/media/a.mkv"}, State: MatchAuto, TMDBID: 42,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 1 {
+		t.Fatalf("movies: %+v %v", movies, err)
+	}
+	id := movies[0].ID
+	if err := st.SetItemMetadata(id, "New title", 2001, "new overview"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetItemImages(id, "/new.jpg", "/new-bd.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetItem(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "New title" || got.Year != 2001 || got.Overview != "new overview" {
+		t.Fatalf("metadata = %q %d %q", got.Title, got.Year, got.Overview)
+	}
+	if got.Poster != "/new.jpg" || got.Backdrop != "/new-bd.jpg" {
+		t.Fatalf("images = %q %q", got.Poster, got.Backdrop)
+	}
+	// The TMDB identity and match state must survive a text edit.
+	if got.TMDBID != 42 || got.State != MatchAuto {
+		t.Fatalf("match changed: %+v", got)
+	}
+}
