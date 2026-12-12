@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/brand.dart';
+import '../../core/image/image_cache.dart';
 import '../../core/models/emby_server.dart';
+import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/source/media_source.dart';
 import '../../core/theme/lumen.dart';
@@ -490,7 +492,10 @@ class _SourceMenuState extends ConsumerState<_SourceMenu> {
     final useLib = ref.watch(useLibSourceProvider);
     final saved = ref.watch(embyServersProvider).value;
     final servers = saved?.servers ?? const <EmbyServer>[];
-    final current = saved?.selected?.name ?? saved?.configAddress ?? '';
+    final configLabel = (saved?.configName.isNotEmpty ?? false)
+        ? saved!.configName
+        : (saved?.configAddress ?? '');
+    final current = saved?.selected?.name ?? configLabel;
 
     final label = useLib
         ? (current.isEmpty ? i18n.t('shell.mediaServer') : current)
@@ -511,8 +516,8 @@ class _SourceMenuState extends ConsumerState<_SourceMenu> {
       const SizedBox(height: 4),
       if (servers.isEmpty)
         _SourceRow(
-          label: (saved?.configAddress.isNotEmpty ?? false)
-              ? saved!.configAddress
+          label: configLabel.isNotEmpty
+              ? configLabel
               : i18n.t('settings.sourceNotConnected'),
           selected: useLib && current.isNotEmpty,
           // The daemon reads the config-file server through the same library
@@ -554,12 +559,135 @@ class _SourceMenuState extends ConsumerState<_SourceMenu> {
       ),
       child: CompositedTransformTarget(
         link: _link,
-        child: _ToolIcon(
-          icon: Icons.video_library_outlined,
-          tooltip: label,
-          overStage: widget.overStage,
-          selected: _open,
-          onTap: _toggle,
+        child: useLib
+            ? _SourceIcon(
+                serverId: saved?.selected?.id ?? 0,
+                type: saved?.selected?.type ?? saved?.configType ?? 'emby',
+                tooltip: label,
+                overStage: widget.overStage,
+                selected: _open,
+                onTap: _toggle,
+              )
+            : _ToolIcon(
+                icon: Icons.video_library_outlined,
+                tooltip: label,
+                overStage: widget.overStage,
+                selected: _open,
+                onTap: _toggle,
+              ),
+      ),
+    );
+  }
+}
+
+/// The source trigger for a media-server library: the server's avatar or
+/// splashscreen, then its favicon, then a type letter badge (E/J/P).
+class _SourceIcon extends ConsumerStatefulWidget {
+  const _SourceIcon({
+    required this.serverId,
+    required this.type,
+    required this.tooltip,
+    required this.overStage,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final int serverId;
+  final String type;
+  final String tooltip;
+  final bool overStage;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  ConsumerState<_SourceIcon> createState() => _SourceIconState();
+}
+
+class _SourceIconState extends ConsumerState<_SourceIcon> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final p = LumenPalette.of(context);
+    final (stageInk, stageInk2) = _stageInk(context);
+    final color = widget.selected
+        ? p.accent
+        : (_hover
+              ? (widget.overStage ? stageInk : p.textPrimary)
+              : (widget.overStage ? stageInk2 : tokens.muted));
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Tooltip(
+          message: widget.tooltip,
+          waitDuration: const Duration(milliseconds: 500),
+          child: AnimatedContainer(
+            duration: LumenMotion.fast,
+            curve: LumenMotion.standard,
+            width: 40,
+            height: 40,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: widget.selected
+                  ? p.accentSoft
+                  : (_hover ? p.hairline : Colors.transparent),
+              shape: BoxShape.circle,
+            ),
+            child: ClipOval(
+              child: MeowImage(
+                ref: ImageRef(
+                  path: '/api/emby/server/${widget.serverId}/image',
+                ),
+                width: 24,
+                height: 24,
+                fallback: _TypeBadge(type: widget.type, color: color),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The letter badge shown when a server has no usable image.
+class _TypeBadge extends StatelessWidget {
+  const _TypeBadge({required this.type, required this.color});
+
+  final String type;
+  final Color color;
+
+  String get _letter => switch (type.toLowerCase()) {
+        'jellyfin' => 'J',
+        'plex' => 'P',
+        'emby' => 'E',
+        _ => 'L',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return Container(
+      width: 20,
+      height: 20,
+      decoration: BoxDecoration(
+        color: p.raised,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: p.hairline),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        _letter,
+        style: TextStyle(
+          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          height: 1,
         ),
       ),
     );

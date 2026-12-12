@@ -38,12 +38,18 @@ class EmbyServers {
     this.activeId = 0,
     this.currentId = 0,
     this.configAddress = '',
+    this.configName = '',
+    this.configType = 'emby',
   });
 
   final List<EmbyServer> servers;
   final int activeId;
   final int currentId;
   final String configAddress;
+
+  /// Friendly name / type of the config-file server, used before it is saved.
+  final String configName;
+  final String configType;
 
   /// The server the daemon is actually reading from: the runtime switch wins,
   /// otherwise the config default, otherwise the first saved server.
@@ -66,5 +72,7 @@ class EmbyServers {
         activeId: (json['active_id'] as num?)?.toInt() ?? 0,
         currentId: (json['current_id'] as num?)?.toInt() ?? 0,
         configAddress: json['config_address'] as String? ?? '',
+        configName: json['config_name'] as String? ?? '',
+        configType: json['config_type'] as String? ?? 'emby',
       );
 }

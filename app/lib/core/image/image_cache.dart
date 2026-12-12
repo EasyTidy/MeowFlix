@@ -148,6 +148,7 @@ class MeowImage extends ConsumerStatefulWidget {
     this.height,
     this.fit = BoxFit.cover,
     this.icon = Icons.image_outlined,
+    this.fallback,
   });
 
   final ImageRef? ref;
@@ -155,6 +156,10 @@ class MeowImage extends ConsumerStatefulWidget {
   final double? height;
   final BoxFit fit;
   final IconData icon;
+
+  /// Replaces the default icon tile when there is no image, or the fetch
+  /// fails. The source icon uses it for the server-type badge.
+  final Widget? fallback;
 
   @override
   ConsumerState<MeowImage> createState() => _MeowImageState();
@@ -228,12 +233,13 @@ class _MeowImageState extends ConsumerState<MeowImage> {
     final bytes = _bytes;
     if (bytes == null) {
       if (_failed || widget.ref == null) {
-        return Container(
-          width: widget.width,
-          height: widget.height,
-          color: tokens.placeholder,
-          child: Icon(widget.icon, color: tokens.muted, size: 28),
-        );
+        return widget.fallback ??
+            Container(
+              width: widget.width,
+              height: widget.height,
+              color: tokens.placeholder,
+              child: Icon(widget.icon, color: tokens.muted, size: 28),
+            );
       }
       // Bytes are still on their way: a quiet pulse instead of the dead
       // placeholder, which now means "this image failed to load".
@@ -245,12 +251,14 @@ class _MeowImageState extends ConsumerState<MeowImage> {
       height: widget.height,
       fit: widget.fit,
       gaplessPlayback: true,
-      errorBuilder: (_, _, _) => Container(
-        width: widget.width,
-        height: widget.height,
-        color: tokens.placeholder,
-        child: Icon(widget.icon, color: tokens.muted, size: 28),
-      ),
+      errorBuilder: (_, _, _) =>
+          widget.fallback ??
+          Container(
+            width: widget.width,
+            height: widget.height,
+            color: tokens.placeholder,
+            child: Icon(widget.icon, color: tokens.muted, size: 28),
+          ),
     );
   }
 }
