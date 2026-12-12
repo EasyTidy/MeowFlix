@@ -1404,3 +1404,27 @@ Dart 3.14 在中文 Windows 上把系统版本报告为 `"Windows 11 专业版" 
 
 - **非首页最右按钮点不到**：`CaptionBackdrop` 的不透明垫层比工具图标区域更宽，会拦截右侧「媒体库」按钮的点击。垫层改为 `IgnorePointer`，只负责绘制。
 - **最右侧海报的 ⋯ 菜单被裁切**：`LumenMenuAnchor` 打开菜单时计算水平余量，超出窗口就从右边缘向左偏移，菜单不再被窗口裁掉。
+
+## 43. 来源名称/图标、排序筛选扩展、横竖版与随机播放（2026-12-12）
+
+### 43.1 来源名称与图标
+
+- 守护进程新增 `EmbyServerName(id)`：请求 `/System/Info/Public` 读取 `ServerName`，缓存 10 分钟，启动时预取配置服务器的名字；`/api/emby/servers` 增加 `config_name` / `config_type`。来源菜单优先显示服务器名，取不到名字才显示地址。
+- 来源图标在媒体库模式下按顺序取图：**用户头像 → splashscreen → favicon → 类型字母徽标（E/J/P）**。daemon 把 Emby/Jellyfin 的 ICO favicon 解析成 PNG（支持 PNG/BMP 两种负载），`MeowImage` 新增 `fallback` 参数用于字母徽标。
+
+### 43.2 排序与筛选
+
+- 排序新增「播放时长」「播放日期」：`runtime DESC`；播放日期用 `play_history.updated_at` 的 LEFT JOIN，未播放排最后；仍存入 SQLite `browse.sort`。
+- 筛选新增「播放状态」（未看 / 观看中 / 已看，按 `play_history` 的 position/duration 判定）与「分级」（TMDB 的 US release_dates / content_ratings，schema 12 的 `items.certification`，启动/扫描后回填）。
+- 筛选弹窗实时生效，按钮带已启用数量角标；`GET /api/local/random` 按同一组筛选随机返回一条。
+
+### 43.3 视图与随机播放
+
+- 视图切换由「网格/列表」改为「竖版 2:3 海报 / 横版 16:9 宽卡」，横版每列最大 380px；列表视图及其行组件删除。
+- 工具栏新增「随机播放」：本地库调用 `/api/local/random`（整库随机），Emby 来源在已加载条目中随机；结果立即播放，无结果时提示。
+
+| 检查 | 结果 |
+|---|---|
+| `go test ./...` | 通过（新增排序/筛选/随机/ICO/服务器名测试） |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 161 / 161 通过 |
