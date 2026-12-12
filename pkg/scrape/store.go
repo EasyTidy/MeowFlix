@@ -1506,7 +1506,16 @@ func (s *Store) FinishRun(r *Run) error {
 // ---- genres & playback progress ------------------------------------------------
 
 // Genres lists genres present in the library, most common first.
-func (s *Store) Genres(libraryID int64) ([]string, error) {
+// GenreCount is one genre and how many titles carry it. The count is the same
+// total the home shelves report, so the settings page and the home page never
+// disagree about a genre.
+type GenreCount struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// GenreCounts lists the genres with their title counts, most common first.
+func (s *Store) GenreCounts(libraryID int64) ([]GenreCount, error) {
 	q := `SELECT genres FROM items WHERE kind IN ('movie','series') AND genres != '[]'`
 	args := []any{}
 	if libraryID > 0 {
@@ -1534,17 +1543,30 @@ func (s *Store) Genres(libraryID int64) ([]string, error) {
 			}
 		}
 	}
-	out := make([]string, 0, len(counts))
-	for g := range counts {
-		out = append(out, g)
+	out := make([]GenreCount, 0, len(counts))
+	for g, n := range counts {
+		out = append(out, GenreCount{Name: g, Count: n})
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if counts[out[i]] != counts[out[j]] {
-			return counts[out[i]] > counts[out[j]]
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
 		}
-		return out[i] < out[j]
+		return out[i].Name < out[j].Name
 	})
 	return out, rows.Err()
+}
+
+// Genres lists just the genre names, most common first.
+func (s *Store) Genres(libraryID int64) ([]string, error) {
+	counts, err := s.GenreCounts(libraryID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(counts))
+	for _, c := range counts {
+		out = append(out, c.Name)
+	}
+	return out, nil
 }
 
 // IndexSignature returns a cheap change marker for the whole index: the row

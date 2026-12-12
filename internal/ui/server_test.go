@@ -72,6 +72,7 @@ func (f *fakeBackend) LocalImageBase() string {
 func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 	return config.LibraryConfig{GenreShelves: true}
 }
+func (f *fakeBackend) NavSettings() config.NavConfig           { return config.NavConfig{} }
 func (f *fakeBackend) LocalPlay(int64, LocalPlayOptions) error { return nil }
 func (f *fakeBackend) LocalStop() error                        { return nil }
 func (f *fakeBackend) LocalPlaystate(string, float64) error    { return nil }

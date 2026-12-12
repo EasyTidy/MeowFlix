@@ -196,7 +196,11 @@ type Daemon struct {
 		icon           string
 		theme          string
 		lang           string // ui.language as configured
-		nav            string // ui.nav: top | side
+		nav            string // nav.position: top | side
+		navStart       string // nav.start: expanded | collapsed
+		navSearch      bool   // nav.search: rail keeps its search field
+		navGenres      []string
+		navItems       []config.NavItemConfig
 		topFade        bool   // library.top_fade: header melts into the artwork
 		ambient        string // library.ambient: follow | theme
 		backdrop       string // ui.backdrop: off | mica
@@ -489,8 +493,10 @@ func coreEqual(a, b *config.Config) bool {
 		cp.Log, cp.UI, cp.Tray, cp.Update = config.LogConfig{}, config.UIConfig{}, config.TrayConfig{}, config.UpdateConfig{}
 		// Scrape and library settings are applied live (configureScrape /
 		// libCfg), not by the app instance, so changing them must not restart
-		// the cast session or kill local playback.
+		// the cast session or kill local playback. The nav section is shell
+		// chrome and is applied live too.
 		cp.Scrape, cp.Library = config.ScrapeConfig{}, config.LibraryConfig{}
+		cp.Nav = config.NavConfig{}
 		return fmt.Sprintf("%+v", *cp)
 	}
 	return strip(a) == strip(b)
@@ -502,7 +508,15 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	d.configureLog(cfg.Log)
 	i18n.SetDefault(cfg.UI.Language)
 	d.setStatus(func() {
-		d.st.theme, d.st.lang, d.st.nav = cfg.UI.Theme, cfg.UI.Language, cfg.UI.Nav
+		d.st.theme, d.st.lang = cfg.UI.Theme, cfg.UI.Language
+		d.st.nav = cfg.NavPosition()
+		d.st.navStart = cfg.Nav.Start
+		if d.st.navStart == "" {
+			d.st.navStart = "expanded"
+		}
+		d.st.navSearch = cfg.Nav.SearchShown()
+		d.st.navGenres = cfg.Nav.Genres
+		d.st.navItems = cfg.Nav.NavItems()
 		d.st.topFade, d.st.ambient = cfg.Library.TopFade, cfg.Library.Ambient
 		d.st.backdrop = cfg.UI.Backdrop
 		d.st.font = cfg.UI.Font
@@ -1176,6 +1190,14 @@ func (d *Daemon) LocalSettings() config.LibraryConfig {
 	return config.LibraryConfig{GenreShelves: true}
 }
 
+// NavSettings implements ui.Backend.
+func (d *Daemon) NavSettings() config.NavConfig {
+	if cfg := d.config(); cfg != nil {
+		return cfg.Nav
+	}
+	return config.NavConfig{}
+}
+
 // LocalImageBase implements ui.Backend.
 func (d *Daemon) LocalImageBase() string {
 	if v, ok := d.imageBase.Load().(string); ok && v != "" {
@@ -1272,6 +1294,11 @@ func (d *Daemon) Status(lang string) ui.Status {
 	for _, k := range keys {
 		notes = append(notes, d.st.notes[k].In(lang))
 	}
+	navSearch := d.st.navSearch
+	navItems := make([]ui.NavItemStatus, 0, len(d.st.navItems))
+	for _, it := range d.st.navItems {
+		navItems = append(navItems, ui.NavItemStatus{Path: it.Path, On: it.Visible()})
+	}
 	return ui.Status{
 		APIVersion:     ui.APIVersion,
 		Version:        d.opts.Build.Version,
@@ -1289,6 +1316,10 @@ func (d *Daemon) Status(lang string) ui.Status {
 		Icon:           d.iconStyle(),
 		Theme:          d.st.theme,
 		Nav:            d.st.nav,
+		NavStart:       d.st.navStart,
+		NavSearch:      &navSearch,
+		NavGenres:      d.st.navGenres,
+		NavItems:       navItems,
 		TopFade:        d.st.topFade,
 		Ambient:        d.st.ambient,
 		Backdrop:       d.st.backdrop,

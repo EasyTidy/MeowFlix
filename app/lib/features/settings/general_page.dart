@@ -105,14 +105,6 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
             ),
           ),
           SettingsField(
-            label: i18n.t('settings.nav'),
-            child: SettingsSelect<String>(
-              value: draft.get('ui', 'nav', 'top'),
-              options: options(['top', 'side']),
-              onChanged: (v) => setState(() => draft.set('ui', 'nav', v)),
-            ),
-          ),
-          SettingsField(
             label: i18n.t('settings.shell'),
             helper: 'auto | flutter | web',
             child: SettingsSelect<String>(

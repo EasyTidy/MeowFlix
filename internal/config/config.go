@@ -35,6 +35,7 @@ type Config struct {
 	Version  VersionConfig  `yaml:"version" json:"version"`
 	Log      LogConfig      `yaml:"log" json:"log"`
 	UI       UIConfig       `yaml:"ui" json:"ui"`
+	Nav      NavConfig      `yaml:"nav" json:"nav"`
 	Tray     TrayConfig     `yaml:"tray" json:"tray"`
 	Update   UpdateConfig   `yaml:"update" json:"update"`
 	Scrape   ScrapeConfig   `yaml:"scrape" json:"scrape"`
@@ -219,6 +220,87 @@ var legacyThemes = []string{"auto", "light", "dark"}
 // Navs are the ui.nav layouts; top is the original header bar.
 var Navs = []string{"top", "side"}
 
+// NavConfig is the navigation bar's layout and entries. It has its own section
+// so the nav settings tab and the general tab never hold the same section:
+// two tabs writing one section would collide on the config revision.
+type NavConfig struct {
+	// Position is where the navigation sits: top (default) or side. It
+	// replaces ui.nav, which is still read while this is empty.
+	Position string `yaml:"position" json:"position"`
+	// Start is the side rail's state at launch: expanded (default) or
+	// collapsed.
+	Start string `yaml:"start" json:"start"`
+	// Search keeps the search field at the top of the rail. When it is off
+	// the search entry moves back into the item list.
+	Search *bool `yaml:"search,omitempty" json:"search,omitempty"`
+	// Genres are the genre shortcuts shown under the rail's type section, in
+	// order. It replaces library.nav_genres.
+	Genres []string `yaml:"genres" json:"genres"`
+	// Items are the rail's entries in order. An entry that is not listed is
+	// appended in its default position; `on: false` hides it.
+	Items []NavItemConfig `yaml:"items" json:"items"`
+}
+
+// NavItemConfig is one side-rail entry. On is a pointer so a missing key means
+// "shown".
+type NavItemConfig struct {
+	Path string `yaml:"path" json:"path"`
+	On   *bool  `yaml:"on,omitempty" json:"on,omitempty"`
+}
+
+// NavStarts are the nav.start values.
+var NavStarts = []string{"expanded", "collapsed"}
+
+// NavItemPaths are the entries nav.items may hold, in their default order.
+// Home is always first and Settings always last, so neither is listed; the
+// search entry follows nav.search instead of the list.
+var NavItemPaths = []string{"/recent", "/movies", "/tv", "/collections"}
+
+// DefaultNavItems is the rail order used when nav.items is empty.
+func DefaultNavItems() []NavItemConfig {
+	out := make([]NavItemConfig, 0, len(NavItemPaths))
+	for _, p := range NavItemPaths {
+		out = append(out, NavItemConfig{Path: p})
+	}
+	return out
+}
+
+// NavItems returns the configured entries, or the default order when the key
+// is absent (an older config, or a user who never opened the nav settings).
+func (n NavConfig) NavItems() []NavItemConfig {
+	if len(n.Items) == 0 {
+		return DefaultNavItems()
+	}
+	return n.Items
+}
+
+// SearchShown reports whether the rail's search field is on (the default).
+func (n NavConfig) SearchShown() bool { return n.Search == nil || *n.Search }
+
+// Visible reports whether an entry should be rendered.
+func (i NavItemConfig) Visible() bool { return i.On == nil || *i.On }
+
+// Validate checks the nav section on its own.
+func (n NavConfig) Validate() error {
+	if n.Position != "" && !slices.Contains(Navs, n.Position) {
+		return fmt.Errorf("nav.position must be one of %s, got %q", strings.Join(Navs, "|"), n.Position)
+	}
+	if n.Start != "" && !slices.Contains(NavStarts, n.Start) {
+		return fmt.Errorf("nav.start must be one of %s, got %q", strings.Join(NavStarts, "|"), n.Start)
+	}
+	seen := map[string]bool{}
+	for i, it := range n.Items {
+		if !slices.Contains(NavItemPaths, it.Path) {
+			return fmt.Errorf("nav.items[%d].path must be one of %s, got %q", i, strings.Join(NavItemPaths, "|"), it.Path)
+		}
+		if seen[it.Path] {
+			return fmt.Errorf("nav.items[%d] repeats %q", i, it.Path)
+		}
+		seen[it.Path] = true
+	}
+	return nil
+}
+
 // TrayConfig controls the system tray icon (Windows, console/autostart mode
 // only) and the logo style used by the tray and the settings page.
 type TrayConfig struct {
@@ -369,10 +451,38 @@ func ParseBytes(raw []byte, name string, withEnv bool) (*Config, error) {
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("parse config %q: %w", name, err)
 	}
+	cfg.migrateNav()
 	if withEnv {
 		cfg.applyEnvOverrides()
 	}
 	return cfg, nil
+}
+
+// migrateNav folds the pre-nav-section keys into nav while the old ones are
+// still readable: ui.nav → nav.position, library.nav_genres → nav.genres.
+// The old keys are only read, never written by the UIs.
+// NavPosition is the effective navigation layout: nav.position, falling back
+// to the older ui.nav and finally to top.
+func (c Config) NavPosition() string {
+	if c.Nav.Position != "" {
+		return c.Nav.Position
+	}
+	if c.UI.Nav != "" {
+		return c.UI.Nav
+	}
+	return "top"
+}
+
+func (c *Config) migrateNav() {
+	if c.Nav.Position == "" {
+		c.Nav.Position = c.UI.Nav
+	}
+	if c.Nav.Position == "" {
+		c.Nav.Position = "top"
+	}
+	if len(c.Nav.Genres) == 0 && len(c.Library.NavGenres) > 0 {
+		c.Nav.Genres = append([]string(nil), c.Library.NavGenres...)
+	}
 }
 
 // WithEnv returns a deep copy of c with environment overrides applied.
@@ -503,6 +613,9 @@ func (c *Config) Validate() error {
 		}
 	}
 	if err := c.UI.Validate(); err != nil {
+		return err
+	}
+	if err := c.Nav.Validate(); err != nil {
 		return err
 	}
 	if err := c.Tray.Validate(); err != nil {

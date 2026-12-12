@@ -171,8 +171,9 @@ ui:
 界面有明亮和暗色两种风格，由 `ui.theme` 决定（默认跟随系统），也可以在「界面与托盘」里选；
 右上角 ◐ 按钮可在当前窗口临时切换。
 
-导航栏位置由 `ui.nav` 决定：`top`（默认）保持原来的顶部导航栏，`side` 改为左侧导航栏；
-侧边导航会额外显示「媒体库设置」入口，直接打开设置页的「媒体库」标签。
+导航栏位置由 `nav.position` 决定：`top`（默认）保持原来的顶部导航栏，`side` 改为左侧导航栏。
+侧边导航的入口顺序、启动时的展开状态、搜索框与类型快捷入口都在 `nav` 段配置（旧键 `ui.nav` 仍可读取，
+但两个界面都只写 `nav.position`）。
 
 界面语言由 `ui.language` 决定（默认跟随系统），中英文可选，同时作用于设置页、媒体库和托盘菜单；右上角「文/A」按钮可在当前窗口临时切换。媒体库里的片名、简介等来自媒体服务器，保持原样。
 
@@ -209,6 +210,26 @@ ui:
 设置页只监听本机，并拒绝来自其他网站的请求（校验 Host / Origin），
 局域网内其他设备无法访问。
 
+### `nav` — 导航栏与侧边栏
+
+```yaml
+nav:
+  position: top            # top 顶部导航栏 | side 侧边导航栏
+  start: expanded          # 侧边栏启动时：expanded 展开 | collapsed 折叠
+  search: true             # 侧边栏顶部的搜索框；关闭后「搜索」回到入口列表
+  genres: [剧情, 动作]      # 侧边栏「类型」分组，顺序即显示顺序（最多 8 个）
+  items:                   # 侧边栏入口顺序；首页固定在首位，设置固定在底部
+    - { path: /recent, on: true }
+    - { path: /movies, on: true }
+    - { path: /tv, on: true }
+    - { path: /collections, on: true }
+```
+
+`nav.position` 取代旧的 `ui.nav`，`nav.genres` 取代 `library.nav_genres`：旧键仍会读取并迁移，
+但设置页与 web 端都只写新键。`nav.items` 里没写的入口按默认顺序补在末尾，`on: false` 的入口不显示；
+这些开关只作用于侧边导航，顶部导航保持全部入口。设置页「设置 → 导航」可以改这六项；
+「类型快捷入口」在 Emby / Jellyfin 来源下不可用（服务器来源不声明类型）。
+
 ### `library` — 资源库首页布局
 
 ```yaml
@@ -216,7 +237,7 @@ library:
   genre_shelves: true      # 显示「按类型」胶囊和类型货架
   genre_rows: []           # 指定类型；留空自动选最常见的，如 [动作, 剧情]
   ambient: follow          # 首页渐变底色：follow 跟随海报主色 | dark 深色 | light 浅色
-  nav_genres: []           # 侧边栏类型快捷入口；留空不显示，如 [剧情, 动作]
+  # nav_genres 已迁移到 nav.genres；这里只保留读取兼容，新配置请写 nav 段
 ```
 
 类型来自刮削时写入 SQLite 的 TMDB genres；关闭货架不会删除数据，重新打开无需重扫。

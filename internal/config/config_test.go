@@ -65,3 +65,73 @@ func TestUIConfigImageCache(t *testing.T) {
 		}
 	}
 }
+
+func TestNavMigration(t *testing.T) {
+	cfg, err := ParseBytes([]byte("ui:\n  nav: side\nlibrary:\n  nav_genres: [动作, 剧情]\n"), "test.yaml", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Nav.Position != "side" || cfg.NavPosition() != "side" {
+		t.Fatalf("nav.position = %q, want side", cfg.Nav.Position)
+	}
+	if len(cfg.Nav.Genres) != 2 || cfg.Nav.Genres[0] != "动作" {
+		t.Fatalf("nav.genres = %v, want the old nav_genres list", cfg.Nav.Genres)
+	}
+
+	// The new keys win; the old ones are only read while they have no match.
+	cfg, err = ParseBytes([]byte("ui: {nav: top}\nlibrary: {nav_genres: [动作]}\nnav: {position: side, genres: [动画]}\n"), "test.yaml", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.NavPosition() != "side" || len(cfg.Nav.Genres) != 1 || cfg.Nav.Genres[0] != "动画" {
+		t.Fatalf("nav = %+v, want the nav section to win", cfg.Nav)
+	}
+}
+
+func TestNavValidate(t *testing.T) {
+	for _, v := range []string{"", "top", "side"} {
+		if err := (NavConfig{Position: v}).Validate(); err != nil {
+			t.Errorf("position %q: %v", v, err)
+		}
+	}
+	for _, v := range []string{"", "expanded", "collapsed"} {
+		if err := (NavConfig{Start: v}).Validate(); err != nil {
+			t.Errorf("start %q: %v", v, err)
+		}
+	}
+	bad := []NavConfig{
+		{Position: "bottom"},
+		{Start: "open"},
+		{Items: []NavItemConfig{{Path: "/home"}}},
+		{Items: []NavItemConfig{{Path: "/movies"}, {Path: "/movies"}}},
+	}
+	for _, c := range bad {
+		if err := c.Validate(); err == nil {
+			t.Errorf("accepted %+v", c)
+		}
+	}
+}
+
+func TestNavDefaults(t *testing.T) {
+	var nav NavConfig
+	if !nav.SearchShown() || !(NavItemConfig{}).Visible() {
+		t.Fatal("missing keys should mean shown")
+	}
+	off := false
+	if (NavConfig{Search: &off}).SearchShown() {
+		t.Fatal("search: false still shown")
+	}
+	if (NavItemConfig{On: &off}).Visible() {
+		t.Fatal("on: false still visible")
+	}
+	items := NavConfig{}.NavItems()
+	if len(items) != len(NavItemPaths) || items[0].Path != "/recent" {
+		t.Fatalf("default items = %+v", items)
+	}
+	// The default slice is rebuilt per call, so a caller cannot mutate it for
+	// everyone else.
+	items[0].Path = "/tv"
+	if (NavConfig{}).NavItems()[0].Path != "/recent" {
+		t.Fatal("default items shared")
+	}
+}

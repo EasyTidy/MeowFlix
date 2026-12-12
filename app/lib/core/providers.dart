@@ -134,6 +134,10 @@ class SideNavCollapsed extends Notifier<bool> {
 
   void toggle() => state = !state;
 
+  void collapse() {
+    if (!state) state = true;
+  }
+
   void expand() {
     if (state) state = false;
   }
@@ -615,6 +619,25 @@ final localGenresProvider = FutureProvider.autoDispose<List<String>>((ref) async
       .get<Map<String, dynamic>>('api/local/genres');
   final list = json['genres'];
   return list is List ? list.whereType<String>().toList() : const [];
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Genre names with the title totals the home shelves report. Order is the
+/// daemon's (most common first), so the nav picker lists promising genres
+/// before the tail.
+typedef GenreCount = ({String name, int count});
+
+final localGenreCountsProvider =
+    FutureProvider.autoDispose<List<GenreCount>>((ref) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/local/genres');
+  final list = json['counts'];
+  if (list is! List) return const [];
+  return [
+    for (final e in list.whereType<Map<String, dynamic>>())
+      if ((e['name'] as String? ?? '').isNotEmpty)
+        (name: e['name'] as String, count: (e['count'] as num?)?.toInt() ?? 0),
+  ];
 }, dependencies: [apiClientProvider, sessionProvider]);
 
 /// Home-shelf counts for the shelf settings list: `kind` or `kind:genre` → N.

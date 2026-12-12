@@ -41,7 +41,7 @@ const SECTIONS = [
     { path: "ui.theme", label: t("界面风格"), type: "select", options: ["dark_gold", "dark_warm", "light_full", "light_warm", "oled"],
       labels: { dark_gold: t("曜石金"), dark_warm: t("暖夜金"), light_full: t("素白靛"), light_warm: t("暖沙靛"), oled: t("纯黑金") },
       hint: t("五套固定配色；右上角 ◐ 按钮可在本窗口临时切换明暗") },
-    { path: "ui.nav", label: t("导航栏位置"), type: "select", options: ["top", "side"],
+    { path: "nav.position", label: t("导航栏位置"), type: "select", options: ["top", "side"],
       labels: { top: t("顶部"), side: t("侧边") }, hint: t("侧边导航会显示媒体库设置入口") },
     { path: "tray.enabled", label: t("显示托盘图标"), type: "bool", hint: t("仅 Windows。以服务方式运行时不显示") },
     { path: "tray.icon", label: t("图标样式"), type: "icon", hint: t("托盘图标和本页图标，保存后立即切换"),
@@ -444,13 +444,15 @@ async function showSettingsTab(name) {
 window.meowSelectSettingsTab = showSettingsTab;
 
 // Toggle between the side rail and the top bar. The settings page keeps the
-// same option (ui.nav); both write the config file.
+// same option (nav.position); both write the config file. ui.nav is only read
+// as the fallback for configurations written before the nav section existed.
 async function toggleNavPosition() {
   try {
     const doc = await api("GET", "api/config");
     const cfg = doc.config;
-    const next = cfg.ui?.nav === "side" ? "top" : "side";
-    cfg.ui = Object.assign({}, cfg.ui, { nav: next });
+    const current = cfg.nav?.position || cfg.ui?.nav || "top";
+    const next = current === "side" ? "top" : "side";
+    cfg.nav = Object.assign({}, cfg.nav, { position: next });
     cfg.revision = doc.revision || "";
     const s = await api("PUT", "api/config", cfg);
     renderStatus(s);
@@ -1426,7 +1428,10 @@ async function loadLibAppearance() {
   if (!box || !btn || !menu || !label) return;
   let all = [];
   try { all = (await api("GET", "api/local/genres")).genres || []; } catch { /* keep empty */ }
-  const chosen = new Set(lib.nav_genres || []);
+  // nav.genres replaced library.nav_genres; the daemon migrates the old key
+  // into the new section when it reads the file.
+  const nav = (loaded && loaded.nav) || {};
+  const chosen = new Set(nav.genres || lib.nav_genres || []);
   const updateLabel = () => {
     const picked = [...box.querySelectorAll("input:checked")].map((x) => x.value);
     label.textContent = picked.length ? picked.join("、") : t("未选择");
@@ -1565,7 +1570,12 @@ $("#lib-appearance-save").addEventListener("click", async (ev) => {
     if (!loaded) await loadConfig();
     const cfg = structuredClone(loaded);
     const navGenres = [...document.querySelectorAll("#lib-nav-genres-list input:checked")].map((x) => x.value);
-    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, top_fade: $("#lib-top-fade").checked, nav_genres: navGenres };
+    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, top_fade: $("#lib-top-fade").checked };
+    // The nav page in the desktop shell owns this key too; both write nav.genres
+    // so the two interfaces never disagree about which genres the rail shows.
+    // The old library.nav_genres is no longer written.
+    delete cfg.library.nav_genres;
+    cfg.nav = { ...(cfg.nav || {}), genres: navGenres };
     cfg.revision = configRevision;
     renderStatus(await api("PUT", "api/config", cfg));
     await loadConfig();

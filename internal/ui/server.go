@@ -64,7 +64,14 @@ type Status struct {
 	Icon           string   `json:"icon"`     // logo style in use
 	Theme          string   `json:"theme"`    // ui.theme: auto | light | dark
 	Language       string   `json:"language"` // ui.language: auto | zh | en
-	Nav            string   `json:"nav"`      // ui.nav: top | side
+	Nav            string   `json:"nav"`      // nav.position: top | side
+	// The side rail's own settings: start state, search field, genre
+	// shortcuts and entry order. nav_search is a pointer so an older daemon
+	// that does not send it keeps the field visible.
+	NavStart  string          `json:"nav_start,omitempty"` // expanded | collapsed
+	NavSearch *bool           `json:"nav_search,omitempty"`
+	NavGenres []string        `json:"nav_genres,omitempty"`
+	NavItems  []NavItemStatus `json:"nav_items,omitempty"`
 	// TopFade / Ambient mirror library.top_fade and library.ambient so the
 	// shell can style the top bar and the page fades.
 	TopFade        bool                 `json:"top_fade"`
@@ -81,6 +88,14 @@ type Status struct {
 	Update         *update.Result       `json:"update,omitempty"`
 	UpdateError    string               `json:"update_error,omitempty"`
 	Updating       bool                 `json:"updating"`
+}
+
+// NavItemStatus is one side-rail entry as the shell renders it: a path and
+// whether it is on. The default order and the "on" default are applied by the
+// daemon, so the shell never has to guess from a partial list.
+type NavItemStatus struct {
+	Path string `json:"path"`
+	On   bool   `json:"on"`
 }
 
 // EmbyStatus is the state of the optional Emby casting plugin, shown in the
@@ -169,6 +184,9 @@ type Backend interface {
 	LocalImageBase() string
 	// LocalSettings controls the local library homepage layout.
 	LocalSettings() config.LibraryConfig
+	// NavSettings is the navigation section, which decides the side rail's
+	// genre shortcuts and entry order (and fills nav_genres for the web UI).
+	NavSettings() config.NavConfig
 	// LocalPlay plays a local-library item; LocalStop stops it.
 	LocalPlay(itemID int64, opts LocalPlayOptions) error
 	LocalStop() error
@@ -741,6 +759,8 @@ func (h *handler) putConfig(w http.ResponseWriter, r *http.Request) {
 			derr = json.Unmarshal(val, &base.Log)
 		case "ui":
 			derr = json.Unmarshal(val, &base.UI)
+		case "nav":
+			derr = json.Unmarshal(val, &base.Nav)
 		case "tray":
 			derr = json.Unmarshal(val, &base.Tray)
 		case "update":

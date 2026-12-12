@@ -216,18 +216,6 @@ class _LibraryState extends SettingsTabState<LibrarySettingsPage> {
         ),
       ]),
       SettingsSection(title: i18n.t('settings.shelves'), children: rows),
-      SettingsSection(title: i18n.t('settings.navGenres'), children: [
-        SettingsField(
-          label: i18n.t('settings.navGenres'),
-          helper: i18n.t('settings.commaHint'),
-          child: SettingsTextField(
-            value: draft.getComma('library', 'nav_genres'),
-            hint: '动作, 剧情',
-            onChanged: (v) =>
-                setState(() => draft.setComma('library', 'nav_genres', v)),
-          ),
-        ),
-      ]),
     ];
   }
 }

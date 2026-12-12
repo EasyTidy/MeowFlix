@@ -31,6 +31,7 @@ type LocalLibrary interface {
 	CombineItems(ids []int64) (*scrape.Item, error)
 	Counts(int64) (map[scrape.Kind]int, error)
 	Genres(libraryID int64) ([]string, error)
+	GenreCounts(libraryID int64) ([]scrape.GenreCount, error)
 	Collections(libraryID int64) ([]scrape.Collection, error)
 	Collection(id int64) (*scrape.Collection, error)
 	Continue(libraryID int64, limit int) ([]scrape.ContinueItem, error)
@@ -459,9 +460,11 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	for i := range rows {
 		rows[i].Items = h.decorateWatch(st, rows[i].Items)
 	}
+	// nav_genres feeds the embedded web rail's type group. It comes from the
+	// nav section now; library.nav_genres is only the pre-nav-section fallback.
 	writeJSON(w, http.StatusOK, map[string]any{
 		"featured": nonNil(featured), "genres": nonNil(genres), "rows": nonNil(rows),
-		"ambient": ambient, "nav_genres": nonNil(settings.NavGenres), "top_fade": settings.TopFade,
+		"ambient": ambient, "nav_genres": nonNil(h.b.NavSettings().Genres), "top_fade": settings.TopFade,
 	})
 }
 
@@ -541,19 +544,24 @@ func (h *handler) localShelves(w http.ResponseWriter, r *http.Request) {
 }
 
 // localGenres lists the distinct genres in the local index for the side-nav
-// type picker.
+// type picker. `genres` keeps the plain names for older clients; `counts`
+// carries the same title totals the home shelves report.
 func (h *handler) localGenres(w http.ResponseWriter, r *http.Request) {
 	st := h.b.LocalLibrary()
 	if st == nil {
 		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
 		return
 	}
-	genres, err := st.Genres(0)
+	counts, err := st.GenreCounts(0)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"genres": nonNil(genres)})
+	names := make([]string, 0, len(counts))
+	for _, c := range counts {
+		names = append(names, c.Name)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"genres": nonNil(names), "counts": nonNil(counts)})
 }
 
 // localCollections lists the movie collections present in the index.

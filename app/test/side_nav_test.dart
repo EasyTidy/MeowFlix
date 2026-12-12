@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
+import 'package:meowflix_ui/core/models/media.dart';
+import 'package:meowflix_ui/core/models/status.dart';
 import 'package:meowflix_ui/core/providers.dart';
 import 'package:meowflix_ui/core/theme/tokens.dart';
 import 'package:meowflix_ui/features/shell/nav_items.dart';
@@ -30,10 +32,43 @@ const _items = [
   ),
 ];
 
+class _FixedStatus extends StatusNotifier {
+  _FixedStatus(this.value);
+
+  final DaemonStatus? value;
+
+  @override
+  DaemonStatus? build() => value;
+}
+
+DaemonStatus _status({
+  List<NavEntry> navItems = const [],
+  List<String> navGenres = const [],
+  bool navSearch = true,
+}) =>
+    DaemonStatus(
+      apiLevel: 1,
+      version: 'dev',
+      state: 'running',
+      language: 'zh',
+      theme: 'dark',
+      nav: 'side',
+      navItems: navItems,
+      navGenres: navGenres,
+      navSearch: navSearch,
+      // The source segment and the server list only appear with the media
+      // server enabled; the rail's tests run without a session.
+      raw: const {
+        'emby': {'enabled': false},
+      },
+    );
+
 Future<void> _pump(
   WidgetTester tester,
   String location, {
   bool collapsed = false,
+  DaemonStatus? status,
+  bool genres = false,
 }) async {
   tester.view.physicalSize = const Size(1200, 800);
   tester.view.devicePixelRatio = 1;
@@ -41,7 +76,11 @@ Future<void> _pump(
   addTearDown(tester.view.resetDevicePixelRatio);
 
   final container = ProviderContainer(
-    overrides: [i18nProvider.overrideWithValue(I18n('zh'))],
+    overrides: [
+      i18nProvider.overrideWithValue(I18n('zh')),
+      if (status != null) statusProvider.overrideWith(() => _FixedStatus(status)),
+      sourceCapsProvider.overrideWithValue(SourceCapabilities(genres: genres)),
+    ],
   );
   addTearDown(container.dispose);
   if (collapsed) container.read(sideNavCollapsedProvider.notifier).toggle();
@@ -75,7 +114,7 @@ void main() {
     expect(find.text('设置'), findsOneWidget);
 
     final home = tester.getTopLeft(find.text('首页')).dy;
-    final recent = tester.getTopLeft(find.text('最近观看')).dy;
+    final recent = tester.getTopLeft(find.text('最近添加')).dy;
     final movies = tester.getTopLeft(find.text('电影')).dy;
     final collections = tester.getTopLeft(find.text('合集')).dy;
     final settings = tester.getTopLeft(find.text('设置')).dy;
@@ -141,4 +180,43 @@ void main() {
       expect(tester.getSize(find.byKey(const Key('side-nav-rail'))).width, 224);
     },
   );
+
+  testWidgets('nav.items sets the rail order and hides switched-off entries', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      '/home',
+      status: _status(
+        navItems: const [
+          NavEntry(path: '/tv', on: true),
+          NavEntry(path: '/movies', on: true),
+          NavEntry(path: '/recent', on: false),
+          NavEntry(path: '/collections', on: true),
+        ],
+      ),
+    );
+
+    expect(find.text('最近添加'), findsNothing);
+    final tv = tester.getTopLeft(find.text('剧集')).dy;
+    final movies = tester.getTopLeft(find.text('电影')).dy;
+    expect(tv, lessThan(movies));
+  });
+
+  testWidgets('search off returns the search entry and genres render', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      '/home',
+      status: _status(navSearch: false, navGenres: const ['动作', '剧情']),
+      genres: true,
+    );
+
+    expect(find.text('搜索标题、演员…'), findsNothing);
+    expect(find.text('搜索'), findsOneWidget);
+    expect(find.text('类型'), findsOneWidget);
+    expect(find.text('动作'), findsOneWidget);
+    expect(find.text('剧情'), findsOneWidget);
+  });
 }

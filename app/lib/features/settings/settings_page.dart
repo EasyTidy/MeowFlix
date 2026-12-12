@@ -8,6 +8,7 @@ import '../../core/widgets/lumen.dart';
 import 'about_page.dart';
 import 'general_page.dart';
 import 'library_page.dart';
+import 'nav_page.dart';
 import 'playback_page.dart';
 import 'scrape_page.dart';
 import 'server_page.dart';
@@ -48,6 +49,13 @@ class SettingsPage extends ConsumerWidget {
       labelKey: 'settings.general',
       descriptionKey: 'settings.generalDesc',
       builder: GeneralSettingsPage.new,
+    ),
+    SettingsCategory(
+      id: 'nav',
+      icon: Icons.space_dashboard_outlined,
+      labelKey: 'settings.navCategory',
+      descriptionKey: 'settings.navDesc',
+      builder: NavSettingsPage.new,
     ),
     SettingsCategory(
       id: 'playback',
