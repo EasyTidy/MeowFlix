@@ -30,6 +30,26 @@ const _paths = ['/recent', '/movies', '/tv', '/collections'];
 /// row plus the section caption, so 8 is its limit.
 const _maxGenres = 8;
 
+/// Where the genre picker opens, and how much room its list may use. The
+/// picker is the last field on the page, so a fixed downward anchor is
+/// clipped by the window edge on shorter screens.
+({bool above, double maxListHeight}) pickerPlacement({
+  required double triggerTop,
+  required double triggerBottom,
+  required double viewportHeight,
+}) {
+  const gap = 6.0;
+  const filterHeight = 60.0; // filter field plus its padding and border
+  final below = viewportHeight - triggerBottom - gap;
+  final above = triggerTop - gap;
+  final openAbove = below < filterHeight + 120 && above > below;
+  final room = openAbove ? above : below;
+  return (
+    above: openAbove,
+    maxListHeight: (room - filterHeight).clamp(80.0, 260.0),
+  );
+}
+
 String _pathLabelKey(String path) => switch (path) {
       '/recent' => 'nav.recent',
       '/movies' => 'nav.movies',
@@ -409,6 +429,7 @@ class _GenreMultiSelectState extends ConsumerState<_GenreMultiSelect> {
   static const _width = 320.0;
 
   final _link = LayerLink();
+  final _trigger = GlobalKey();
   final _portal = OverlayPortalController();
   final _filter = TextEditingController();
   bool _hover = false;
@@ -452,6 +473,7 @@ class _GenreMultiSelectState extends ConsumerState<_GenreMultiSelect> {
         : value.join('、');
 
     return SizedBox(
+      key: _trigger,
       width: _width,
       child: OverlayPortal(
         controller: _portal,
@@ -465,6 +487,15 @@ class _GenreMultiSelectState extends ConsumerState<_GenreMultiSelect> {
             for (final name in value)
               if (!widget.counts.any((c) => c.name == name)) name,
           ].where((n) => query.isEmpty || n.contains(query)).toList();
+          final box = _trigger.currentContext?.findRenderObject();
+          final triggerRect = box is RenderBox && box.hasSize
+              ? box.localToGlobal(Offset.zero) & box.size
+              : Rect.zero;
+          final placement = pickerPlacement(
+            triggerTop: triggerRect.top,
+            triggerBottom: triggerRect.bottom,
+            viewportHeight: MediaQuery.sizeOf(context).height,
+          );
           return Stack(
             children: [
               Positioned.fill(
@@ -476,9 +507,13 @@ class _GenreMultiSelectState extends ConsumerState<_GenreMultiSelect> {
               CompositedTransformFollower(
                 link: _link,
                 showWhenUnlinked: false,
-                targetAnchor: Alignment.bottomLeft,
-                followerAnchor: Alignment.topLeft,
-                offset: const Offset(0, 6),
+                targetAnchor: placement.above
+                    ? Alignment.topLeft
+                    : Alignment.bottomLeft,
+                followerAnchor: placement.above
+                    ? Alignment.bottomLeft
+                    : Alignment.topLeft,
+                offset: Offset(0, placement.above ? -6 : 6),
                 child: Container(
                   width: _width,
                   decoration: BoxDecoration(
@@ -527,7 +562,9 @@ class _GenreMultiSelectState extends ConsumerState<_GenreMultiSelect> {
                         ),
                       ),
                       ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 260),
+                        constraints: BoxConstraints(
+                          maxHeight: placement.maxListHeight,
+                        ),
                         child: names.isEmpty
                             ? Padding(
                                 padding: const EdgeInsets.all(12),

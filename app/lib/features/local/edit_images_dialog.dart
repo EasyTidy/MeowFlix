@@ -139,6 +139,10 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
     final i18n = ref.watch(i18nProvider);
     final p = LumenPalette.of(context);
     return AlertDialog(
+      // The image grid needs a solid sheet: the theme's translucent dialog
+      // background lets the poster wall behind bleed through and fight with
+      // the thumbnails.
+      backgroundColor: p.overlay,
       title: Text(i18n.t('editImages.title')),
       content: SizedBox(
         width: 760,

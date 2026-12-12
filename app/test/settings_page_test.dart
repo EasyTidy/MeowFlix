@@ -11,6 +11,7 @@ import 'package:meowflix_ui/core/source/media_source.dart';
 import 'package:meowflix_ui/core/theme/tokens.dart';
 import 'package:meowflix_ui/core/widgets/lumen.dart';
 import 'package:meowflix_ui/features/settings/general_page.dart';
+import 'package:meowflix_ui/features/settings/nav_page.dart';
 import 'package:meowflix_ui/features/settings/settings_page.dart';
 import 'package:meowflix_ui/features/settings/settings_widgets.dart';
 
@@ -106,6 +107,11 @@ class _ConnectedStatus extends StatusNotifier {
 class _FixedSourceMode extends SourceModeNotifier {
   @override
   SourceMode build() => SourceMode.lib;
+}
+
+class _OfflineStatus extends StatusNotifier {
+  @override
+  DaemonStatus? build() => null;
 }
 
 void main() {
@@ -246,5 +252,59 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('· 未连接'), findsNothing);
+  });
+
+  testWidgets('the genre picker flips above the trigger near the window bottom',
+      (tester) async {
+    // A short window reproduces the reported case: the picker is the last
+    // field on the page, so a fixed downward panel has no room and is clipped.
+    tester.view.physicalSize = const Size(1100, 620);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final container = ProviderContainer(
+      overrides: [
+        i18nProvider.overrideWithValue(I18n('zh')),
+        configProvider.overrideWith((ref) async => _config),
+        statusProvider.overrideWith(_OfflineStatus.new),
+        localGenreCountsProvider.overrideWith((ref) async => [
+          for (var i = 0; i < 20; i++) (name: '类型$i', count: 100 - i),
+        ]),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: meowTheme(MeowTheme.darkWarm),
+          home: const Scaffold(body: NavSettingsPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final trigger = find.text('选择类型');
+    expect(trigger, findsOneWidget);
+    await tester.scrollUntilVisible(
+      trigger,
+      80,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final triggerRect = tester.getRect(trigger);
+
+    await tester.tap(trigger);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final field = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.hintText == '筛选类型',
+    );
+    expect(field, findsOneWidget);
+    // The filter field must sit above the trigger so the list stays on screen.
+    expect(tester.getRect(field).bottom, lessThan(triggerRect.top));
   });
 }
