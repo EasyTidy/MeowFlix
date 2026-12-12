@@ -203,6 +203,8 @@ class WindowButtons extends ConsumerWidget {
         ? (light ? LumenPalette.of(context).textPrimary : tokens.stageInk)
         : tokens.headerMuted;
     final hover = overStage ? tokens.stageChip : tokens.chipHover;
+    // No scrim behind the stage bar, so the glyphs get a legibility halo.
+    final shadows = overStage ? stageTextShadows(context) : null;
     // Never taller than the bar itself (the side-mode strip is 34 px).
     final h = height < buttonHeight ? height : buttonHeight;
     return Row(
@@ -214,6 +216,7 @@ class WindowButtons extends ConsumerWidget {
           color: color,
           hover: hover,
           height: h,
+          shadows: shadows,
         ),
         _Button(
           icon: Icons.crop_square,
@@ -221,6 +224,7 @@ class WindowButtons extends ConsumerWidget {
           color: color,
           hover: hover,
           height: h,
+          shadows: shadows,
           // The runner reports hover for this button: on Windows it is part of
           // the non-client hit test that drives the snap layouts flyout.
           nativeHover: MaximizeButtonHover.hovered,
@@ -231,6 +235,7 @@ class WindowButtons extends ConsumerWidget {
           color: color,
           hover: hover,
           height: h,
+          shadows: shadows,
           isClose: true,
         ),
       ],
@@ -246,6 +251,7 @@ class _Button extends StatefulWidget {
     required this.hover,
     required this.height,
     this.isClose = false,
+    this.shadows,
     this.nativeHover,
   });
 
@@ -255,6 +261,9 @@ class _Button extends StatefulWidget {
   final Color hover;
   final double height;
   final bool isClose;
+
+  /// Legibility halo when the button floats on stage artwork.
+  final List<Shadow>? shadows;
 
   /// Hover reported by the runner for a button that Windows hit-tests as
   /// non-client (maximize); null for the others.
@@ -298,6 +307,7 @@ class _ButtonState extends State<_Button> {
             widget.icon,
             size: 12,
             color: hovered && widget.isClose ? tokens.accentInk : widget.color,
+            shadows: widget.shadows,
           ),
         ),
       ),

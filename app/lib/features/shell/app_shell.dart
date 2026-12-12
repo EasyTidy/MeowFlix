@@ -50,6 +50,10 @@ class AppShell extends ConsumerWidget {
     // scrolling returns the bar to its solid paper background.
     final overStage =
         hasStage && !chrome.isSide && ref.watch(stageOverlayProvider);
+    // `library.top_fade` decides whether the bar melts into the artwork. It
+    // gates the shell's scrim as well as TopNav's own gradient: otherwise
+    // turning it off still left a white wash over bright stills.
+    final topFade = ref.watch(statusProvider)?.topFade ?? true;
 
     // In top mode the bar is the title strip too: the brand, the window
     // buttons and the drag region all live in [TopNav], so only side mode
@@ -87,46 +91,47 @@ class AppShell extends ConsumerWidget {
       // Keep the artwork at y=0 in both states so scrolling does not shift the
       // page when the bar turns solid; the bar covers it instead.
       final bar = strip(overStage: overStage, frosted: !overStage);
+      final Widget barLayer;
+      if (overStage && topFade) {
+        barLayer = DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                // Dark stills get a dark scrim; the light theme's bright
+                // stills take a white wash so the dark chrome stays readable.
+                Theme.of(context).brightness == Brightness.light
+                    ? Colors.white.withValues(alpha: 0.6)
+                    : tokens.stageScrim.withValues(alpha: 0.5),
+                Theme.of(context).brightness == Brightness.light
+                    ? Colors.white.withValues(alpha: 0)
+                    : tokens.stageScrim.withValues(alpha: 0),
+              ],
+            ),
+          ),
+          child: bar,
+        );
+      } else if (overStage) {
+        // top_fade off: the bar floats on the artwork without a wash.
+        barLayer = bar;
+      } else {
+        // Once scrolled, the artwork passing underneath is frosted instead of
+        // hidden, so the bar keeps the page's colour.
+        barLayer = ClipRect(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(
+              sigmaX: LumenMaterial.blurNav,
+              sigmaY: LumenMaterial.blurNav,
+            ),
+            child: bar,
+          ),
+        );
+      }
       body = Stack(
         children: [
           Positioned.fill(child: child),
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: overStage
-                ? DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          // Dark stills get a dark scrim; the light theme's
-                          // bright stills take a white wash so the dark chrome
-                          // stays readable.
-                          Theme.of(context).brightness == Brightness.light
-                              ? Colors.white.withValues(alpha: 0.6)
-                              : tokens.stageScrim.withValues(alpha: 0.5),
-                          Theme.of(context).brightness == Brightness.light
-                              ? Colors.white.withValues(alpha: 0)
-                              : tokens.stageScrim.withValues(alpha: 0),
-                        ],
-                      ),
-                    ),
-                    child: bar,
-                  )
-                // Once scrolled, the artwork passing underneath is frosted
-                // instead of hidden, so the bar keeps the page's colour.
-                : ClipRect(
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(
-                        sigmaX: LumenMaterial.blurNav,
-                        sigmaY: LumenMaterial.blurNav,
-                      ),
-                      child: bar,
-                    ),
-                  ),
-          ),
+          Positioned(top: 0, left: 0, right: 0, child: barLayer),
         ],
       );
     } else {

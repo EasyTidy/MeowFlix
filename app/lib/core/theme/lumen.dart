@@ -583,6 +583,21 @@ class LumenGlass extends ThemeExtension<LumenGlass> {
   }
 }
 
+/// A soft opposite-tone halo for chrome and hero copy drawn directly on
+/// artwork. With `library.top_fade: false` there is no scrim behind the top
+/// bar, so the shadow is what keeps the ink readable over bright or busy
+/// stills (and over dark ones in light mode).
+List<Shadow> stageTextShadows(BuildContext context) {
+  final light = Theme.of(context).brightness == Brightness.light;
+  return [
+    Shadow(
+      color: (light ? Colors.white : Colors.black)
+          .withValues(alpha: light ? 0.75 : 0.55),
+      blurRadius: 6,
+    ),
+  ];
+}
+
 /// 规范 §5 的 ThemeData 装配。业务代码用 `LumenPalette.of(context)`，
 /// 不直接读 `LumenColors`——否则浅色模式下的 danger 等语义色不会切换。
 ThemeData lumenTheme(

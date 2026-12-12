@@ -231,13 +231,18 @@ class _Brand extends ConsumerWidget {
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.2,
+                shadows: overStage ? stageTextShadows(context) : null,
               ),
             ),
             if (status != null) ...[
               const SizedBox(width: 8),
               Text(
                 status.version,
-                style: TextStyle(color: muted, fontSize: 11),
+                style: TextStyle(
+                  color: muted,
+                  fontSize: 11,
+                  shadows: overStage ? stageTextShadows(context) : null,
+                ),
               ),
             ],
           ],
@@ -335,6 +340,7 @@ class _NavButtonState extends State<_NavButton> {
               // face. Carry the ambient family across so the labels keep it.
               fontFamily: DefaultTextStyle.of(context).style.fontFamily,
               fontWeight: FontWeight.w500,
+              shadows: widget.overStage ? stageTextShadows(context) : null,
             ),
             child: Text(widget.label),
           ),
@@ -402,7 +408,12 @@ class _ToolIconState extends State<_ToolIcon> {
                   : (_hover ? p.hairline : Colors.transparent),
               shape: BoxShape.circle,
             ),
-            child: Icon(widget.icon, size: 19, color: color),
+            child: Icon(
+              widget.icon,
+              size: 19,
+              color: color,
+              shadows: widget.overStage ? stageTextShadows(context) : null,
+            ),
           ),
         ),
       ),

@@ -439,7 +439,10 @@ class _Info extends StatelessWidget {
         i18n.t('detail.minutes', {'n': item.runtimeMinutes}),
     ];
     final status = item.status?.isNotEmpty == true ? item.status! : null;
-    final figureStyle = LumenType.numeric.copyWith(color: p.textSecondary);
+    final figureStyle = LumenType.numeric.copyWith(
+      color: p.textSecondary,
+      shadows: stageTextShadows(context),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -451,6 +454,7 @@ class _Info extends StatelessWidget {
           style: LumenType.display.copyWith(
             color: p.textPrimary,
             fontSize: MediaQuery.sizeOf(context).width >= 1000 ? 38 : 32,
+            shadows: stageTextShadows(context),
           ),
         ),
         const SizedBox(height: LumenSpace.sm),
@@ -462,7 +466,13 @@ class _Info extends StatelessWidget {
             if (item.rating != null) LumenRating(rating: item.rating!),
             for (final figure in figures) Text(figure, style: figureStyle),
             if (status != null)
-              Text(status, style: LumenType.label.copyWith(color: p.textSecondary)),
+              Text(
+                status,
+                style: LumenType.label.copyWith(
+                  color: p.textSecondary,
+                  shadows: stageTextShadows(context),
+                ),
+              ),
           ],
         ),
         if (item.genres.isNotEmpty) ...[
@@ -520,6 +530,7 @@ class _Info extends StatelessWidget {
               style: LumenType.body.copyWith(
                 color: p.textPrimary.withValues(alpha: 0.92),
                 height: 1.85,
+                shadows: stageTextShadows(context),
               ),
             ),
           ),
