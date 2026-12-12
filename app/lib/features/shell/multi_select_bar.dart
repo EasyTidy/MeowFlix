@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/i18n/i18n.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
+import '../../core/source/media_source.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/mica.dart';
 import '../browse/grid_controller.dart';
@@ -20,7 +21,8 @@ class MultiSelectBar extends ConsumerWidget {
     if (selection == null) return const SizedBox.shrink();
     final i18n = ref.watch(i18nProvider);
     final p = LumenPalette.of(context);
-    final canCombine = ref.watch(sourceCapsProvider).versions;
+    final caps = ref.watch(sourceCapsProvider);
+    final canCombine = caps.versions;
 
     return Material(
       color: Colors.transparent,
@@ -52,6 +54,31 @@ class MultiSelectBar extends ConsumerWidget {
               icon: Icons.playlist_add,
               label: i18n.t('selection.addToCollection'),
               onTap: () => _addToCollection(context, ref, selection, i18n),
+            ),
+            if (caps.favorites)
+              _BarAction(
+                icon: Icons.favorite_border,
+                label: i18n.t('selection.favorite'),
+                onTap: () => _applyAll(
+                  context,
+                  ref,
+                  selection,
+                  i18n,
+                  action: (source, id) => source.setFavorite(id, true),
+                  doneKey: 'selection.favoriteAdded',
+                ),
+              ),
+            _BarAction(
+              icon: Icons.check_circle_outline,
+              label: i18n.t('selection.markPlayed'),
+              onTap: () => _applyAll(
+                context,
+                ref,
+                selection,
+                i18n,
+                action: (source, id) => source.setWatched(id, true),
+                doneKey: 'selection.playedMarked',
+              ),
             ),
             if (canCombine)
               _BarAction(
@@ -171,6 +198,36 @@ class MultiSelectBar extends ConsumerWidget {
         _toast(context, i18n.t('selection.combineFailed', {'msg': '$error'}));
       }
     }
+  }
+
+  /// Applies one source call to every selected card, then clears the
+  /// selection and reloads the grids that show the changed flags.
+  Future<void> _applyAll(
+    BuildContext context,
+    WidgetRef ref,
+    Set<String> ids,
+    I18n i18n, {
+    required Future<void> Function(MediaSource source, String id) action,
+    required String doneKey,
+  }) async {
+    final source = ref.read(mediaSourceProvider);
+    try {
+      for (final id in ids) {
+        await action(source, id);
+      }
+    } on Object catch (error) {
+      if (context.mounted) {
+        _toast(context, i18n.t('selection.actionFailed', {'msg': '$error'}));
+      }
+      return;
+    }
+    if (!context.mounted) return;
+    ref.read(multiSelectProvider.notifier).clear();
+    ref.invalidate(browseGridProvider);
+    ref.invalidate(searchResultsProvider);
+    ref.invalidate(homeFeedProvider);
+    ref.invalidate(detailProvider);
+    _toast(context, i18n.t(doneKey, {'n': ids.length}));
   }
 
   static void _toast(BuildContext context, String text) {

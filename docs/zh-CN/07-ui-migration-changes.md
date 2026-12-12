@@ -1196,3 +1196,12 @@ Dart 3.14 在中文 Windows 上把系统版本报告为 `"Windows 11 专业版" 
 | `go test ./...` | 通过（新增元数据/图像写入的 store 测试） |
 | `flutter analyze --no-pub` | No issues |
 | `flutter test --no-pub` | 152 / 152 通过（卡片菜单测试覆盖合集对话框与元数据编辑器） |
+
+### 34.5 多选栏的批量操作
+
+- 多选浮动栏新增「收藏」「标记已播放」：对勾选的每个条目依次调用当前源的 `setFavorite(true)` / `setWatched(true)`，完成后清空选择并刷新浏览、搜索、首页与详情缓存。
+- 收藏按钮按 `SourceCapabilities.favorites` 显示；失败时保留选择并用 SnackBar 报告原因，方便重试。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter test --no-pub` | 154 / 154 通过（新增多选栏两个批量操作用例） |
