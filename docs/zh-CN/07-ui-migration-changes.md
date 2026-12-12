@@ -1205,3 +1205,27 @@ Dart 3.14 在中文 Windows 上把系统版本报告为 `"Windows 11 专业版" 
 | 检查 | 结果 |
 |---|---|
 | `flutter test --no-pub` | 154 / 154 通过（新增多选栏两个批量操作用例） |
+
+## 35. 对话框去掉磨砂层、托盘改为石墨色圆角菜单（2026-12-12）
+
+### 35.1 对话框只做半透明，不再模糊
+
+截图里对话框四周的「光线散射」来自 `MicaDialogSurface`：`AlertDialog` 的外层布局占满整个窗口，所以那层 `BackdropFilter`（σ=24）实际把整页控件都糊开了，窗口两边的开关、按钮被拉成一条条光斑。
+
+- 删除 `MicaDialogSurface` 与全部调用点，对话框恢复为普通的主题 86% 半透明面板；背景仍是原来的 barrier 压暗，不再有模糊和光斑。
+- 取消按钮的对比度调整（secondary 变体 + 主文字色）保持不变。
+
+### 35.2 托盘菜单
+
+托盘是 Go 侧 `internal/tray/systray` 自绘的原生菜单。原来用的是偏蓝的 `#20242C / #2C323C`，与应用的曜石金主题不一致。
+
+- 底色改为应用 `dark_gold` 的石墨色：菜单底 `#161616`（surface）、悬浮行 `#1D1D1D`（raised）、正文 `#F0F0F0`、禁用 `#808080`、分隔线 `#2A2A2A`；强调色仍为铜金 `#E8B45F`。悬浮行不再把文字染成金色，和应用内的菜单行一致。
+- 圆角：在 `WM_INITMENUPOPUP` 时枚举本线程的 `#32768`（系统弹出菜单类）窗口，设置 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`（Windows 11 系统圆角），同时设置 `DWMWA_USE_IMMERSIVE_DARK_MODE` 与 `DWMWA_BORDER_COLOR`。
+- 不能直接用 `FindWindow("#32768")`（会命中其他窗口的隐藏菜单），因此按线程枚举；也不能用 `SetWindowRgn` 剪纸——实测会让菜单只画出左半截，最终交给 DWM 圆角。
+- 真机（Windows 11 26300）截图确认：四角为系统圆角，底色石墨，分隔线与文字层级与设置页一致。
+
+| 检查 | 结果 |
+|---|---|
+| `go test ./...` | 通过 |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 154 / 154 通过 |

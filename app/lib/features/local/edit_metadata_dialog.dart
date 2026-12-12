@@ -5,14 +5,13 @@ import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
-import '../../core/widgets/mica.dart';
 
 /// Edit the text fields the scraper stores locally. Only meaningful for
 /// local-library items; the caller checks the id before opening it.
 Future<bool?> showEditMetadataDialog(BuildContext context, MediaItem item) {
   return showDialog<bool>(
     context: context,
-    builder: (_) => MicaDialogSurface(child: _EditMetadataDialog(item: item)),
+    builder: (_) => _EditMetadataDialog(item: item),
   );
 }
 

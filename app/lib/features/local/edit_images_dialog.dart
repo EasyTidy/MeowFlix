@@ -6,13 +6,12 @@ import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
-import '../../core/widgets/mica.dart';
 
 /// Pick a poster and a backdrop from TMDB's image list for a local item.
 Future<bool?> showEditImagesDialog(BuildContext context, MediaItem item) {
   return showDialog<bool>(
     context: context,
-    builder: (_) => MicaDialogSurface(child: _EditImagesDialog(item: item)),
+    builder: (_) => _EditImagesDialog(item: item),
   );
 }
 

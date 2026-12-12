@@ -9,7 +9,6 @@ import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
 import '../../core/widgets/message_view.dart';
-import '../../core/widgets/mica.dart';
 import '../../core/window/window_dialogs.dart';
 import 'scrape_match_dialog.dart';
 import 'settings_widgets.dart';
@@ -177,29 +176,27 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     final i18n = ref.read(i18nProvider);
     final ok = await showDialog<bool>(
       context: context,
-      builder: (context) => MicaDialogSurface(
-        child: AlertDialog(
-          title: Text(i18n.t('common.delete')),
-          content: Text(
-            i18n.t('settings.deleteLibraryConfirm', {
-              'name': library.name.isEmpty ? library.root : library.name,
-            }),
-          ),
-          actions: [
-            LumenButton(
-              label: i18n.t('common.cancel'),
-              variant: LumenButtonVariant.secondary,
-              size: LumenButtonSize.medium,
-              onPressed: () => Navigator.of(context).pop(false),
-            ),
-            LumenButton(
-              label: i18n.t('common.delete'),
-              variant: LumenButtonVariant.danger,
-              size: LumenButtonSize.medium,
-              onPressed: () => Navigator.of(context).pop(true),
-            ),
-          ],
+      builder: (context) => AlertDialog(
+        title: Text(i18n.t('common.delete')),
+        content: Text(
+          i18n.t('settings.deleteLibraryConfirm', {
+            'name': library.name.isEmpty ? library.root : library.name,
+          }),
         ),
+        actions: [
+          LumenButton(
+            label: i18n.t('common.cancel'),
+            variant: LumenButtonVariant.secondary,
+            size: LumenButtonSize.medium,
+            onPressed: () => Navigator.of(context).pop(false),
+          ),
+          LumenButton(
+            label: i18n.t('common.delete'),
+            variant: LumenButtonVariant.danger,
+            size: LumenButtonSize.medium,
+            onPressed: () => Navigator.of(context).pop(true),
+          ),
+        ],
       ),
     );
     if (ok != true) return;

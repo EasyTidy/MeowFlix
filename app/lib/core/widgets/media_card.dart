@@ -9,7 +9,6 @@ import '../models/media.dart';
 import '../providers.dart';
 import '../theme/lumen.dart';
 import 'lumen.dart';
-import 'mica.dart';
 
 /// One media cell. Shared by the grid pages and the home shelves; the Lumen
 /// card keeps the title outside the artwork and the progress bar in one place.
@@ -178,17 +177,15 @@ class _MediaCardState extends ConsumerState<MediaCard> {
     }
     final chosen = await showDialog<MediaItem>(
       context: context,
-      builder: (dialogContext) => MicaDialogSurface(
-        child: SimpleDialog(
-          title: Text(i18n.t('card.addToCollection')),
-          children: [
-            for (final collection in collections)
-              SimpleDialogOption(
-                onPressed: () => Navigator.of(dialogContext).pop(collection),
-                child: Text(collection.title),
-              ),
-          ],
-        ),
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(i18n.t('card.addToCollection')),
+        children: [
+          for (final collection in collections)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(collection),
+              child: Text(collection.title),
+            ),
+        ],
       ),
     );
     if (chosen != null) await _addTo(chosen);
