@@ -704,13 +704,22 @@ class _LumenControlFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
+    final glass = LumenGlass.of(context);
+    // Over Mica the control is a faint wash on top of the card instead of a
+    // solid raised block, so the material still reads through it.
+    final fill = glass.enabled
+        ? (hover && !active ? glass.controlFillHover : glass.controlFill)
+        : p.raised;
+    final border = glass.enabled
+        ? glass.controlBorder
+        : (hover ? p.hairlineStrong : p.hairline);
     return AnimatedContainer(
       duration: LumenMotion.fast,
       curve: LumenMotion.standard,
       height: height,
       padding: padding,
       decoration: BoxDecoration(
-        color: p.raised,
+        color: fill,
         borderRadius: LumenRadius.rSm,
         boxShadow: [
           BoxShadow(
@@ -722,7 +731,7 @@ class _LumenControlFrame extends StatelessWidget {
       foregroundDecoration: BoxDecoration(
         borderRadius: LumenRadius.rSm,
         border: Border.all(
-          color: active ? p.accent : (hover ? p.hairlineStrong : p.hairline),
+          color: active ? p.accent : border,
           width: active ? 1.5 : 1,
         ),
       ),

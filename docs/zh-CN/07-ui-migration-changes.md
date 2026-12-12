@@ -1273,3 +1273,17 @@ Dart 3.14 在中文 Windows 上把系统版本报告为 `"Windows 11 专业版" 
 | `flutter analyze --no-pub` | No issues |
 | `flutter test --no-pub` | 154 / 154 通过 |
 | 真机（Windows 11 26300） | 侧栏/顶栏云母可见；窗口按钮无重影；设置卡片与保存条融入云母 |
+
+### 37.3 表单控件（输入框 / 下拉）
+
+截图里的输入框和下拉触发器还是实心 `raised`，压在玻璃卡片上像一块块黑砖。现在云母下改用 WinUI 的控件填充：
+
+- 新增主题扩展 `LumenGlass`（`enabled / controlFill / controlFillHover / controlBorder`），由 `lumenTheme` / `meowTheme` 随 `mica` 参数挂载；控件只读 `Theme`，不依赖 Riverpod，测试里没有 `ProviderScope` 也能正常渲染。
+- `_LumenControlFrame`（输入框和下拉共用）在启用时：底色为 `white 5.5%`（亮色主题 `black 4%`），hover 提到 `9% / 6%`，边框 `white 9%`；聚焦仍是金色描边。未启用云母时保持原来的实心 `raised`。
+- 下拉展开的菜单仍用实心 `overlay`（弹出菜单逻辑不变）。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 154 / 154 通过 |
+| 真机（Windows 11 26300） | 输入框/下拉与卡片、云母融为一体，文字对比度不变 |

@@ -519,6 +519,70 @@ class LumenPalette extends ThemeExtension<LumenPalette> {
   }
 }
 
+/// Mica-aware tokens for plain controls. The theme carries them so text
+/// fields and dropdowns can turn into faint washes over Mica without reading
+/// Riverpod providers (and keep working in widget tests without a scope).
+@immutable
+class LumenGlass extends ThemeExtension<LumenGlass> {
+  const LumenGlass({
+    required this.enabled,
+    required this.controlFill,
+    required this.controlFillHover,
+    required this.controlBorder,
+  });
+
+  const LumenGlass.disabled()
+      : enabled = false,
+        controlFill = const Color(0x00000000),
+        controlFillHover = const Color(0x00000000),
+        controlBorder = const Color(0x00000000);
+
+  /// A light wash in dark mode, an ink wash in light mode: the WinUI control
+  /// fill over Mica, one step above the card wash.
+  factory LumenGlass.forTheme(Brightness brightness, {required bool mica}) {
+    final wash = brightness == Brightness.dark ? Colors.white : Colors.black;
+    final dark = brightness == Brightness.dark;
+    return LumenGlass(
+      enabled: mica,
+      controlFill: wash.withValues(alpha: dark ? 0.055 : 0.04),
+      controlFillHover: wash.withValues(alpha: dark ? 0.09 : 0.06),
+      controlBorder: wash.withValues(alpha: 0.09),
+    );
+  }
+
+  final bool enabled;
+  final Color controlFill;
+  final Color controlFillHover;
+  final Color controlBorder;
+
+  static LumenGlass of(BuildContext context) =>
+      Theme.of(context).extension<LumenGlass>() ?? const LumenGlass.disabled();
+
+  @override
+  LumenGlass copyWith({
+    bool? enabled,
+    Color? controlFill,
+    Color? controlFillHover,
+    Color? controlBorder,
+  }) => LumenGlass(
+    enabled: enabled ?? this.enabled,
+    controlFill: controlFill ?? this.controlFill,
+    controlFillHover: controlFillHover ?? this.controlFillHover,
+    controlBorder: controlBorder ?? this.controlBorder,
+  );
+
+  @override
+  LumenGlass lerp(ThemeExtension<LumenGlass>? other, double t) {
+    if (other is! LumenGlass) return this;
+    return LumenGlass(
+      enabled: t < 0.5 ? enabled : other.enabled,
+      controlFill: Color.lerp(controlFill, other.controlFill, t)!,
+      controlFillHover: Color.lerp(controlFillHover, other.controlFillHover, t)!,
+      controlBorder: Color.lerp(controlBorder, other.controlBorder, t)!,
+    );
+  }
+}
+
 /// 规范 §5 的 ThemeData 装配。业务代码用 `LumenPalette.of(context)`，
 /// 不直接读 `LumenColors`——否则浅色模式下的 danger 等语义色不会切换。
 ThemeData lumenTheme(
@@ -551,7 +615,7 @@ ThemeData lumenTheme(
     brightness: brightness,
     colorScheme: scheme,
     scaffoldBackgroundColor: p.canvas,
-    extensions: [p],
+    extensions: [p, LumenGlass.forTheme(brightness, mica: mica)],
     fontFamily: fontFamily,
     fontFamilyFallback:
         fontFamilyFallback ??

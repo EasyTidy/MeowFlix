@@ -261,7 +261,7 @@ ThemeData meowTheme(
     fontFamilyFallback: fontFamilyFallback ?? _fontFallback,
     mica: mica,
   ).copyWith(
-    extensions: [t, p],
+    extensions: [t, p, LumenGlass.forTheme(scheme.brightness, mica: mica)],
     switchTheme: SwitchThemeData(
       // 40×24 轨道、20px 拇指由 LumenSwitch 自绘；这里只兜住 Material 版。
       thumbColor: WidgetStateProperty.resolveWith(
