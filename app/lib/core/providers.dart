@@ -598,12 +598,12 @@ final browseTotalProvider = FutureProvider.family<int, String>((
 }, dependencies: [mediaSourceProvider, sessionProvider]);
 
 /// Distinct certifications in the local index, for the filter dialog.
-final localCertificationsProvider = FutureProvider.autoDispose<List<String>>((
-  ref,
-) async {
-  final json = await ref
-      .watch(apiClientProvider)
-      .get<Map<String, dynamic>>('api/local/certifications');
+final localCertificationsProvider = FutureProvider.autoDispose
+    .family<List<String>, String>((ref, kind) async {
+  final json = await ref.watch(apiClientProvider).get<Map<String, dynamic>>(
+    'api/local/certifications',
+    query: {'kind': kind == 'tv' ? 'series' : 'movie'},
+  );
   final list = json['certifications'];
   return list is List ? list.whereType<String>().toList() : const [];
 }, dependencies: [apiClientProvider, sessionProvider]);

@@ -562,6 +562,7 @@ class _SourceMenuState extends ConsumerState<_SourceMenu> {
         child: useLib
             ? _SourceIcon(
                 serverId: saved?.selected?.id ?? 0,
+                version: saved?.selected?.address ?? saved?.configAddress ?? '',
                 type: saved?.selected?.type ?? saved?.configType ?? 'emby',
                 tooltip: label,
                 overStage: widget.overStage,
@@ -585,6 +586,7 @@ class _SourceMenuState extends ConsumerState<_SourceMenu> {
 class _SourceIcon extends ConsumerStatefulWidget {
   const _SourceIcon({
     required this.serverId,
+    required this.version,
     required this.type,
     required this.tooltip,
     required this.overStage,
@@ -593,6 +595,10 @@ class _SourceIcon extends ConsumerStatefulWidget {
   });
 
   final int serverId;
+
+  /// Server address, used as a cache-busting query so editing the address (or
+  /// pointing at a new avatar) refreshes the icon.
+  final String version;
   final String type;
   final String tooltip;
   final bool overStage;
@@ -641,7 +647,9 @@ class _SourceIconState extends ConsumerState<_SourceIcon> {
             child: ClipOval(
               child: MeowImage(
                 ref: ImageRef(
-                  path: '/api/emby/server/${widget.serverId}/image',
+                  path:
+                      '/api/emby/server/${widget.serverId}/image'
+                      '?v=${Uri.encodeComponent(widget.version)}',
                 ),
                 width: 24,
                 height: 24,

@@ -51,7 +51,11 @@ class _FakeSource extends EmptyMediaSource {
   }
 }
 
-Future<(ProviderContainer, _FakeSource)> _pump(WidgetTester tester) async {
+Future<(ProviderContainer, _FakeSource)> _pump(
+  WidgetTester tester, {
+  SourceMode mode = SourceMode.local,
+  String kind = 'movies',
+}) async {
   tester.view.physicalSize = const Size(1400, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -64,19 +68,22 @@ Future<(ProviderContainer, _FakeSource)> _pump(WidgetTester tester) async {
       app.imageCacheProvider.overrideWithValue(_NullCache()),
       browseSortProvider.overrideWith(() => _FakeSort()),
       localGenresProvider.overrideWith((ref) async => ['动作']),
-      localCertificationsProvider.overrideWith((ref) async => ['PG-13']),
+      localCertificationsProvider.overrideWith((ref, kind) async => ['PG-13']),
       browseTotalProvider.overrideWith((ref, kind) async => 2),
     ],
   );
   addTearDown(container.dispose);
-  container.read(sourceModeProvider.notifier).set(SourceMode.lib);
+  container.read(sourceModeProvider.notifier).set(mode);
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
         theme: meowTheme(MeowTheme.darkWarm),
-        home: const Scaffold(
-          body: BrowsePage(titleKey: 'page.movies', kind: 'movies'),
+        home: Scaffold(
+          body: BrowsePage(
+            titleKey: kind == 'tv' ? 'page.tv' : 'page.movies',
+            kind: kind,
+          ),
         ),
       ),
     ),
@@ -105,8 +112,31 @@ void main() {
     expect(find.text('任何'), findsOneWidget);
   });
 
+  testWidgets('media-server mode hides local-only sorts and filters',
+      (tester) async {
+    await _pump(tester, mode: SourceMode.lib);
+    await tester.tap(find.text('标题'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放时长'), findsNothing);
+    expect(find.text('播放日期'), findsNothing);
+    // Close the sort menu by tapping the page background.
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('筛选'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放状态'), findsNothing);
+    expect(find.text('分级'), findsNothing);
+  });
+
+  testWidgets('TV pages do not offer the runtime sort', (tester) async {
+    await _pump(tester, kind: 'tv');
+    await tester.tap(find.text('标题'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放时长'), findsNothing);
+  });
+
   testWidgets('shuffle plays one of the loaded items', (tester) async {
-    final (_, source) = await _pump(tester);
+    final (_, source) = await _pump(tester, mode: SourceMode.lib);
     await tester.tap(find.byIcon(Icons.shuffle));
     await tester.pump(const Duration(milliseconds: 200));
     expect(source.played, hasLength(1));

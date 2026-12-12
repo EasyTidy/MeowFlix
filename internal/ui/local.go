@@ -44,7 +44,7 @@ type LocalLibrary interface {
 	SetItemWatched(id int64, watched bool) error
 	SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error
 	RandomItem(scrape.Query) (*scrape.Item, error)
-	Certifications(libraryID int64) ([]string, error)
+	Certifications(libraryID int64, kind scrape.Kind) ([]string, error)
 	SetItemMetadata(id int64, title string, year int, overview string) error
 	SetItemImages(id int64, poster, backdrop string) error
 	Settings() (map[string]string, error)
@@ -1249,7 +1249,10 @@ func (h *handler) localRandom(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryNotFound))
 		return
 	}
-	writeJSON(w, http.StatusOK, h.toLocalItem(*it))
+	// Decorate the pick with its saved progress so shuffle resumes playback.
+	doc := h.toLocalItem(*it)
+	doc = h.decorateWatch(st, []localItem{doc})[0]
+	writeJSON(w, http.StatusOK, doc)
 }
 
 // localCertifications lists the distinct certifications for the filter menu.
@@ -1259,7 +1262,11 @@ func (h *handler) localCertifications(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
 		return
 	}
-	certs, err := st.Certifications(0)
+	kind := scrape.KindMovie
+	if q := r.URL.Query().Get("kind"); q == "series" || q == "tv" {
+		kind = scrape.KindSeries
+	}
+	certs, err := st.Certifications(0, kind)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return

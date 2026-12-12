@@ -219,3 +219,57 @@ func TestEmbyServerName(t *testing.T) {
 		t.Fatalf("name = %q", got)
 	}
 }
+
+func TestEmbyServerNameCachesFailure(t *testing.T) {
+	var fail = true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		w.Write([]byte(`{"ServerName":"Back"}`))
+	}))
+	defer srv.Close()
+	st, err := scrape.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	d := &Daemon{}
+	d.local.Store(st)
+	id, err := st.AddEmbyServer(scrape.EmbyServer{
+		Name: "saved", Type: "emby", Address: srv.URL, Username: "u", Password: "p", DeviceName: "d",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.EmbyServerName(id); got != "" {
+		t.Fatalf("first name = %q", got)
+	}
+	fail = false
+	if got := d.EmbyServerName(id); got != "" {
+		t.Fatalf("failure was not cached, got %q", got)
+	}
+}
+
+func TestEmbyServerImageBlankAlphaICO(t *testing.T) {
+	// A 32bpp ICO whose pixels are all alpha 0 (transparency lives in the mask)
+	// must not decode to a fully transparent PNG.
+	ico := icoWithBMP(t)
+	// Zero every alpha byte of the pixel block (22 + 40 header offset).
+	for i := 22 + 40 + 3; i < len(ico); i += 4 {
+		ico[i] = 0
+	}
+	out, err := decodeICO(ico)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, a := img.At(0, 0).RGBA()
+	if a == 0 {
+		t.Fatal("fully transparent output")
+	}
+}

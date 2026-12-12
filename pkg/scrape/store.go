@@ -768,18 +768,38 @@ func queryWhere(q Query) (string, []any) {
 		where = append(where, "certification = ?")
 		args = append(args, q.Certification)
 	}
+	// Series have no progress row of their own: their state is derived from
+	// the episodes that share the series key.
+	const (
+		ownStarted = `EXISTS (SELECT 1 FROM play_history ph
+			WHERE ph.item_id = items.id AND ph.position > 0)`
+		ownProgress = `EXISTS (SELECT 1 FROM play_history ph
+			WHERE ph.item_id = items.id AND ph.position > 0
+			AND (ph.duration <= 0 OR ph.position < ph.duration * 0.95))`
+		ownPlayed = `EXISTS (SELECT 1 FROM play_history ph
+			WHERE ph.item_id = items.id AND ph.duration > 0
+			AND ph.position >= ph.duration * 0.95)`
+		epStarted = `EXISTS (SELECT 1 FROM items e
+			JOIN play_history ph ON ph.item_id = e.id
+			WHERE e.kind = 'episode' AND e.series_key = items.series_key
+			AND ph.position > 0)`
+		epUnfinished = `EXISTS (SELECT 1 FROM items e
+			LEFT JOIN play_history ph ON ph.item_id = e.id
+			WHERE e.kind = 'episode' AND e.series_key = items.series_key
+			AND (ph.item_id IS NULL OR NOT (ph.duration > 0 AND ph.position >= ph.duration * 0.95)))`
+		epExists = `EXISTS (SELECT 1 FROM items e
+			WHERE e.kind = 'episode' AND e.series_key = items.series_key)`
+	)
 	switch q.PlayStatus {
 	case "unplayed":
-		where = append(where, `NOT EXISTS (SELECT 1 FROM play_history ph
-			WHERE ph.item_id = items.id AND ph.position > 0)`)
+		where = append(where, `((items.kind <> 'series' AND NOT `+ownStarted+`)
+			OR (items.kind = 'series' AND NOT `+epStarted+`))`)
 	case "progress":
-		where = append(where, `EXISTS (SELECT 1 FROM play_history ph
-			WHERE ph.item_id = items.id AND ph.position > 0
-			AND (ph.duration <= 0 OR ph.position < ph.duration * 0.95))`)
+		where = append(where, `((items.kind <> 'series' AND `+ownProgress+`)
+			OR (items.kind = 'series' AND `+epStarted+` AND `+epUnfinished+`))`)
 	case "played":
-		where = append(where, `EXISTS (SELECT 1 FROM play_history ph
-			WHERE ph.item_id = items.id AND ph.duration > 0
-			AND ph.position >= ph.duration * 0.95)`)
+		where = append(where, `((items.kind <> 'series' AND `+ownPlayed+`)
+			OR (items.kind = 'series' AND `+epExists+` AND NOT `+epUnfinished+`))`)
 	}
 	return strings.Join(where, " AND "), args
 }
@@ -855,12 +875,16 @@ func (s *Store) RandomItem(q Query) (*Item, error) {
 
 // Certifications lists the distinct non-empty certifications in the index,
 // sorted for the filter dropdown.
-func (s *Store) Certifications(libraryID int64) ([]string, error) {
+func (s *Store) Certifications(libraryID int64, kind Kind) ([]string, error) {
 	q := `SELECT DISTINCT certification FROM items WHERE certification != ''`
 	args := []any{}
 	if libraryID > 0 {
 		q += ` AND library_id = ?`
 		args = append(args, libraryID)
+	}
+	if kind != "" {
+		q += ` AND kind = ?`
+		args = append(args, string(kind))
 	}
 	q += ` ORDER BY certification COLLATE NOCASE`
 	rows, err := s.db.Query(q, args...)

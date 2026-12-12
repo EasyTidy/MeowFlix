@@ -877,3 +877,12 @@ func TestBackfillCertifications(t *testing.T) {
 		t.Fatalf("still missing: %+v", missing)
 	}
 }
+
+func TestCopyMatchFieldsKeepsCertification(t *testing.T) {
+	dst := &Item{Title: "fresh"}
+	src := &Item{Title: "old", Certification: "PG-13", TMDBID: 1, Rating: 8, Runtime: 100}
+	copyMatchFields(dst, src)
+	if dst.Certification != "PG-13" {
+		t.Fatalf("certification = %q, want PG-13", dst.Certification)
+	}
+}

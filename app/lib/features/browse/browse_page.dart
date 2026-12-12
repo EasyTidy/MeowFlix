@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/i18n.dart';
 import '../../core/media_actions.dart';
+import '../../core/models/api_error.dart';
 import '../../core/models/media.dart';
 import '../../core/source/local_source.dart';
 import '../../core/providers.dart';
@@ -49,6 +50,10 @@ class _Filters {
       (certification.isNotEmpty ? 1 : 0);
 
   bool get active => count > 0;
+
+  /// The Emby source does not implement the local-only filters.
+  _Filters get withoutLocalOnly =>
+      _Filters(genre: genre, year: year, rating: rating, favorite: favorite);
 }
 
 /// Grid pages: recently added, movies, TV, genre and collections. Items load
@@ -101,26 +106,26 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
     'older': (null, 1989),
   };
 
-  BrowseQuery _buildQuery(String sort) {
+  BrowseQuery _buildQuery(String sort, _Filters filters) {
     if (!_filterable) {
       return BrowseQuery(
         kind: widget.kind,
         genre: widget.genre ?? (widget.kind == 'genre' ? widget.titleText : null),
       );
     }
-    final (from, to) = _yearRanges[_filters.year] ?? (null, null);
+    final (from, to) = _yearRanges[filters.year] ?? (null, null);
     return BrowseQuery(
       kind: widget.kind,
       sort: sort,
-      genre: _filters.genre,
+      genre: filters.genre,
       yearFrom: from,
       yearTo: to,
       ratingMin:
-          _filters.rating == 'all' ? null : double.tryParse(_filters.rating),
-      favorite: _filters.favorite,
-      playStatus: _filters.playStatus == 'any' ? null : _filters.playStatus,
+          filters.rating == 'all' ? null : double.tryParse(filters.rating),
+      favorite: filters.favorite,
+      playStatus: filters.playStatus == 'any' ? null : filters.playStatus,
       certification:
-          _filters.certification.isEmpty ? null : _filters.certification,
+          filters.certification.isEmpty ? null : filters.certification,
     );
   }
 
@@ -161,6 +166,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
     String sort,
     List<String> genres,
     List<String> certifications,
+    bool local,
   ) async {
     await showDialog<void>(
       context: context,
@@ -169,7 +175,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
         sort: sort,
         genres: genres,
         certifications: certifications,
-        initial: _filters,
+        local: local,
+        initial: local ? _filters : _filters.withoutLocalOnly,
         onChanged: _applyFilters,
       ),
     );
@@ -191,6 +198,19 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
               query: LocalSource.apiQuery(_query.itemQuery),
             );
         item = LocalSource.fromJson(json);
+      } on ApiException catch (error) {
+        // A 404 simply means the filters match nothing; show the friendly
+        // "nothing to play" message instead of the raw API error.
+        if (error.statusCode == 404) {
+          item = null;
+        } else {
+          if (mounted) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('$error')));
+          }
+          return;
+        }
       } on Object catch (error) {
         if (mounted) {
           ScaffoldMessenger.of(
@@ -216,8 +236,13 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
       return const CollectionsView();
     }
     final i18n = ref.watch(i18nProvider);
-    final sort = ref.watch(browseSortProvider).asData?.value ?? 'title';
-    _query = _buildQuery(sort);
+    final local = !ref.watch(useLibSourceProvider);
+    var sort = ref.watch(browseSortProvider).asData?.value ?? 'title';
+    if (!local && (sort == 'runtime' || sort == 'lastplayed')) {
+      sort = 'title';
+    }
+    final filters = local ? _filters : _filters.withoutLocalOnly;
+    _query = _buildQuery(sort, filters);
 
     // A scan finished or the library changed: re-fetch the first page.
     ref.listen<int>(libraryRevisionProvider, (_, _) {
@@ -229,7 +254,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
         ? ref.watch(localGenresProvider).asData?.value ?? const <String>[]
         : const <String>[];
     final certifications = _filterable
-        ? ref.watch(localCertificationsProvider).asData?.value ??
+        ? ref.watch(localCertificationsProvider(widget.kind)).asData?.value ??
               const <String>[]
         : const <String>[];
     final total = ref.watch(browseTotalProvider(widget.kind)).asData?.value;
@@ -261,15 +286,22 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
                 i18n: i18n,
                 sort: sort,
                 onPick: _applySort,
+                allowRuntime: local && widget.kind != 'tv',
+                allowLastPlayed: local,
               );
               final toolbar = Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _FilterControl(
                     i18n: i18n,
-                    filters: _filters,
-                    onTap: () =>
-                        _openFilters(i18n, sort, genres, certifications),
+                    filters: filters,
+                    onTap: () => _openFilters(
+                      i18n,
+                      sort,
+                      genres,
+                      certifications,
+                      local,
+                    ),
                   ),
                   const SizedBox(width: 8),
                   _ToolbarControl(
@@ -289,7 +321,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
                   _CountText(
                     i18n: i18n,
                     total: total,
-                    filtered: _filters.active ? state.total : null,
+                    filtered: filters.active ? state.total : null,
                   ),
                 ],
               );
@@ -498,11 +530,15 @@ class _SortControl extends StatelessWidget {
     required this.i18n,
     required this.sort,
     required this.onPick,
+    required this.allowRuntime,
+    required this.allowLastPlayed,
   });
 
   final I18n i18n;
   final String sort;
   final ValueChanged<String> onPick;
+  final bool allowRuntime;
+  final bool allowLastPlayed;
 
   @override
   Widget build(BuildContext context) {
@@ -533,8 +569,8 @@ class _SortControl extends StatelessWidget {
               ('title', i18n.t('sort.title')),
               ('year', i18n.t('sort.year')),
               ('rating', i18n.t('sort.rating')),
-              ('runtime', i18n.t('sort.runtime')),
-              ('lastplayed', i18n.t('sort.lastPlayed')),
+              if (allowRuntime) ('runtime', i18n.t('sort.runtime')),
+              if (allowLastPlayed) ('lastplayed', i18n.t('sort.lastPlayed')),
             ])
               _MenuOption(
                 label: label,
@@ -776,6 +812,7 @@ class _FilterDialog extends ConsumerStatefulWidget {
     required this.sort,
     required this.genres,
     required this.certifications,
+    required this.local,
     required this.initial,
     required this.onChanged,
   });
@@ -784,6 +821,7 @@ class _FilterDialog extends ConsumerStatefulWidget {
   final String sort;
   final List<String> genres;
   final List<String> certifications;
+  final bool local;
   final _Filters initial;
   final ValueChanged<_Filters> onChanged;
 
@@ -929,7 +967,8 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
                         ),
                       ),
                     ),
-                    SizedBox(
+                    if (widget.local)
+                      SizedBox(
                       width: 230,
                       child: _Field(
                         label: i18n.t('filter.playStatus'),
@@ -948,7 +987,8 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
                         ),
                       ),
                     ),
-                    SizedBox(
+                    if (widget.local)
+                      SizedBox(
                       width: 230,
                       child: _Field(
                         label: i18n.t('filter.certification'),

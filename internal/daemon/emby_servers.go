@@ -423,6 +423,7 @@ func decodeICOBitmap(d []byte) ([]byte, error) {
 		return nil, errors.New("ico: truncated bitmap pixels")
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
+	anyAlpha := false
 	for y := 0; y < height; y++ {
 		row := pixelStart + (height-1-y)*rowSize
 		for x := 0; x < width; x++ {
@@ -433,10 +434,17 @@ func decodeICOBitmap(d []byte) ([]byte, error) {
 			} else {
 				b, g, r, a = d[i], d[i+1], d[i+2], 255
 			}
-			if a == 0 && bpp == 32 {
-				continue
+			if a != 0 {
+				anyAlpha = true
 			}
 			img.SetNRGBA(x, y, color.NRGBA{R: r, G: g, B: b, A: a})
+		}
+	}
+	// Legacy favicons keep transparency in the AND mask and leave the alpha
+	// channel at zero; treating those as opaque beats a blank icon.
+	if !anyAlpha {
+		for i := 3; i < len(img.Pix); i += 4 {
+			img.Pix[i] = 255
 		}
 	}
 	var out bytes.Buffer
@@ -468,9 +476,17 @@ func (d *Daemon) EmbyServerName(id int64) string {
 		return ""
 	}
 	embyNameCache.Lock()
-	if e, ok := embyNameCache.m[id]; ok && e.address == address && time.Since(e.at) < serverNameTTL {
-		embyNameCache.Unlock()
-		return e.name
+	if e, ok := embyNameCache.m[id]; ok && e.address == address {
+		// A failed lookup is cached briefly too: an offline server must not
+		// stall every server-list request for the full timeout.
+		ttl := serverNameTTL
+		if e.name == "" {
+			ttl = time.Minute
+		}
+		if time.Since(e.at) < ttl {
+			embyNameCache.Unlock()
+			return e.name
+		}
 	}
 	embyNameCache.Unlock()
 
@@ -478,33 +494,35 @@ func (d *Daemon) EmbyServerName(id int64) string {
 	if skip {
 		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // opt-in per server
 	}
-	hc := &http.Client{Timeout: 5 * time.Second, Transport: tr}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	hc := &http.Client{Timeout: 2 * time.Second, Transport: tr}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	remember := func(name string) string {
+		embyNameCache.Lock()
+		embyNameCache.m[id] = serverNameEntry{name: name, address: address, at: time.Now()}
+		embyNameCache.Unlock()
+		return name
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(address, "/")+"/System/Info/Public", nil)
 	if err != nil {
-		return ""
+		return remember("")
 	}
 	req.Header.Set("User-Agent", "MeowFlix")
 	resp, err := hc.Do(req)
 	if err != nil {
-		return ""
+		return remember("")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return ""
+		return remember("")
 	}
 	var out struct {
 		ServerName string `json:"ServerName"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
-		return ""
+		return remember("")
 	}
-	name := strings.TrimSpace(out.ServerName)
-	embyNameCache.Lock()
-	embyNameCache.m[id] = serverNameEntry{name: name, address: address, at: time.Now()}
-	embyNameCache.Unlock()
-	return name
+	return remember(strings.TrimSpace(out.ServerName))
 }
 
 // EmbyServerImage returns a server's branding splashscreen, or the signed-in

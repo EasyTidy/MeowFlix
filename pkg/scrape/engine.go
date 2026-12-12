@@ -380,6 +380,7 @@ func copyMatchFields(dst, src *Item) {
 	dst.Title, dst.Year, dst.EndYear, dst.Status = src.Title, src.Year, src.EndYear, src.Status
 	dst.TMDBID, dst.Overview = src.TMDBID, src.Overview
 	dst.Poster, dst.Backdrop, dst.Logo = src.Poster, src.Backdrop, src.Logo
+	dst.Certification = src.Certification
 	dst.Rating, dst.Runtime = src.Rating, src.Runtime
 	dst.Genres, dst.People = src.Genres, src.People
 	dst.CollectionID, dst.CollectionName = src.CollectionID, src.CollectionName

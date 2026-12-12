@@ -181,7 +181,7 @@ const Map<String, String> enMessages = {
   'filter.statusUnplayed': 'Unwatched',
   'filter.statusProgress': 'In progress',
   'filter.statusPlayed': 'Watched',
-  'filter.certification': 'Rating',
+  'filter.certification': 'Content rating',
   'filter.anyCertification': 'Any rating',
   'filter.random': 'Shuffle',
   'filter.randomEmpty': 'Nothing matches the current filters',

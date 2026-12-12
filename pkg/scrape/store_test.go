@@ -989,6 +989,56 @@ func TestStorePlayStatusFilter(t *testing.T) {
 	}
 }
 
+func TestStorePlayStatusSeries(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/tv", "auto")
+	sk := "s:show"
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: sk, Kind: KindSeries, Title: "Show", SeriesKey: sk, Paths: []string{"/show"}, State: MatchAuto},
+		{Key: "e1", Kind: KindEpisode, Title: "E1", SeriesKey: sk, Season: 1, Episode: 1, Paths: []string{"/e1.mkv"}, State: MatchAuto},
+		{Key: "e2", Kind: KindEpisode, Title: "E2", SeriesKey: sk, Season: 1, Episode: 2, Paths: []string{"/e2.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eps, _, _ := st.ListItems(Query{Kind: KindEpisode})
+	if len(eps) != 2 {
+		t.Fatalf("episodes = %+v", eps)
+	}
+	status := func() map[string]int {
+		out := map[string]int{}
+		for _, s := range []string{"unplayed", "progress", "played"} {
+			items, _, err := st.ListItems(Query{Kind: KindSeries, PlayStatus: s})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[s] = len(items)
+		}
+		return out
+	}
+	if got := status(); got["unplayed"] != 1 || got["progress"] != 0 || got["played"] != 0 {
+		t.Fatalf("fresh status = %v", got)
+	}
+	if err := st.SetProgress(eps[0].ID, 50, 100); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got["unplayed"] != 0 || got["progress"] != 1 || got["played"] != 0 {
+		t.Fatalf("in-progress status = %v", got)
+	}
+	if err := st.SetProgress(eps[0].ID, 100, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProgress(eps[1].ID, 100, 100); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got["unplayed"] != 0 || got["progress"] != 0 || got["played"] != 1 {
+		t.Fatalf("watched status = %v", got)
+	}
+}
+
 func TestStoreCertificationFilter(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {
@@ -1020,12 +1070,15 @@ func TestStoreCertificationFilter(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Title != "B" {
 		t.Fatalf("certification filter = %v %v", titles(got), err)
 	}
-	distinct, err := st.Certifications(0)
+	distinct, err := st.Certifications(0, KindMovie)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(distinct) != 2 || distinct[0] != "PG-13" || distinct[1] != "R" {
 		t.Fatalf("certifications = %v", distinct)
+	}
+	if seriesCerts, _ := st.Certifications(0, KindSeries); len(seriesCerts) != 0 {
+		t.Fatalf("series certifications = %v", seriesCerts)
 	}
 }
 

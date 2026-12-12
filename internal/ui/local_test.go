@@ -108,9 +108,10 @@ func TestLocalImageProxy(t *testing.T) {
 // and certification endpoints.
 type queryLib struct {
 	fixtureLib
-	last   scrape.Query
-	certs  []string
-	random *scrape.Item
+	last     scrape.Query
+	certs    []string
+	random   *scrape.Item
+	progress map[int64]scrape.WatchInfo
 }
 
 func (l *queryLib) ListItems(q scrape.Query) ([]scrape.Item, int, error) {
@@ -123,7 +124,11 @@ func (l *queryLib) RandomItem(q scrape.Query) (*scrape.Item, error) {
 	return l.random, nil
 }
 
-func (l *queryLib) Certifications(int64) ([]string, error) { return l.certs, nil }
+func (l *queryLib) Certifications(int64, scrape.Kind) ([]string, error) { return l.certs, nil }
+
+func (l *queryLib) ProgressBatch([]int64) (map[int64]scrape.WatchInfo, error) {
+	return l.progress, nil
+}
 
 func TestLocalItemsQueryParams(t *testing.T) {
 	s, b := startTest(t)
@@ -145,7 +150,12 @@ func TestLocalItemsQueryParams(t *testing.T) {
 
 func TestLocalRandomRespectsFilters(t *testing.T) {
 	s, b := startTest(t)
-	lib := &queryLib{random: &scrape.Item{ID: 3, Kind: scrape.KindMovie, Title: "Pick me"}}
+	lib := &queryLib{
+		random: &scrape.Item{ID: 3, Kind: scrape.KindMovie, Title: "Pick me"},
+		progress: map[int64]scrape.WatchInfo{
+			3: {Position: 30, Duration: 100},
+		},
+	}
 	b.local = lib
 	code, body := do(t, "GET", s.URL()+"api/local/random?kind=movie&genre=%E5%8A%A8%E4%BD%9C&play=played", "", nil)
 	if code != http.StatusOK {
@@ -155,10 +165,17 @@ func TestLocalRandomRespectsFilters(t *testing.T) {
 		t.Fatalf("query = %+v", lib.last)
 	}
 	var out struct {
-		Name string `json:"name"`
+		Name     string  `json:"name"`
+		Position float64 `json:"position"`
+		Duration float64 `json:"duration"`
 	}
 	if err := json.Unmarshal([]byte(body), &out); err != nil || out.Name != "Pick me" {
 		t.Fatalf("body = %s err=%v", body, err)
+	}
+	// Shuffle must carry playback progress so the player resumes instead of
+	// restarting.
+	if out.Position != 30 || out.Duration != 100 {
+		t.Fatalf("progress not decorated: %s", body)
 	}
 
 	lib.random = nil
