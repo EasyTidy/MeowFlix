@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart' hide Page;
 import 'package:meowflix_ui/core/api/api_client.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
 import 'package:meowflix_ui/core/image/image_cache.dart' as app;
+import 'package:meowflix_ui/core/models/api_error.dart';
 import 'package:meowflix_ui/core/models/media.dart';
 import 'package:meowflix_ui/core/providers.dart';
 import 'package:meowflix_ui/core/source/media_source.dart';
@@ -17,6 +18,15 @@ class _NullCache extends app.ImageCache {
 
   @override
   Future<Uint8List?> load(Uri uri) async => null;
+}
+
+class _NotFoundClient extends ApiClient {
+  _NotFoundClient() : super(baseUrl: 'http://test/', language: 'zh');
+
+  @override
+  Future<T> get<T>(String path, {Map<String, dynamic>? query}) async {
+    throw ApiException(statusCode: 404, code: 'not_found', message: 'none');
+  }
 }
 
 class _FakeSort extends BrowseSortNotifier {
@@ -55,6 +65,7 @@ Future<(ProviderContainer, _FakeSource)> _pump(
   WidgetTester tester, {
   SourceMode mode = SourceMode.local,
   String kind = 'movies',
+  ApiClient? apiClient,
 }) async {
   tester.view.physicalSize = const Size(1400, 900);
   tester.view.devicePixelRatio = 1;
@@ -64,6 +75,7 @@ Future<(ProviderContainer, _FakeSource)> _pump(
   final container = ProviderContainer(
     overrides: [
       i18nProvider.overrideWithValue(I18n('zh')),
+      if (apiClient != null) apiClientProvider.overrideWithValue(apiClient),
       mediaSourceProvider.overrideWithValue(source),
       app.imageCacheProvider.overrideWithValue(_NullCache()),
       browseSortProvider.overrideWith(() => _FakeSort()),
@@ -133,6 +145,15 @@ void main() {
     await tester.tap(find.text('标题'));
     await tester.pumpAndSettle();
     expect(find.text('播放时长'), findsNothing);
+  });
+
+  testWidgets('an empty local shuffle shows a friendly message',
+      (tester) async {
+    await _pump(tester, apiClient: _NotFoundClient());
+    await tester.tap(find.byIcon(Icons.shuffle));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('当前筛选没有可播放的条目'), findsOneWidget);
   });
 
   testWidgets('shuffle plays one of the loaded items', (tester) async {
