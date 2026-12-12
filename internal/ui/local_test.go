@@ -103,3 +103,96 @@ func TestLocalImageProxy(t *testing.T) {
 		t.Fatalf("truncated image: %d, want %d", code, http.StatusBadGateway)
 	}
 }
+
+// queryLib records the query handed to the handler and answers the new random
+// and certification endpoints.
+type queryLib struct {
+	fixtureLib
+	last   scrape.Query
+	certs  []string
+	random *scrape.Item
+}
+
+func (l *queryLib) ListItems(q scrape.Query) ([]scrape.Item, int, error) {
+	l.last = q
+	return nil, 0, nil
+}
+
+func (l *queryLib) RandomItem(q scrape.Query) (*scrape.Item, error) {
+	l.last = q
+	return l.random, nil
+}
+
+func (l *queryLib) Certifications(int64) ([]string, error) { return l.certs, nil }
+
+func TestLocalItemsQueryParams(t *testing.T) {
+	s, b := startTest(t)
+	lib := &queryLib{}
+	b.local = lib
+	code, body := do(t, "GET",
+		s.URL()+"api/local/items?kind=movie&play=progress&certification=PG-13&sort=runtime&year_from=2000&year_to=2010&rating_min=7&favorite=1",
+		"", nil)
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %s", code, body)
+	}
+	q := lib.last
+	if q.Kind != scrape.KindMovie || q.PlayStatus != "progress" || q.Certification != "PG-13" ||
+		q.Sort != scrape.SortRuntime || q.YearFrom != 2000 || q.YearTo != 2010 ||
+		q.RatingMin != 7 || !q.Favorite {
+		t.Fatalf("query = %+v", q)
+	}
+}
+
+func TestLocalRandomRespectsFilters(t *testing.T) {
+	s, b := startTest(t)
+	lib := &queryLib{random: &scrape.Item{ID: 3, Kind: scrape.KindMovie, Title: "Pick me"}}
+	b.local = lib
+	code, body := do(t, "GET", s.URL()+"api/local/random?kind=movie&genre=%E5%8A%A8%E4%BD%9C&play=played", "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %s", code, body)
+	}
+	if lib.last.Genre != "动作" || lib.last.PlayStatus != "played" || lib.last.Kind != scrape.KindMovie {
+		t.Fatalf("query = %+v", lib.last)
+	}
+	var out struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil || out.Name != "Pick me" {
+		t.Fatalf("body = %s err=%v", body, err)
+	}
+
+	lib.random = nil
+	code, _ = do(t, "GET", s.URL()+"api/local/random?kind=movie", "", nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("empty random status = %d, want 404", code)
+	}
+}
+
+func TestLocalCertificationsList(t *testing.T) {
+	s, b := startTest(t)
+	lib := &queryLib{certs: []string{"PG-13", "R"}}
+	b.local = lib
+	code, body := do(t, "GET", s.URL()+"api/local/certifications", "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %s", code, body)
+	}
+	var out struct {
+		Certifications []string `json:"certifications"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil || len(out.Certifications) != 2 {
+		t.Fatalf("body = %s err=%v", body, err)
+	}
+}
+
+func TestLocalPrefsSortValidation(t *testing.T) {
+	s, b := startTest(t)
+	b.local = fixtureLib{}
+	code, body := do(t, "PUT", s.URL()+"api/local/prefs", `{"sort":"runtime"}`, map[string]string{"Content-Type": "application/json"})
+	if code != http.StatusOK {
+		t.Fatalf("runtime sort rejected: %d %s", code, body)
+	}
+	code, _ = do(t, "PUT", s.URL()+"api/local/prefs", `{"sort":"bogus"}`, map[string]string{"Content-Type": "application/json"})
+	if code != http.StatusBadRequest {
+		t.Fatalf("bogus sort status = %d, want 400", code)
+	}
+}

@@ -43,6 +43,8 @@ type LocalLibrary interface {
 	SetItemFavorite(id int64, favorite bool) error
 	SetItemWatched(id int64, watched bool) error
 	SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error
+	RandomItem(scrape.Query) (*scrape.Item, error)
+	Certifications(libraryID int64) ([]string, error)
 	SetItemMetadata(id int64, title string, year int, overview string) error
 	SetItemImages(id int64, poster, backdrop string) error
 	Settings() (map[string]string, error)
@@ -127,6 +129,8 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/local/item/images", h.localItemImagesSave)
 	mux.HandleFunc("GET /api/local/prefs", h.localPrefs)
 	mux.HandleFunc("PUT /api/local/prefs", h.localPrefsSave)
+	mux.HandleFunc("GET /api/local/certifications", h.localCertifications)
+	mux.HandleFunc("GET /api/local/random", h.localRandom)
 	mux.HandleFunc("GET /api/local/search", h.localSearch)
 	mux.HandleFunc("GET /api/local/genres", h.localGenres)
 	mux.HandleFunc("GET /api/local/collections", h.localCollections)
@@ -786,12 +790,9 @@ func (h *handler) localFavorite(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID, "favorite": req.Favorite})
 }
 
-func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
-	st := h.b.LocalLibrary()
-	if st == nil {
-		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
-		return
-	}
+// localItemQuery parses the listing parameters shared by the grid and the
+// random picker.
+func localItemQuery(r *http.Request) scrape.Query {
 	q := r.URL.Query()
 	kind := scrape.KindMovie
 	if q.Get("kind") == "series" || q.Get("kind") == "tv" {
@@ -805,6 +806,10 @@ func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 		sortBy = scrape.SortYear
 	case "rating":
 		sortBy = scrape.SortRating
+	case "runtime":
+		sortBy = scrape.SortRuntime
+	case "lastplayed":
+		sortBy = scrape.SortLastPlayed
 	}
 	start, _ := strconv.Atoi(q.Get("start"))
 	limit, _ := strconv.Atoi(q.Get("limit"))
@@ -813,11 +818,21 @@ func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 	yearTo, _ := strconv.Atoi(q.Get("year_to"))
 	ratingMin, _ := strconv.ParseFloat(q.Get("rating_min"), 64)
 	favorite := q.Get("favorite") == "1" || q.Get("favorite") == "true"
-	items, total, err := st.ListItems(scrape.Query{
+	return scrape.Query{
 		Kind: kind, Search: strings.TrimSpace(q.Get("search")), Genre: q.Get("genre"), Sort: sortBy,
 		Start: start, Limit: limit, LibraryID: libID,
 		Favorite: favorite, YearFrom: yearFrom, YearTo: yearTo, RatingMin: ratingMin,
-	})
+		PlayStatus: q.Get("play"), Certification: q.Get("certification"),
+	}
+}
+
+func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	items, total, err := st.ListItems(localItemQuery(r))
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
@@ -1172,7 +1187,7 @@ const browsePrefsKey = "browse.sort"
 
 func validBrowseSort(sort string) bool {
 	switch sort {
-	case "title", "updated", "year", "rating":
+	case "title", "updated", "year", "rating", "runtime", "lastplayed":
 		return true
 	}
 	return false
@@ -1216,6 +1231,40 @@ func (h *handler) localPrefsSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"sort": req.Sort})
+}
+
+// localRandom returns one item matching the current filters, for shuffle.
+func (h *handler) localRandom(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	it, err := st.RandomItem(localItemQuery(r))
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	if it == nil {
+		writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryNotFound))
+		return
+	}
+	writeJSON(w, http.StatusOK, h.toLocalItem(*it))
+}
+
+// localCertifications lists the distinct certifications for the filter menu.
+func (h *handler) localCertifications(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	certs, err := st.Certifications(0)
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"certifications": nonNil(certs)})
 }
 
 func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {

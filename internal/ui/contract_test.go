@@ -50,6 +50,8 @@ func (fixtureLib) SetItemWatched(int64, bool) error                    { return 
 func (fixtureLib) SetSeriesWatched(int64, string, bool) error          { return nil }
 func (fixtureLib) SetItemMetadata(int64, string, int, string) error    { return nil }
 func (fixtureLib) SetItemImages(int64, string, string) error           { return nil }
+func (fixtureLib) RandomItem(scrape.Query) (*scrape.Item, error)       { return nil, nil }
+func (fixtureLib) Certifications(int64) ([]string, error)              { return nil, nil }
 func (fixtureLib) Settings() (map[string]string, error)                { return nil, nil }
 func (fixtureLib) SetSettings(map[string]string) error                 { return nil }
 
