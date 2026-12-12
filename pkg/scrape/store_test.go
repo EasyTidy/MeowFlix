@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestStoreRoundTrip(t *testing.T) {
@@ -895,4 +896,171 @@ func TestStoreCertificationMigration(t *testing.T) {
 	if err := st.SetItemCertification(movies[0].ID, "R"); err != nil {
 		t.Fatalf("certification column missing after migration: %v", err)
 	}
+}
+
+func TestStoreSortRuntimeAndLastPlayed(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "A", Runtime: 120, Paths: []string{"/a.mkv"}, State: MatchAuto},
+		{Key: "m:b", Kind: KindMovie, Title: "B", Runtime: 90, Paths: []string{"/b.mkv"}, State: MatchAuto},
+		{Key: "m:c", Kind: KindMovie, Title: "C", Runtime: 0, Paths: []string{"/c.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTitle := map[string]*Item{}
+	for i := range movies {
+		byTitle[movies[i].Title] = &movies[i]
+	}
+	if err := st.SetProgress(byTitle["A"].ID, 10, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProgress(byTitle["B"].ID, 20, 100); err != nil {
+		t.Fatal(err)
+	}
+	// Make B the most recent play.
+	if _, err := st.DB().Exec(`UPDATE play_history SET updated_at=? WHERE item_id=?`, time.Now().Add(time.Hour).Unix(), byTitle["B"].ID); err != nil {
+		t.Fatal(err)
+	}
+	runtime, _, err := st.ListItems(Query{Kind: KindMovie, Sort: SortRuntime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(runtime); len(got) != 3 || got[0] != "A" || got[1] != "B" || got[2] != "C" {
+		t.Fatalf("runtime order = %v", got)
+	}
+	recent, _, err := st.ListItems(Query{Kind: KindMovie, Sort: SortLastPlayed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(recent); len(got) != 3 || got[0] != "B" || got[1] != "A" || got[2] != "C" {
+		t.Fatalf("last played order = %v", got)
+	}
+}
+
+func TestStorePlayStatusFilter(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/movies", "auto")
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:none", Kind: KindMovie, Title: "None", Paths: []string{"/n.mkv"}, State: MatchAuto},
+		{Key: "m:half", Kind: KindMovie, Title: "Half", Paths: []string{"/h.mkv"}, State: MatchAuto},
+		{Key: "m:full", Kind: KindMovie, Title: "Full", Paths: []string{"/f.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, _ := st.ListItems(Query{Kind: KindMovie})
+	byTitle := map[string]*Item{}
+	for i := range movies {
+		byTitle[movies[i].Title] = &movies[i]
+	}
+	if err := st.SetProgress(byTitle["Half"].ID, 50, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProgress(byTitle["Full"].ID, 100, 100); err != nil {
+		t.Fatal(err)
+	}
+	for status, want := range map[string]string{
+		"unplayed": "None",
+		"progress": "Half",
+		"played":   "Full",
+	} {
+		items, _, err := st.ListItems(Query{Kind: KindMovie, PlayStatus: status})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 1 || items[0].Title != want {
+			t.Fatalf("%s = %v, want %s", status, titles(items), want)
+		}
+	}
+}
+
+func TestStoreCertificationFilter(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/movies", "auto")
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "A", Paths: []string{"/a.mkv"}, State: MatchAuto},
+		{Key: "m:b", Kind: KindMovie, Title: "B", Paths: []string{"/b.mkv"}, State: MatchAuto},
+		{Key: "m:c", Kind: KindMovie, Title: "C", Paths: []string{"/c.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, _ := st.ListItems(Query{Kind: KindMovie})
+	for i := range movies {
+		cert := ""
+		switch movies[i].Title {
+		case "A":
+			cert = "PG-13"
+		case "B":
+			cert = "R"
+		}
+		if err := st.SetItemCertification(movies[i].ID, cert); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _, err := st.ListItems(Query{Kind: KindMovie, Certification: "R"})
+	if err != nil || len(got) != 1 || got[0].Title != "B" {
+		t.Fatalf("certification filter = %v %v", titles(got), err)
+	}
+	distinct, err := st.Certifications(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(distinct) != 2 || distinct[0] != "PG-13" || distinct[1] != "R" {
+		t.Fatalf("certifications = %v", distinct)
+	}
+}
+
+func TestStoreRandomItem(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/movies", "auto")
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "Action A", Genres: []string{"动作"}, Paths: []string{"/a.mkv"}, State: MatchAuto},
+		{Key: "m:b", Kind: KindMovie, Title: "Drama B", Genres: []string{"剧情"}, Paths: []string{"/b.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		it, err := st.RandomItem(Query{Kind: KindMovie, Genre: "动作"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if it == nil || it.Title != "Action A" {
+			t.Fatalf("random = %+v", it)
+		}
+	}
+	none, err := st.RandomItem(Query{Kind: KindMovie, Genre: "不存在"})
+	if err != nil || none != nil {
+		t.Fatalf("empty random = %+v %v", none, err)
+	}
+}
+
+func titles(items []Item) []string {
+	out := make([]string, len(items))
+	for i := range items {
+		out[i] = items[i].Title
+	}
+	return out
 }

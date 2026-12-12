@@ -163,20 +163,26 @@ type Query struct {
 	YearTo   int
 	// RatingMin keeps items rated at least this high (0 = no bound).
 	RatingMin float64
-	Sort      Sort
-	Start     int
-	Limit     int
+	// PlayStatus filters by local watch state: unplayed | progress | played.
+	PlayStatus string
+	// Certification matches the US film/TV rating exactly (PG-13, TV-14...).
+	Certification string
+	Sort          Sort
+	Start         int
+	Limit         int
 }
 
 // Sort orders a listing.
 type Sort string
 
 const (
-	SortTitle    Sort = "title"
-	SortYear     Sort = "year"
-	SortRating   Sort = "rating"
-	SortUpdated  Sort = "updated"
-	SortSeasonEp Sort = "episode"
+	SortTitle      Sort = "title"
+	SortYear       Sort = "year"
+	SortRating     Sort = "rating"
+	SortUpdated    Sort = "updated"
+	SortSeasonEp   Sort = "episode"
+	SortRuntime    Sort = "runtime"
+	SortLastPlayed Sort = "lastplayed"
 )
 
 // Run is one scan/match pass.

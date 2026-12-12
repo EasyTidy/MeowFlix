@@ -711,7 +711,9 @@ func personNeedle(name string) string {
 	return string(b[1 : len(b)-1]) // `"name":"Tom Hanks"`
 }
 
-func (s *Store) ListItems(q Query) ([]Item, int, error) {
+// queryWhere builds the WHERE clause shared by listings, counts and the
+// random picker.
+func queryWhere(q Query) (string, []any) {
 	where := []string{"1=1"}
 	args := []any{}
 	if q.LibraryID > 0 {
@@ -762,7 +764,28 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 		where = append(where, "rating >= ?")
 		args = append(args, q.RatingMin)
 	}
-	cond := strings.Join(where, " AND ")
+	if q.Certification != "" {
+		where = append(where, "certification = ?")
+		args = append(args, q.Certification)
+	}
+	switch q.PlayStatus {
+	case "unplayed":
+		where = append(where, `NOT EXISTS (SELECT 1 FROM play_history ph
+			WHERE ph.item_id = items.id AND ph.position > 0)`)
+	case "progress":
+		where = append(where, `EXISTS (SELECT 1 FROM play_history ph
+			WHERE ph.item_id = items.id AND ph.position > 0
+			AND (ph.duration <= 0 OR ph.position < ph.duration * 0.95))`)
+	case "played":
+		where = append(where, `EXISTS (SELECT 1 FROM play_history ph
+			WHERE ph.item_id = items.id AND ph.duration > 0
+			AND ph.position >= ph.duration * 0.95)`)
+	}
+	return strings.Join(where, " AND "), args
+}
+
+func (s *Store) ListItems(q Query) ([]Item, int, error) {
+	cond, args := queryWhere(q)
 	var total int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM items WHERE `+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -777,9 +800,17 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	case SortUpdated:
 		// created_at keeps "recently added" meaningful across rescans (an
 		// upsert refreshes updated_at for every row at once).
-		order = "CASE WHEN created_at > 0 THEN created_at ELSE updated_at END DESC"
+		order = "CASE WHEN created_at > 0 THEN created_at ELSE items.updated_at END DESC"
 	case SortSeasonEp:
 		order = "season, episode"
+	case SortRuntime:
+		order = "runtime DESC, title COLLATE NOCASE"
+	case SortLastPlayed:
+		order = "ph.updated_at IS NULL, ph.updated_at DESC, title COLLATE NOCASE"
+	}
+	from := "items"
+	if q.Sort == SortLastPlayed {
+		from = "items LEFT JOIN play_history ph ON ph.item_id = items.id"
 	}
 	limit := q.Limit
 	if limit <= 0 {
@@ -791,8 +822,8 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	args = append(args, limit, max(q.Start, 0))
 	rows, err := s.db.Query(`SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
 		paths, tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
-		collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite, created_at
-		FROM items WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
+		collection_checked, rating, runtime, genres, people, match_state, match_score, items.updated_at, favorite, created_at
+		FROM `+from+` WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -806,6 +837,46 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 		out = append(out, it)
 	}
 	return out, total, rows.Err()
+}
+
+// RandomItem picks one item matching q at random; nil when nothing matches.
+func (s *Store) RandomItem(q Query) (*Item, error) {
+	cond, args := queryWhere(q)
+	var id int64
+	err := s.db.QueryRow(`SELECT id FROM items WHERE `+cond+` ORDER BY RANDOM() LIMIT 1`, args...).Scan(&id)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.GetItem(id)
+}
+
+// Certifications lists the distinct non-empty certifications in the index,
+// sorted for the filter dropdown.
+func (s *Store) Certifications(libraryID int64) ([]string, error) {
+	q := `SELECT DISTINCT certification FROM items WHERE certification != ''`
+	args := []any{}
+	if libraryID > 0 {
+		q += ` AND library_id = ?`
+		args = append(args, libraryID)
+	}
+	q += ` ORDER BY certification COLLATE NOCASE`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var cert string
+		if err := rows.Scan(&cert); err != nil {
+			return nil, err
+		}
+		out = append(out, cert)
+	}
+	return out, rows.Err()
 }
 
 // GetItem loads one item by id.
