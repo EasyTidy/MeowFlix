@@ -134,36 +134,52 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _Header(
-            title: widget.titleText ?? i18n.t(widget.titleKey),
-            count: state.total,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final header = _Header(
+                title: widget.titleText ?? i18n.t(widget.titleKey),
+                count: state.total,
+              );
+              if (!_filterable) return header;
+              final filters = _FilterBar(
+                i18n: i18n,
+                sort: sort,
+                onSort: (value) {
+                  ref.read(browseSortProvider.notifier).set(value);
+                  if (_scroll.hasClients) _scroll.jumpTo(0);
+                },
+                genre: _genre,
+                genres: genres,
+                onGenre: (value) => _applyFilter(() => _genre = value),
+                year: _year,
+                onYear: (value) => _applyFilter(() => _year = value),
+                rating: _rating,
+                onRating: (value) => _applyFilter(() => _rating = value),
+                favorite: _favorite,
+                onFavorite: (value) => _applyFilter(() => _favorite = value),
+                onReset: () => _applyFilter(() {
+                  _genre = null;
+                  _year = 'all';
+                  _rating = 'all';
+                  _favorite = false;
+                }),
+              );
+              // One line with the title on a wide window; stack on narrow ones.
+              if (constraints.maxWidth >= 1000) {
+                return Row(
+                  children: [Expanded(child: header), filters],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  header,
+                  const SizedBox(height: 12),
+                  filters,
+                ],
+              );
+            },
           ),
-          if (_filterable) ...[
-            const SizedBox(height: 12),
-            _FilterBar(
-              i18n: i18n,
-              sort: sort,
-              onSort: (value) {
-                ref.read(browseSortProvider.notifier).set(value);
-                if (_scroll.hasClients) _scroll.jumpTo(0);
-              },
-              genre: _genre,
-              genres: genres,
-              onGenre: (value) => _applyFilter(() => _genre = value),
-              year: _year,
-              onYear: (value) => _applyFilter(() => _year = value),
-              rating: _rating,
-              onRating: (value) => _applyFilter(() => _rating = value),
-              favorite: _favorite,
-              onFavorite: (value) => _applyFilter(() => _favorite = value),
-              onReset: () => _applyFilter(() {
-                _genre = null;
-                _year = 'all';
-                _rating = 'all';
-                _favorite = false;
-              }),
-            ),
-          ],
           const SizedBox(height: 12),
           Expanded(child: _body(state, i18n)),
         ],

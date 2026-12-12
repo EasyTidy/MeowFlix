@@ -164,6 +164,10 @@ class _MeowImageState extends ConsumerState<MeowImage> {
   Uint8List? _bytes;
   String? _loadedKey;
 
+  /// The fetch finished without bytes. Only then is the empty placeholder
+  /// shown; while the request is in flight the skeleton is painted instead.
+  bool _failed = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -177,6 +181,7 @@ class _MeowImageState extends ConsumerState<MeowImage> {
       setState(() {
         _bytes = null;
         _loadedKey = null;
+        _failed = false;
       });
       _maybeLoad();
     }
@@ -194,12 +199,18 @@ class _MeowImageState extends ConsumerState<MeowImage> {
     final cache = ref.read(imageCacheProvider);
     final cached = cache.peek(uri);
     if (cached != null) {
-      setState(() => _bytes = cached);
+      setState(() {
+        _bytes = cached;
+        _failed = false;
+      });
       return;
     }
     cache.load(uri).then((bytes) {
       if (mounted && uri.toString() == _loadedKey) {
-        setState(() => _bytes = bytes);
+        setState(() {
+          _bytes = bytes;
+          _failed = bytes == null;
+        });
       }
     });
   }
@@ -216,12 +227,17 @@ class _MeowImageState extends ConsumerState<MeowImage> {
     final tokens = context.tokens;
     final bytes = _bytes;
     if (bytes == null) {
-      return Container(
-        width: widget.width,
-        height: widget.height,
-        color: tokens.placeholder,
-        child: Icon(widget.icon, color: tokens.muted, size: 28),
-      );
+      if (_failed || widget.ref == null) {
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          color: tokens.placeholder,
+          child: Icon(widget.icon, color: tokens.muted, size: 28),
+        );
+      }
+      // Bytes are still on their way: a quiet pulse instead of the dead
+      // placeholder, which now means "this image failed to load".
+      return _ImageSkeleton(width: widget.width, height: widget.height);
     }
     return Image.memory(
       bytes,
@@ -235,6 +251,59 @@ class _MeowImageState extends ConsumerState<MeowImage> {
         color: tokens.placeholder,
         child: Icon(widget.icon, color: tokens.muted, size: 28),
       ),
+    );
+  }
+}
+
+/// The loading state of an artwork cell: the neutral tile breathing between
+/// two surface tones. It stops (holds one tone) when the platform asks for
+/// reduced motion.
+class _ImageSkeleton extends StatefulWidget {
+  const _ImageSkeleton({this.width, this.height});
+
+  final double? width;
+  final double? height;
+
+  @override
+  State<_ImageSkeleton> createState() => _ImageSkeletonState();
+}
+
+class _ImageSkeletonState extends State<_ImageSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pulse.stop();
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return AnimatedBuilder(
+      animation: _pulse,
+      builder: (context, _) {
+        final t = _pulse.isAnimating ? _pulse.value : 0.0;
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          color: Color.lerp(tokens.placeholder, tokens.chipHover, 0.55 * t),
+        );
+      },
     );
   }
 }
