@@ -178,6 +178,9 @@ class _HomeViewState extends ConsumerState<_HomeView> {
     // With "follow artwork" the page itself is tinted, so the shelves below
     // the billboard sit on the artwork's colour instead of plain black.
     final pageColor = tint ?? tokens.bg;
+    // Shelves fade into exactly what the page paints behind them: the tint,
+    // and the same 62% alpha when mica lets the window backdrop through.
+    final shelfFade = mica ? pageColor.withValues(alpha: 0.62) : pageColor;
     _publishTint(tint);
 
     return LayoutBuilder(
@@ -363,8 +366,10 @@ class _HomeViewState extends ConsumerState<_HomeView> {
                   ),
                 SliverList.builder(
                   itemCount: feed.shelves.length,
-                  itemBuilder: (context, index) =>
-                      _Shelf(shelf: feed.shelves[index]),
+                  itemBuilder: (context, index) => _Shelf(
+                    shelf: feed.shelves[index],
+                    fadeColor: shelfFade,
+                  ),
                 ),
                 const SliverToBoxAdapter(child: SizedBox(height: 28)),
               ],
@@ -600,9 +605,15 @@ class _Dots extends StatelessWidget {
 }
 
 class _Shelf extends ConsumerStatefulWidget {
-  const _Shelf({required this.shelf});
+  const _Shelf({required this.shelf, required this.fadeColor});
 
   final HomeShelf shelf;
+
+  /// The page colour the shelf sits on. With `library.ambient: follow` the
+  /// home page is tinted by the artwork, so the right-edge fade must run to
+  /// this colour; fading to the palette canvas painted a black smudge over the
+  /// last card's caption that read as a trailing shadow.
+  final Color fadeColor;
 
   @override
   ConsumerState<_Shelf> createState() => _ShelfState();
@@ -783,7 +794,8 @@ class _ShelfState extends ConsumerState<_Shelf> {
                       ),
                     ),
                     // Right-edge fade: a hard cutoff reads as a bug; fading
-                    // into "there is more" does not.
+                    // into "there is more" does not. It ends in the page
+                    // colour, so it never darkens the caption underneath.
                     if (_canRight)
                       Positioned(
                         top: 0,
@@ -797,8 +809,8 @@ class _ShelfState extends ConsumerState<_Shelf> {
                                 begin: Alignment.centerRight,
                                 end: Alignment.centerLeft,
                                 colors: [
-                                  p.canvas,
-                                  p.canvas.withValues(alpha: 0),
+                                  widget.fadeColor,
+                                  widget.fadeColor.withValues(alpha: 0),
                                 ],
                               ),
                             ),
