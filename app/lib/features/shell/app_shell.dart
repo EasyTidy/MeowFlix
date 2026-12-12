@@ -9,6 +9,7 @@ import '../../core/theme/page_chrome.dart';
 import '../../core/theme/tokens.dart';
 import 'nav_items.dart';
 import 'now_playing_bar.dart';
+import 'multi_select_bar.dart';
 import 'scan_bubble.dart';
 import 'side_nav.dart';
 import 'status_banner.dart';
@@ -155,6 +156,13 @@ class AppShell extends ConsumerWidget {
             right: LumenSpace.xl,
             bottom: MeowTokens.nowBarH + LumenSpace.md,
             child: const ScanBubble(),
+          ),
+          // The grid's multi-select actions float at the top, Emby-style.
+          const Positioned(
+            left: 0,
+            right: 0,
+            top: 10,
+            child: Center(child: MultiSelectBar()),
           ),
         ],
       ),

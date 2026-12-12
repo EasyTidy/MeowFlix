@@ -1,0 +1,921 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeowFlix 界面设计稿（Flutter 迁移）</title>
+<meta name="description" content="MeowFlix 桌面界面的新设计提案：保留旧版影院感的骨架，让界面在没有海报时也成立。">
+<style>
+/* Hallmark · shape: app screen · theme: custom (inherits the project's palette) · idea: "首页主视觉与详情做成铺满背景的沉浸式舞台，其余界面退回中性黑灰，让海报颜色当主角" · vibe: 影院黑、沉浸、珊瑚红信号 · scope: app
+ * paper: dark · display: system-cjk-sans · accent: warm (hue 25) · posture: Restrained · axes: dark/roman-sans/warm
+ * pre-emit critique: P4 H4 E3 S4 R4 V4 · weakest: E, 剧照为生成的占位图，换成真实海报与剧照后效果更准
+ * waive 47c · the deliverable is the app's own UI proposal; the redesigned screens are not built yet
+ * modes: light+dark · v2.0.0 */
+
+:root {
+  color-scheme: light;
+  --color-paper: oklch(97.5% 0.004 250);
+  --color-paper-2: oklch(94.8% 0.005 250);
+  --color-paper-3: oklch(91.5% 0.006 250);
+  --color-ink: oklch(22% 0.010 250);
+  --color-ink-2: oklch(38% 0.010 250);
+  --color-muted: oklch(50% 0.010 250);
+  --color-rule: oklch(86% 0.006 250);
+  --color-accent: oklch(51% 0.185 25);
+  --color-accent-ink: oklch(98% 0.004 250);
+  --color-accent-text: oklch(45% 0.180 25);
+  --color-focus: oklch(54% 0.190 25);
+  --color-ok: oklch(50% 0.120 152);
+  --color-warn: oklch(58% 0.130 70);
+  --color-err: oklch(52% 0.170 27);
+  --color-placeholder: oklch(90% 0.006 250);
+  --color-on-placeholder: oklch(46% 0.008 250);
+  --color-stage-scrim: oklch(11% 0.006 250);
+  --color-stage-ink: oklch(96% 0.004 250);
+  --color-stage-ink-2: oklch(82% 0.006 250);
+  --color-stage-chip: oklch(26% 0.008 250);
+  --color-stage-rule: oklch(44% 0.008 250);
+
+  --font-body: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 15px;
+  --text-md: 17px;
+  --text-lg: 20px;
+  --text-xl: 28px;
+  --text-2xl: 40px;
+
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+  --space-3xl: 64px;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  --control-h: 36px;
+  --bar-h: 56px;
+  --nowbar-h: 72px;
+
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --z-base: 1;
+  --z-raised: 10;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+}
+
+[data-mode="dark"] {
+  color-scheme: dark;
+  --color-paper: oklch(14% 0.006 250);
+  --color-paper-2: oklch(17.5% 0.007 250);
+  --color-paper-3: oklch(21.5% 0.008 250);
+  --color-ink: oklch(95% 0.004 250);
+  --color-ink-2: oklch(82% 0.006 250);
+  --color-muted: oklch(66% 0.008 250);
+  --color-rule: oklch(28% 0.008 250);
+  --color-accent: oklch(55% 0.185 25);
+  --color-accent-ink: oklch(98% 0.004 250);
+  --color-accent-text: oklch(72% 0.150 25);
+  --color-focus: oklch(72% 0.150 25);
+  --color-ok: oklch(72% 0.130 152);
+  --color-warn: oklch(76% 0.130 70);
+  --color-err: oklch(70% 0.160 27);
+  --color-placeholder: oklch(22% 0.008 250);
+  --color-on-placeholder: oklch(68% 0.008 250);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode]) {
+    color-scheme: dark;
+    --color-paper: oklch(14% 0.006 250);
+    --color-paper-2: oklch(17.5% 0.007 250);
+    --color-paper-3: oklch(21.5% 0.008 250);
+    --color-ink: oklch(95% 0.004 250);
+    --color-ink-2: oklch(82% 0.006 250);
+    --color-muted: oklch(66% 0.008 250);
+    --color-rule: oklch(28% 0.008 250);
+    --color-accent: oklch(55% 0.185 25);
+    --color-accent-ink: oklch(98% 0.004 250);
+    --color-accent-text: oklch(72% 0.150 25);
+    --color-focus: oklch(72% 0.150 25);
+    --color-ok: oklch(72% 0.130 152);
+    --color-warn: oklch(76% 0.130 70);
+    --color-err: oklch(70% 0.160 27);
+    --color-placeholder: oklch(22% 0.008 250);
+    --color-on-placeholder: oklch(68% 0.008 250);
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { overflow-x: clip; }
+html { scrollbar-color: var(--color-rule) transparent; }
+body {
+  margin: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font: 400 var(--text-base)/1.6 var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  caret-color: var(--color-accent);
+}
+::selection { background: var(--color-accent); color: var(--color-accent-ink); }
+h1, h2, h3 { margin: 0; font-weight: 600; overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
+p { margin: 0; }
+a { color: inherit; text-decoration: none; }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+svg { flex-shrink: 0; }
+
+/* ---------- 预览控制（不属于产品界面；浮在右上角，不占布局） ---------- */
+.preview {
+  position: fixed; inset-block-start: calc(var(--bar-h) + var(--space-sm)); inset-inline-end: var(--space-xl);
+  z-index: 400;
+  font-size: var(--text-xs); color: var(--color-stage-ink-2);
+}
+.preview > summary {
+  list-style: none; cursor: pointer;
+  padding: var(--space-2xs) var(--space-sm);
+  border: 1px solid var(--color-stage-rule); border-radius: var(--radius-pill);
+  background: var(--color-stage-chip); color: var(--color-stage-ink-2);
+}
+.preview > summary::-webkit-details-marker { display: none; }
+.preview[open] > summary { border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.preview-body {
+  display: flex; flex-direction: column; gap: var(--space-xs);
+  padding: var(--space-sm);
+  border: 1px solid var(--color-stage-rule); border-top: 0;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: var(--color-stage-chip);
+}
+.preview-group { display: flex; align-items: center; gap: var(--space-xs); }
+.preview a {
+  padding: var(--space-2xs) var(--space-xs);
+  border-radius: var(--radius-sm);
+  color: var(--color-stage-ink-2);
+}
+.preview a:hover { background: var(--color-stage-rule); }
+.preview a[aria-current="true"] { background: var(--color-stage-scrim); color: var(--color-stage-ink); }
+
+/* ---------- 外壳 ---------- */
+html.over-stage .topbar {
+  background: linear-gradient(to bottom, var(--color-stage-scrim) 0%, transparent 100%);
+  border-bottom-color: transparent;
+  color: var(--color-stage-ink);
+}
+html.over-stage .topbar .brand,
+html.over-stage .topbar .nav a,
+html.over-stage .topbar .icon-btn { color: var(--color-stage-ink); }
+html.over-stage .topbar .nav a:hover,
+html.over-stage .topbar .icon-btn:hover { background: var(--color-stage-chip); }
+html.over-stage .topbar .nav a[aria-current="page"] { background: var(--color-stage-chip); color: var(--color-stage-ink); }
+html.over-stage .topbar .segmented { background: var(--color-stage-chip); }
+html.over-stage .topbar .segmented a { color: var(--color-stage-ink-2); }
+html.over-stage .topbar .segmented a[aria-pressed="true"] { background: var(--color-stage-rule); color: var(--color-stage-ink); }
+
+.topbar {
+  position: sticky; top: 0; z-index: var(--z-sticky-nav);
+  display: flex; align-items: center; gap: var(--space-md);
+  height: var(--bar-h);
+  padding: 0 var(--space-xl);
+  background: var(--color-paper);
+  border-bottom: 1px solid var(--color-rule);
+}
+.brand { display: flex; align-items: center; gap: var(--space-xs); font-weight: 600; white-space: nowrap; }
+.brand img { width: 22px; height: 22px; }
+.nav { display: flex; align-items: center; gap: var(--space-2xs); margin-inline-start: var(--space-md); }
+.nav a {
+  display: inline-flex; align-items: center; gap: var(--space-xs);
+  height: var(--control-h); padding: 0 var(--space-sm);
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-2); font-size: var(--text-sm); white-space: nowrap;
+  transition: background-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out);
+}
+.nav a:hover { background: var(--color-paper-2); color: var(--color-ink); }
+.nav a[aria-current="page"] { background: var(--color-paper-3); color: var(--color-ink); font-weight: 600; }
+.topbar-end { display: flex; align-items: center; gap: var(--space-xs); margin-inline-start: auto; }
+
+.segmented { display: inline-flex; padding: var(--space-2xs); background: var(--color-paper-2); border-radius: var(--radius-pill); }
+.segmented a {
+  height: calc(var(--control-h) - var(--space-xs)); padding: 0 var(--space-sm);
+  display: inline-flex; align-items: center; border-radius: var(--radius-pill);
+  font-size: var(--text-sm); color: var(--color-ink-2); white-space: nowrap;
+  transition: background-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out);
+}
+.segmented a[aria-pressed="true"] { background: var(--color-paper); color: var(--color-ink); font-weight: 600; }
+
+.icon-btn {
+  display: inline-grid; place-items: center;
+  width: var(--control-h); height: var(--control-h);
+  border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-ink-2); cursor: pointer;
+  transition: background-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out);
+}
+.icon-btn:hover { background: var(--color-paper-2); color: var(--color-ink); }
+.icon-btn:active { transform: translateY(1px); }
+
+/* ---------- 内容区 ---------- */
+.main { padding: var(--space-xl) var(--space-xl) calc(var(--nowbar-h) + var(--space-2xl)); }
+html:not(.js-app) .screen + .screen { margin-top: var(--space-3xl); }
+html.js-app .screen { display: none; }
+html.js-app .screen.is-active { display: block; }
+.screen-head { display: flex; align-items: baseline; gap: var(--space-md); margin-bottom: var(--space-lg); }
+.screen-head h1 { font-size: var(--text-lg); }
+.section-head { display: flex; align-items: baseline; gap: var(--space-sm); margin-bottom: var(--space-sm); }
+.section-head h2 { font-size: var(--text-md); }
+.section-head .count { font-size: var(--text-xs); color: var(--color-muted); }
+.shelf + .shelf { margin-top: var(--space-2xl); }
+
+/* ---------- 按钮 ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs);
+  height: var(--control-h); padding: 0 var(--space-md);
+  border: 1px solid var(--color-rule); border-radius: var(--radius-pill);
+  background: transparent; color: var(--color-ink);
+  font-size: var(--text-sm); white-space: nowrap; cursor: pointer;
+  transition: background-color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+.btn:hover { background: var(--color-paper-2); }
+.btn:active { transform: translateY(1px); }
+.btn-primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-ink); font-weight: 600; }
+.btn-primary:hover { background: var(--color-accent-text); border-color: var(--color-accent-text); }
+.btn[disabled], .btn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.btn:focus-visible { outline-offset: 2px; }
+
+/* ---------- 徽标、进度 ---------- */
+.chip {
+  display: inline-flex; align-items: center; height: 28px; padding: 0 var(--space-sm);
+  border-radius: var(--radius-pill); background: var(--color-paper-3);
+  font-size: var(--text-xs); color: var(--color-ink-2); white-space: nowrap;
+}
+a.chip { transition: background-color var(--dur-short) var(--ease-out); }
+a.chip:hover { background: var(--color-paper-2); color: var(--color-ink); }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); font-size: var(--text-sm); color: var(--color-muted); }
+.meta .figure { font-variant-numeric: tabular-nums; color: var(--color-ink-2); }
+.progress { height: 3px; background: var(--color-paper-3); border-radius: var(--radius-pill); overflow: hidden; }
+.progress > i { display: block; height: 100%; background: var(--color-accent); }
+
+/* ---------- 图片位（占位板） ---------- */
+.plate {
+  display: grid; place-items: center;
+  background: var(--color-placeholder); color: var(--color-on-placeholder);
+  border-radius: var(--radius-md);
+}
+.plate svg { width: 28px; height: 28px; }
+.plate-poster { aspect-ratio: 2 / 3; }
+.plate-wide { aspect-ratio: 16 / 9; }
+
+/* ---------- 卡片 ---------- */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(168px, 100%), 1fr)); gap: var(--space-lg) var(--space-md); }
+.row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 280px); gap: var(--space-md); overflow-x: auto; padding-bottom: var(--space-xs); scrollbar-width: thin; }
+.card { display: flex; flex-direction: column; gap: var(--space-xs); min-width: 0; }
+.card .plate { transition: transform var(--dur-short) var(--ease-out); }
+.card:hover .plate { transform: translateY(-2px); }
+.card-title { font-size: var(--text-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-sub { font-size: var(--text-xs); color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.card .progress { margin-top: var(--space-2xs); }
+.badge {
+  position: absolute; inset-block-start: var(--space-xs); inset-inline-end: var(--space-xs);
+  display: grid; place-items: center; width: 22px; height: 22px;
+  border-radius: var(--radius-pill); background: var(--color-paper); color: var(--color-ink);
+}
+.thumb { position: relative; }
+
+/* ---------- 沉浸式舞台（首页主视觉、详情） ---------- */
+.stage {
+  position: relative; overflow: hidden;
+  display: flex; align-items: flex-end;
+  min-height: 100dvh;
+  margin: calc(-1 * (var(--bar-h) + var(--space-xl))) calc(-1 * var(--space-xl)) 0;
+  color: var(--color-stage-ink);
+}
+.stage-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.stage-scrim {
+  position: absolute; inset: 0;
+  background:
+    linear-gradient(to top, var(--color-stage-scrim) 0%, transparent 62%),
+    linear-gradient(to right, var(--color-stage-scrim) 0%, transparent 58%);
+}
+.stage-body { position: relative; padding: var(--space-2xl) var(--space-xl) calc(var(--nowbar-h) + var(--space-xl)); max-width: 780px; }
+.stage h1 { font-size: var(--text-2xl); line-height: 1.1; letter-spacing: -0.01em; margin-block: var(--space-sm); color: var(--color-stage-ink); }
+.stage p { max-width: 62ch; color: var(--color-stage-ink-2); }
+.stage .meta { color: var(--color-stage-ink-2); }
+.stage .meta .figure { color: var(--color-stage-ink); }
+.stage .actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-block-start: var(--space-lg); }
+.stage .chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-block-start: var(--space-md); }
+.stage .btn { border-color: var(--color-stage-rule); color: var(--color-stage-ink); }
+.stage .btn:hover { background: var(--color-stage-chip); }
+.stage .chip { background: var(--color-stage-chip); color: var(--color-stage-ink-2); }
+.stage .chip:hover { background: var(--color-stage-rule); color: var(--color-stage-ink); }
+
+/* ---------- 海报与剧照 ---------- */
+.poster, .still { display: block; width: 100%; object-fit: cover; background: var(--color-placeholder); border-radius: var(--radius-md); }
+.poster { aspect-ratio: 2 / 3; }
+.still { aspect-ratio: 16 / 9; }
+.card .poster, .card .still { transition: transform var(--dur-short) var(--ease-out); }
+.card:hover .poster, .card:hover .still { transform: translateY(-2px); }
+
+/* ---------- 剧集行（文字版） ---------- */
+.list-row.episode { grid-template-columns: minmax(0, 1fr) auto; }
+.ep-num { display: inline-block; width: 44px; font-variant-numeric: tabular-nums; }
+
+/* ---------- 列表行（剧集、设置分类） ---------- */
+.list { display: flex; flex-direction: column; }
+.list-row {
+  display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; gap: var(--space-md); align-items: center;
+  padding: var(--space-sm) 0;
+  border-top: 1px solid var(--color-rule);
+}
+.list-row:last-child { border-bottom: 1px solid var(--color-rule); }
+.list-row h3 { font-size: var(--text-base); }
+.list-row p { font-size: var(--text-sm); color: var(--color-muted); }
+.list-row .figure { font-size: var(--text-xs); color: var(--color-muted); font-variant-numeric: tabular-nums; text-align: end; }
+.cat-row { grid-template-columns: 32px minmax(0, 1fr) 20px; padding: var(--space-md) 0; }
+.cat-row .icon { color: var(--color-accent-text); }
+
+/* ---------- 表单 ---------- */
+.field { display: flex; flex-direction: column; gap: var(--space-2xs); max-width: 520px; }
+.field + .field { margin-top: var(--space-md); }
+.field label { font-size: var(--text-sm); font-weight: 600; }
+.field .hint { font-size: var(--text-xs); color: var(--color-muted); min-height: 1lh; }
+.input, .select {
+  height: var(--control-h); padding: 0 var(--space-sm);
+  border: 1px solid var(--color-muted); border-radius: var(--radius-sm);
+  background: var(--color-paper); color: var(--color-ink);
+  outline: 2px solid transparent; outline-offset: -3px;
+}
+.input:hover, .select:hover { background: var(--color-paper-2); }
+.input:focus-visible, .select:focus-visible { outline-color: var(--color-focus); }
+.input::placeholder { color: var(--color-muted); }
+.switch { display: inline-flex; align-items: center; gap: var(--space-sm); font-size: var(--text-sm); }
+.switch input { width: 18px; height: 18px; accent-color: var(--color-accent); }
+.savebar {
+  position: sticky; bottom: 0; z-index: var(--z-sticky);
+  display: flex; align-items: center; gap: var(--space-sm);
+  margin-top: var(--space-xl); padding: var(--space-sm) 0;
+  background: var(--color-paper); border-top: 1px solid var(--color-rule);
+}
+.savebar .note { font-size: var(--text-xs); color: var(--color-muted); margin-inline-end: auto; }
+
+/* ---------- 状态：加载 / 空 / 错 ---------- */
+.region > [data-state] { display: none; }
+html:not([data-state]) .region > [data-state="full"],
+html[data-state="full"] .region > [data-state="full"] { display: block; }
+html[data-state="loading"] .region > [data-state="loading"] { display: block; }
+html[data-state="empty"] .region > [data-state="empty"] { display: block; }
+html[data-state="error"] .region > [data-state="error"] { display: block; }
+.skeleton { background: var(--color-paper-3); border-radius: var(--radius-md); animation: pulse 1.6s var(--ease-out) infinite; }
+.skeleton-text { height: 12px; border-radius: var(--radius-sm); }
+@keyframes pulse { 50% { opacity: 0.55; } }
+.state {
+  display: grid; place-items: start; gap: var(--space-sm);
+  padding: var(--space-2xl) var(--space-xl);
+  background: var(--color-paper-2); border-radius: var(--radius-lg);
+}
+.state h3 { font-size: var(--text-md); }
+.state p { color: var(--color-muted); max-width: 48ch; }
+
+/* ---------- 正在播放条 ---------- */
+.nowbar {
+  position: fixed; inset-inline: 0; bottom: 0; z-index: var(--z-sticky);
+  display: flex; align-items: center; gap: var(--space-md);
+  height: var(--nowbar-h); padding: 0 var(--space-xl);
+  background: var(--color-paper-2); color: var(--color-ink); border-top: 1px solid var(--color-rule);
+}
+.nowbar .now-title { font-size: var(--text-sm); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nowbar .now-sub { font-size: var(--text-xs); color: var(--color-muted); }
+.nowbar .seek { flex: 1; min-width: 120px; accent-color: var(--color-accent); }
+.nowbar .time { font-size: var(--text-xs); color: var(--color-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+html:not([data-bar="on"]) .nowbar { display: none; }
+
+/* ---------- 搜索 ---------- */
+.search-bar { display: flex; gap: var(--space-sm); max-width: 640px; margin-bottom: var(--space-xl); }
+.search-bar .input { flex: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+  .skeleton { animation: none; }
+}
+</style>
+</head>
+<body>
+
+<details class="preview">
+  <summary>预览控制</summary>
+  <div class="preview-body">
+  <span class="preview-group">外观
+    <a href="?mode=light" data-mode-link="light">浅色</a>
+    <a href="?mode=dark" data-mode-link="dark">深色</a>
+  </span>
+  <span class="preview-group">数据状态
+    <a href="?state=full" data-state-link="full">完整</a>
+    <a href="?state=loading" data-state-link="loading">加载</a>
+    <a href="?state=empty" data-state-link="empty">空</a>
+    <a href="?state=error" data-state-link="error">错误</a>
+  </span>
+  <span class="preview-group">正在播放条
+    <a href="?bar=on" data-bar-link="on">显示</a>
+    <a href="?bar=off" data-bar-link="off">隐藏</a>
+  </span>
+  <span>剧照为生成的占位图：换成真实海报与剧照即可。</span>
+  </div>
+</details>
+
+<header class="topbar">
+  <a class="brand" href="#home" aria-label="MeowFlix 主页">
+    <img src="../../assets/logo-classic.png" alt="" width="22" height="22">
+    <span>MeowFlix</span>
+  </a>
+  <div class="segmented" role="group" aria-label="媒体来源">
+    <a href="#home" aria-pressed="true">资源库</a>
+    <a href="#home" aria-pressed="false">Emby</a>
+  </div>
+  <nav class="nav" aria-label="主导航">
+    <a href="#home" aria-current="page">主页</a>
+    <a href="#movies">最近观看</a>
+    <a href="#movies">电影</a>
+    <a href="#movies">剧集</a>
+    <a href="#movies">合集</a>
+  </nav>
+  <div class="topbar-end">
+    <a class="icon-btn" href="#search" aria-label="搜索">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    </a>
+    <a class="icon-btn" href="#settings" aria-label="设置">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>
+    </a>
+  </div>
+</header>
+
+<main class="main">
+
+  <!-- ============ 首页 ============ -->
+  <section class="screen is-active" id="home" aria-label="主页">
+    <div class="stage">
+      <img class="stage-img" src="img/hero-home.jpg" alt="" fetchpriority="high">
+      <div class="stage-scrim"></div>
+      <div class="stage-body">
+        <div class="meta">
+          <span class="figure">2019</span>
+          <span>评分 <span class="figure">8.4</span></span>
+          <span>已完结</span>
+        </div>
+        <h1>长安十二时辰</h1>
+        <p>张小敬出身军伍，后受任为主管侦缉逮捕的官员“不良人”，长期协调维护地方安全工作，但知晓暗害被关押于狱中。负责长安城治安的靖安司发现了混入城内的可疑人员，由于张小敬对事发地点人事与地理的熟悉，靖安司特例委派张小敬戴罪立功、侦破此案。</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="#item">继续播放 2:37</a>
+          <a class="btn" href="#item">从头播放</a>
+          <a class="btn" href="#item">详情</a>
+        </div>
+        <div class="chips">
+          <a class="chip" href="#movies">剧情</a>
+          <a class="chip" href="#movies">动作冒险</a>
+          <a class="chip" href="#movies">悬疑</a>
+          <a class="chip" href="#movies">犯罪</a>
+          <a class="chip" href="#movies">冒险</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="shelf region" style="margin-top: var(--space-2xl)">
+      <div class="section-head"><h2>继续观看</h2></div>
+      <div data-state="full">
+        <div class="row">
+          <article class="card">
+            <div class="thumb">
+              <img class="still" src="img/hero-home.jpg" alt="" loading="lazy">
+              <div class="progress" style="margin-top: var(--space-2xs)"><i style="width: 38%"></i></div>
+            </div>
+            <h2 class="card-title">长安十二时辰</h2>
+            <p class="card-sub">第 1 季 第 1 集</p>
+          </article>
+          <article class="card">
+            <div class="thumb">
+              <img class="still" src="img/thumb-shame.jpg" alt="" loading="lazy">
+              <div class="progress" style="margin-top: var(--space-2xs)"><i style="width: 12%"></i></div>
+            </div>
+            <h2 class="card-title">无耻之徒</h2>
+            <p class="card-sub">第 1 季 第 2 集</p>
+          </article>
+          <article class="card">
+            <div class="thumb">
+              <img class="still" src="img/thumb-letter.jpg" alt="" loading="lazy">
+            </div>
+            <h2 class="card-title">北岸来信</h2>
+            <p class="card-sub">第 1 季 第 1 集</p>
+          </article>
+        </div>
+      </div>
+      <div data-state="loading">
+        <div class="row">
+          <div class="card"><div class="skeleton plate plate-wide"></div><div class="skeleton skeleton-text" style="width: 60%"></div></div>
+          <div class="card"><div class="skeleton plate plate-wide"></div><div class="skeleton skeleton-text" style="width: 45%"></div></div>
+          <div class="card"><div class="skeleton plate plate-wide"></div><div class="skeleton skeleton-text" style="width: 55%"></div></div>
+        </div>
+      </div>
+      <div data-state="empty">
+        <div class="state">
+          <h3>还没有观看记录</h3>
+          <p>播放任意一部影片后，这里会显示可以续播的进度。</p>
+          <a class="btn" href="#movies">浏览媒体库</a>
+        </div>
+      </div>
+      <div data-state="error">
+        <div class="state">
+          <h3>读取观看记录失败</h3>
+          <p>守护进程没有返回数据。确认 MeowFlix 正在运行后重试。</p>
+          <a class="btn" href="?state=full">重试</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="shelf region">
+      <div class="section-head"><h2>最近添加</h2></div>
+      <div data-state="full">
+        <div class="grid">
+          <article class="card"><img class="poster" src="img/poster-01.jpg" alt="" loading="lazy"><h2 class="card-title">雾中车站</h2><p class="card-sub">2023</p></article>
+          <article class="card"><img class="poster" src="img/poster-02.jpg" alt="" loading="lazy"><h2 class="card-title">第七个夏天</h2><p class="card-sub">2021</p></article>
+          <article class="card"><img class="poster" src="img/poster-03.jpg" alt="" loading="lazy"><h2 class="card-title">盐与钟摆</h2><p class="card-sub">2024</p></article>
+          <article class="card"><img class="poster" src="img/poster-04.jpg" alt="" loading="lazy"><h2 class="card-title">长夜航线</h2><p class="card-sub">2020</p></article>
+          <article class="card"><img class="poster" src="img/poster-05.jpg" alt="" loading="lazy"><h2 class="card-title">纸灯笼</h2><p class="card-sub">2022</p></article>
+          <article class="card"><img class="poster" src="img/poster-06.jpg" alt="" loading="lazy"><h2 class="card-title">河谷旧事</h2><p class="card-sub">2019</p></article>
+        </div>
+      </div>
+      <div data-state="loading">
+        <div class="grid">
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 70%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 50%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 62%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 40%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 66%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 55%"></div></div>
+        </div>
+      </div>
+      <div data-state="empty">
+        <div class="state">
+          <h3>媒体库是空的</h3>
+          <p>添加一个媒体目录并扫描后，最近添加的影片会出现在这里。</p>
+          <a class="btn" href="#settings">添加媒体库</a>
+        </div>
+      </div>
+      <div data-state="error">
+        <div class="state">
+          <h3>读取媒体库失败</h3>
+          <p>本地数据库没有响应。检查磁盘是否可读，然后重试。</p>
+          <a class="btn" href="?state=full">重试</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 电影（网格） ============ -->
+  <section class="screen" id="movies" aria-label="电影">
+    <div class="screen-head">
+      <h1>电影</h1>
+      <div class="meta">
+        <label class="meta" for="genre">类型
+          <select class="select" id="genre">
+            <option>全部</option><option>剧情</option><option>悬疑</option><option>犯罪</option>
+          </select>
+        </label>
+        <label class="meta" for="sort">排序
+          <select class="select" id="sort">
+            <option>标题</option><option>最近更新</option><option>年份</option>
+          </select>
+        </label>
+      </div>
+    </div>
+
+    <div class="region">
+      <div data-state="full">
+        <div class="grid">
+          <article class="card"><div class="thumb"><img class="poster" src="img/poster-12.jpg" alt="" loading="lazy"><span class="badge" aria-label="已看"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span></div><h2 class="card-title">北岸来信</h2><p class="card-sub">2022</p></article>
+          <article class="card"><div class="thumb"><img class="poster" src="img/poster-01.jpg" alt="" loading="lazy"><div class="progress" style="margin-top: var(--space-2xs)"><i style="width: 64%"></i></div></div><h2 class="card-title">雾中车站</h2><p class="card-sub">2023</p></article>
+          <article class="card"><img class="poster" src="img/poster-02.jpg" alt="" loading="lazy"><h2 class="card-title">第七个夏天</h2><p class="card-sub">2021</p></article>
+          <article class="card"><img class="poster" src="img/poster-03.jpg" alt="" loading="lazy"><h2 class="card-title">盐与钟摆</h2><p class="card-sub">2024</p></article>
+          <article class="card"><div class="thumb"><img class="poster" src="img/poster-04.jpg" alt="" loading="lazy"><span class="badge" aria-label="已看"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span></div><h2 class="card-title">长夜航线</h2><p class="card-sub">2020</p></article>
+          <article class="card"><img class="poster" src="img/poster-05.jpg" alt="" loading="lazy"><h2 class="card-title">纸灯笼</h2><p class="card-sub">2022</p></article>
+          <article class="card"><img class="poster" src="img/poster-06.jpg" alt="" loading="lazy"><h2 class="card-title">河谷旧事</h2><p class="card-sub">2019</p></article>
+          <article class="card"><div class="thumb"><img class="poster" src="img/poster-07.jpg" alt="" loading="lazy"><div class="progress" style="margin-top: var(--space-2xs)"><i style="width: 22%"></i></div></div><h2 class="card-title">候鸟归来</h2><p class="card-sub">2023</p></article>
+          <article class="card"><img class="poster" src="img/poster-08.jpg" alt="" loading="lazy"><h2 class="card-title">白桦林</h2><p class="card-sub">2021</p></article>
+          <article class="card"><img class="poster" src="img/poster-09.jpg" alt="" loading="lazy"><h2 class="card-title">午夜邮局</h2><p class="card-sub">2020</p></article>
+          <article class="card"><img class="poster" src="img/poster-10.jpg" alt="" loading="lazy"><h2 class="card-title">潮汐手记</h2><p class="card-sub">2024</p></article>
+          <article class="card"><img class="poster" src="img/poster-11.jpg" alt="" loading="lazy"><h2 class="card-title">铁轨尽头</h2><p class="card-sub">2022</p></article>
+        </div>
+        <p style="margin-top: var(--space-xl)"><a class="btn" href="#movies">加载更多</a></p>
+      </div>
+      <div data-state="loading">
+        <div class="grid">
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 60%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 45%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 70%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 52%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 64%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 48%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 58%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 42%"></div></div>
+        </div>
+      </div>
+      <div data-state="empty">
+        <div class="state">
+          <h3>没有符合条件的影片</h3>
+          <p>当前筛选条件下没有条目。放宽类型或排序后再看。</p>
+          <a class="btn" href="?state=full">清除筛选</a>
+        </div>
+      </div>
+      <div data-state="error">
+        <div class="state">
+          <h3>读取影片列表失败</h3>
+          <p>守护进程返回了错误。确认服务正在运行后重试。</p>
+          <a class="btn" href="?state=full">重试</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 详情 ============ -->
+  <section class="screen" id="item" aria-label="详情">
+    <div class="stage">
+      <img class="stage-img" src="img/hero-detail.jpg" alt="" fetchpriority="high">
+      <div class="stage-scrim"></div>
+      <div class="stage-body">
+        <div class="meta">
+          <span class="figure">2019</span>
+          <span>评分 <span class="figure">8.4</span></span>
+          <span>已完结</span>
+          <span>悬疑</span>
+          <span>动作冒险</span>
+        </div>
+        <h1>长安十二时辰</h1>
+        <p>张小敬出身军伍，后受任为主管侦缉逮捕的官员“不良人”，长期协调维护地方安全工作。靖安司特例委派他戴罪立功、侦破混入城内的可疑人员一案。</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="#item">继续播放 2:44</a>
+          <a class="btn" href="#item">从头播放</a>
+          <a class="btn" href="#item">标记已看</a>
+          <a class="btn" href="#item">收藏</a>
+        </div>
+        <div class="chips" role="group" aria-label="文件版本">
+          <span class="chip">4K HDR</span>
+          <span class="chip">1080p</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="shelf region" style="margin-top: var(--space-2xl)">
+      <div class="section-head"><h2>剧集</h2><span class="count">第 1 季</span></div>
+      <div data-state="full">
+        <div class="list">
+          <article class="list-row episode">
+            <div>
+              <h3><span class="ep-num">1</span>日正大荒落</h3>
+              <p>天保三载，长安城内上元节西市人声鼎沸，一队狼卫趁机冒充商队混入西市，欲图不轨。</p>
+              <div class="progress" style="margin-top: var(--space-xs); max-width: 240px"><i style="width: 100%"></i></div>
+            </div>
+            <div class="figure">45 分钟<br>看到 2:44</div>
+          </article>
+          <article class="list-row episode">
+            <div>
+              <h3><span class="ep-num">2</span>午初阳气炽盛</h3>
+              <p>张小敬想逃出去掌管靖安司，崔器向他透露了李必的真实目的，李必把众人支开，只留下张小敬。</p>
+            </div>
+            <div class="figure">47 分钟</div>
+          </article>
+          <article class="list-row episode">
+            <div>
+              <h3><span class="ep-num">3</span>未时</h3>
+              <p>靖安司查到的线索指向西市的商铺，张小敬带人逐户排查。</p>
+            </div>
+            <div class="figure">46 分钟</div>
+          </article>
+        </div>
+      </div>
+      <div data-state="loading">
+        <div class="list">
+          <div class="list-row episode"><div><div><div class="skeleton skeleton-text" style="width: 40%; margin-bottom: var(--space-xs)"></div><div class="skeleton skeleton-text" style="width: 90%"></div></div><div class="skeleton skeleton-text" style="width: 60px"></div></div>
+          <div class="list-row episode"><div><div><div class="skeleton skeleton-text" style="width: 35%; margin-bottom: var(--space-xs)"></div><div class="skeleton skeleton-text" style="width: 80%"></div></div><div class="skeleton skeleton-text" style="width: 60px"></div></div>
+        </div>
+      </div>
+      <div data-state="empty">
+        <div class="state">
+          <h3>没有找到分集信息</h3>
+          <p>这个条目还没有刮削出剧集。重新扫描或手动匹配后重试。</p>
+          <a class="btn" href="#settings">前往刮削设置</a>
+        </div>
+      </div>
+      <div data-state="error">
+        <div class="state">
+          <h3>读取分集失败</h3>
+          <p>守护进程没有返回剧集列表。确认服务正在运行后重试。</p>
+          <a class="btn" href="?state=full">重试</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 搜索 ============ -->
+  <section class="screen" id="search" aria-label="搜索">
+    <div class="screen-head"><h1>搜索</h1></div>
+    <form class="search-bar" role="search" data-endpoint="">
+      <label for="q" class="meta">关键词</label>
+      <input class="input" id="q" type="search" name="q" placeholder="片名、演职员" autocomplete="off">
+      <button class="btn btn-primary" type="submit">搜索</button>
+    </form>
+    <div class="region">
+      <div data-state="full">
+        <div class="grid">
+          <article class="card"><img class="poster" src="img/poster-12.jpg" alt="" loading="lazy"><h2 class="card-title">北岸来信</h2><p class="card-sub">2022</p></article>
+          <article class="card"><img class="poster" src="img/poster-01.jpg" alt="" loading="lazy"><h2 class="card-title">雾中车站</h2><p class="card-sub">2023</p></article>
+          <article class="card"><img class="poster" src="img/poster-04.jpg" alt="" loading="lazy"><h2 class="card-title">长夜航线</h2><p class="card-sub">2020</p></article>
+        </div>
+      </div>
+      <div data-state="loading">
+        <div class="grid">
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 55%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 40%"></div></div>
+          <div class="card"><div class="skeleton plate plate-poster"></div><div class="skeleton skeleton-text" style="width: 66%"></div></div>
+        </div>
+      </div>
+      <div data-state="empty">
+        <div class="state">
+          <h3>没有匹配的条目</h3>
+          <p>换个关键词，或按片名的一部分再搜一次。</p>
+          <a class="btn" href="?state=full">清空搜索</a>
+        </div>
+      </div>
+      <div data-state="error">
+        <div class="state">
+          <h3>搜索失败</h3>
+          <p>守护进程没有响应。确认服务正在运行后重试。</p>
+          <a class="btn" href="?state=full">重试</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 设置 ============ -->
+  <section class="screen" id="settings" aria-label="设置">
+    <div class="screen-head"><h1>设置</h1></div>
+    <div class="list" style="max-width: 720px">
+      <a class="list-row cat-row" href="#settings-general">
+        <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg></span>
+        <span><h2>常规</h2><p>启动、更新与运行方式</p></span>
+        <span aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 6 6 6-6 6"/></svg></span>
+      </a>
+      <a class="list-row cat-row" href="#settings-general">
+        <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M9 4.5v15"/></svg></span>
+        <span><h2>媒体库</h2><p>媒体目录、刮削与首页外观</p></span>
+        <span aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 6 6 6-6 6"/></svg></span>
+      </a>
+      <a class="list-row cat-row" href="#settings-general">
+        <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="m10 8.5 5.5 3.5-5.5 3.5z"/></svg></span>
+        <span><h2>播放</h2><p>播放器与播放行为</p></span>
+        <span aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 6 6 6-6 6"/></svg></span>
+      </a>
+      <a class="list-row cat-row" href="#settings-general">
+        <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg></span>
+        <span><h2>Emby 插件</h2><p>串流插件连接与状态</p></span>
+        <span aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 6 6 6-6 6"/></svg></span>
+      </a>
+      <a class="list-row cat-row" href="#settings-general">
+        <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13 5l-2 14"/></svg></span>
+        <span><h2>高级</h2><p>直接编辑 YAML 配置</p></span>
+        <span aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 6 6 6-6 6"/></svg></span>
+      </a>
+      <a class="list-row cat-row" href="#settings-general">
+        <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg></span>
+        <span><h2>关于</h2><p>版本、项目与致谢</p></span>
+        <span aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 6 6 6-6 6"/></svg></span>
+      </a>
+    </div>
+  </section>
+
+  <!-- ============ 设置：常规 ============ -->
+  <section class="screen" id="settings-general" aria-label="常规设置">
+    <div class="screen-head"><h1>常规</h1></div>
+    <form data-endpoint="" autocomplete="off">
+      <div class="field">
+        <label for="lang">界面语言</label>
+        <select class="select" id="lang" name="lang">
+          <option>跟随系统</option><option>简体中文</option><option>English</option>
+        </select>
+        <span class="hint">托盘菜单的语言独立于界面语言。</span>
+      </div>
+      <div class="field">
+        <label for="theme">外观</label>
+        <select class="select" id="theme" name="theme">
+          <option>跟随系统</option><option>浅色</option><option>深色</option>
+        </select>
+        <span class="hint">深色会重新推导整套颜色，而不是简单反色。</span>
+      </div>
+      <div class="field">
+        <label for="navpos">导航位置</label>
+        <select class="select" id="navpos" name="navpos">
+          <option>顶栏</option><option>侧栏</option>
+        </select>
+        <span class="hint">窗口宽度不足时侧栏会收进菜单。</span>
+      </div>
+      <div class="field">
+        <label class="switch" for="autostart"><input type="checkbox" id="autostart" name="autostart"> 开机自动启动</label>
+        <span class="hint">以当前用户身份运行，不申请管理员权限。</span>
+      </div>
+      <div class="savebar">
+        <span class="note">设计稿未连接后端：保存不会写入任何配置。</span>
+        <button class="btn" type="reset">撤销修改</button>
+        <button class="btn btn-primary" type="submit">保存并应用</button>
+      </div>
+    </form>
+  </section>
+
+</main>
+
+<div class="nowbar" role="region" aria-label="正在播放">
+  <div>
+    <div class="now-title">长安十二时辰</div>
+    <div class="now-sub">第 1 季 第 1 集</div>
+  </div>
+  <span class="time">2:37</span>
+  <input class="seek" type="range" min="0" max="2700" value="157" aria-label="播放进度">
+  <span class="time">45:00</span>
+  <button class="icon-btn" type="button" aria-label="暂停">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5h3v14H8zM13 5h3v14h-3z"/></svg>
+  </button>
+  <button class="icon-btn" type="button" aria-label="停止">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+  </button>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var params = new URLSearchParams(location.search);
+  var stored = null;
+  try { stored = localStorage.getItem('meowflix-preview-mode'); } catch (e) {}
+  var mode = params.get('mode') || stored || 'dark';
+  if (mode !== 'light' && mode !== 'dark') mode = 'dark';
+  root.dataset.mode = mode;
+  try { localStorage.setItem('meowflix-preview-mode', mode); } catch (e) {}
+  if (params.get('state')) root.dataset.state = params.get('state');
+  root.dataset.bar = params.get('bar') === 'off' ? 'off' : 'on';
+  root.classList.add('js-app');
+
+  var screens = Array.prototype.slice.call(document.querySelectorAll('.screen'));
+  var activeNav = null;
+  document.querySelectorAll('.nav a').forEach(function (a) {
+    a.addEventListener('click', function () { activeNav = a; });
+  });
+  function show(id) {
+    screens.forEach(function (s) { s.classList.toggle('is-active', s.id === id); });
+    var screen = document.getElementById(id);
+    var label = screen ? (screen.getAttribute('aria-label') || '').trim() : '';
+    if (activeNav && activeNav.getAttribute('href') !== '#' + id) activeNav = null;
+    var marked = false;
+    document.querySelectorAll('.nav a').forEach(function (a) {
+      var matches = a.getAttribute('href') === '#' + id;
+      var on = !marked && matches && (activeNav ? activeNav === a : a.textContent.trim() === label);
+      if (on) marked = true;
+      a.setAttribute('aria-current', on ? 'page' : 'false');
+    });
+    syncNav();
+  }
+  function route() {
+    var id = location.hash.replace('#', '') || 'home';
+    if (!document.getElementById(id)) id = 'home';
+    show(id);
+  }
+  function syncNav() {
+    var active = document.querySelector('.screen.is-active');
+    var stage = active ? active.querySelector('.stage') : null;
+    var bar = document.querySelector('.topbar');
+    var over = false;
+    if (stage && bar) over = (window.pageYOffset || document.documentElement.scrollTop) < 4;
+    root.classList.toggle('over-stage', over);
+  }
+  window.addEventListener('hashchange', route);
+  window.addEventListener('scroll', syncNav, { passive: true });
+  window.addEventListener('resize', syncNav);
+  route();
+
+  document.querySelectorAll('.preview a').forEach(function (a) {
+    var url = new URL(a.href, location.href);
+    url.hash = location.hash;
+    a.href = url.pathname + url.search + url.hash;
+    var key = a.dataset.modeLink ? 'mode' : (a.dataset.stateLink ? 'state' : 'bar');
+    a.setAttribute('aria-current', params.get(key) === a.dataset[key + 'Link'] ||
+      (!params.get(key) && a.dataset[key + 'Link'] === (key === 'mode' ? mode : (key === 'bar' ? 'on' : 'full'))) ? 'true' : 'false');
+  });
+
+  document.querySelectorAll('form[data-endpoint=""]').forEach(function (f) {
+    f.addEventListener('submit', function (e) { e.preventDefault(); });
+  });
+})();
+</script>
+</body>
+</html>

@@ -152,6 +152,7 @@ class _App extends ConsumerWidget {
     final router = ref.watch(routerProvider);
     final scheme = ref.watch(effectiveThemeProvider);
     final font = ref.watch(appFontProvider);
+    final i18n = ref.watch(i18nProvider);
     // Apply the optional Mica material when ui.backdrop or the theme changes;
     // the post-frame call covers the value that already exists on first build.
     final backdrop = ref.watch(windowBackdropProvider);
@@ -168,6 +169,11 @@ class _App extends ConsumerWidget {
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
       title: 'MeowFlix',
+      // Built-in menus (text selection, date pickers, ...) follow the app's
+      // language, not the system default; the theme above is separate.
+      locale: Locale(i18n.languageCode),
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('en'), Locale('zh')],
       theme: meowTheme(
         scheme,
         fontFamily: font.family,

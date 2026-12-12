@@ -23,6 +23,7 @@ meowflix.*.yaml
 
 # OS / editor
 .DS_Store
+.idea/
 /cmd/mpvprobe/
 /e2e_test.sh
 /gc_test.sh

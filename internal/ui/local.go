@@ -27,6 +27,7 @@ type LocalLibrary interface {
 	ListItems(scrape.Query) ([]scrape.Item, int, error)
 	GetItem(int64) (*scrape.Item, error)
 	SplitItem(id int64, path string) (*scrape.Item, error)
+	CombineItems(ids []int64) (*scrape.Item, error)
 	Counts(int64) (map[scrape.Kind]int, error)
 	Genres(libraryID int64) ([]string, error)
 	Collections(libraryID int64) ([]scrape.Collection, error)
@@ -131,6 +132,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/image", h.localImage)
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/split", h.localSplit)
+	mux.HandleFunc("POST /api/local/combine", h.localCombine)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
 	mux.HandleFunc("POST /api/local/playstate", h.localPlaystate)
 	mux.HandleFunc("POST /api/local/stop", h.localStop)
@@ -1011,6 +1013,29 @@ func (h *handler) localSplit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	it, err := st.SplitItem(req.ID, req.Path)
+	if err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h.toLocalItem(*it))
+}
+
+// localCombine merges several local movie or episode rows into one
+// multi-version item.
+func (h *handler) localCombine(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.IDs) < 2 {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("combine needs at least two ids"))
+		return
+	}
+	it, err := st.CombineItems(req.IDs)
 	if err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return

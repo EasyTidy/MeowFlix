@@ -312,6 +312,7 @@ class LocalSource implements MediaSource {
       ));
     }
     return MediaInfo(
+      itemId: (json['item_id'] as num?)?.toInt() ?? 0,
       file: json['file'] as String?,
       versions: versions,
       audio: audio,

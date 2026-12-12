@@ -165,6 +165,8 @@ class _MediaCardState extends ConsumerState<MediaCard> {
         close: close,
         canScrape: _localId != null,
         onOpenDetail: () => context.go('/item/${widget.item.id}'),
+        onMultiSelect: () =>
+            ref.read(multiSelectProvider.notifier).start(widget.item.id),
         onIdentify: _identify,
         onRefreshMetadata: _refreshMetadata,
         onAddTo: _addTo,
@@ -188,8 +190,20 @@ class _MediaCardState extends ConsumerState<MediaCard> {
     ].join(' · ');
 
     final open = widget.onTap ?? () => context.go('/item/${widget.item.id}');
+    final selection = ref.watch(multiSelectProvider);
+    final selecting = selection != null;
+    final selected = selecting && selection.contains(widget.item.id);
+    final onTap = selecting
+        ? () => ref.read(multiSelectProvider.notifier).toggle(widget.item.id)
+        : open;
+    final onPlay = selecting ? null : widget.onPlay;
+    final onToggleWatched = selecting ? null : _toggleWatched;
+    final onToggleFavorite = selecting ? null : _toggleFavorite;
+    final onMenu = selecting ? null : _menu;
+
+    final Widget card;
     if (widget.wide) {
-      return LumenWideCard(
+      card = LumenWideCard(
         title: widget.item.title,
         subtitle: subtitle.isEmpty ? null : subtitle,
         ref: widget.item.still ?? widget.item.backdrop ?? widget.item.poster,
@@ -198,30 +212,77 @@ class _MediaCardState extends ConsumerState<MediaCard> {
         favorite: _favorite,
         imageWidth: widget.imageWidth,
         remaining: _remaining(widget.item),
-        onTap: open,
-        onPlay: widget.onPlay,
-        onToggleWatched: _toggleWatched,
-        onToggleFavorite: _toggleFavorite,
-        onMenu: _menu,
-        forceActionsVisible: _menuOpen,
+        onTap: onTap,
+        onPlay: onPlay,
+        onToggleWatched: onToggleWatched,
+        onToggleFavorite: onToggleFavorite,
+        onMenu: onMenu,
+        forceActionsVisible: selecting ? false : _menuOpen,
+        onMenuOpenChanged: _onMenuOpenChanged,
+      );
+    } else {
+      card = LumenPosterCard(
+        title: widget.item.title,
+        subtitle: subtitle.isEmpty ? null : subtitle,
+        ref: widget.item.poster ?? widget.item.still,
+        progress: widget.item.progress,
+        played: _played,
+        favorite: _favorite,
+        imageWidth: widget.imageWidth,
+        onTap: onTap,
+        onPlay: onPlay,
+        onToggleWatched: onToggleWatched,
+        onToggleFavorite: onToggleFavorite,
+        onMenu: onMenu,
+        forceActionsVisible: selecting ? false : _menuOpen,
         onMenuOpenChanged: _onMenuOpenChanged,
       );
     }
-    return LumenPosterCard(
-      title: widget.item.title,
-      subtitle: subtitle.isEmpty ? null : subtitle,
-      ref: widget.item.poster ?? widget.item.still,
-      progress: widget.item.progress,
-      played: _played,
-      favorite: _favorite,
-      imageWidth: widget.imageWidth,
-      onTap: open,
-      onPlay: widget.onPlay,
-      onToggleWatched: _toggleWatched,
-      onToggleFavorite: _toggleFavorite,
-      onMenu: _menu,
-      forceActionsVisible: _menuOpen,
-      onMenuOpenChanged: _onMenuOpenChanged,
+    if (!selecting) return card;
+    return _withSelection(context, card, selected);
+  }
+
+  /// Multi-select chrome: a rounded border and a tick in the poster corner.
+  Widget _withSelection(BuildContext context, Widget card, bool selected) {
+    final p = LumenPalette.of(context);
+    return Stack(
+      children: [
+        card,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: LumenRadius.rMd,
+                border: Border.all(
+                  color: selected ? p.accent : p.hairlineStrong,
+                  width: 2,
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 8,
+          left: 8,
+          child: IgnorePointer(
+            child: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color:
+                    selected ? p.accent : p.surface.withValues(alpha: 0.86),
+                border: Border.all(
+                  color: selected ? p.accent : p.hairlineStrong,
+                ),
+              ),
+              child: selected
+                  ? Icon(Icons.check, size: 15, color: p.onAccent)
+                  : null,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -252,6 +313,7 @@ class _CardMenu extends ConsumerWidget {
     required this.close,
     required this.canScrape,
     required this.onOpenDetail,
+    required this.onMultiSelect,
     required this.onIdentify,
     required this.onRefreshMetadata,
     required this.onAddTo,
@@ -261,6 +323,7 @@ class _CardMenu extends ConsumerWidget {
   final VoidCallback close;
   final bool canScrape;
   final VoidCallback onOpenDetail;
+  final VoidCallback onMultiSelect;
   final VoidCallback onIdentify;
   final VoidCallback onRefreshMetadata;
   final void Function(MediaItem collection) onAddTo;
@@ -288,6 +351,15 @@ class _CardMenu extends ConsumerWidget {
             onTap: () {
               close();
               onOpenDetail();
+            },
+          ),
+          const SizedBox(height: LumenSpace.sm),
+          _MenuRow(
+            icon: Icons.checklist,
+            label: i18n.t('card.multiSelect'),
+            onTap: () {
+              close();
+              onMultiSelect();
             },
           ),
           if (canScrape) ...[

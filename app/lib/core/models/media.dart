@@ -258,6 +258,7 @@ class MediaChapter {
 /// ffprobe is unavailable or the item has no file.
 class MediaInfo {
   const MediaInfo({
+    this.itemId = 0,
     this.file,
     this.versions = const [],
     this.audio = const [],
@@ -265,6 +266,8 @@ class MediaInfo {
     this.probeOk = false,
   });
 
+  /// Row the versions belong to. For a series this is the resume episode.
+  final int itemId;
   final String? file;
   final List<MediaVersion> versions;
   final List<AudioTrack> audio;

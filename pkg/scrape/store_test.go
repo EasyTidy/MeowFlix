@@ -545,3 +545,104 @@ func TestStoreSplitItemSurvivesRescan(t *testing.T) {
 		t.Fatalf("split item deleted on rescan: %+v %v", after, err)
 	}
 }
+
+func TestStoreCombineItemsSurvivesRescan(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "Once Upon a Time in China II", Year: 1992, Paths: []string{"/media/a.mkv"}, State: MatchAuto, TMDBID: 2},
+		{Key: "m:b", Kind: KindMovie, Title: "Once Upon a Time in China III", Year: 1992, Paths: []string{"/media/b.mkv"}, State: MatchAuto, TMDBID: 3},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 2 {
+		t.Fatalf("movies: %+v %v", movies, err)
+	}
+	combined, err := st.CombineItems([]int64{movies[0].ID, movies[1].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(combined.Paths) != 2 {
+		t.Fatalf("combined paths = %+v", combined.Paths)
+	}
+	overrides, err := st.OverriddenPaths(lib.ID)
+	if err != nil || len(overrides) != 2 {
+		t.Fatalf("overrides: %+v %v", overrides, err)
+	}
+
+	// Simulate the next complete scan: both files are split out, so the scan
+	// result has no movie rows; the combined row must survive.
+	scan := &ScanResult{Movies: []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "Once Upon a Time in China II", Paths: []string{"/media/a.mkv"}},
+		{Key: "m:b", Kind: KindMovie, Title: "Once Upon a Time in China III", Paths: []string{"/media/b.mkv"}},
+	}}
+	stripOverriddenPaths(scan, overrides)
+	if len(scan.Movies) != 0 {
+		t.Fatalf("scan not stripped: %+v", scan.Movies)
+	}
+	if err := st.ReplaceItems(lib.ID, scan.All()); err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(after) != 1 || len(after[0].Paths) != 2 {
+		t.Fatalf("combined item lost: %+v %v", after, err)
+	}
+}
+
+func TestStoreCombineAcrossLibraries(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	libA, _ := st.AddLibrary("/media/a", "auto")
+	libB, _ := st.AddLibrary("/media/b", "auto")
+	if err := st.ReplaceItems(libA.ID, []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "Interstellar", Year: 2014, Paths: []string{"/media/a/i.mkv"}, State: MatchAuto, TMDBID: 157336},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(libB.ID, []*Item{
+		{Key: "m:b", Kind: KindMovie, Title: "星际穿越", Year: 2014, Paths: []string{"/media/b/i.mkv"}, State: MatchUnmatched},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 2 {
+		t.Fatalf("movies: %+v %v", movies, err)
+	}
+	// Put the matched row first so it becomes the target.
+	var matched, unmatched int64
+	for _, m := range movies {
+		if m.TMDBID != 0 {
+			matched = m.ID
+		} else {
+			unmatched = m.ID
+		}
+	}
+	combined, err := st.CombineItems([]int64{unmatched, matched})
+	if err != nil {
+		t.Fatalf("combine across libraries: %v", err)
+	}
+	if combined.TMDBID != 157336 || len(combined.Paths) != 2 {
+		t.Fatalf("combined = %+v", combined)
+	}
+	for _, lib := range []int64{libA.ID, libB.ID} {
+		overrides, err := st.OverriddenPaths(lib)
+		if err != nil || len(overrides) != 1 {
+			t.Fatalf("library %d overrides: %+v %v", lib, overrides, err)
+		}
+	}
+	all, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(all) != 1 {
+		t.Fatalf("after combine: %+v %v", all, err)
+	}
+}

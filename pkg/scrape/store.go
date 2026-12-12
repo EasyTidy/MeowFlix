@@ -803,16 +803,17 @@ func (s *Store) GetItem(id int64) (*Item, error) {
 	return &it, nil
 }
 
-// SplitItem detaches one file from a multi-version movie and stores it as its
-// own unmatched item. The path override keeps the scanner from merging it back
-// on the next scan, so the user can identify it separately in the scrape page.
+// SplitItem detaches one file from a multi-version movie or episode and stores
+// it as its own unmatched item. The path override keeps the scanner from
+// merging it back on the next scan, so the user can identify it separately in
+// the scrape page.
 func (s *Store) SplitItem(itemID int64, path string) (*Item, error) {
 	it, err := s.GetItem(itemID)
 	if err != nil {
 		return nil, err
 	}
-	if it.Kind != KindMovie {
-		return nil, fmt.Errorf("scrape: only movie versions can be split")
+	if it.Kind != KindMovie && it.Kind != KindEpisode {
+		return nil, fmt.Errorf("scrape: only movie or episode versions can be split")
 	}
 	index := -1
 	for i, p := range it.Paths {
@@ -851,9 +852,9 @@ func (s *Store) SplitItem(itemID int64, path string) (*Item, error) {
 		return nil, err
 	}
 	res, err := tx.Exec(`INSERT INTO items
-		(library_id, key, kind, title, year, paths, match_state, updated_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		it.LibraryID, key, KindMovie, title, year,
+		(library_id, key, kind, title, year, season, episode, series_key, paths, match_state, updated_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		it.LibraryID, key, it.Kind, title, year, it.Season, it.Episode, it.SeriesKey,
 		jsonString([]string{path}), MatchUnmatched, now, now,
 	)
 	if err != nil {
@@ -876,12 +877,109 @@ func (s *Store) SplitItem(itemID int64, path string) (*Item, error) {
 		ID:        newID,
 		LibraryID: it.LibraryID,
 		Key:       key,
-		Kind:      KindMovie,
+		Kind:      it.Kind,
 		Title:     title,
 		Year:      year,
+		Season:    it.Season,
+		Episode:   it.Episode,
+		SeriesKey: it.SeriesKey,
 		Paths:     []string{path},
 		State:     MatchUnmatched,
 	}, nil
+}
+
+// CombineItems merges several movie or episode rows into one multi-version
+// item. Every path gets a path override so a later rescan keeps the combined
+// versions together instead of recreating the separate rows.
+func (s *Store) CombineItems(ids []int64) (*Item, error) {
+	if len(ids) < 2 {
+		return nil, fmt.Errorf("scrape: pick at least two items to combine")
+	}
+	items := make([]*Item, 0, len(ids))
+	for _, id := range ids {
+		it, err := s.GetItem(id)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, it)
+	}
+	kind := items[0].Kind
+	if kind != KindMovie && kind != KindEpisode {
+		return nil, fmt.Errorf("scrape: only movie or episode versions can be combined")
+	}
+	for _, it := range items {
+		if it.Kind != kind {
+			return nil, fmt.Errorf("scrape: items must share one kind")
+		}
+		if kind == KindEpisode &&
+			(it.SeriesKey != items[0].SeriesKey || it.Season != items[0].Season || it.Episode != items[0].Episode) {
+			return nil, fmt.Errorf("scrape: episodes do not describe the same episode")
+		}
+	}
+	// Prefer a row that already carries matched metadata so combining an
+	// unmatched duplicate keeps the artwork.
+	target := items[0]
+	for _, it := range items[1:] {
+		if target.TMDBID == 0 && it.TMDBID != 0 {
+			target = it
+		}
+	}
+	paths := make([]string, 0, 4)
+	seen := map[string]struct{}{}
+	// A merged file may come from a different library root (the same movie
+	// scanned twice). Its override must live under the library that owns the
+	// path so that library's scan sees it and does not recreate the row.
+	pathLibrary := map[string]int64{}
+	for _, it := range items {
+		for _, p := range it.Paths {
+			if p == "" {
+				continue
+			}
+			pathLibrary[p] = it.LibraryID
+			if _, ok := seen[p]; ok {
+				continue
+			}
+			seen[p] = struct{}{}
+			paths = append(paths, p)
+		}
+	}
+	now := time.Now().Unix()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(
+		`UPDATE items SET paths = ?, updated_at = ? WHERE id = ?`,
+		jsonString(paths), now, target.ID,
+	); err != nil {
+		return nil, err
+	}
+	for _, it := range items {
+		if it.ID == target.ID {
+			continue
+		}
+		if _, err := tx.Exec(`DELETE FROM items WHERE id = ?`, it.ID); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range paths {
+		owner := pathLibrary[p]
+		if owner == 0 {
+			owner = target.LibraryID
+		}
+		if _, err := tx.Exec(
+			`INSERT OR REPLACE INTO path_overrides (path, item_id, library_id) VALUES (?, ?, ?)`,
+			p, target.ID, owner,
+		); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	target.Paths = paths
+	return target, nil
 }
 
 // OverriddenPaths returns the files that were manually split into their own

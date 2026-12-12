@@ -28,6 +28,7 @@ type fixtureLib struct {
 func (fixtureLib) ListItems(scrape.Query) ([]scrape.Item, int, error) { return nil, 0, nil }
 func (fixtureLib) GetItem(int64) (*scrape.Item, error)                { return nil, nil }
 func (fixtureLib) SplitItem(int64, string) (*scrape.Item, error)      { return nil, nil }
+func (fixtureLib) CombineItems([]int64) (*scrape.Item, error)         { return nil, nil }
 func (fixtureLib) Genres(int64) ([]string, error)                     { return nil, nil }
 func (fixtureLib) Collections(int64) ([]scrape.Collection, error)     { return nil, nil }
 func (fixtureLib) Collection(int64) (*scrape.Collection, error)       { return nil, nil }

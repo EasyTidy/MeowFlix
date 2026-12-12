@@ -504,7 +504,8 @@ class _Info extends StatelessWidget {
         ),
         _MediaOptions(
           itemId: item.id,
-          canSplit: item.type == mediaKindMovie,
+          canSplit: item.type == mediaKindMovie ||
+              item.type == mediaKindSeries,
           onChanged: onMediaChoice,
         ),
         if (item.overview != null && item.overview!.isNotEmpty) ...[
@@ -610,7 +611,9 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    final id = int.tryParse(widget.itemId);
+    // A series' versions belong to the resume episode; the probe document
+    // reports that row so the split targets the episode, not the series.
+    final id = info.itemId != 0 ? info.itemId : int.tryParse(widget.itemId);
     if (id == null) return;
     try {
       await ref.read(apiClientProvider).post<void>(

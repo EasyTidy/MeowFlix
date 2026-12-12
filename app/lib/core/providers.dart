@@ -98,6 +98,30 @@ class NavHistory extends Notifier<List<String>> {
   }
 }
 
+/// Cards selected in the grid's multi-select mode; null = inactive. Every
+/// MediaCard watches it so a tap toggles the card instead of opening it, and
+/// the shell floats the action bar while it is non-null.
+final multiSelectProvider = NotifierProvider<MultiSelectNotifier, Set<String>?>(
+  MultiSelectNotifier.new,
+);
+
+class MultiSelectNotifier extends Notifier<Set<String>?> {
+  @override
+  Set<String>? build() => null;
+
+  void start(String id) => state = {id};
+
+  void toggle(String id) {
+    final current = state;
+    if (current == null) return;
+    final next = {...current};
+    if (!next.remove(id)) next.add(id);
+    state = next;
+  }
+
+  void clear() => state = null;
+}
+
 /// Whether the side navigation rail is collapsed to icons only. The title bar
 /// toggles it; the rail and its search icon read it.
 final sideNavCollapsedProvider = NotifierProvider<SideNavCollapsed, bool>(
