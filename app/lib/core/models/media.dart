@@ -353,6 +353,8 @@ class ItemQuery {
     this.yearTo,
     this.ratingMin,
     this.favorite = false,
+    this.playStatus,
+    this.certification,
   });
 
   final String? kind; // movies | tv
@@ -371,6 +373,12 @@ class ItemQuery {
   final double? ratingMin;
   final bool favorite;
 
+  /// unplayed | progress | played, or null for any.
+  final String? playStatus;
+
+  /// Exact certification (PG-13, TV-14, ...), or null for any.
+  final String? certification;
+
   ItemQuery copyWith({
     String? kind,
     String? genre,
@@ -383,6 +391,8 @@ class ItemQuery {
     int? yearTo,
     double? ratingMin,
     bool? favorite,
+    String? playStatus,
+    String? certification,
   }) =>
       ItemQuery(
         kind: kind ?? this.kind,
@@ -396,6 +406,8 @@ class ItemQuery {
         yearTo: yearTo ?? this.yearTo,
         ratingMin: ratingMin ?? this.ratingMin,
         favorite: favorite ?? this.favorite,
+        playStatus: playStatus ?? this.playStatus,
+        certification: certification ?? this.certification,
       );
 
   Map<String, dynamic> toQuery() => {
@@ -410,5 +422,7 @@ class ItemQuery {
         if (yearTo != null) 'year_to': yearTo,
         if (ratingMin != null) 'rating_min': ratingMin,
         if (favorite) 'favorite': 1,
+        if (playStatus != null) 'play': playStatus,
+        if (certification != null) 'certification': certification,
       };
 }

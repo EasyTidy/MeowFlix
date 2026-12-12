@@ -38,6 +38,8 @@ class LocalSource implements MediaSource {
         if (q.yearTo != null) 'year_to': q.yearTo,
         if (q.ratingMin != null) 'rating_min': q.ratingMin,
         if (q.favorite) 'favorite': 1,
+        if (q.playStatus != null) 'play': q.playStatus,
+        if (q.certification != null) 'certification': q.certification,
         'start': q.offset,
         'limit': q.limit,
       };

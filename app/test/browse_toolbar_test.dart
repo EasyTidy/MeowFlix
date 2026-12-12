@@ -1,0 +1,115 @@
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' hide Page;
+import 'package:meowflix_ui/core/api/api_client.dart';
+import 'package:meowflix_ui/core/i18n/i18n.dart';
+import 'package:meowflix_ui/core/image/image_cache.dart' as app;
+import 'package:meowflix_ui/core/models/media.dart';
+import 'package:meowflix_ui/core/providers.dart';
+import 'package:meowflix_ui/core/source/media_source.dart';
+import 'package:meowflix_ui/core/theme/tokens.dart';
+import 'package:meowflix_ui/features/browse/browse_page.dart';
+
+class _NullCache extends app.ImageCache {
+  _NullCache() : super(ApiClient(baseUrl: 'http://test/', language: 'zh'));
+
+  @override
+  Future<Uint8List?> load(Uri uri) async => null;
+}
+
+class _FakeSort extends BrowseSortNotifier {
+  @override
+  Future<String> build() async => 'title';
+
+  @override
+  Future<void> set(String sort) async {}
+}
+
+class _FakeSource extends EmptyMediaSource {
+  final played = <String>[];
+
+  @override
+  Future<Page<MediaItem>> items(ItemQuery query) async => const Page(
+        items: [
+          MediaItem(id: '1', title: 'First'),
+          MediaItem(id: '2', title: 'Second'),
+        ],
+        total: 2,
+        offset: 0,
+      );
+
+  @override
+  Future<void> play(
+    String id, {
+    bool fromStart = false,
+    String? path,
+    int audio = 0,
+  }) async {
+    played.add(id);
+  }
+}
+
+Future<(ProviderContainer, _FakeSource)> _pump(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1400, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final source = _FakeSource();
+  final container = ProviderContainer(
+    overrides: [
+      i18nProvider.overrideWithValue(I18n('zh')),
+      mediaSourceProvider.overrideWithValue(source),
+      app.imageCacheProvider.overrideWithValue(_NullCache()),
+      browseSortProvider.overrideWith(() => _FakeSort()),
+      localGenresProvider.overrideWith((ref) async => ['动作']),
+      localCertificationsProvider.overrideWith((ref) async => ['PG-13']),
+      browseTotalProvider.overrideWith((ref, kind) async => 2),
+    ],
+  );
+  addTearDown(container.dispose);
+  container.read(sourceModeProvider.notifier).set(SourceMode.lib);
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: meowTheme(MeowTheme.darkWarm),
+        home: const Scaffold(
+          body: BrowsePage(titleKey: 'page.movies', kind: 'movies'),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return (container, source);
+}
+
+void main() {
+  testWidgets('the sort menu offers runtime and last played', (tester) async {
+    await _pump(tester);
+    await tester.tap(find.text('标题'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放时长'), findsOneWidget);
+    expect(find.text('播放日期'), findsOneWidget);
+  });
+
+  testWidgets('the filter dialog offers play status and certification',
+      (tester) async {
+    await _pump(tester);
+    await tester.tap(find.text('筛选'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放状态'), findsOneWidget);
+    expect(find.text('分级'), findsOneWidget);
+    expect(find.text('未看'), findsNothing); // closed select shows only "任何"
+    expect(find.text('任何'), findsOneWidget);
+  });
+
+  testWidgets('shuffle plays one of the loaded items', (tester) async {
+    final (_, source) = await _pump(tester);
+    await tester.tap(find.byIcon(Icons.shuffle));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(source.played, hasLength(1));
+    expect(source.played.single, anyOf('1', '2'));
+  });
+}

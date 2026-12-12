@@ -1,11 +1,12 @@
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/i18n.dart';
-import '../../core/image/image_cache.dart';
 import '../../core/media_actions.dart';
 import '../../core/models/media.dart';
+import '../../core/source/local_source.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
@@ -24,6 +25,8 @@ class _Filters {
     this.year = 'all',
     this.rating = 'all',
     this.favorite = false,
+    this.playStatus = 'any',
+    this.certification = '',
   });
 
   final String? genre;
@@ -31,11 +34,19 @@ class _Filters {
   final String rating;
   final bool favorite;
 
+  /// any | unplayed | progress | played.
+  final String playStatus;
+
+  /// Empty = any certification.
+  final String certification;
+
   int get count =>
       (genre != null ? 1 : 0) +
       (year != 'all' ? 1 : 0) +
       (rating != 'all' ? 1 : 0) +
-      (favorite ? 1 : 0);
+      (favorite ? 1 : 0) +
+      (playStatus != 'any' ? 1 : 0) +
+      (certification.isNotEmpty ? 1 : 0);
 
   bool get active => count > 0;
 }
@@ -74,7 +85,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
 
   /// Filter state for the Movies/TV toolbar; genre pages fix it in the URL.
   _Filters _filters = const _Filters();
-  bool _listView = false;
+  bool _wideView = false;
 
   /// Rebuilt on every build so the scroll listener can use the same query.
   late BrowseQuery _query;
@@ -107,6 +118,9 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
       ratingMin:
           _filters.rating == 'all' ? null : double.tryParse(_filters.rating),
       favorite: _filters.favorite,
+      playStatus: _filters.playStatus == 'any' ? null : _filters.playStatus,
+      certification:
+          _filters.certification.isEmpty ? null : _filters.certification,
     );
   }
 
@@ -146,6 +160,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
     I18n i18n,
     String sort,
     List<String> genres,
+    List<String> certifications,
   ) async {
     await showDialog<void>(
       context: context,
@@ -153,10 +168,46 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
         kind: widget.kind,
         sort: sort,
         genres: genres,
+        certifications: certifications,
         initial: _filters,
         onChanged: _applyFilters,
       ),
     );
+  }
+
+  /// Shuffle: the local library picks server-side under the current filters;
+  /// a media server can only shuffle what the grid already loaded.
+  Future<void> _randomPlay(I18n i18n) async {
+    MediaItem? item;
+    if (ref.read(useLibSourceProvider)) {
+      final state = ref.read(browseGridProvider(_query));
+      if (state.items.isNotEmpty) {
+        item = state.items[Random().nextInt(state.items.length)];
+      }
+    } else {
+      try {
+        final json = await ref.read(apiClientProvider).get<Map<String, dynamic>>(
+              'api/local/random',
+              query: LocalSource.apiQuery(_query.itemQuery),
+            );
+        item = LocalSource.fromJson(json);
+      } on Object catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$error')));
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
+    if (item == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(i18n.t('filter.randomEmpty'))));
+      return;
+    }
+    await playMedia(context, ref, item);
   }
 
   @override
@@ -176,6 +227,10 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
     final state = ref.watch(browseGridProvider(_query));
     final genres = _filterable
         ? ref.watch(localGenresProvider).asData?.value ?? const <String>[]
+        : const <String>[];
+    final certifications = _filterable
+        ? ref.watch(localCertificationsProvider).asData?.value ??
+              const <String>[]
         : const <String>[];
     final total = ref.watch(browseTotalProvider(widget.kind)).asData?.value;
 
@@ -213,15 +268,22 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
                   _FilterControl(
                     i18n: i18n,
                     filters: _filters,
-                    onTap: () => _openFilters(i18n, sort, genres),
+                    onTap: () =>
+                        _openFilters(i18n, sort, genres, certifications),
+                  ),
+                  const SizedBox(width: 8),
+                  _ToolbarControl(
+                    icon: Icons.shuffle,
+                    label: i18n.t('filter.random'),
+                    onTap: () => _randomPlay(i18n),
                   ),
                   const SizedBox(width: 8),
                   _ToolbarDivider(),
                   const SizedBox(width: 8),
                   _ViewToggle(
-                    list: _listView,
+                    wide: _wideView,
                     i18n: i18n,
-                    onChanged: (list) => setState(() => _listView = list),
+                    onChanged: (wide) => setState(() => _wideView = wide),
                   ),
                   const SizedBox(width: 12),
                   _CountText(
@@ -253,17 +315,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
             },
           ),
           const SizedBox(height: 12),
-          Expanded(
-            child: _listView
-                ? _ListView(
-                    state: state,
-                    i18n: i18n,
-                    scroll: _scroll,
-                    onRetry: () =>
-                        ref.read(browseGridProvider(_query).notifier).refresh(),
-                  )
-                : _gridBody(state, i18n),
-          ),
+          Expanded(child: _gridBody(state, i18n)),
         ],
       ),
     );
@@ -275,7 +327,14 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
     return GridView.builder(
       controller: _scroll,
       padding: const EdgeInsets.only(bottom: 24),
-      gridDelegate: meowGridDelegate,
+      gridDelegate: _wideView
+          ? const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 380,
+              mainAxisSpacing: 24,
+              crossAxisSpacing: 16,
+              childAspectRatio: 1.5,
+            )
+          : meowGridDelegate,
       itemCount: state.items.length + (state.loading ? 1 : 0),
       itemBuilder: (context, index) {
         if (index >= state.items.length) {
@@ -290,6 +349,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
         final item = state.items[index];
         return MediaCard(
           item: item,
+          wide: _wideView,
           onPlay: () => playMedia(context, ref, item),
         );
       },
@@ -427,6 +487,8 @@ String _sortLabel(I18n i18n, String sort) => switch (sort) {
       'updated' => i18n.t('sort.updated'),
       'year' => i18n.t('sort.year'),
       'rating' => i18n.t('sort.rating'),
+      'runtime' => i18n.t('sort.runtime'),
+      'lastplayed' => i18n.t('sort.lastPlayed'),
       _ => i18n.t('sort.title'),
     };
 
@@ -471,6 +533,8 @@ class _SortControl extends StatelessWidget {
               ('title', i18n.t('sort.title')),
               ('year', i18n.t('sort.year')),
               ('rating', i18n.t('sort.rating')),
+              ('runtime', i18n.t('sort.runtime')),
+              ('lastplayed', i18n.t('sort.lastPlayed')),
             ])
               _MenuOption(
                 label: label,
@@ -619,15 +683,15 @@ class _ToolbarDivider extends StatelessWidget {
   }
 }
 
-/// Grid / list switch, a rounded two-button segment.
+/// Portrait / wide-card switch, a rounded two-button segment.
 class _ViewToggle extends StatelessWidget {
   const _ViewToggle({
-    required this.list,
+    required this.wide,
     required this.i18n,
     required this.onChanged,
   });
 
-  final bool list;
+  final bool wide;
   final I18n i18n;
   final ValueChanged<bool> onChanged;
 
@@ -647,14 +711,14 @@ class _ViewToggle extends StatelessWidget {
         children: [
           _ViewButton(
             icon: Icons.grid_view_rounded,
-            tooltip: i18n.t('view.grid'),
-            selected: !list,
+            tooltip: i18n.t('view.portrait'),
+            selected: !wide,
             onTap: () => onChanged(false),
           ),
           _ViewButton(
-            icon: Icons.view_list_rounded,
-            tooltip: i18n.t('view.list'),
-            selected: list,
+            icon: Icons.view_agenda_outlined,
+            tooltip: i18n.t('view.wide'),
+            selected: wide,
             onTap: () => onChanged(true),
           ),
         ],
@@ -711,6 +775,7 @@ class _FilterDialog extends ConsumerStatefulWidget {
     required this.kind,
     required this.sort,
     required this.genres,
+    required this.certifications,
     required this.initial,
     required this.onChanged,
   });
@@ -718,6 +783,7 @@ class _FilterDialog extends ConsumerStatefulWidget {
   final String kind;
   final String sort;
   final List<String> genres;
+  final List<String> certifications;
   final _Filters initial;
   final ValueChanged<_Filters> onChanged;
 
@@ -730,12 +796,16 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
   late String _year = widget.initial.year;
   late String _rating = widget.initial.rating;
   late bool _favorite = widget.initial.favorite;
+  late String _playStatus = widget.initial.playStatus;
+  late String _certification = widget.initial.certification;
 
   _Filters get _filters => _Filters(
         genre: _genre,
         year: _year,
         rating: _rating,
         favorite: _favorite,
+        playStatus: _playStatus,
+        certification: _certification,
       );
 
   BrowseQuery get _query {
@@ -748,6 +818,8 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
       yearTo: to,
       ratingMin: _rating == 'all' ? null : double.tryParse(_rating),
       favorite: _favorite,
+      playStatus: _playStatus == 'any' ? null : _playStatus,
+      certification: _certification.isEmpty ? null : _certification,
     );
   }
 
@@ -860,6 +932,42 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
                     SizedBox(
                       width: 230,
                       child: _Field(
+                        label: i18n.t('filter.playStatus'),
+                        child: LumenSelect<String>(
+                          value: _playStatus,
+                          options: [
+                            ('any', i18n.t('filter.statusAny')),
+                            ('unplayed', i18n.t('filter.statusUnplayed')),
+                            ('progress', i18n.t('filter.statusProgress')),
+                            ('played', i18n.t('filter.statusPlayed')),
+                          ],
+                          onChanged: (value) {
+                            _playStatus = value;
+                            _update();
+                          },
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 230,
+                      child: _Field(
+                        label: i18n.t('filter.certification'),
+                        child: LumenSelect<String>(
+                          value: _certification,
+                          options: [
+                            ('', i18n.t('filter.anyCertification')),
+                            for (final c in widget.certifications) (c, c),
+                          ],
+                          onChanged: (value) {
+                            _certification = value;
+                            _update();
+                          },
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 230,
+                      child: _Field(
                         label: i18n.t('filter.favorite'),
                         child: Align(
                           alignment: Alignment.centerLeft,
@@ -901,6 +1009,8 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
                             _year = 'all';
                             _rating = 'all';
                             _favorite = false;
+                            _playStatus = 'any';
+                            _certification = '';
                             _update();
                           }
                         : null,
@@ -949,179 +1059,6 @@ class _Field extends StatelessWidget {
         ),
         child,
       ],
-    );
-  }
-}
-
-/// The list view: one row per item with poster, title, meta and stats.
-class _ListView extends StatelessWidget {
-  const _ListView({
-    required this.state,
-    required this.i18n,
-    required this.scroll,
-    required this.onRetry,
-  });
-
-  final GridState state;
-  final I18n i18n;
-  final ScrollController scroll;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    if (state.items.isEmpty) {
-      if (state.loading) {
-        return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-      }
-      if (state.error != null) {
-        return MessageView(
-          icon: Icons.cloud_off_outlined,
-          text: i18n.t('common.loadFailed'),
-          detail: state.error,
-          action: TextButton(onPressed: onRetry, child: Text(i18n.t('common.retry'))),
-        );
-      }
-      return MessageView(
-        icon: Icons.movie_filter_outlined,
-        text: i18n.t('grid.empty'),
-        detail: i18n.t('grid.emptyHint'),
-      );
-    }
-    return ListView.builder(
-      controller: scroll,
-      padding: const EdgeInsets.only(bottom: 24, top: 4),
-      itemCount: state.items.length + (state.loading ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index >= state.items.length) {
-          return const Padding(
-            padding: EdgeInsets.all(24),
-            child: Center(
-              child: SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            ),
-          );
-        }
-        return _ListRow(item: state.items[index], i18n: i18n);
-      },
-    );
-  }
-}
-
-class _ListRow extends StatefulWidget {
-  const _ListRow({required this.item, required this.i18n});
-
-  final MediaItem item;
-  final I18n i18n;
-
-  @override
-  State<_ListRow> createState() => _ListRowState();
-}
-
-class _ListRowState extends State<_ListRow> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = LumenPalette.of(context);
-    final item = widget.item;
-    final meta = [
-      if (item.year != null) '${item.year}',
-      ...item.genres.take(2),
-    ].join(' · ');
-    final runtime = item.runtimeMinutes;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => context.go('/item/${item.id}'),
-        child: Container(
-          height: 72,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: _hover ? p.surface : Colors.transparent,
-            borderRadius: LumenRadius.rSm,
-          ),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: LumenRadius.rXs,
-                child: MeowImage(
-                  ref: item.poster ?? item.still,
-                  width: 48,
-                  height: 68,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: LumenType.body.copyWith(
-                        color: p.textPrimary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (meta.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        meta,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: LumenType.caption.copyWith(color: p.textTertiary),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (item.rating case final rating?) ...[
-                Icon(Icons.star_rounded, size: 15, color: p.star),
-                const SizedBox(width: 4),
-                Text(
-                  rating.toStringAsFixed(1),
-                  style: LumenType.numeric.copyWith(color: p.textSecondary),
-                ),
-                const SizedBox(width: 16),
-              ],
-              if (item.progress > 0)
-                Container(
-                  width: 72,
-                  height: 3,
-                  decoration: BoxDecoration(
-                    color: p.textPrimary.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                  alignment: Alignment.centerLeft,
-                  child: FractionallySizedBox(
-                    widthFactor: item.progress,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: p.accent,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                ),
-              if (runtime != null && runtime > 0) ...[
-                const SizedBox(width: 14),
-                Text(
-                  widget.i18n.t('detail.minutes', {'n': runtime}),
-                  style: LumenType.numeric.copyWith(color: p.textSecondary),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

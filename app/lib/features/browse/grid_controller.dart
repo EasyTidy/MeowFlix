@@ -14,6 +14,8 @@ class BrowseQuery {
     this.yearTo,
     this.ratingMin,
     this.favorite = false,
+    this.playStatus,
+    this.certification,
   });
 
   /// recent | movies | tv | genre | collections
@@ -27,6 +29,8 @@ class BrowseQuery {
   final int? yearTo;
   final double? ratingMin;
   final bool favorite;
+  final String? playStatus;
+  final String? certification;
 
   ItemQuery _filters({String? kind}) => ItemQuery(
         kind: kind,
@@ -36,6 +40,8 @@ class BrowseQuery {
         yearTo: yearTo,
         ratingMin: ratingMin,
         favorite: favorite,
+        playStatus: playStatus,
+        certification: certification,
       );
 
   ItemQuery get itemQuery => switch (kind) {
@@ -56,11 +62,22 @@ class BrowseQuery {
       other.yearFrom == yearFrom &&
       other.yearTo == yearTo &&
       other.ratingMin == ratingMin &&
-      other.favorite == favorite;
+      other.favorite == favorite &&
+      other.playStatus == playStatus &&
+      other.certification == certification;
 
   @override
-  int get hashCode =>
-      Object.hash(kind, genre, sort, yearFrom, yearTo, ratingMin, favorite);
+  int get hashCode => Object.hash(
+        kind,
+        genre,
+        sort,
+        yearFrom,
+        yearTo,
+        ratingMin,
+        favorite,
+        playStatus,
+        certification,
+      );
 }
 
 class GridState {

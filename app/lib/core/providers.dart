@@ -502,7 +502,14 @@ final browseSortProvider = AsyncNotifierProvider<BrowseSortNotifier, String>(
 );
 
 class BrowseSortNotifier extends AsyncNotifier<String> {
-  static const sorts = {'title', 'updated', 'year', 'rating'};
+  static const sorts = {
+    'title',
+    'updated',
+    'year',
+    'rating',
+    'runtime',
+    'lastplayed',
+  };
 
   @override
   Future<String> build() async {
@@ -589,6 +596,17 @@ final browseTotalProvider = FutureProvider.family<int, String>((
       .items(ItemQuery(kind: kind, limit: 1));
   return page.total ?? 0;
 }, dependencies: [mediaSourceProvider, sessionProvider]);
+
+/// Distinct certifications in the local index, for the filter dialog.
+final localCertificationsProvider = FutureProvider.autoDispose<List<String>>((
+  ref,
+) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/local/certifications');
+  final list = json['certifications'];
+  return list is List ? list.whereType<String>().toList() : const [];
+}, dependencies: [apiClientProvider, sessionProvider]);
 
 /// Distinct genres in the local index, for the Movies/TV filter bar.
 final localGenresProvider = FutureProvider.autoDispose<List<String>>((ref) async {
