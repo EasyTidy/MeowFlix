@@ -76,7 +76,7 @@ class TopNav extends ConsumerWidget {
     final tint = ref.watch(stageTintProvider);
     final follow = status?.ambient == 'follow';
     final gradientBase = follow && tint != null
-        ? Color.lerp(tokens.headerBg, tint, 0.32)!
+        ? Color.lerp(tokens.headerBg, tint, 0.55)!
         : tokens.headerBg;
     final barColor = mica || frosted
         ? tokens.headerBg.withValues(alpha: LumenMaterial.micaChromeAlpha)

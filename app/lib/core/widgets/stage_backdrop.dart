@@ -299,8 +299,9 @@ class _StageBackdropState extends ConsumerState<StageBackdrop> {
     // Follow the artwork's dominant colour for the long fade, ending on the
     // page colour so the content area still matches the rest of the shell.
     final tint = widget.tint;
-    final fadeBase =
-        tint == null ? p.canvas : Color.lerp(p.canvas, tint, 0.45)!;
+    // The sampled tint already carries the page's lightness, so it is used
+    // directly; blending it into the canvas made dark stills look unchanged.
+    final fadeBase = tint ?? p.canvas;
 
     // During a billboard cross-fade the outgoing slide keeps its own baked
     // copy; only paint this one when it belongs to the current artwork.

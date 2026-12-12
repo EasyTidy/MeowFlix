@@ -168,7 +168,7 @@ void main() {
     Uint8List pixels(List<List<int>> rgba) =>
         Uint8List.fromList([for (final p in rgba) ...p]);
 
-    test('averages a saturated artwork', () {
+    test('keeps a saturated artwork hue at the fixed dark lightness', () {
       final red = pixels([
         [255, 0, 0, 255],
         [255, 0, 0, 255],
@@ -176,8 +176,45 @@ void main() {
         [255, 0, 0, 255],
       ]);
       final color = ambientColorFromRgba(red, width: 2, height: 2)!;
-      expect((color.r * 255).round(), greaterThan(240));
-      expect((color.g * 255).round(), lessThan(15));
+      // Red hue: red leads, green and blue stay equal and muted.
+      expect((color.r * 255).round(), greaterThan((color.g * 255).round()));
+      expect(
+        (color.g * 255).round(),
+        closeTo((color.b * 255).round(), 2),
+      );
+      // The fade is dark, but not the raw near-black average.
+      expect(color.b, lessThan(0.4));
+    });
+
+    test('lifts a dark still to a visible tint', () {
+      // A dark green-grey still: the raw average is #1F2823, which used to
+      // vanish into the page. The normalised tint keeps the hue and is
+      // noticeably lighter than the canvas.
+      final dark = pixels([
+        [31, 40, 35, 255],
+        [31, 40, 35, 255],
+        [31, 40, 35, 255],
+        [31, 40, 35, 255],
+      ]);
+      final color = ambientColorFromRgba(dark, width: 2, height: 2)!;
+      expect((color.g * 255).round(), greaterThan((color.r * 255).round()));
+      expect((color.r * 255).round(), greaterThan(0x0F));
+    });
+
+    test('light mode produces a light tint', () {
+      final green = pixels([
+        [30, 120, 60, 255],
+        [30, 120, 60, 255],
+        [30, 120, 60, 255],
+        [30, 120, 60, 255],
+      ]);
+      final color = ambientColorFromRgba(
+        green,
+        width: 2,
+        height: 2,
+        light: true,
+      )!;
+      expect(color.computeLuminance(), greaterThan(0.6));
     });
 
     test('skips letterbox black and title white', () {

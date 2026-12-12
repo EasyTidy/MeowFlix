@@ -1287,3 +1287,24 @@ Dart 3.14 在中文 Windows 上把系统版本报告为 `"Windows 11 专业版" 
 | `flutter analyze --no-pub` | No issues |
 | `flutter test --no-pub` | 154 / 154 通过 |
 | 真机（Windows 11 26300） | 输入框/下拉与卡片、云母融为一体，文字对比度不变 |
+
+### 37.4 「跟随封面」取不到可见颜色
+
+原因有两层：
+
+1. `ambientColorFromRgba` 返回的是整张剧照的 **RGB 平均值**。电影剧照大多偏暗，平均值接近黑色（实测一张剧照是 `#1F2823`）；再以 45% 混进 `#0F0F0F` 的画布后，几乎看不出变化。
+2. 旧网页版的 `computePalette` 并不是直接用平均值，而是把平均值转成 HSL，**固定亮度**（暗色 0.185 / 亮色 0.88）、把饱和度压到 10%–32%，只保留作品色相。
+
+现在按旧版算法修正：
+
+- 采样权重改为「离中间调 0.45 越近权重越高」，跳过近黑/近白；
+- 平均值转 HSL 后固定亮度、钳制饱和度；`ambientColorProvider` 读取 `effectiveThemeProvider`，暗色给深色 tint、亮色给浅色 tint；
+- 舞台渐变直接用 tint 作为 `fadeBase`（不再先和画布混 45%），顶栏的 tint 混合比例由 0.32 提到 0.55；
+- 单测覆盖：纯红保留红色相且为深色、暗色剧照能得到比画布亮的 tint、亮色模式得到浅色 tint。
+
+真机（首页 Batman 剧照）确认渐变区出现明显的红紫色调，随首页轮播切换。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 156 / 156 通过 |
