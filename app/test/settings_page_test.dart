@@ -11,6 +11,7 @@ import 'package:meowflix_ui/core/source/media_source.dart';
 import 'package:meowflix_ui/core/theme/tokens.dart';
 import 'package:meowflix_ui/core/widgets/lumen.dart';
 import 'package:meowflix_ui/features/settings/general_page.dart';
+import 'package:meowflix_ui/features/settings/library_page.dart';
 import 'package:meowflix_ui/features/settings/nav_page.dart';
 import 'package:meowflix_ui/features/settings/settings_page.dart';
 import 'package:meowflix_ui/features/settings/settings_widgets.dart';
@@ -252,6 +253,49 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('· 未连接'), findsNothing);
+  });
+
+  testWidgets('nav entries and home shelves reorder by grip, not by arrows',
+      (tester) async {
+    tester.view.physicalSize = const Size(1100, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final container = ProviderContainer(
+      overrides: [
+        i18nProvider.overrideWithValue(I18n('zh')),
+        configProvider.overrideWith((ref) async => _config),
+        statusProvider.overrideWith(_OfflineStatus.new),
+        localGenreCountsProvider.overrideWith((ref) async => const []),
+        localShelvesProvider.overrideWith((ref) async => const {}),
+        localGenresProvider.overrideWith((ref) async => const []),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    Future<void> pump(Widget page) async {
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: meowTheme(MeowTheme.darkWarm),
+            home: Scaffold(body: page),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await pump(const NavSettingsPage());
+    expect(find.byIcon(Icons.keyboard_arrow_up), findsNothing);
+    // Four entries reorder; home and search stay pinned.
+    expect(find.byIcon(Icons.drag_indicator), findsNWidgets(4));
+
+    await pump(const LibrarySettingsPage());
+    expect(find.byIcon(Icons.keyboard_arrow_up), findsNothing);
+    // Continue, recent, favorites, collections and top rated.
+    expect(find.byIcon(Icons.drag_indicator), findsNWidgets(5));
   });
 
   testWidgets('the genre picker flips above the trigger near the window bottom',

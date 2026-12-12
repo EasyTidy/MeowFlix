@@ -100,11 +100,17 @@ class SettingsSection extends ConsumerWidget {
   const SettingsSection({
     super.key,
     required this.title,
-    required this.children,
+    this.children = const [],
+    this.body,
   });
 
   final String title;
   final List<Widget> children;
+
+  /// Replaces the default row column, for sections that lay their rows out
+  /// themselves (a reorderable list, for instance). The body draws its own
+  /// dividers and horizontal insets.
+  final Widget? body;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -146,20 +152,21 @@ class SettingsSection extends ConsumerWidget {
               borderRadius: LumenRadius.rMd,
               border: Border.all(color: border),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (index, child) in children.indexed) ...[
-                  if (index > 0) Container(height: 1, color: divider),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: SettingsMetrics.cardPadding,
-                    ),
-                    child: child,
-                  ),
-                ],
-              ],
-            ),
+            child: body ??
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (index, child) in children.indexed) ...[
+                      if (index > 0) Container(height: 1, color: divider),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: SettingsMetrics.cardPadding,
+                        ),
+                        child: child,
+                      ),
+                    ],
+                  ],
+                ),
           ),
         ],
       ),
@@ -265,6 +272,165 @@ class SettingsRow extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// A reorderable run of settings rows. [leading] and [trailing] rows stay
+/// pinned; only the rows built by [itemBuilder] move, and only when dragged
+/// by the [SettingsDragHandle] they put in their leading slot.
+class SettingsReorder extends ConsumerWidget {
+  const SettingsReorder({
+    super.key,
+    required this.itemCount,
+    required this.itemKey,
+    required this.itemBuilder,
+    required this.onReorderItem,
+    this.leading = const [],
+    this.trailing = const [],
+  });
+
+  final int itemCount;
+
+  /// A stable key per item. Index-based keys would rebuild every row on each
+  /// move and break the drag animation.
+  final Key Function(int index) itemKey;
+
+  final Widget Function(BuildContext context, int index) itemBuilder;
+
+  /// [newIndex] is already adjusted for the lifted row (Flutter's
+  /// `onReorderItem` contract), so callers insert it as-is.
+  final void Function(int oldIndex, int newIndex) onReorderItem;
+  final List<Widget> leading;
+  final List<Widget> trailing;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = LumenPalette.of(context);
+    final mica = ref.watch(micaEnabledProvider);
+    final brightness = Theme.of(context).brightness;
+    final divider = mica
+        ? LumenMaterial.micaCardDivider(brightness)
+        : p.hairline;
+
+    Widget row(Widget child, {required bool divided}) => Container(
+          decoration: divided
+              ? BoxDecoration(
+                  border: Border(bottom: BorderSide(color: divider)),
+                )
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: SettingsMetrics.cardPadding,
+            ),
+            child: child,
+          ),
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, child) in leading.indexed)
+          row(
+            child,
+            divided: i < leading.length - 1 ||
+                itemCount > 0 ||
+                trailing.isNotEmpty,
+          ),
+        if (itemCount > 0)
+          ReorderableListView.builder(
+            shrinkWrap: true,
+            primary: false,
+            physics: const NeverScrollableScrollPhysics(),
+            buildDefaultDragHandles: false,
+            itemCount: itemCount,
+            proxyDecorator: (child, index, animation) =>
+                _DragProxy(animation: animation, child: child),
+            onReorderItem: onReorderItem,
+            itemBuilder: (context, index) => Container(
+              key: itemKey(index),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: index < itemCount - 1 || trailing.isNotEmpty
+                        ? divider
+                        : Colors.transparent,
+                  ),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: SettingsMetrics.cardPadding,
+                ),
+                child: itemBuilder(context, index),
+              ),
+            ),
+          ),
+        for (final (i, child) in trailing.indexed)
+          row(child, divided: i < trailing.length - 1),
+      ],
+    );
+  }
+}
+
+/// The grip a reorderable row puts in its leading slot. It is the whole drag
+/// surface, so switches and dropdowns elsewhere in the row keep working.
+class SettingsDragHandle extends StatelessWidget {
+  const SettingsDragHandle({super.key, required this.index, this.tooltip});
+
+  final int index;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    final handle = MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: SizedBox(
+        width: 24,
+        height: 24,
+        child: Icon(Icons.drag_indicator, size: 18, color: p.textTertiary),
+      ),
+    );
+    return ReorderableDragStartListener(
+      index: index,
+      child: tooltip == null
+          ? handle
+          : Tooltip(message: tooltip!, child: handle),
+    );
+  }
+}
+
+/// The lifted card that follows the pointer while a row is dragged: the
+/// overlay fill, hairline accent border and shadow the design uses.
+class _DragProxy extends StatelessWidget {
+  const _DragProxy({required this.animation, required this.child});
+
+  final Animation<double> animation;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        final lift = Curves.easeOut.transform(animation.value);
+        return Transform.scale(
+          scale: 1 + 0.008 * lift,
+          alignment: Alignment.centerLeft,
+          child: Container(
+            decoration: BoxDecoration(
+              color: p.overlay,
+              borderRadius: LumenRadius.rSm,
+              border: Border.all(color: p.accent.withValues(alpha: 0.5)),
+              boxShadow: LumenShadow.e2,
+            ),
+            child: child,
+          ),
+        );
+      },
+      child: ClipRRect(borderRadius: LumenRadius.rSm, child: child),
     );
   }
 }

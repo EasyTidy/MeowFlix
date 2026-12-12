@@ -58,6 +58,14 @@ String _pathLabelKey(String path) => switch (path) {
       _ => 'nav.home',
     };
 
+IconData _pathIcon(String path) => switch (path) {
+      '/recent' => Icons.history,
+      '/movies' => Icons.movie_outlined,
+      '/tv' => Icons.live_tv_outlined,
+      '/collections' => Icons.collections_bookmark_outlined,
+      _ => Icons.home_outlined,
+    };
+
 class _NavState extends SettingsTabState<NavSettingsPage> {
   @override
   List<String> get sectionNames => const ['nav'];
@@ -109,48 +117,33 @@ class _NavState extends SettingsTabState<NavSettingsPage> {
       });
     }
 
-    final rows = <Widget>[];
     // Home is always first and cannot be moved or turned off.
-    rows.add(
-      SettingsRow(
-        leading: const Icon(Icons.lock_outline, size: 16),
-        label: i18n.t('nav.home'),
-        helper: i18n.t('settings.navFixed'),
-        child: const Icon(Icons.home_outlined, size: 18),
-      ),
+    final homeRow = SettingsRow(
+      leading: const Icon(Icons.lock_outline, size: 16),
+      label: i18n.t('nav.home'),
+      helper: i18n.t('settings.navFixed'),
+      child: const Icon(Icons.home_outlined, size: 18),
     );
+    final itemRows = <Widget>[];
     for (var i = 0; i < items.length; i++) {
       final item = items[i];
       final path = item['path'] as String? ?? '';
       final on = item['on'] != false;
       final supported = path != '/collections' || (caps?.collections ?? true);
-      rows.add(
+      itemRows.add(
         SettingsRow(
           leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              SettingsDragHandle(
+                index: i,
+                tooltip: i18n.t('settings.navDrag'),
+              ),
+              const SizedBox(width: 8),
               Icon(
-                Icons.drag_indicator,
-                size: 16,
-                color: LumenPalette.of(context).textTertiary,
-              ),
-              _ArrowButton(
-                icon: Icons.keyboard_arrow_up,
-                tooltip: i18n.t('settings.shelf.moveUp'),
-                enabled: i > 0,
-                onTap: () => update(() {
-                  final moved = items.removeAt(i);
-                  items.insert(i - 1, moved);
-                }),
-              ),
-              _ArrowButton(
-                icon: Icons.keyboard_arrow_down,
-                tooltip: i18n.t('settings.shelf.moveDown'),
-                enabled: i < items.length - 1,
-                onTap: () => update(() {
-                  final moved = items.removeAt(i);
-                  items.insert(i + 1, moved);
-                }),
+                _pathIcon(path),
+                size: 18,
+                color: LumenPalette.of(context).textSecondary,
               ),
             ],
           ),
@@ -171,15 +164,13 @@ class _NavState extends SettingsTabState<NavSettingsPage> {
     }
     // The search entry follows the search-field switch, so it is shown for
     // context only: lock icon, no switch.
-    rows.add(
-      SettingsRow(
-        leading: const Icon(Icons.lock_outline, size: 16),
-        label: i18n.t('nav.search'),
-        helper: searchOn
-            ? i18n.t('settings.navSearchProvided')
-            : i18n.t('settings.navSearchEntry'),
-        child: Icon(Icons.search, size: 18),
-      ),
+    final searchRow = SettingsRow(
+      leading: const Icon(Icons.lock_outline, size: 16),
+      label: i18n.t('nav.search'),
+      helper: searchOn
+          ? i18n.t('settings.navSearchProvided')
+          : i18n.t('settings.navSearchEntry'),
+      child: Icon(Icons.search, size: 18),
     );
 
     return [
@@ -224,7 +215,20 @@ class _NavState extends SettingsTabState<NavSettingsPage> {
           ),
         ),
       ]),
-      SettingsSection(title: i18n.t('settings.navItems'), children: rows),
+      SettingsSection(
+        title: i18n.t('settings.navItems'),
+        body: SettingsReorder(
+          itemCount: itemRows.length,
+          itemKey: (i) => ValueKey(items[i]['path'] ?? i),
+          itemBuilder: (context, i) => itemRows[i],
+          leading: [homeRow],
+          trailing: [searchRow],
+          onReorderItem: (oldIndex, newIndex) => update(() {
+            final moved = items.removeAt(oldIndex);
+            items.insert(newIndex, moved);
+          }),
+        ),
+      ),
       SettingsSection(title: i18n.t('settings.navElements'), children: [
         SettingsToggle(
           label: i18n.t('settings.navSearch'),
@@ -296,8 +300,18 @@ class _Choice<T> extends StatelessWidget {
                   onTap: () => onChanged(option.value),
                   child: Container(
                     decoration: BoxDecoration(
-                      color: option.value == value ? tokens.chip : null,
+                      // `tokens.chip` is the track colour, so the old fill
+                      // was invisible. A tinted pill plus an accent edge is
+                      // what actually reads as "selected".
+                      color: option.value == value
+                          ? p.accent.withValues(alpha: 0.16)
+                          : null,
                       borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: option.value == value
+                            ? p.accent.withValues(alpha: 0.55)
+                            : Colors.transparent,
+                      ),
                     ),
                     alignment: Alignment.center,
                     child: Row(
@@ -367,41 +381,6 @@ class _LayoutGlyph extends StatelessWidget {
   }
 }
 
-class _ArrowButton extends StatelessWidget {
-  const _ArrowButton({
-    required this.icon,
-    required this.tooltip,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = LumenPalette.of(context);
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(4),
-        child: Padding(
-          padding: const EdgeInsets.all(2),
-          child: Icon(
-            icon,
-            size: 18,
-            color: enabled
-                ? p.textSecondary
-                : p.textTertiary.withValues(alpha: 0.4),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// The genre shortcuts picker: a fixed-width field that opens a checkable list
 /// with per-genre counts. Selection order is the rail's order; the cap keeps

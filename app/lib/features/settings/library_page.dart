@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
 import '../../core/providers.dart';
-import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
 import 'settings_draft.dart';
 import 'settings_tab.dart';
@@ -29,6 +28,13 @@ class _LibraryState extends SettingsTabState<LibrarySettingsPage> {
   List<Map<String, dynamic>>? _shelves;
 
   static const _fixedKinds = ['continue', 'recent', 'favorites', 'collections', 'top'];
+
+  /// One shelf's identity: its kind, or kind plus genre for genre rows. Used
+  /// both to dedupe the add-menu and to key the reorderable rows.
+  static String _shelfKey(Map<String, dynamic> s) {
+    final kind = s['kind'] as String? ?? '';
+    return kind == 'genre' ? 'genre:${s['genre']}' : kind;
+  }
 
   List<Map<String, dynamic>> _readShelves(SettingsDraft draft) {
     final raw = draft.get<List<dynamic>>('library', 'shelves', const []);
@@ -108,28 +114,9 @@ class _LibraryState extends SettingsTabState<LibrarySettingsPage> {
 
       rows.add(
         SettingsRow(
-          leading: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _ArrowButton(
-                icon: Icons.keyboard_arrow_up,
-                tooltip: i18n.t('settings.shelf.moveUp'),
-                enabled: i > 0,
-                onTap: () => update(() {
-                  final item = shelves.removeAt(i);
-                  shelves.insert(i - 1, item);
-                }),
-              ),
-              _ArrowButton(
-                icon: Icons.keyboard_arrow_down,
-                tooltip: i18n.t('settings.shelf.moveDown'),
-                enabled: i < shelves.length - 1,
-                onTap: () => update(() {
-                  final item = shelves.removeAt(i);
-                  shelves.insert(i + 1, item);
-                }),
-              ),
-            ],
+          leading: SettingsDragHandle(
+            index: i,
+            tooltip: i18n.t('settings.shelf.drag'),
           ),
           label: _shelfName(i18n, s),
           helper: '$badge · ${i18n.t('settings.shelf.count', {'n': count})}',
@@ -163,9 +150,7 @@ class _LibraryState extends SettingsTabState<LibrarySettingsPage> {
 
     // "Add shelf" row: fixed shelves that are not shown, plus genres that are
     // not already a shelf.
-    final present = shelves.map((s) => s['kind'] == 'genre'
-        ? 'genre:${s['genre']}'
-        : s['kind']).toSet();
+    final present = shelves.map(_shelfKey).toSet();
     final candidates = <(String, String)>[
       ('', i18n.t('settings.shelf.add')),
       for (final k in _fixedKinds)
@@ -173,24 +158,22 @@ class _LibraryState extends SettingsTabState<LibrarySettingsPage> {
       for (final g in genres)
         if (!present.contains('genre:$g')) ('genre:$g', '${i18n.t('settings.shelf.genre')} · $g'),
     ];
-    rows.add(
-      SettingsRow(
-        label: i18n.t('settings.shelf.add'),
-        helper: i18n.t('settings.shelf.hint'),
-        child: SettingsSelect<String>(
-          value: '',
-          options: candidates,
-          onChanged: (key) {
-            if (key.isEmpty) return;
-            update(() {
-              if (key.startsWith('genre:')) {
-                shelves.add({'kind': 'genre', 'genre': key.substring(6)});
-              } else {
-                shelves.add({'kind': key});
-              }
-            });
-          },
-        ),
+    final addRow = SettingsRow(
+      label: i18n.t('settings.shelf.add'),
+      helper: i18n.t('settings.shelf.hint'),
+      child: SettingsSelect<String>(
+        value: '',
+        options: candidates,
+        onChanged: (key) {
+          if (key.isEmpty) return;
+          update(() {
+            if (key.startsWith('genre:')) {
+              shelves.add({'kind': 'genre', 'genre': key.substring(6)});
+            } else {
+              shelves.add({'kind': key});
+            }
+          });
+        },
       ),
     );
 
@@ -215,42 +198,20 @@ class _LibraryState extends SettingsTabState<LibrarySettingsPage> {
           onChanged: (v) => setState(() => draft.set('library', 'top_fade', v)),
         ),
       ]),
-      SettingsSection(title: i18n.t('settings.shelves'), children: rows),
+      SettingsSection(
+        title: i18n.t('settings.shelves'),
+        body: SettingsReorder(
+          itemCount: rows.length,
+          itemKey: (i) => ValueKey(_shelfKey(shelves[i])),
+          itemBuilder: (context, i) => rows[i],
+          onReorderItem: (oldIndex, newIndex) => update(() {
+            final item = shelves.removeAt(oldIndex);
+            shelves.insert(newIndex, item);
+          }),
+          trailing: [addRow],
+        ),
+      ),
     ];
   }
 }
 
-/// A compact reorder arrow. Disabled at the ends of the list.
-class _ArrowButton extends StatelessWidget {
-  const _ArrowButton({
-    required this.icon,
-    required this.tooltip,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = LumenPalette.of(context);
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(4),
-        child: Padding(
-          padding: const EdgeInsets.all(2),
-          child: Icon(
-            icon,
-            size: 18,
-            color: enabled ? p.textSecondary : p.textTertiary.withValues(alpha: 0.4),
-          ),
-        ),
-      ),
-    );
-  }
-}
