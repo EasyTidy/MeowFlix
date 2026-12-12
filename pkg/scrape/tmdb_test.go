@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -129,5 +130,47 @@ func TestPickLogo(t *testing.T) {
 	}
 	if got := pickLogo(nil, "zh-CN"); got != "" {
 		t.Fatalf("empty pick = %q", got)
+	}
+}
+
+func TestTMDBCertificationUS(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/movie/1":
+			if !strings.Contains(r.URL.Query().Get("append_to_response"), "release_dates") {
+				t.Errorf("movie detail did not request release_dates: %s", r.URL.RawQuery)
+			}
+			w.Write([]byte(`{"id":1,"title":"X","release_dates":{"results":[
+				{"iso_3166_1":"GB","release_dates":[{"certification":"15"}]},
+				{"iso_3166_1":"US","release_dates":[
+					{"certification":""},
+					{"certification":"PG-13"}
+				]}
+			]}}`))
+		case "/tv/2":
+			if !strings.Contains(r.URL.Query().Get("append_to_response"), "content_ratings") {
+				t.Errorf("tv detail did not request content_ratings: %s", r.URL.RawQuery)
+			}
+			w.Write([]byte(`{"id":2,"name":"Y","content_ratings":{"results":[
+				{"iso_3166_1":"US","rating":"TV-14"},
+				{"iso_3166_1":"GB","rating":"15"}
+			]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := NewTMDB(TMDBOptions{APIKey: "k", APIBase: srv.URL, Delay: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := c.Movie(context.Background(), 1)
+	if err != nil || m.Certification != "PG-13" {
+		t.Fatalf("movie certification = %q err=%v", m.Certification, err)
+	}
+	tv, err := c.TV(context.Background(), 2)
+	if err != nil || tv.Certification != "TV-14" {
+		t.Fatalf("tv certification = %q err=%v", tv.Certification, err)
 	}
 }

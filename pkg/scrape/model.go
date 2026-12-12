@@ -40,30 +40,32 @@ type Library struct {
 // Item is one movie, series or episode in the index. Paths holds every file
 // of that item (multi-version), best quality first.
 type Item struct {
-	ID        int64      `json:"id"`
-	LibraryID int64      `json:"library_id"`
-	Key       string     `json:"key"`
-	Kind      Kind       `json:"kind"`
-	Title     string     `json:"title"`
-	Year      int        `json:"year,omitempty"`
-	EndYear   int        `json:"end_year,omitempty"`
-	Status    string     `json:"status,omitempty"` // TMDB tv status: Returning Series / Ended / ...
-	Season    int        `json:"season,omitempty"`
-	Episode   int        `json:"episode,omitempty"`
-	SeriesKey string     `json:"series_key,omitempty"`
-	Paths     []string   `json:"paths"`
-	TMDBID    int64      `json:"tmdb_id,omitempty"`
-	Overview  string     `json:"overview,omitempty"`
-	Poster    string     `json:"poster,omitempty"`   // TMDB path, e.g. /abc.jpg
-	Backdrop  string     `json:"backdrop,omitempty"` // TMDB path
-	Logo      string     `json:"logo,omitempty"`     // TMDB title logo path (transparent PNG)
-	Rating    float64    `json:"rating,omitempty"`
-	Runtime   int        `json:"runtime,omitempty"` // minutes
-	Genres    []string   `json:"genres,omitempty"`
-	People    []Person   `json:"people,omitempty"`
-	State     MatchState `json:"match_state"`
-	Score     float64    `json:"match_score,omitempty"`
-	UpdatedAt time.Time  `json:"updated_at,omitempty"`
+	ID        int64    `json:"id"`
+	LibraryID int64    `json:"library_id"`
+	Key       string   `json:"key"`
+	Kind      Kind     `json:"kind"`
+	Title     string   `json:"title"`
+	Year      int      `json:"year,omitempty"`
+	EndYear   int      `json:"end_year,omitempty"`
+	Status    string   `json:"status,omitempty"` // TMDB tv status: Returning Series / Ended / ...
+	Season    int      `json:"season,omitempty"`
+	Episode   int      `json:"episode,omitempty"`
+	SeriesKey string   `json:"series_key,omitempty"`
+	Paths     []string `json:"paths"`
+	TMDBID    int64    `json:"tmdb_id,omitempty"`
+	Overview  string   `json:"overview,omitempty"`
+	Poster    string   `json:"poster,omitempty"`   // TMDB path, e.g. /abc.jpg
+	Backdrop  string   `json:"backdrop,omitempty"` // TMDB path
+	Logo      string   `json:"logo,omitempty"`     // TMDB title logo path (transparent PNG)
+	// Certification is the US film rating (PG-13, R, ...) or TV rating (TV-14).
+	Certification string     `json:"certification,omitempty"`
+	Rating        float64    `json:"rating,omitempty"`
+	Runtime       int        `json:"runtime,omitempty"` // minutes
+	Genres        []string   `json:"genres,omitempty"`
+	People        []Person   `json:"people,omitempty"`
+	State         MatchState `json:"match_state"`
+	Score         float64    `json:"match_score,omitempty"`
+	UpdatedAt     time.Time  `json:"updated_at,omitempty"`
 	// CreatedAt is when the row was first inserted; rescans keep it so
 	// "recently added" does not reshuffle on every scan.
 	CreatedAt time.Time `json:"created_at,omitempty"`

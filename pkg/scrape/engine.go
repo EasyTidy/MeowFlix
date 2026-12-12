@@ -734,6 +734,7 @@ func applyTVDetail(it *Item, d *TVDetail) {
 	it.Title = orDefault(d.Name, it.Title)
 	it.Overview = d.Overview
 	it.Poster, it.Backdrop, it.Logo = d.PosterPath, d.Backdrop, d.Logo
+	it.Certification = d.Certification
 	it.Rating = d.Rating
 	it.Genres = genreNames(d.Genres)
 	if y := yearFromDate(d.FirstAir); y > 0 {
@@ -835,6 +836,7 @@ func applyMovieDetail(it *Item, d *MovieDetail) {
 	it.Title = orDefault(d.Title, it.Title)
 	it.Overview = d.Overview
 	it.Poster, it.Backdrop, it.Logo = d.PosterPath, d.Backdrop, d.Logo
+	it.Certification = d.Certification
 	it.Rating = d.Rating
 	it.Runtime = d.Runtime
 	it.Genres = genreNames(d.Genres)
@@ -1279,6 +1281,42 @@ func BackfillLogos(ctx context.Context, st *Store, m Matcher, limit int) (int, e
 		}
 		if logo != "" {
 			if err := st.SetItemLogo(it.ID, logo); err == nil {
+				done++
+			}
+		}
+	}
+	return done, nil
+}
+
+// BackfillCertifications fills missing US certifications for matched movies
+// and series, so indexes created before the column existed catch up without a
+// full rescan.
+func BackfillCertifications(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingCertifications(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		var certification string
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				certification = d.Certification
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				certification = d.Certification
+			}
+		}
+		if certification != "" {
+			if err := st.SetItemCertification(it.ID, certification); err == nil {
 				done++
 			}
 		}

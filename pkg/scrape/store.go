@@ -18,7 +18,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 11
+const schemaVersion = 12
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS items (
 	poster      TEXT NOT NULL DEFAULT '',
 	backdrop    TEXT NOT NULL DEFAULT '',
 	logo        TEXT NOT NULL DEFAULT '',
+	certification TEXT NOT NULL DEFAULT '',
 	rating      REAL NOT NULL DEFAULT 0,
 	runtime     INTEGER NOT NULL DEFAULT 0,
 	genres      TEXT NOT NULL DEFAULT '[]',
@@ -295,6 +296,11 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("scrape: migrate status: %w", err)
 	}
+	if _, err := db.Exec(`ALTER TABLE items ADD COLUMN certification TEXT NOT NULL DEFAULT ''`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		db.Close()
+		return nil, fmt.Errorf("scrape: migrate certification: %w", err)
+	}
 	if _, err := db.Exec(`ALTER TABLE items ADD COLUMN people TEXT NOT NULL DEFAULT '[]'`); err != nil &&
 		!strings.Contains(err.Error(), "duplicate column") {
 		db.Close()
@@ -480,14 +486,14 @@ func (s *Store) DeleteLibrary(id int64) error {
 // id stable, so local playback history and open detail pages survive rescans.
 var itemInsertSQL = `INSERT INTO items
 	(library_id, key, kind, title, year, end_year, status, season, episode, series_key, paths,
-	 tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
+	 tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
 	 collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, created_at)
-	VALUES (` + strings.Repeat("?,", 28) + `?)
+	VALUES (` + strings.Repeat("?,", 29) + `?)
 	ON CONFLICT(library_id, key) DO UPDATE SET
 		title=excluded.title, year=excluded.year, end_year=excluded.end_year, status=excluded.status,
 		season=excluded.season, episode=excluded.episode, series_key=excluded.series_key, paths=excluded.paths,
 		tmdb_id=excluded.tmdb_id, overview=excluded.overview, poster=excluded.poster, backdrop=excluded.backdrop,
-		logo=excluded.logo, collection_id=excluded.collection_id, collection_name=excluded.collection_name,
+		logo=excluded.logo, certification=excluded.certification, collection_id=excluded.collection_id, collection_name=excluded.collection_name,
 		collection_poster=excluded.collection_poster, collection_backdrop=excluded.collection_backdrop,
 		collection_checked=excluded.collection_checked, rating=excluded.rating, runtime=excluded.runtime,
 		genres=excluded.genres, people=excluded.people, match_state=excluded.match_state,
@@ -524,7 +530,7 @@ func execItem(stmt *sql.Stmt, libraryID int64, it *Item, now int64) error {
 	genres := jsonString(sliceOrEmpty(it.Genres))
 	people := jsonString(sliceOrEmpty(it.People))
 	if _, err := stmt.Exec(libraryID, it.Key, string(it.Kind), it.Title, it.Year, it.EndYear, it.Status, it.Season, it.Episode,
-		it.SeriesKey, paths, it.TMDBID, it.Overview, it.Poster, it.Backdrop, it.Logo,
+		it.SeriesKey, paths, it.TMDBID, it.Overview, it.Poster, it.Backdrop, it.Logo, it.Certification,
 		it.CollectionID, it.CollectionName, it.CollectionPoster, it.CollectionBackdrop, boolInt(it.CollectionChecked),
 		it.Rating, it.Runtime, genres, people, string(it.State), it.Score, now, created); err != nil {
 		return fmt.Errorf("scrape: upsert item %q: %w", it.Key, err)
@@ -784,7 +790,7 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	}
 	args = append(args, limit, max(q.Start, 0))
 	rows, err := s.db.Query(`SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
-		paths, tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
+		paths, tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
 		collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite, created_at
 		FROM items WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
@@ -1290,7 +1296,7 @@ func (s *Store) OverriddenPaths(libraryID int64) (map[string]struct{}, error) {
 }
 
 const itemColumns = `SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
-	paths, tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
+	paths, tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
 	collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite, created_at FROM items`
 
 type rowScanner interface{ Scan(...any) error }
@@ -1301,7 +1307,7 @@ func scanItem(r rowScanner) (Item, error) {
 	var updated, created int64
 	var collectionChecked, favorite int
 	err := r.Scan(&it.ID, &it.LibraryID, &it.Key, &kind, &it.Title, &it.Year, &it.EndYear, &it.Status, &it.Season, &it.Episode,
-		&it.SeriesKey, &paths, &it.TMDBID, &it.Overview, &it.Poster, &it.Backdrop, &it.Logo,
+		&it.SeriesKey, &paths, &it.TMDBID, &it.Overview, &it.Poster, &it.Backdrop, &it.Logo, &it.Certification,
 		&it.CollectionID, &it.CollectionName, &it.CollectionPoster, &it.CollectionBackdrop, &collectionChecked,
 		&it.Rating, &it.Runtime, &genres, &people, &state, &it.Score, &updated, &favorite, &created)
 	if err != nil {
@@ -1771,6 +1777,38 @@ func (s *Store) SetItemMetadata(id int64, title string, year int, overview strin
 	return err
 }
 
+// SetItemCertification writes the US film/TV certification of one item.
+func (s *Store) SetItemCertification(id int64, certification string) error {
+	_, err := s.db.Exec(
+		`UPDATE items SET certification=?, updated_at=? WHERE id=?`,
+		certification, time.Now().Unix(), id,
+	)
+	return err
+}
+
+// ItemsMissingCertifications lists matched movies/series whose certification
+// has not been fetched yet, so the backfill can fill older indexes.
+func (s *Store) ItemsMissingCertifications(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.Query(itemColumns+` WHERE tmdb_id > 0 AND certification = ''
+		AND kind IN ('movie','series') ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
 // SetItemImages replaces the poster/backdrop TMDB paths of one item.
 func (s *Store) SetItemImages(id int64, poster, backdrop string) error {
 	_, err := s.db.Exec(
@@ -1933,6 +1971,7 @@ type MatchUpdate struct {
 	Poster             string
 	Backdrop           string
 	Logo               string
+	Certification      string
 	CollectionID       int64
 	CollectionName     string
 	CollectionPoster   string
@@ -1950,10 +1989,10 @@ type MatchUpdate struct {
 func (s *Store) UpdateMatch(id int64, u MatchUpdate) error {
 	genres := jsonString(sliceOrEmpty(u.Genres))
 	people := jsonString(sliceOrEmpty(u.People))
-	_, err := s.db.Exec(`UPDATE items SET title=?, year=?, end_year=?, status=?, overview=?, poster=?, backdrop=?, logo=?,
+	_, err := s.db.Exec(`UPDATE items SET title=?, year=?, end_year=?, status=?, overview=?, poster=?, backdrop=?, logo=?, certification=?,
 		collection_id=?, collection_name=?, collection_poster=?, collection_backdrop=?, collection_checked=1,
 		rating=?, runtime=?, genres=?, people=?, tmdb_id=?, match_state=?, match_score=?, updated_at=? WHERE id=?`,
-		u.Title, u.Year, u.EndYear, u.Status, u.Overview, u.Poster, u.Backdrop, u.Logo,
+		u.Title, u.Year, u.EndYear, u.Status, u.Overview, u.Poster, u.Backdrop, u.Logo, u.Certification,
 		u.CollectionID, u.CollectionName, u.CollectionPoster, u.CollectionBackdrop,
 		u.Rating, u.Runtime, genres, people,
 		u.TMDBID, string(u.State), u.Score, time.Now().Unix(), id)

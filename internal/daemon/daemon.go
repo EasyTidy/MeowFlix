@@ -976,6 +976,11 @@ func (d *Daemon) backfillLogos(st *scrape.Store) {
 	if err != nil && ctx.Err() == nil {
 		d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
 	}
+	if nc, cerr := scrape.BackfillCertifications(ctx, st, m, 400); nc > 0 {
+		d.log.Info("certification backfill finished", slog.Int("items", nc))
+	} else if cerr != nil && ctx.Err() == nil {
+		d.log.Warn("certification backfill stopped", slog.String("err", cerr.Error()))
+	}
 	ny, yerr := scrape.BackfillYears(ctx, st, m, 400)
 	if ny > 0 {
 		d.log.Info("year backfill finished", slog.Int("items", ny))

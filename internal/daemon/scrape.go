@@ -191,6 +191,11 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		} else if err != nil && ctx.Err() == nil {
 			d.log.Warn("year backfill stopped", slog.String("err", err.Error()))
 		}
+		if n, err := scrape.BackfillCertifications(ctx, st, matcher, 500); n > 0 {
+			d.log.Info("certification backfill finished", slog.Int("items", n))
+		} else if err != nil && ctx.Err() == nil {
+			d.log.Warn("certification backfill stopped", slog.String("err", err.Error()))
+		}
 		if n, err := scrape.BackfillPeople(ctx, st, matcher, 500); n > 0 {
 			d.log.Info("people backfill finished", slog.Int("items", n))
 		} else if err != nil && ctx.Err() == nil {
@@ -455,7 +460,8 @@ func matchUpdateFromItem(it *scrape.Item) scrape.MatchUpdate {
 	return scrape.MatchUpdate{
 		Title: it.Title, Year: it.Year, EndYear: it.EndYear, Status: it.Status,
 		Overview: it.Overview, Poster: it.Poster, Backdrop: it.Backdrop, Logo: it.Logo,
-		CollectionID: it.CollectionID, CollectionName: it.CollectionName,
+		Certification: it.Certification,
+		CollectionID:  it.CollectionID, CollectionName: it.CollectionName,
 		CollectionPoster: it.CollectionPoster, CollectionBackdrop: it.CollectionBackdrop,
 		Rating: it.Rating, Runtime: it.Runtime, Genres: it.Genres, People: it.People,
 		TMDBID: it.TMDBID, State: it.State, Score: it.Score,
@@ -584,6 +590,7 @@ func metadataChanged(before, after *scrape.Item) bool {
 		before.Overview != after.Overview || before.Year != after.Year ||
 		before.EndYear != after.EndYear || before.Status != after.Status ||
 		before.Runtime != after.Runtime || before.Logo != after.Logo ||
+		before.Certification != after.Certification ||
 		before.CollectionID != after.CollectionID || before.CollectionName != after.CollectionName ||
 		before.CollectionChecked != after.CollectionChecked ||
 		!slices.Equal(before.Genres, after.Genres) || !slices.Equal(before.People, after.People)

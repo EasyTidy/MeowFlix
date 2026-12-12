@@ -806,3 +806,93 @@ func TestStoreMergeDuplicatesByTMDB(t *testing.T) {
 		t.Fatalf("s1e1 = %+v, want two versions", eps[0])
 	}
 }
+
+func TestStoreCertificationRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a:2020", Kind: KindMovie, Title: "A", Year: 2020, Paths: []string{"/a.mkv"}, State: MatchAuto, TMDBID: 1},
+		{Key: "m:b:2021", Kind: KindMovie, Title: "B", Year: 2021, Paths: []string{"/b.mkv"}, State: MatchUnmatched},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matchedID int64
+	for _, m := range movies {
+		if m.TMDBID == 1 {
+			matchedID = m.ID
+		}
+	}
+	if matchedID == 0 {
+		t.Fatal("matched item missing")
+	}
+	if err := st.SetItemCertification(matchedID, "PG-13"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetItem(matchedID)
+	if err != nil || got.Certification != "PG-13" {
+		t.Fatalf("certification = %q err=%v", got.Certification, err)
+	}
+	missing, err := st.ItemsMissingCertifications(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("missing = %+v, want none (unmatched items have no TMDB id)", missing)
+	}
+	if err := st.SetItemCertification(matchedID, ""); err != nil {
+		t.Fatal(err)
+	}
+	missing, err = st.ItemsMissingCertifications(10)
+	if err != nil || len(missing) != 1 || missing[0].ID != matchedID {
+		t.Fatalf("missing after clear = %+v %v", missing, err)
+	}
+}
+
+func TestStoreCertificationMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`ALTER TABLE items DROP COLUMN certification`); err != nil {
+		t.Skipf("sqlite build cannot drop column: %v", err)
+	}
+	if _, err := st.DB().Exec(`PRAGMA user_version=11`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	st, err = Open(path)
+	if err != nil {
+		t.Fatalf("reopen old db: %v", err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a:2020", Kind: KindMovie, Title: "A", Paths: []string{"/a.mkv"}, State: MatchAuto, TMDBID: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 1 {
+		t.Fatalf("movies after migration: %+v %v", movies, err)
+	}
+	if err := st.SetItemCertification(movies[0].ID, "R"); err != nil {
+		t.Fatalf("certification column missing after migration: %v", err)
+	}
+}
