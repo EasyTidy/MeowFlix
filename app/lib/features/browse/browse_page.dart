@@ -97,6 +97,14 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
   _Filters _filters = const _Filters();
   bool _wideView = false;
 
+  /// Narrowest header that keeps the title, the sort control and the toolbar
+  /// on one line with the toolbar pinned right. The row needs roughly 550px in
+  /// zh/en (title + sort ≈ 150, toolbar ≈ 350, gaps ≈ 50), so the limit is set
+  /// below the smallest content width the window allows: 960 - 224 (side nav)
+  /// - 48 (page padding) = 688px. Only extreme text scaling hits the stacked
+  /// fallback; the title gives way with an ellipsis first.
+  static const double _singleRowMinWidth = 640;
+
   /// Sort/direction for the `/all` page, seeded from and written back to the
   /// URL so refresh, back and shared links reproduce the same view.
   String? _urlSort;
@@ -392,13 +400,22 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
                   ),
                 ],
               );
-              if (constraints.maxWidth >= 1000) {
+              if (constraints.maxWidth >= _singleRowMinWidth) {
+                // The toolbar is pinned to the right edge; the title takes the
+                // slack and ellipsizes only when the row genuinely runs out of
+                // room, so no width threshold can strand it on a second row.
                 return Row(
                   children: [
-                    title,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(child: title),
+                          const SizedBox(width: 12),
+                          sortCtl,
+                        ],
+                      ),
+                    ),
                     const SizedBox(width: 12),
-                    sortCtl,
-                    const Spacer(),
                     toolbar,
                   ],
                 );
@@ -489,6 +506,8 @@ class _Title extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: TextStyle(
         color: context.tokens.text,
         fontSize: 20,

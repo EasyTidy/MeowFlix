@@ -66,8 +66,9 @@ Future<(ProviderContainer, _FakeSource)> _pump(
   SourceMode mode = SourceMode.local,
   String kind = 'movies',
   ApiClient? apiClient,
+  double width = 1400,
 }) async {
-  tester.view.physicalSize = const Size(1400, 900);
+  tester.view.physicalSize = Size(width, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -162,5 +163,24 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(source.played, hasLength(1));
     expect(source.played.single, anyOf('1', '2'));
+  });
+
+  testWidgets('a header as narrow as the side navigation keeps one row',
+      (tester) async {
+    // 800 logical px of page width stands in for a 1024-wide window with the
+    // 224px side navigation: the toolbar used to fall to a second row here.
+    await _pump(tester, width: 800);
+    final titleY = tester.getCenter(find.text('电影')).dy;
+    final shuffleY = tester.getCenter(find.byIcon(Icons.shuffle)).dy;
+    expect((titleY - shuffleY).abs(), lessThan(4));
+    // ...and the toolbar still hugs the page's right edge (24px padding).
+    expect(tester.getTopRight(find.text('2 项')).dx, closeTo(800 - 24, 1));
+  });
+
+  testWidgets('TV headers keep the toolbar on the title row too', (tester) async {
+    await _pump(tester, kind: 'tv', width: 800);
+    final titleY = tester.getCenter(find.text('剧集')).dy;
+    final shuffleY = tester.getCenter(find.byIcon(Icons.shuffle)).dy;
+    expect((titleY - shuffleY).abs(), lessThan(4));
   });
 }
