@@ -50,10 +50,6 @@ class AppShell extends ConsumerWidget {
     // scrolling returns the bar to its solid paper background.
     final overStage =
         hasStage && !chrome.isSide && ref.watch(stageOverlayProvider);
-    // `library.top_fade` decides whether the bar melts into the artwork. It
-    // gates the shell's scrim as well as TopNav's own gradient: otherwise
-    // turning it off still left a white wash over bright stills.
-    final topFade = ref.watch(statusProvider)?.topFade ?? true;
 
     // In top mode the bar is the title strip too: the brand, the window
     // buttons and the drag region all live in [TopNav], so only side mode
@@ -92,29 +88,22 @@ class AppShell extends ConsumerWidget {
       // page when the bar turns solid; the bar covers it instead.
       final bar = strip(overStage: overStage, frosted: !overStage);
       final Widget barLayer;
-      if (overStage && topFade) {
+      if (overStage) {
+        // A light scrim keeps the bar's ink readable over busy stills. It is
+        // deliberately faint: the point is legibility, not a solid band.
+        final scrim = Theme.of(context).brightness == Brightness.light
+            ? Colors.white.withValues(alpha: 0.30)
+            : tokens.stageScrim.withValues(alpha: 0.30);
         barLayer = DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [
-                // Dark stills get a dark scrim; the light theme's bright
-                // stills take a white wash so the dark chrome stays readable.
-                Theme.of(context).brightness == Brightness.light
-                    ? Colors.white.withValues(alpha: 0.6)
-                    : tokens.stageScrim.withValues(alpha: 0.5),
-                Theme.of(context).brightness == Brightness.light
-                    ? Colors.white.withValues(alpha: 0)
-                    : tokens.stageScrim.withValues(alpha: 0),
-              ],
+              colors: [scrim, scrim.withValues(alpha: 0)],
             ),
           ),
           child: bar,
         );
-      } else if (overStage) {
-        // top_fade off: the bar floats on the artwork without a wash.
-        barLayer = bar;
       } else {
         // Once scrolled, the artwork passing underneath is frosted instead of
         // hidden, so the bar keeps the page's colour.

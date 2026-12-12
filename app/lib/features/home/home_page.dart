@@ -447,7 +447,6 @@ class _Slide extends StatelessWidget {
                     color: p.textPrimary,
                     fontSize:
                         MediaQuery.sizeOf(context).width >= 1000 ? 38 : 32,
-                    shadows: stageTextShadows(context),
                   ),
                 ),
               if (meta.isNotEmpty || item.rating != null) ...[
@@ -463,7 +462,6 @@ class _Slide extends StatelessWidget {
                         part,
                         style: LumenType.numeric.copyWith(
                           color: p.textSecondary,
-                          shadows: stageTextShadows(context),
                         ),
                       ),
                   ],
@@ -479,7 +477,6 @@ class _Slide extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: LumenType.body.copyWith(
                       color: p.textPrimary.withValues(alpha: 0.85),
-                      shadows: stageTextShadows(context),
                     ),
                   ),
                 ),

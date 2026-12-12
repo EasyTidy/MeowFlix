@@ -231,7 +231,6 @@ class _Brand extends ConsumerWidget {
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.2,
-                shadows: overStage ? stageTextShadows(context) : null,
               ),
             ),
             if (status != null) ...[
@@ -241,7 +240,6 @@ class _Brand extends ConsumerWidget {
                 style: TextStyle(
                   color: muted,
                   fontSize: 11,
-                  shadows: overStage ? stageTextShadows(context) : null,
                 ),
               ),
             ],
@@ -340,7 +338,6 @@ class _NavButtonState extends State<_NavButton> {
               // face. Carry the ambient family across so the labels keep it.
               fontFamily: DefaultTextStyle.of(context).style.fontFamily,
               fontWeight: FontWeight.w500,
-              shadows: widget.overStage ? stageTextShadows(context) : null,
             ),
             child: Text(widget.label),
           ),
@@ -412,7 +409,6 @@ class _ToolIconState extends State<_ToolIcon> {
               widget.icon,
               size: 19,
               color: color,
-              shadows: widget.overStage ? stageTextShadows(context) : null,
             ),
           ),
         ),
