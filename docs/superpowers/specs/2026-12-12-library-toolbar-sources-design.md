@@ -26,12 +26,17 @@
 ### 1. Emby 服务器名称
 
 - 守护进程新增 `EmbyServerName(id)`：对目标服务器请求 `/System/Info/Public` 读取 `ServerName`（无需登录），带 5 秒超时与缓存。
-- `GET /api/emby/servers` 响应增加 `config_name`；已保存服务器继续用 `name`。
+- `GET /api/emby/servers` 响应增加 `config_name` 与 `config_type`；已保存服务器继续用 `name` / `type`。
 - 来源菜单：配置文件服务器显示 `config_name`，为空时回退 `config_address`。
 
 ### 2. 来源图标
 
-- 媒体库模式：`/api/emby/servers/{id}/image`（id=0 为配置文件服务器）加载头像/splashscreen，圆形裁剪到 24px；加载失败或为空时显示类型字母徽标（E / J / P），颜色用 `raised` 底 + `textPrimary`。
+- 媒体库模式：`/api/emby/servers/{id}/image`（id=0 为配置文件服务器）按以下顺序取图，圆形裁剪到 24px：
+  1. **用户头像**（`/Users/{uid}/Images/Primary`）；
+  2. **服务器 splashscreen**（`/Branding/Splashscreen`）；
+  3. **favicon**（`/favicon.ico`）；
+  4. 都没有时显示类型字母徽标（E / J / P），颜色用 `raised` 底 + `textPrimary`。
+- 现有的 `EmbyServerImage` 顺序是 splashscreen → 用户头像，需要改成头像优先，并新增 favicon 一步。Emby/Jellyfin 的 favicon 是 ICO：daemon 侧解析 ICO（PNG 负载直接用；BMP 负载转成 PNG）后以 `image/png` 返回，Flutter 端只负责 `Image.memory`。
 - 本地库模式：继续用 `Icons.video_library_outlined`。
 - 实现在 `_ToolIcon` 旁新增 `_SourceIcon`，保持同样的 40×40 热区与悬浮态。
 
@@ -73,7 +78,7 @@
 
 - Go：`pkg/scrape`（排序、筛选、分级字段与回填）、`internal/ui`（新路由与响应字段）、`internal/daemon`（服务器名、随机、回填）、schema 迁移。
 - Flutter：`browse_page.dart` 工具栏、`top_nav.dart` 来源图标、`media_source`/`local_source` 查询字段、i18n。
-- 测试：排序/筛选/随机 SQL 的 store 测试；分级解析的 TMDB 测试；工具栏与来源图标的 widget 测试。
+- 测试：排序/筛选/随机 SQL 的 store 测试；分级解析的 TMDB 测试；ICO 解码（PNG/BMP 两种负载）的单元测试；工具栏与来源图标的 widget 测试。
 
 ## 留给实现者的决定
 
