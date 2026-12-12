@@ -349,6 +349,10 @@ class ItemQuery {
     this.offset = 0,
     this.limit = 60,
     this.search,
+    this.yearFrom,
+    this.yearTo,
+    this.ratingMin,
+    this.favorite = false,
   });
 
   final String? kind; // movies | tv
@@ -359,6 +363,14 @@ class ItemQuery {
   final int limit;
   final String? search;
 
+  /// Release-year bounds; null means unbounded on that side.
+  final int? yearFrom;
+  final int? yearTo;
+
+  /// Keep items rated at least this high.
+  final double? ratingMin;
+  final bool favorite;
+
   ItemQuery copyWith({
     String? kind,
     String? genre,
@@ -367,6 +379,10 @@ class ItemQuery {
     int? offset,
     int? limit,
     String? search,
+    int? yearFrom,
+    int? yearTo,
+    double? ratingMin,
+    bool? favorite,
   }) =>
       ItemQuery(
         kind: kind ?? this.kind,
@@ -376,6 +392,10 @@ class ItemQuery {
         offset: offset ?? this.offset,
         limit: limit ?? this.limit,
         search: search ?? this.search,
+        yearFrom: yearFrom ?? this.yearFrom,
+        yearTo: yearTo ?? this.yearTo,
+        ratingMin: ratingMin ?? this.ratingMin,
+        favorite: favorite ?? this.favorite,
       );
 
   Map<String, dynamic> toQuery() => {
@@ -386,5 +406,9 @@ class ItemQuery {
         'offset': offset,
         'limit': limit,
         if (search != null) 'q': search,
+        if (yearFrom != null) 'year_from': yearFrom,
+        if (yearTo != null) 'year_to': yearTo,
+        if (ratingMin != null) 'rating_min': ratingMin,
+        if (favorite) 'favorite': 1,
       };
 }

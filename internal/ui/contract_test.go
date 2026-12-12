@@ -50,6 +50,8 @@ func (fixtureLib) SetItemWatched(int64, bool) error                    { return 
 func (fixtureLib) SetSeriesWatched(int64, string, bool) error          { return nil }
 func (fixtureLib) SetItemMetadata(int64, string, int, string) error    { return nil }
 func (fixtureLib) SetItemImages(int64, string, string) error           { return nil }
+func (fixtureLib) Settings() (map[string]string, error)                { return nil, nil }
+func (fixtureLib) SetSettings(map[string]string) error                 { return nil }
 
 // contractCases are the responses the shell depends on. They run against a
 // backend with a known state and are compared with testdata/api/<name>.json,

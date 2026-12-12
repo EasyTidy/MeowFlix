@@ -6,15 +6,41 @@ import '../../core/providers.dart';
 /// What a grid page shows: the kind comes from the route, the genre name from
 /// `/genre/:name`. Kept as a value type so the family provider caches per page.
 class BrowseQuery {
-  const BrowseQuery({required this.kind, this.genre});
+  const BrowseQuery({
+    required this.kind,
+    this.genre,
+    this.sort,
+    this.yearFrom,
+    this.yearTo,
+    this.ratingMin,
+    this.favorite = false,
+  });
 
   /// recent | movies | tv | genre | collections
   final String kind;
   final String? genre;
 
+  /// Listing sort (title | updated | year | rating); null = the daemon's
+  /// default. Persisted for the movies/TV pages.
+  final String? sort;
+  final int? yearFrom;
+  final int? yearTo;
+  final double? ratingMin;
+  final bool favorite;
+
+  ItemQuery _filters({String? kind}) => ItemQuery(
+        kind: kind,
+        sort: sort,
+        genre: genre,
+        yearFrom: yearFrom,
+        yearTo: yearTo,
+        ratingMin: ratingMin,
+        favorite: favorite,
+      );
+
   ItemQuery get itemQuery => switch (kind) {
-        'movies' => const ItemQuery(kind: 'movies'),
-        'tv' => const ItemQuery(kind: 'tv'),
+        'movies' => _filters(kind: 'movies'),
+        'tv' => _filters(kind: 'tv'),
         // The daemon has no "recent" route: recency is the updated sort.
         'recent' => const ItemQuery(sort: 'updated'),
         'genre' => ItemQuery(genre: genre),
@@ -23,10 +49,18 @@ class BrowseQuery {
 
   @override
   bool operator ==(Object other) =>
-      other is BrowseQuery && other.kind == kind && other.genre == genre;
+      other is BrowseQuery &&
+      other.kind == kind &&
+      other.genre == genre &&
+      other.sort == sort &&
+      other.yearFrom == yearFrom &&
+      other.yearTo == yearTo &&
+      other.ratingMin == ratingMin &&
+      other.favorite == favorite;
 
   @override
-  int get hashCode => Object.hash(kind, genre);
+  int get hashCode =>
+      Object.hash(kind, genre, sort, yearFrom, yearTo, ratingMin, favorite);
 }
 
 class GridState {

@@ -152,13 +152,18 @@ type Query struct {
 	CollectionID int64
 	Search       string
 	// Person matches cast/crew names instead of titles.
-	Person string
-	Genre  string
-	State        MatchState
-	Favorite     bool
-	Sort         Sort
-	Start        int
-	Limit        int
+	Person   string
+	Genre    string
+	State    MatchState
+	Favorite bool
+	// YearFrom / YearTo bound the release year (0 = no bound).
+	YearFrom int
+	YearTo   int
+	// RatingMin keeps items rated at least this high (0 = no bound).
+	RatingMin float64
+	Sort      Sort
+	Start     int
+	Limit     int
 }
 
 // Sort orders a listing.

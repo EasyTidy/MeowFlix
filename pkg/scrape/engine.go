@@ -294,6 +294,7 @@ func stripOverriddenPaths(res *ScanResult, overrides map[string]struct{}) {
 		return out
 	}
 	res.Movies = filter(res.Movies)
+	res.Series = filter(res.Series)
 	res.Episodes = filter(res.Episodes)
 }
 

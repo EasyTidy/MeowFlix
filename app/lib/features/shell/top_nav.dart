@@ -446,6 +446,15 @@ class _SourceMenuState extends ConsumerState<_SourceMenu> {
     ref.invalidate(mediaSourceProvider);
   }
 
+  /// The daemon is connected to the media server named only in the config
+  /// file (no saved-server row). It can still be read through the library
+  /// API, so pin the lib source instead of leaving the entry dead.
+  Future<void> _pickConfigServer() async {
+    _portal.hide();
+    ref.read(sourceModeProvider.notifier).set(SourceMode.lib);
+    ref.invalidate(mediaSourceProvider);
+  }
+
   Future<void> _pickServer(EmbyServers saved, EmbyServer server) async {
     _portal.hide();
     final mode = ref.read(sourceModeProvider);
@@ -506,8 +515,11 @@ class _SourceMenuState extends ConsumerState<_SourceMenu> {
               ? saved!.configAddress
               : i18n.t('settings.sourceNotConnected'),
           selected: useLib && current.isNotEmpty,
-          // A server only named in the config file has no row to switch to.
-          onTap: null,
+          // The daemon reads the config-file server through the same library
+          // API, so this row can still switch the shell to it.
+          onTap: (saved?.configAddress.isNotEmpty ?? false)
+              ? _pickConfigServer
+              : null,
         )
       else
         for (final server in servers)

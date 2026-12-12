@@ -945,6 +945,16 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 	c = d.mergeScrapeSettings(st, c)
 	d.imageBase.Store(orDefaultStr(c.TMDB.ImageBase, config.DefaultTMDBImages))
 	d.scrapeCfg.Store(c)
+	// Join rows that the per-root scanner split across libraries (the same
+	// movie on two disks, a show whose seasons live in two roots).
+	d.safeGo("merge duplicate items", func() {
+		if n, err := st.MergeDuplicates(); err != nil {
+			d.log.Warn("duplicate merge failed", slog.String("err", err.Error()))
+		} else if n > 0 {
+			d.log.Info("merged duplicate library items", slog.Int("keys", n))
+			d.publishLibrary()
+		}
+	})
 	d.log.Info("local library ready", slog.String("db", db))
 	if c.TMDB.APIKey != "" {
 		d.logoOnce.Do(func() { d.safeGo("logo backfill", func() { d.backfillLogos(st) }) })

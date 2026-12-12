@@ -690,3 +690,119 @@ func TestStoreSetItemMetadataAndImages(t *testing.T) {
 		t.Fatalf("match changed: %+v", got)
 	}
 }
+
+func TestStoreMergeDuplicatesAcrossLibraries(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	libA, err := st.AddLibrary("/media/a", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	libB, err := st.AddLibrary("/media/b", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seriesKey := "s:test%20show"
+	epKey := func(season int) string { return "e:" + seriesKey + ":" + itoa(season) + ":1" }
+	if err := st.ReplaceItems(libA.ID, []*Item{
+		{Key: "m:same:2020", Kind: KindMovie, Title: "Same", Year: 2020, Paths: []string{"/media/a/same.mkv"}, State: MatchAuto, TMDBID: 7},
+		{Key: seriesKey, Kind: KindSeries, Title: "Test Show", SeriesKey: seriesKey, Paths: []string{"/media/a/show"}, State: MatchAuto, TMDBID: 9},
+		{Key: epKey(1), Kind: KindEpisode, Title: "One", SeriesKey: seriesKey, Season: 1, Episode: 1, Paths: []string{"/media/a/s1e1.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(libB.ID, []*Item{
+		{Key: "m:same:2020", Kind: KindMovie, Title: "Same", Year: 2020, Paths: []string{"/media/b/same.mkv"}, State: MatchUnmatched},
+		{Key: seriesKey, Kind: KindSeries, Title: "Test Show", SeriesKey: seriesKey, Paths: []string{"/media/b/show"}, State: MatchUnmatched},
+		{Key: epKey(1), Kind: KindEpisode, Title: "One", SeriesKey: seriesKey, Season: 1, Episode: 1, Paths: []string{"/media/b/s1e1.mkv"}},
+		{Key: epKey(2), Kind: KindEpisode, Title: "Two", SeriesKey: seriesKey, Season: 2, Episode: 1, Paths: []string{"/media/b/s2e1.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := st.MergeDuplicates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if merged != 3 { // movie, show and the duplicate s1e1
+		t.Fatalf("merged = %d, want 3", merged)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 1 || len(movies[0].Paths) != 2 {
+		t.Fatalf("movies: %+v %v", movies, err)
+	}
+	series, _, err := st.ListItems(Query{Kind: KindSeries})
+	if err != nil || len(series) != 1 {
+		t.Fatalf("series: %+v %v", series, err)
+	}
+	eps, _, err := st.ListItems(Query{Kind: KindEpisode, SeriesKey: seriesKey, Sort: SortSeasonEp, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eps) != 2 {
+		t.Fatalf("episodes = %d, want 2 (both seasons): %+v", len(eps), eps)
+	}
+	if len(eps[0].Paths) != 2 {
+		t.Fatalf("s1e1 paths = %+v, want two versions", eps[0].Paths)
+	}
+}
+
+func TestStoreMergeDuplicatesByTMDB(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	libA, _ := st.AddLibrary("/media/a", "auto")
+	libB, _ := st.AddLibrary("/media/b", "auto")
+	showA, showB := "s:英文名", "s:中文名"
+	ep := func(series string, season int) string {
+		return "e:" + series + ":" + itoa(season) + ":1"
+	}
+	if err := st.ReplaceItems(libA.ID, []*Item{
+		{Key: "m:bumblebee:2018", Kind: KindMovie, Title: "大黄蜂", Year: 2018, Paths: []string{"/a/b.mkv"}, State: MatchAuto, TMDBID: 42},
+		{Key: "m:godzilla:2014", Kind: KindMovie, Title: "哥斯拉", Year: 2014, Paths: []string{"/a/g.mkv"}, State: MatchAuto, TMDBID: 1},
+		{Key: showA, Kind: KindSeries, Title: "英文名", SeriesKey: showA, Paths: []string{"/a/show"}, State: MatchAuto, TMDBID: 99},
+		{Key: ep(showA, 1), Kind: KindEpisode, Title: "One", SeriesKey: showA, Season: 1, Episode: 1, Paths: []string{"/a/s1e1.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(libB.ID, []*Item{
+		{Key: "m:大黄蜂:2018", Kind: KindMovie, Title: "大黄蜂", Year: 2018, Paths: []string{"/b/b.mkv"}, State: MatchAuto, TMDBID: 42},
+		{Key: "m:godzilla:1998", Kind: KindMovie, Title: "哥斯拉", Year: 1998, Paths: []string{"/b/g.mkv"}, State: MatchAuto, TMDBID: 2},
+		{Key: showB, Kind: KindSeries, Title: "中文名", SeriesKey: showB, Paths: []string{"/b/show"}, State: MatchAuto, TMDBID: 99},
+		{Key: ep(showB, 1), Kind: KindEpisode, Title: "One", SeriesKey: showB, Season: 1, Episode: 1, Paths: []string{"/b/s1e1.mkv"}},
+		{Key: ep(showB, 2), Kind: KindEpisode, Title: "Two", SeriesKey: showB, Season: 2, Episode: 1, Paths: []string{"/b/s2e1.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.MergeDuplicates(); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 3 {
+		t.Fatalf("movies = %d %v, want 3 (two Godzilla films + merged Bumblebee)", len(movies), err)
+	}
+	for _, m := range movies {
+		if m.TMDBID == 42 && len(m.Paths) != 2 {
+			t.Fatalf("bumblebee paths = %+v", m.Paths)
+		}
+	}
+	series, _, err := st.ListItems(Query{Kind: KindSeries})
+	if err != nil || len(series) != 1 {
+		t.Fatalf("series = %+v %v", series, err)
+	}
+	mergedKey := series[0].Key
+	eps, _, err := st.ListItems(Query{Kind: KindEpisode, SeriesKey: mergedKey, Sort: SortSeasonEp, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eps) != 2 {
+		t.Fatalf("episodes = %+v, want both seasons under %q", eps, mergedKey)
+	}
+	if eps[0].Season != 1 || len(eps[0].Paths) != 2 {
+		t.Fatalf("s1e1 = %+v, want two versions", eps[0])
+	}
+}

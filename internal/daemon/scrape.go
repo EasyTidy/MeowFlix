@@ -173,6 +173,14 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		}
 	}
 	if ctx.Err() == nil && lastErr == nil {
+		// The scanner runs root by root; now that every root is in, join the
+		// same movie/episode and the same show's split seasons.
+		if n, err := st.MergeDuplicates(); err != nil {
+			d.log.Warn("duplicate merge failed", slog.String("err", err.Error()))
+		} else if n > 0 {
+			d.log.Info("merged duplicate library items", slog.Int("keys", n))
+			d.publishLibrary()
+		}
 		if n, err := scrape.BackfillLogos(ctx, st, matcher, 500); n > 0 {
 			d.log.Info("logo backfill finished", slog.Int("items", n))
 		} else if err != nil && ctx.Err() == nil {

@@ -744,6 +744,18 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	if q.Favorite {
 		where = append(where, "favorite = 1")
 	}
+	if q.YearFrom > 0 {
+		where = append(where, "year >= ?")
+		args = append(args, q.YearFrom)
+	}
+	if q.YearTo > 0 {
+		where = append(where, "year <= ?")
+		args = append(args, q.YearTo)
+	}
+	if q.RatingMin > 0 {
+		where = append(where, "rating >= ?")
+		args = append(args, q.RatingMin)
+	}
 	cond := strings.Join(where, " AND ")
 	var total int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM items WHERE `+cond, args...).Scan(&total); err != nil {
@@ -904,8 +916,8 @@ func (s *Store) CombineItems(ids []int64) (*Item, error) {
 		items = append(items, it)
 	}
 	kind := items[0].Kind
-	if kind != KindMovie && kind != KindEpisode {
-		return nil, fmt.Errorf("scrape: only movie or episode versions can be combined")
+	if kind != KindMovie && kind != KindEpisode && kind != KindSeries {
+		return nil, fmt.Errorf("scrape: only movie, series or episode versions can be combined")
 	}
 	for _, it := range items {
 		if it.Kind != kind {
@@ -980,6 +992,281 @@ func (s *Store) CombineItems(ids []int64) (*Item, error) {
 	}
 	target.Paths = paths
 	return target, nil
+}
+
+type duplicateRow struct {
+	id      int64
+	library int64
+	key     string
+	kind    Kind
+	tmdb    int64
+	paths   []string
+}
+
+type duplicateEpisode struct {
+	id      int64
+	library int64
+	season  int64
+	episode int64
+	paths   []string
+}
+
+// MergeDuplicates joins rows the per-root scanner split across libraries: the
+// same film under differently parsed keys (shared TMDB id), the same movie or
+// episode on two disks (shared key), and a show whose seasons live in two
+// roots. Series copies keep their episode rows; those are re-keyed onto the
+// surviving series so the detail page lists every season, and path overrides
+// keep later rescans from recreating the copies. It returns how many groups
+// were merged.
+func (s *Store) MergeDuplicates() (int, error) {
+	merged := 0
+	rows, err := s.loadDuplicateRows()
+	if err != nil {
+		return 0, err
+	}
+	// 1. Same TMDB entry: keys differ when one root's folder parses a Chinese
+	// title and the other an English one.
+	for _, group := range groupsByTMDB(rows) {
+		if len(group) < 2 {
+			continue
+		}
+		if err := s.mergeDuplicateGroup(group); err != nil {
+			return merged, err
+		}
+		merged++
+	}
+	// 2. Reload (the series pass rewrote keys) and join remaining identical
+	// keys: episodes and unmatched copies.
+	rows, err = s.loadDuplicateRows()
+	if err != nil {
+		return merged, err
+	}
+	for _, group := range groupsByKey(rows) {
+		if len(group) < 2 {
+			continue
+		}
+		if err := s.mergeDuplicateGroup(group); err != nil {
+			return merged, err
+		}
+		merged++
+	}
+	return merged, nil
+}
+
+func (s *Store) loadDuplicateRows() ([]duplicateRow, error) {
+	rows, err := s.db.Query(`SELECT id, library_id, key, kind, tmdb_id, paths FROM items`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]duplicateRow, 0)
+	for rows.Next() {
+		var r duplicateRow
+		var kind, paths string
+		if err := rows.Scan(&r.id, &r.library, &r.key, &kind, &r.tmdb, &paths); err != nil {
+			return nil, err
+		}
+		r.kind = Kind(kind)
+		_ = json.Unmarshal([]byte(paths), &r.paths)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func groupsByTMDB(rows []duplicateRow) [][]duplicateRow {
+	groups := map[string][]duplicateRow{}
+	order := make([]string, 0)
+	for _, r := range rows {
+		if r.tmdb <= 0 {
+			continue
+		}
+		key := string(r.kind) + ":" + strconv.FormatInt(r.tmdb, 10)
+		if _, ok := groups[key]; !ok {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], r)
+	}
+	out := make([][]duplicateRow, 0, len(order))
+	for _, key := range order {
+		out = append(out, groups[key])
+	}
+	return out
+}
+
+func groupsByKey(rows []duplicateRow) [][]duplicateRow {
+	groups := map[string][]duplicateRow{}
+	order := make([]string, 0)
+	for _, r := range rows {
+		if _, ok := groups[r.key]; !ok {
+			order = append(order, r.key)
+		}
+		groups[r.key] = append(groups[r.key], r)
+	}
+	out := make([][]duplicateRow, 0, len(order))
+	for _, key := range order {
+		out = append(out, groups[key])
+	}
+	return out
+}
+
+func (s *Store) mergeDuplicateGroup(group []duplicateRow) error {
+	if group[0].kind == KindSeries {
+		return s.mergeSeriesGroup(group)
+	}
+	ids := make([]int64, 0, len(group))
+	for _, r := range group {
+		ids = append(ids, r.id)
+	}
+	_, err := s.CombineItems(ids)
+	return err
+}
+
+// mergeSeriesGroup folds duplicate series rows into one. Episodes of the
+// dropped copies are re-keyed onto the surviving series (with per-library
+// path overrides) so the detail page shows every season and a rescan does not
+// recreate the copies.
+func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
+	target := group[0]
+	for _, r := range group {
+		if r.tmdb != 0 {
+			target = r
+			break
+		}
+	}
+	paths := make([]string, 0)
+	seen := map[string]struct{}{}
+	owners := map[string]int64{}
+	for _, r := range group {
+		for _, p := range r.paths {
+			if p == "" {
+				continue
+			}
+			owners[p] = r.library
+			if _, ok := seen[p]; ok {
+				continue
+			}
+			seen[p] = struct{}{}
+			paths = append(paths, p)
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := time.Now().Unix()
+	if _, err := tx.Exec(
+		`UPDATE items SET paths=?, updated_at=? WHERE id=?`,
+		jsonString(paths), now, target.id,
+	); err != nil {
+		return err
+	}
+	for p, lib := range owners {
+		if err := addPathOverride(tx, p, target.id, lib); err != nil {
+			return err
+		}
+	}
+	for _, dup := range group {
+		if dup.id == target.id {
+			continue
+		}
+		episodes, err := s.episodesBySeries(tx, dup.key)
+		if err != nil {
+			return err
+		}
+		for _, ep := range episodes {
+			if err := s.rekeyEpisode(tx, ep, target); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM items WHERE id=?`, dup.id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) episodesBySeries(tx *sql.Tx, seriesKey string) ([]duplicateEpisode, error) {
+	rows, err := tx.Query(
+		`SELECT id, library_id, season, episode, paths FROM items WHERE series_key=?`,
+		seriesKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []duplicateEpisode
+	for rows.Next() {
+		var ep duplicateEpisode
+		var paths string
+		if err := rows.Scan(&ep.id, &ep.library, &ep.season, &ep.episode, &paths); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(paths), &ep.paths)
+		out = append(out, ep)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) rekeyEpisode(tx *sql.Tx, ep duplicateEpisode, target duplicateRow) error {
+	newKey := "e:" + target.key + ":" + strconv.FormatInt(ep.season, 10) + ":" +
+		strconv.FormatInt(ep.episode, 10)
+	itemID := ep.id
+	var existingID int64
+	var existingPaths string
+	err := tx.QueryRow(
+		`SELECT id, paths FROM items WHERE library_id=? AND key=? AND id<>?`,
+		ep.library, newKey, ep.id,
+	).Scan(&existingID, &existingPaths)
+	switch {
+	case err == sql.ErrNoRows:
+		if _, err := tx.Exec(
+			`UPDATE items SET key=?, series_key=? WHERE id=?`,
+			newKey, target.key, ep.id,
+		); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	default:
+		// The surviving series already has this episode in the same library;
+		// fold the copy's files in and drop the extra row.
+		var paths []string
+		_ = json.Unmarshal([]byte(existingPaths), &paths)
+		seen := map[string]struct{}{}
+		for _, p := range paths {
+			seen[p] = struct{}{}
+		}
+		for _, p := range ep.paths {
+			if _, ok := seen[p]; !ok {
+				paths = append(paths, p)
+			}
+		}
+		if _, err := tx.Exec(
+			`UPDATE items SET paths=?, updated_at=? WHERE id=?`,
+			jsonString(paths), time.Now().Unix(), existingID,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM items WHERE id=?`, ep.id); err != nil {
+			return err
+		}
+		itemID = existingID
+	}
+	for _, p := range ep.paths {
+		if err := addPathOverride(tx, p, itemID, ep.library); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func addPathOverride(tx *sql.Tx, path string, itemID, libraryID int64) error {
+	_, err := tx.Exec(
+		`INSERT OR REPLACE INTO path_overrides (path, item_id, library_id) VALUES (?, ?, ?)`,
+		path, itemID, libraryID,
+	)
+	return err
 }
 
 // OverriddenPaths returns the files that were manually split into their own

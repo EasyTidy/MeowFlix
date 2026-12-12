@@ -494,6 +494,42 @@ class SourceModeNotifier extends Notifier<SourceMode> {
   void set(SourceMode value) => state = value;
 }
 
+/// The listing sort for the Movies/TV pages, persisted in the daemon's SQLite
+/// settings so it survives both the UI and daemon restarting.
+final browseSortProvider = AsyncNotifierProvider<BrowseSortNotifier, String>(
+  BrowseSortNotifier.new,
+  dependencies: [apiClientProvider, sessionProvider],
+);
+
+class BrowseSortNotifier extends AsyncNotifier<String> {
+  static const sorts = {'title', 'updated', 'year', 'rating'};
+
+  @override
+  Future<String> build() async {
+    try {
+      final json = await ref
+          .read(apiClientProvider)
+          .get<Map<String, dynamic>>('api/local/prefs');
+      final sort = json['sort'] as String? ?? 'title';
+      return sorts.contains(sort) ? sort : 'title';
+    } on Object {
+      return 'title';
+    }
+  }
+
+  Future<void> set(String sort) async {
+    if (!sorts.contains(sort)) return;
+    state = AsyncData(sort);
+    try {
+      await ref
+          .read(apiClientProvider)
+          .put<void>('api/local/prefs', body: {'sort': sort});
+    } on Object {
+      // Keep the in-memory choice; the next launch shows the stored one.
+    }
+  }
+}
+
 /// Whether the shell reads the media server instead of the local library.
 /// Single source of truth: the settings page labels the current source with
 /// it too, so the two can never drift apart.
@@ -541,6 +577,15 @@ final embyServersProvider = FutureProvider.autoDispose<EmbyServers>((
 final homeFeedProvider = FutureProvider<HomeFeed>((ref) {
   return ref.watch(mediaSourceProvider).home();
 }, dependencies: [mediaSourceProvider, sessionProvider]);
+
+/// Distinct genres in the local index, for the Movies/TV filter bar.
+final localGenresProvider = FutureProvider.autoDispose<List<String>>((ref) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/local/genres');
+  final list = json['genres'];
+  return list is List ? list.whereType<String>().toList() : const [];
+}, dependencies: [apiClientProvider, sessionProvider]);
 
 /// Movie collections in the library.
 final collectionsProvider = FutureProvider.autoDispose<List<MediaItem>>((ref) {

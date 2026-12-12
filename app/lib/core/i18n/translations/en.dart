@@ -149,6 +149,17 @@ const Map<String, String> enMessages = {
   // Media grid.
   'grid.empty': 'Nothing here yet',
   'grid.emptyHint': 'Posters show up after the library is scanned',
+  'sort.title': 'Title',
+  'sort.updated': 'Recently added',
+  'sort.year': 'Year',
+  'sort.rating': 'Rating',
+  'filter.allGenres': 'All genres',
+  'filter.anyYear': 'Any year',
+  'filter.decade': '{from}s',
+  'filter.older': 'Before 1990',
+  'filter.anyRating': 'Any rating',
+  'filter.favorite': 'Favorites',
+  'filter.reset': 'Reset',
 
   // Settings categories.
   'settings.general': 'General',

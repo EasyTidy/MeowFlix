@@ -146,6 +146,17 @@ const Map<String, String> zhMessages = {
   // Media grid.
   'grid.empty': '暂无内容',
   'grid.emptyHint': '扫描媒体库后这里会显示海报',
+  'sort.title': '标题',
+  'sort.updated': '最近添加',
+  'sort.year': '年份',
+  'sort.rating': '评分',
+  'filter.allGenres': '全部类型',
+  'filter.anyYear': '全部年份',
+  'filter.decade': '{from} 年代',
+  'filter.older': '1990 年代以前',
+  'filter.anyRating': '全部评分',
+  'filter.favorite': '收藏',
+  'filter.reset': '重置',
 
   // Settings categories.
   'settings.general': '常规',

@@ -34,6 +34,10 @@ class LocalSource implements MediaSource {
         if (q.genre != null) 'genre': q.genre,
         if (q.library != null) 'library': q.library,
         if (q.search != null) 'search': q.search,
+        if (q.yearFrom != null) 'year_from': q.yearFrom,
+        if (q.yearTo != null) 'year_to': q.yearTo,
+        if (q.ratingMin != null) 'rating_min': q.ratingMin,
+        if (q.favorite) 'favorite': 1,
         'start': q.offset,
         'limit': q.limit,
       };

@@ -45,6 +45,8 @@ type LocalLibrary interface {
 	SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error
 	SetItemMetadata(id int64, title string, year int, overview string) error
 	SetItemImages(id int64, poster, backdrop string) error
+	Settings() (map[string]string, error)
+	SetSettings(map[string]string) error
 
 	// Manual collections: the box sets a user builds by hand. Their ids live
 	// above scrape.CollectionManualBase so they share the TMDB id space.
@@ -123,6 +125,8 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/local/item/metadata", h.localItemMetadata)
 	mux.HandleFunc("GET /api/local/item/{id}/images", h.localItemImages)
 	mux.HandleFunc("POST /api/local/item/images", h.localItemImagesSave)
+	mux.HandleFunc("GET /api/local/prefs", h.localPrefs)
+	mux.HandleFunc("PUT /api/local/prefs", h.localPrefsSave)
 	mux.HandleFunc("GET /api/local/search", h.localSearch)
 	mux.HandleFunc("GET /api/local/genres", h.localGenres)
 	mux.HandleFunc("GET /api/local/collections", h.localCollections)
@@ -805,9 +809,14 @@ func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 	start, _ := strconv.Atoi(q.Get("start"))
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	libID, _ := strconv.ParseInt(q.Get("library"), 10, 64)
+	yearFrom, _ := strconv.Atoi(q.Get("year_from"))
+	yearTo, _ := strconv.Atoi(q.Get("year_to"))
+	ratingMin, _ := strconv.ParseFloat(q.Get("rating_min"), 64)
+	favorite := q.Get("favorite") == "1" || q.Get("favorite") == "true"
 	items, total, err := st.ListItems(scrape.Query{
 		Kind: kind, Search: strings.TrimSpace(q.Get("search")), Genre: q.Get("genre"), Sort: sortBy,
 		Start: start, Limit: limit, LibraryID: libID,
+		Favorite: favorite, YearFrom: yearFrom, YearTo: yearTo, RatingMin: ratingMin,
 	})
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
@@ -921,7 +930,9 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	}
 	doc := map[string]any{"item": d, "ambient": ambient, "top_fade": settings.TopFade}
 	if it.Kind == scrape.KindSeries {
-		eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 5000})
+		// Episodes are read by series key across libraries: a show's seasons
+		// may live in different roots and are merged into one series row.
+		eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, SeriesKey: it.SeriesKey, Sort: scrape.SortSeasonEp, Limit: 5000})
 		if err != nil {
 			writeErr(w, r, http.StatusInternalServerError, err)
 			return
@@ -1153,6 +1164,58 @@ func (h *handler) localItemImagesSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// browsePrefsKey stores the listing sort in the SQLite settings table so it
+// survives daemon and UI restarts.
+const browsePrefsKey = "browse.sort"
+
+func validBrowseSort(sort string) bool {
+	switch sort {
+	case "title", "updated", "year", "rating":
+		return true
+	}
+	return false
+}
+
+// localPrefs returns the persisted movie/TV list preferences.
+func (h *handler) localPrefs(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	settings, err := st.Settings()
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	sort := settings[browsePrefsKey]
+	if !validBrowseSort(sort) {
+		sort = "title"
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"sort": sort})
+}
+
+// localPrefsSave persists the movie/TV list sort.
+func (h *handler) localPrefsSave(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	var req struct {
+		Sort string `json:"sort"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !validBrowseSort(req.Sort) {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid sort %q", req.Sort))
+		return
+	}
+	if err := st.SetSettings(map[string]string{browsePrefsKey: req.Sort}); err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"sort": req.Sort})
 }
 
 func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {
