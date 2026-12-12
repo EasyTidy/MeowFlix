@@ -258,13 +258,10 @@ abstract final class LumenMaterial {
   static const blurCard = 12.0;
   static const scrim = Color(0xEB08090C);
 
-  /// Paper opacities used while the window's Mica material is active. Chrome
-  /// and cards leave a quarter of the material showing; whole pages keep a
-  /// little more paper so text stays readable; dialogs are nearly opaque but
-  /// still let the blurred page through.
+  /// Paper opacities for the surviving glass surfaces. The main window shows
+  /// the system's Mica directly (no app-made page sheet); only the frosted
+  /// stage chrome and dialogs remain translucent.
   static const micaChromeAlpha = 0.72;
-  static const micaPageAlpha = 0.62;
-  static const micaCardAlpha = 0.72;
   static const micaDialogAlpha = 0.86;
 
   /// 主按钮顶部那道 16% 白高光；没有它铜金会显成棕色。

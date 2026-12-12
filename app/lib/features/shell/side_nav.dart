@@ -25,7 +25,6 @@ class SideNav extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
-    final mica = ref.watch(micaEnabledProvider);
     final collapsed = ref.watch(sideNavCollapsedProvider);
 
     // Search has its own field at the top and Settings sits at the bottom, so
@@ -54,7 +53,7 @@ class SideNav extends ConsumerWidget {
       duration: const Duration(milliseconds: 340),
       curve: Curves.easeOutBack,
       width: collapsed ? 72 : 224,
-      color: mica ? tokens.headerBg.withValues(alpha: LumenMaterial.micaChromeAlpha) : tokens.headerBg,
+      color: tokens.headerBg,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

@@ -39,7 +39,6 @@ class TitleBar extends ConsumerWidget {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
     final status = ref.watch(statusProvider);
-    final mica = ref.watch(micaEnabledProvider);
     final headerMuted = overStage ? tokens.stageInk2 : tokens.headerMuted;
     final showBack = location != null && isInnerPage(location!);
     final collapsed = ref.watch(sideNavCollapsedProvider);
@@ -99,9 +98,12 @@ class TitleBar extends ConsumerWidget {
 
     return Container(
       height: height,
+      // Solid paper unless the bar floats over stage artwork; the window's
+      // own Mica is left to the page area, so the native caption buttons stay
+      // hidden behind this strip.
       color: overStage
           ? Colors.transparent
-          : (mica || frosted
+          : (frosted
                 ? tokens.headerBg.withValues(alpha: LumenMaterial.micaChromeAlpha)
                 : tokens.headerBg),
       child: shell.dragArea(child: row),

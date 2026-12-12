@@ -62,7 +62,6 @@ class TopNav extends ConsumerWidget {
     final tokens = context.tokens;
     final i18n = ref.watch(i18nProvider);
     final status = ref.watch(statusProvider);
-    final mica = ref.watch(micaEnabledProvider);
     final shell = ref.watch(windowShellProvider);
     final insets = shell.titleBarInsets;
     final centred = [
@@ -78,7 +77,8 @@ class TopNav extends ConsumerWidget {
     final gradientBase = follow && tint != null
         ? Color.lerp(tokens.headerBg, tint, 0.32)!
         : tokens.headerBg;
-    final barColor = mica || frosted
+    // Opaque paper; only the stage's frosted state is translucent.
+    final barColor = frosted
         ? tokens.headerBg.withValues(alpha: LumenMaterial.micaChromeAlpha)
         : tokens.headerBg;
     return Container(

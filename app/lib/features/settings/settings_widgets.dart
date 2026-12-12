@@ -96,7 +96,7 @@ class SettingsScroll extends StatelessWidget {
 
 /// A titled card of related settings. Each child is one row; the card draws
 /// the hairlines between them.
-class SettingsSection extends ConsumerWidget {
+class SettingsSection extends StatelessWidget {
   const SettingsSection({
     super.key,
     required this.title,
@@ -107,12 +107,8 @@ class SettingsSection extends ConsumerWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
-    // Over Mica the card leaves a quarter of the material showing.
-    final cardColor = ref.watch(micaEnabledProvider)
-        ? p.surface.withValues(alpha: LumenMaterial.micaCardAlpha)
-        : p.surface;
     return Padding(
       padding: const EdgeInsets.only(bottom: LumenSpace.xl),
       child: Column(
@@ -135,7 +131,7 @@ class SettingsSection extends ConsumerWidget {
           ),
           Container(
             decoration: BoxDecoration(
-              color: cardColor,
+              color: p.surface,
               borderRadius: LumenRadius.rMd,
               border: Border.all(color: p.hairline),
             ),
@@ -487,10 +483,7 @@ class SettingsSaveBar extends ConsumerWidget {
     final message = error ?? (dirty ? i18n.t('common.unsaved') : null);
     return Container(
       decoration: BoxDecoration(
-        // The footer is chrome; over Mica it keeps the page showing through.
-        color: ref.watch(micaEnabledProvider)
-            ? p.canvas.withValues(alpha: LumenMaterial.micaChromeAlpha)
-            : p.canvas,
+        color: p.canvas,
         border: Border(top: BorderSide(color: p.hairline)),
       ),
       child: SettingsColumn(
