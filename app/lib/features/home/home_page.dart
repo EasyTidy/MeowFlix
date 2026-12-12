@@ -676,8 +676,13 @@ class _ShelfState extends ConsumerState<_Shelf> {
     // A collection card opens that collection's own page and has nothing to
     // play; every other shelf plays in place on hover.
     final toCollections = shelf.kind == 'collections';
-    // Continuing episodes get the 16:9 card（规范 §3.7：PC 286 宽）.
-    final wide = shelf.kind == 'continue';
+    // Continuing episodes get the 16:9 card（规范 §3.7：PC 286 宽）. The media
+    // server names its resume rows "resume"/"nextup", so those count too —
+    // otherwise server mode showed posters where the local library shows
+    // stills.
+    final wide = shelf.kind == 'continue' ||
+        shelf.kind == 'resume' ||
+        shelf.kind == 'nextup';
     final cellWidth = wide ? 286.0 : 150.0;
     // PC 内容边距 clamp(28px, 3.2vw, 56px)（规范 §4.4）。
     final edge = (MediaQuery.sizeOf(context).width * 0.032).clamp(28.0, 56.0);
@@ -755,7 +760,7 @@ class _ShelfState extends ConsumerState<_Shelf> {
                         scrollDirection: Axis.horizontal,
                         padding: EdgeInsets.symmetric(horizontal: edge),
                         itemCount: shelf.items.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 14),
+                        separatorBuilder: (_, _) => const SizedBox(width: 16),
                         itemBuilder: (context, index) {
                           final item = shelf.items[index];
                           return SizedBox(
