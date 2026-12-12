@@ -5,6 +5,7 @@ import '../../core/i18n/i18n.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
+import '../../core/widgets/mica.dart';
 import '../browse/grid_controller.dart';
 import '../search/search_page.dart';
 
@@ -93,15 +94,17 @@ class MultiSelectBar extends ConsumerWidget {
     }
     final chosen = await showDialog<MediaItem>(
       context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: Text(i18n.t('selection.addToCollection')),
-        children: [
-          for (final collection in collections)
-            SimpleDialogOption(
-              onPressed: () => Navigator.of(dialogContext).pop(collection),
-              child: Text(collection.title),
-            ),
-        ],
+      builder: (dialogContext) => MicaDialogSurface(
+        child: SimpleDialog(
+          title: Text(i18n.t('selection.addToCollection')),
+          children: [
+            for (final collection in collections)
+              SimpleDialogOption(
+                onPressed: () => Navigator.of(dialogContext).pop(collection),
+                child: Text(collection.title),
+              ),
+          ],
+        ),
       ),
     );
     if (chosen == null || !context.mounted) return;
@@ -130,21 +133,23 @@ class MultiSelectBar extends ConsumerWidget {
     if (numeric.length < 2) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(i18n.t('selection.combine')),
-        content: Text(
-          i18n.t('selection.combineConfirm', {'n': numeric.length}),
+      builder: (dialogContext) => MicaDialogSurface(
+        child: AlertDialog(
+          title: Text(i18n.t('selection.combine')),
+          content: Text(
+            i18n.t('selection.combineConfirm', {'n': numeric.length}),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(i18n.t('common.cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(i18n.t('selection.combineAction')),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(i18n.t('common.cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(i18n.t('selection.combineAction')),
-          ),
-        ],
       ),
     );
     if (confirmed != true || !context.mounted) return;

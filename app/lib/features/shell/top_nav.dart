@@ -79,7 +79,7 @@ class TopNav extends ConsumerWidget {
         ? Color.lerp(tokens.headerBg, tint, 0.32)!
         : tokens.headerBg;
     final barColor = mica || frosted
-        ? tokens.headerBg.withValues(alpha: 0.72)
+        ? tokens.headerBg.withValues(alpha: LumenMaterial.micaChromeAlpha)
         : tokens.headerBg;
     return Container(
       height: height,

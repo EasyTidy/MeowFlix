@@ -54,7 +54,7 @@ class SideNav extends ConsumerWidget {
       duration: const Duration(milliseconds: 340),
       curve: Curves.easeOutBack,
       width: collapsed ? 72 : 224,
-      color: mica ? tokens.headerBg.withValues(alpha: 0.72) : tokens.headerBg,
+      color: mica ? tokens.headerBg.withValues(alpha: LumenMaterial.micaChromeAlpha) : tokens.headerBg,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

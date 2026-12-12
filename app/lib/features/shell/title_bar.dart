@@ -102,7 +102,7 @@ class TitleBar extends ConsumerWidget {
       color: overStage
           ? Colors.transparent
           : (mica || frosted
-                ? tokens.headerBg.withValues(alpha: 0.72)
+                ? tokens.headerBg.withValues(alpha: LumenMaterial.micaChromeAlpha)
                 : tokens.headerBg),
       child: shell.dragArea(child: row),
     );

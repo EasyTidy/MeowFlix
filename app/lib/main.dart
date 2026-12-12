@@ -178,6 +178,9 @@ class _App extends ConsumerWidget {
         scheme,
         fontFamily: font.family,
         fontFamilyFallback: font.fallback,
+        // Dialogs become translucent sheets over Mica; the theme is rebuilt
+        // when the window material or scheme changes.
+        mica: backdrop.$1,
       ),
       routerConfig: router,
     );

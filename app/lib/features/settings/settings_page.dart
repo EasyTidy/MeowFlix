@@ -103,6 +103,7 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final i18n = ref.watch(i18nProvider);
+    final mica = ref.watch(micaEnabledProvider);
     final root = i18n.t('nav.settings');
 
     // An unknown segment falls back to the cards rather than an empty page.
@@ -126,6 +127,7 @@ class SettingsPage extends ConsumerWidget {
                       icon: category.icon,
                       title: i18n.t(category.labelKey),
                       description: i18n.t(category.descriptionKey),
+                      mica: mica,
                       onTap: () => context.go('/settings/${category.id}'),
                     ),
                   ),
@@ -229,12 +231,16 @@ class _CategoryCard extends StatefulWidget {
     required this.icon,
     required this.title,
     required this.description,
+    required this.mica,
     required this.onTap,
   });
 
   final IconData icon;
   final String title;
   final String description;
+
+  /// Whether the card should leave the window's Mica material showing.
+  final bool mica;
   final VoidCallback onTap;
 
   @override
@@ -266,8 +272,11 @@ class _CategoryCardState extends State<_CategoryCard> {
           height: 72,
           padding: const EdgeInsets.symmetric(horizontal: LumenSpace.lg),
           decoration: BoxDecoration(
-            // Hover lifts the card one surface step, as buttons do.
-            color: _hover ? p.raised : p.surface,
+            // Hover lifts the card one surface step, as buttons do; over Mica
+            // both steps stay translucent so the material shows through.
+            color: (_hover ? p.raised : p.surface).withValues(
+              alpha: widget.mica ? LumenMaterial.micaCardAlpha : 1,
+            ),
             borderRadius: LumenRadius.rMd,
             border: Border.all(
               color: _focused

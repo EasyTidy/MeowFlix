@@ -258,6 +258,15 @@ abstract final class LumenMaterial {
   static const blurCard = 12.0;
   static const scrim = Color(0xEB08090C);
 
+  /// Paper opacities used while the window's Mica material is active. Chrome
+  /// and cards leave a quarter of the material showing; whole pages keep a
+  /// little more paper so text stays readable; dialogs are nearly opaque but
+  /// still let the blurred page through.
+  static const micaChromeAlpha = 0.72;
+  static const micaPageAlpha = 0.62;
+  static const micaCardAlpha = 0.72;
+  static const micaDialogAlpha = 0.86;
+
   /// 主按钮顶部那道 16% 白高光；没有它铜金会显成棕色。
   static const sheen = LinearGradient(
     begin: Alignment.topCenter,
@@ -500,6 +509,7 @@ ThemeData lumenTheme(
   MeowTheme theme, {
   String? fontFamily,
   List<String>? fontFamilyFallback,
+  bool mica = false,
 }) {
   final p = LumenPalette.paletteFor(theme);
   final brightness = theme.brightness;
@@ -628,7 +638,11 @@ ThemeData lumenTheme(
       shape: const RoundedRectangleBorder(borderRadius: LumenRadius.rMd),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: p.overlay,
+      // A translucent sheet over the dialog's blurred backdrop; dialogs that
+      // set their own background (the collection ones) opt out.
+      backgroundColor: mica
+          ? p.overlay.withValues(alpha: LumenMaterial.micaDialogAlpha)
+          : p.overlay,
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(borderRadius: LumenRadius.rLg),
     ),

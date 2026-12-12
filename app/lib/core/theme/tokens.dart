@@ -249,6 +249,7 @@ ThemeData meowTheme(
   MeowTheme scheme, {
   String? fontFamily,
   List<String>? fontFamilyFallback,
+  bool mica = false,
 }) {
   final t = MeowTokens.forScheme(scheme);
   final p = LumenPalette.paletteFor(scheme);
@@ -258,6 +259,7 @@ ThemeData meowTheme(
     scheme,
     fontFamily: fontFamily ?? _fontFamily,
     fontFamilyFallback: fontFamilyFallback ?? _fontFallback,
+    mica: mica,
   ).copyWith(
     extensions: [t, p],
     switchTheme: SwitchThemeData(

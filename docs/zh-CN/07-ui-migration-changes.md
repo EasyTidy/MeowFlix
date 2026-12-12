@@ -1135,3 +1135,35 @@ TMDB 合集是从刮削结果派生出来的（`items.collection_id`），每次
 |---|---|
 | `go test ./internal/config ./internal/ui ./internal/daemon` | 通过（主题取值含旧值校验） |
 | `flutter analyze` / `flutter test --no-pub` | No issues；150 / 150 |
+
+## 33. 云母材质覆盖设置页、卡片与对话框（2026-12-12）
+
+### 33.1 修复云母在本机不生效
+
+Dart 3.14 在中文 Windows 上把系统版本报告为 `"Windows 11 专业版" 10.0 (Build 26300)`，原 `supportsMicaVersion` 只认 `10.0.26300` 这种点分格式，导致 `WindowBackdrop.isSupported` 恒为 false：配置写了 `ui.backdrop: mica`，窗口实际仍是纯色，顶栏/侧栏/首页的 72% / 62% 透明规则也全部没生效。
+
+- 解析改为先找 `\d+\.\d+\.(\d+)`，找不到再找 `\(Build\s+(\d+)\)`；两段都返回 build 号，仍以 22621（Windows 11 22H2）为门槛。
+- `backdrop_test.dart` 增加中文 Windows 版本串的正反例。
+
+### 33.2 设置页与卡片的云母层
+
+- 普通内容页（浏览、搜索、合集、设置）在云母开启时由 shell 铺一层 62% 不透明度的 `canvas`（与首页/详情页一致）；首页/详情页自己已经铺了同一层，不重复叠加。
+- 设置分类卡、设置分组卡改为 72% 不透明度的 `surface`；图标块与分隔线不变。
+- 设置页底部保存条属于 chrome，改为 72% `canvas`，让云母在底边透出。
+- 透明度常量集中到 `LumenMaterial.micaChromeAlpha / micaPageAlpha / micaCardAlpha / micaDialogAlpha`，顶栏、标题栏、侧栏的原字面量 0.72 一并改用常量。
+
+### 33.3 对话框
+
+- 主题的 `dialogTheme.backgroundColor` 在云母开启时改为 86% 不透明度的 `overlay`；`meowTheme` / `lumenTheme` 新增 `mica` 参数，由 `_App` 依据 `windowBackdropProvider` 传入，切换材质时主题随之重建。
+- 新增 `MicaDialogSurface`：在对话框内容后面叠一层按对话框圆角裁剪的 `BackdropFilter`（σ=24），把页面内容磨砂化；云母关闭时原样返回，不产生额外图层。
+- 只包裹没有自定义底色的对话框：刮削目录删除、TMDB 手动匹配、详情页拆分版本、多选合并/加入合集。合集页的三个对话框自己指定了 `tokens.card` 底色，保持原样。
+
+### 33.4 托盘
+
+系统托盘菜单由 Go 侧 `internal/tray/systray` 用 Win32 `TrackPopupMenu` 绘制，Windows 不为此类经典菜单提供云母背景，Flutter 与 Go 都无法套用；本次不改托盘。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 151 / 151 通过（新增 1 个版本串测试） |
+| 真机（Windows 11 26300，`ui.backdrop: mica`） | 云母生效；设置页/卡片半透明，删除确认对话框背景磨砂 |

@@ -77,7 +77,7 @@ class AppShell extends ConsumerWidget {
             child: Row(
               children: [
                 SideNav(items: items, location: location),
-                Expanded(child: _content(chrome, child)),
+                Expanded(child: _content(context, chrome, child, mica)),
               ],
             ),
           ),
@@ -89,7 +89,7 @@ class AppShell extends ConsumerWidget {
       final bar = strip(overStage: overStage, frosted: !overStage);
       body = Stack(
         children: [
-          Positioned.fill(child: _content(chrome, child)),
+          Positioned.fill(child: _content(context, chrome, child, mica)),
           Positioned(
             top: 0,
             left: 0,
@@ -133,7 +133,7 @@ class AppShell extends ConsumerWidget {
       body = Column(
         children: [
           strip(overStage: false, frosted: false),
-          Expanded(child: _content(chrome, child)),
+          Expanded(child: _content(context, chrome, child, mica)),
         ],
       );
     }
@@ -169,11 +169,24 @@ class AppShell extends ConsumerWidget {
     );
   }
 
-  Widget _content(PageChrome chrome, Widget child) {
-    // Detail and settings pages manage their own scrolling.
-    if (chrome.page == PageKind.detail || chrome.page == PageKind.settings) {
+  /// Plain pages sit on a translucent paper sheet over Mica. Home and detail
+  /// already paint their own 62% sheet over the artwork, so they are left as
+  /// is. Detail and settings pages manage their own scrolling.
+  Widget _content(
+    BuildContext context,
+    PageChrome chrome,
+    Widget child,
+    bool mica,
+  ) {
+    if (!mica ||
+        chrome.page == PageKind.home ||
+        chrome.page == PageKind.detail) {
       return child;
     }
-    return child;
+    final p = LumenPalette.of(context);
+    return ColoredBox(
+      color: p.canvas.withValues(alpha: LumenMaterial.micaPageAlpha),
+      child: child,
+    );
   }
 }

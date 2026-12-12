@@ -6,6 +6,7 @@ import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
+import '../../core/widgets/mica.dart';
 
 /// Ask the user for a TMDB identity: pick a search result or paste a numeric
 /// TMDB id. Returns the id, or null when cancelled. Shared by the scraper
@@ -16,7 +17,7 @@ Future<int?> showScrapeMatchDialog(
 }) {
   return showDialog<int>(
     context: context,
-    builder: (_) => _ScrapeMatchDialog(title: title),
+    builder: (_) => MicaDialogSurface(child: _ScrapeMatchDialog(title: title)),
   );
 }
 

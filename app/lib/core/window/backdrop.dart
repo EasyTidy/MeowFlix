@@ -19,13 +19,22 @@ class WindowBackdrop {
     return supportsMicaVersion(Platform.operatingSystemVersion);
   }
 
-  /// Parses Flutter's `Windows 10.0.<build>` style version string. The build
-  /// number is what distinguishes Windows 11 22H2 from earlier releases.
+  /// Parses the OS version string Flutter reports. Depending on the Windows
+  /// locale it is either `Windows 10.0.22631` or
+  /// `"Windows 11 专业版" 10.0 (Build 26300)`. The build number is what
+  /// distinguishes Windows 11 22H2 from earlier releases.
   static bool supportsMicaVersion(String version) {
-    final match = RegExp(r'\d+\.\d+\.(\d+)').firstMatch(version);
-    if (match == null) return false;
-    final build = int.tryParse(match.group(1) ?? '') ?? 0;
-    return build >= 22621;
+    final dotted = RegExp(r'\d+\.\d+\.(\d+)').firstMatch(version);
+    final build = dotted != null
+        ? int.tryParse(dotted.group(1) ?? '')
+        : int.tryParse(
+            RegExp(
+                  r'\(Build\s+(\d+)\)',
+                  caseSensitive: false,
+                ).firstMatch(version)?.group(1) ??
+                '',
+          );
+    return build != null && build >= 22621;
   }
 
   /// Hook for the platform channel; call once in main before runApp.

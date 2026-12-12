@@ -13,6 +13,7 @@ import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/lumen.dart';
 import '../../core/widgets/message_view.dart';
+import '../../core/widgets/mica.dart';
 import '../../core/widgets/stage_backdrop.dart';
 
 /// One detail page for both sources. Seasons, episodes and cast come from the
@@ -593,21 +594,23 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
     final i18n = ref.read(i18nProvider);
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(i18n.t('detail.splitVersion')),
-        content: Text(
-          i18n.t('detail.splitVersionConfirm', {'name': version.name}),
+      builder: (context) => MicaDialogSurface(
+        child: AlertDialog(
+          title: Text(i18n.t('detail.splitVersion')),
+          content: Text(
+            i18n.t('detail.splitVersionConfirm', {'name': version.name}),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(i18n.t('common.cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(i18n.t('detail.splitVersionAction')),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(i18n.t('common.cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(i18n.t('detail.splitVersionAction')),
-          ),
-        ],
       ),
     );
     if (confirmed != true || !mounted) return;
