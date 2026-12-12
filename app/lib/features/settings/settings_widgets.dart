@@ -174,6 +174,35 @@ class SettingsSection extends ConsumerWidget {
   }
 }
 
+/// A small outlined tag next to a row's label ("固定", "类型"). 11px, tracked
+/// out, on the hairline-strong border — the quietest way to classify a row.
+class SettingsBadge extends StatelessWidget {
+  const SettingsBadge(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: p.hairlineStrong),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: p.textSecondary,
+          fontSize: 11,
+          letterSpacing: 0.6,
+          height: 1.35,
+        ),
+      ),
+    );
+  }
+}
+
 /// One settings row: an optional [leading] widget, the label (and helper) on
 /// the left, and [child] on the right. Every line in a section is one of
 /// these, whether it edits a value, shows a status or lists an item.
@@ -185,6 +214,7 @@ class SettingsRow extends StatelessWidget {
     super.key,
     required this.label,
     this.helper,
+    this.badge,
     this.leading,
     this.child,
     this.controlWidth,
@@ -194,6 +224,10 @@ class SettingsRow extends StatelessWidget {
 
   final String label;
   final String? helper;
+
+  /// Optional tag shown right after the label ("固定" / "类型" in the shelf
+  /// list). Outlined and quiet so it never competes with the name.
+  final String? badge;
   final Widget? leading;
   final Widget? child;
   final double? controlWidth;
@@ -202,14 +236,26 @@ class SettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final title = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            label,
+            style: SettingsText.label(context).copyWith(color: labelColor),
+          ),
+        ),
+        if (badge != null && badge!.isNotEmpty) ...[
+          const SizedBox(width: LumenSpace.sm),
+          SettingsBadge(badge!),
+        ],
+      ],
+    );
     Widget text = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: SettingsText.label(context).copyWith(color: labelColor),
-        ),
+        title,
         if (helper != null && helper!.isNotEmpty) ...[
           const SizedBox(height: LumenSpace.xxs),
           Text(

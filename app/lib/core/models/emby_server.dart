@@ -9,6 +9,8 @@ class EmbyServer {
     this.username = '',
     this.passwordSet = false,
     this.apiKeySet = false,
+    this.deviceName = '',
+    this.skipTlsVerify = false,
   });
 
   final int id;
@@ -18,6 +20,8 @@ class EmbyServer {
   final String username;
   final bool passwordSet;
   final bool apiKeySet;
+  final String deviceName;
+  final bool skipTlsVerify;
 
   factory EmbyServer.fromJson(Map<String, dynamic> json) => EmbyServer(
         id: (json['id'] as num?)?.toInt() ?? 0,
@@ -27,6 +31,8 @@ class EmbyServer {
         username: json['username'] as String? ?? '',
         passwordSet: json['password_set'] as bool? ?? false,
         apiKeySet: json['api_key_set'] as bool? ?? false,
+        deviceName: json['device_name'] as String? ?? '',
+        skipTlsVerify: json['skip_tls_verify'] as bool? ?? false,
       );
 }
 
