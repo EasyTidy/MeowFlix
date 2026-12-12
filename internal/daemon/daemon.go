@@ -947,6 +947,7 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 	d.scrapeCfg.Store(c)
 	// Join rows that the per-root scanner split across libraries (the same
 	// movie on two disks, a show whose seasons live in two roots).
+	d.safeGo("emby server name", func() { _ = d.EmbyServerName(0) })
 	d.safeGo("merge duplicate items", func() {
 		if n, err := st.MergeDuplicates(); err != nil {
 			d.log.Warn("duplicate merge failed", slog.String("err", err.Error()))

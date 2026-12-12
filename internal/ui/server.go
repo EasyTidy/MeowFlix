@@ -126,6 +126,10 @@ type EmbyServersStatus struct {
 	// ConfigAddress lets the page mark the saved server that the config file
 	// currently mirrors when CurrentID is 0.
 	ConfigAddress string `json:"config_address,omitempty"`
+	// ConfigName / ConfigType describe the config-file server, so the source
+	// menu can show a readable name and a type badge before it is saved.
+	ConfigName string `json:"config_name,omitempty"`
+	ConfigType string `json:"config_type,omitempty"`
 }
 
 // LocalPlayOptions selects where and how local playback starts.
