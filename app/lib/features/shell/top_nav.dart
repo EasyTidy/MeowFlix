@@ -192,6 +192,7 @@ class TopNav extends ConsumerWidget {
                 opaque: mica && !overStage && !frosted,
                 color: tokens.headerBg,
                 height: height,
+                alignment: Alignment.topRight,
                 child: WindowButtons(overStage: overStage, height: height),
               ),
             ),

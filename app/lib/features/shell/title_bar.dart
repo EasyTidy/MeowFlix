@@ -128,6 +128,7 @@ class CaptionBackdrop extends StatelessWidget {
     required this.color,
     required this.height,
     required this.child,
+    this.alignment = Alignment.centerRight,
   });
 
   /// Our buttons are 3×44; the native ones are 3×46. The extra 40 px give
@@ -139,13 +140,17 @@ class CaptionBackdrop extends StatelessWidget {
   final double height;
   final Widget child;
 
+  /// The top bar hosts 34 px buttons in a 68 px strip and keeps them flush
+  /// with the top; the side layout's title strip is button-high already.
+  final Alignment alignment;
+
   @override
   Widget build(BuildContext context) {
     return SizedBox(
       width: _width,
       height: height,
       child: Stack(
-        alignment: Alignment.centerRight,
+        alignment: alignment,
         children: [
           if (opaque)
             Positioned.fill(
