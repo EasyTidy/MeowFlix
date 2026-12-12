@@ -26,10 +26,18 @@ class NavItem {
 }
 
 /// Pages opened on top of the main sections get a back arrow in the chrome.
+/// The shelf lists reached from the home page ("全部" on 继续观看, 最近添加,
+/// 合集, a genre shelf or 高分推荐) are inner pages too: without the arrow the
+/// only way back was the home entry in the navigation.
 bool isInnerPage(String location) =>
     location.startsWith('/item/') ||
     location.startsWith('/collection/') ||
-    location.startsWith('/search');
+    location.startsWith('/search') ||
+    location.startsWith('/all') ||
+    location.startsWith('/continue') ||
+    location.startsWith('/recent') ||
+    location.startsWith('/collections') ||
+    location.startsWith('/genre/');
 
 /// The route stack is replaced on every navigation, so the recorded trail is
 /// the only reliable answer to "where did I come from". Falls back to the

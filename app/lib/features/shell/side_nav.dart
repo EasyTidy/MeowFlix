@@ -390,17 +390,25 @@ class _SourceSegmentState extends State<_SourceSegment> {
             curve: LumenMotion.standard,
             alignment: Alignment.center,
             decoration: BoxDecoration(
+              // `tokens.chip` resolves to the segment track itself, so the
+              // old highlight was invisible. An accent wash plus a hairline
+              // accent border reads as "selected" against the raised track.
               color: widget.selected
-                  ? tokens.chip
-                  : (_hover ? p.hairline : null),
+                  ? p.accent.withValues(alpha: 0.16)
+                  : (_hover ? p.hairline : Colors.transparent),
               borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: widget.selected
+                    ? p.accent.withValues(alpha: 0.55)
+                    : Colors.transparent,
+              ),
             ),
             child: Text(
               widget.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: LumenType.label.copyWith(
-                color: widget.selected ? p.textPrimary : tokens.muted,
+                color: widget.selected ? p.accent : tokens.muted,
                 fontSize: 12.5,
                 fontWeight: widget.selected
                     ? FontWeight.w600

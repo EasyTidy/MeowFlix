@@ -202,4 +202,26 @@ void main() {
 
     expect(container.read(sourceModeProvider), SourceMode.lib);
   });
+
+  test('shelf lists reached from home count as inner pages', () {
+    // Every "全部" link on the home page opens one of these; without the back
+    // arrow the only way out was the home entry in the navigation.
+    for (final location in [
+      '/continue',
+      '/recent',
+      '/all',
+      '/all?favorite=1',
+      '/collections',
+      '/genre/%E5%8A%A8%E4%BD%9C',
+      '/item/12',
+      '/collection/3',
+      '/search?q=abc',
+    ]) {
+      expect(isInnerPage(location), isTrue, reason: location);
+    }
+    // Top-level sections keep their plain header.
+    for (final location in ['/home', '/movies', '/tv', '/settings']) {
+      expect(isInnerPage(location), isFalse, reason: location);
+    }
+  });
 }
