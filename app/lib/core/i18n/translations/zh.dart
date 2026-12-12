@@ -157,6 +157,18 @@ const Map<String, String> zhMessages = {
   'filter.anyRating': '全部评分',
   'filter.favorite': '收藏',
   'filter.reset': '重置',
+  'filter.title': '筛选',
+  'filter.sortBy': '排序方式',
+  'filter.enabled': '{n} 项已启用',
+  'filter.done': '完成',
+  'filter.showing': '显示 {n} 项',
+  'filter.count': '{n} 项',
+  'filter.countOf': '{n} / {total} 项',
+  'filter.genre': '类型',
+  'filter.year': '年份',
+  'filter.rating': '评分',
+  'view.grid': '网格视图',
+  'view.list': '列表视图',
 
   // Settings categories.
   'settings.general': '常规',

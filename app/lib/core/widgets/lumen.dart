@@ -1383,6 +1383,7 @@ class _LumenMenuAnchorState extends State<LumenMenuAnchor> {
   final _focus = FocusNode();
   bool _opensUp = false;
   double _menuMaxHeight = _maxMenuHeight;
+  double _menuDx = 0;
 
   bool get _open => _portal.isShowing;
 
@@ -1397,12 +1398,21 @@ class _LumenMenuAnchorState extends State<LumenMenuAnchor> {
     final overlay =
         Overlay.of(context, rootOverlay: true).context.findRenderObject()!
             as RenderBox;
-    final top = trigger.localToGlobal(Offset.zero, ancestor: overlay).dy;
+    final origin = trigger.localToGlobal(Offset.zero, ancestor: overlay);
+    final top = origin.dy;
     final below = overlay.size.height - top - trigger.size.height - _gap * 2;
     final above = top - _gap * 2;
     final up = below < _maxMenuHeight && above > below;
+    // Keep the menu inside the window: a card in the last column would
+    // otherwise open a menu that is clipped by the right edge.
+    const margin = 12.0;
+    var dx = 0.0;
+    if (origin.dx + widget.width + margin > overlay.size.width) {
+      dx = overlay.size.width - margin - widget.width - origin.dx;
+    }
     setState(() {
       _opensUp = up;
+      _menuDx = dx;
       _menuMaxHeight = math.min(
         _maxMenuHeight,
         math.max(up ? above : below, 120.0),
@@ -1438,7 +1448,7 @@ class _LumenMenuAnchorState extends State<LumenMenuAnchor> {
             showWhenUnlinked: false,
             targetAnchor: _opensUp ? Alignment.topLeft : Alignment.bottomLeft,
             followerAnchor: _opensUp ? Alignment.bottomLeft : Alignment.topLeft,
-            offset: Offset(0, _opensUp ? -_gap : _gap),
+            offset: Offset(_menuDx, _opensUp ? -_gap : _gap),
             child: _menuContainer(context),
           ),
         ],

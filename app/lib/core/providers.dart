@@ -578,6 +578,18 @@ final homeFeedProvider = FutureProvider<HomeFeed>((ref) {
   return ref.watch(mediaSourceProvider).home();
 }, dependencies: [mediaSourceProvider, sessionProvider]);
 
+/// The library's unfiltered item count for one grid kind, used by the
+/// "filtered / total" counter.
+final browseTotalProvider = FutureProvider.family<int, String>((
+  ref,
+  kind,
+) async {
+  final page = await ref
+      .watch(mediaSourceProvider)
+      .items(ItemQuery(kind: kind, limit: 1));
+  return page.total ?? 0;
+}, dependencies: [mediaSourceProvider, sessionProvider]);
+
 /// Distinct genres in the local index, for the Movies/TV filter bar.
 final localGenresProvider = FutureProvider.autoDispose<List<String>>((ref) async {
   final json = await ref

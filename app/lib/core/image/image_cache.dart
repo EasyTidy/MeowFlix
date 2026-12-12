@@ -281,7 +281,7 @@ class _ImageSkeletonState extends State<_ImageSkeleton>
     if (MediaQuery.disableAnimationsOf(context)) {
       _pulse.stop();
     } else if (!_pulse.isAnimating) {
-      _pulse.repeat(reverse: true);
+      _pulse.repeat();
     }
   }
 
@@ -294,14 +294,32 @@ class _ImageSkeletonState extends State<_ImageSkeleton>
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final base = tokens.placeholder;
+    // A light sweep is more legible than a breathing fill, which disappeared
+    // against the page background on dark themes.
+    final highlight = Color.lerp(
+      base,
+      dark ? Colors.white : Colors.black,
+      dark ? 0.10 : 0.06,
+    )!;
     return AnimatedBuilder(
       animation: _pulse,
       builder: (context, _) {
-        final t = _pulse.isAnimating ? _pulse.value : 0.0;
+        final t = _pulse.isAnimating ? _pulse.value : 0.5;
+        final sweep = -1.8 + 3.6 * t;
         return Container(
           width: widget.width,
           height: widget.height,
-          color: Color.lerp(tokens.placeholder, tokens.chipHover, 0.55 * t),
+          decoration: BoxDecoration(
+            border: Border.all(color: tokens.border),
+            gradient: LinearGradient(
+              begin: Alignment(sweep - 0.5, 0),
+              end: Alignment(sweep + 0.5, 0),
+              colors: [base, highlight, base],
+              stops: const [0.3, 0.5, 0.7],
+            ),
+          ),
         );
       },
     );

@@ -160,6 +160,18 @@ const Map<String, String> enMessages = {
   'filter.anyRating': 'Any rating',
   'filter.favorite': 'Favorites',
   'filter.reset': 'Reset',
+  'filter.title': 'Filter',
+  'filter.sortBy': 'Sort by',
+  'filter.enabled': '{n} active',
+  'filter.done': 'Done',
+  'filter.showing': 'Showing {n}',
+  'filter.count': '{n} items',
+  'filter.countOf': '{n} / {total} items',
+  'filter.genre': 'Genre',
+  'filter.year': 'Year',
+  'filter.rating': 'Rating',
+  'view.grid': 'Grid view',
+  'view.list': 'List view',
 
   // Settings categories.
   'settings.general': 'General',

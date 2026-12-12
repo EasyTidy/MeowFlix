@@ -154,13 +154,17 @@ class CaptionBackdrop extends StatelessWidget {
         children: [
           if (opaque)
             Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    colors: [color.withValues(alpha: 0), color],
-                    stops: const [0, 0.18],
+              // Paint only: the strip extends past the tool icons and must not
+              // swallow their taps on non-stage pages.
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: [color.withValues(alpha: 0), color],
+                      stops: const [0, 0.18],
+                    ),
                   ),
                 ),
               ),
