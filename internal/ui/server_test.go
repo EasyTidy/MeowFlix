@@ -15,8 +15,10 @@ import (
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/install"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
+	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
@@ -24,6 +26,12 @@ type fakeBackend struct {
 	path        string
 	imageBase   string
 	local       LocalLibrary // nil keeps /api/local/* answering 503
+	lib         mediaserver.Browser
+	traktHist   []trakt.HistoryItem
+	traktRates  []trakt.RatingItem
+	traktErr    error
+	playbackOn  bool
+	localNow    *playback.NowPlaying
 	reloads     atomic.Int32
 	hub         *EventHub
 	statusCalls atomic.Int32
@@ -54,7 +62,7 @@ func (f *fakeBackend) CheckUpdate(context.Context) (*update.Result, error) {
 	return &update.Result{}, nil
 }
 func (f *fakeBackend) InstallUpdate(context.Context) error { return nil }
-func (f *fakeBackend) Library() mediaserver.Browser        { return nil }
+func (f *fakeBackend) Library() mediaserver.Browser        { return f.lib }
 func (f *fakeBackend) UserState() mediaserver.UserState    { return nil }
 func (f *fakeBackend) Player() Player                      { return nil }
 func (f *fakeBackend) InstallStatus() install.Status       { return install.Status{} }
@@ -90,10 +98,18 @@ func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error)        { return &
 func (f *fakeBackend) TraktPollDevice(string) (TraktPoll, error) {
 	return TraktPoll{}, nil
 }
-func (f *fakeBackend) TraktDisconnect() error     { return nil }
-func (f *fakeBackend) ScrapeStatus() ScrapeStatus { return ScrapeStatus{} }
-func (f *fakeBackend) ScrapeStart(string) error   { return nil }
-func (f *fakeBackend) ScrapeCancel()              {}
+func (f *fakeBackend) TraktDisconnect() error { return nil }
+func (f *fakeBackend) TraktHistory(context.Context, int, int, bool) ([]trakt.HistoryItem, error) {
+	return f.traktHist, f.traktErr
+}
+func (f *fakeBackend) TraktRatings(context.Context, int, int, bool) ([]trakt.RatingItem, error) {
+	return f.traktRates, f.traktErr
+}
+func (f *fakeBackend) AgentPlaybackEnabled() bool            { return f.playbackOn }
+func (f *fakeBackend) LocalNowPlaying() *playback.NowPlaying { return f.localNow }
+func (f *fakeBackend) ScrapeStatus() ScrapeStatus            { return ScrapeStatus{} }
+func (f *fakeBackend) ScrapeStart(string) error              { return nil }
+func (f *fakeBackend) ScrapeCancel()                         {}
 func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit, error) {
 	return nil, nil
 }

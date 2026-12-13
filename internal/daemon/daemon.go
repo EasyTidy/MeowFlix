@@ -108,12 +108,13 @@ type Daemon struct {
 	restartCh chan struct{}
 	// currentServer is a runtime-only Emby server choice (side nav switch);
 	// 0 means the config file's server. It resets when the daemon restarts.
-	currentServer atomic.Int64
-	local         atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
-	scrapeDBPath  string                       // database currently open in local
-	imageBase     atomic.Value                 // string: TMDB image base for the image proxy
-	libCfg        atomic.Value                 // config.LibraryConfig for the UI
-	scrapeCfg     atomic.Value                 // config.ScrapeConfig for the scraper UI
+	currentServer   atomic.Int64
+	local           atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
+	agentTraktCache *agentTraktCache             // 5-minute single-flight cache for agent reads
+	scrapeDBPath    string                       // database currently open in local
+	imageBase       atomic.Value                 // string: TMDB image base for the image proxy
+	libCfg          atomic.Value                 // config.LibraryConfig for the UI
+	scrapeCfg       atomic.Value                 // config.ScrapeConfig for the scraper UI
 
 	scrapeMu      sync.Mutex
 	scrapeRunning bool
@@ -214,14 +215,15 @@ type Daemon struct {
 // New creates a daemon. Logging goes to stderr until the config names a file.
 func New(opts Options) *Daemon {
 	d := &Daemon{
-		opts:     opts,
-		level:    new(slog.LevelVar),
-		sink:     newLogSink(),
-		auth:     ui.NewAuth(),
-		events:   ui.NewEventHub(),
-		started:  time.Now(),
-		reloadCh: make(chan chan struct{}),
-		quitCh:   make(chan struct{}),
+		opts:            opts,
+		level:           new(slog.LevelVar),
+		sink:            newLogSink(),
+		auth:            ui.NewAuth(),
+		events:          ui.NewEventHub(),
+		started:         time.Now(),
+		agentTraktCache: newAgentTraktCache(),
+		reloadCh:        make(chan chan struct{}),
+		quitCh:          make(chan struct{}),
 	}
 	d.log = slog.New(slog.NewTextHandler(d.sink, &slog.HandlerOptions{Level: d.level}))
 	d.st.state = "starting"

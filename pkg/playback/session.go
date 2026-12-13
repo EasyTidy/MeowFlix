@@ -288,6 +288,7 @@ func (s *session) nowPlaying() *NowPlaying {
 			np.Position, np.Duration = pos, dur
 		}
 	}
+	np.Paused = s.isPaused()
 	return np
 }
 

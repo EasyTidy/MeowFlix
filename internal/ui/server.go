@@ -33,6 +33,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/install"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
@@ -213,6 +214,11 @@ type Backend interface {
 	TraktStartDevice() (*TraktDevice, error)
 	TraktPollDevice(deviceCode string) (TraktPoll, error)
 	TraktDisconnect() error
+	// Agent read side (see internal/ui/agent.go).
+	TraktHistory(ctx context.Context, page, limit int, fresh bool) ([]trakt.HistoryItem, error)
+	TraktRatings(ctx context.Context, page, limit int, fresh bool) ([]trakt.RatingItem, error)
+	AgentPlaybackEnabled() bool
+	LocalNowPlaying() *playback.NowPlaying
 	// Scraping management.
 	ScrapeStatus() ScrapeStatus
 	ScrapeStart(root string) error
