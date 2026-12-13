@@ -20,6 +20,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver/emby"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
+	"github.com/EasyTidy/MeowFlix/pkg/remote"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
@@ -33,6 +34,8 @@ func (h *handler) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/agent/taste", h.agentTaste)
 	mux.HandleFunc("GET /api/agent/item", h.agentItem)
 	mux.HandleFunc("GET /api/agent/now_playing", h.agentNowPlaying)
+	mux.HandleFunc("POST /api/agent/play", h.agentPlay)
+	mux.HandleFunc("POST /api/agent/playback", h.agentPlayback)
 }
 
 func writeAgentErr(w http.ResponseWriter, status int, code, msg string) {
@@ -643,4 +646,189 @@ func (h *handler) agentOverview(w http.ResponseWriter, r *http.Request) {
 	ts := h.b.TraktStatus()
 	out.Trakt = agentTraktOverview{Configured: ts.Configured, Connected: ts.Connected}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// ---- playback (opt-in) -----------------------------------------------------
+
+// agentContextKey is private so only this package (and the LAN middleware)
+// can set/read the marker that grants playback to a LAN request.
+type agentContextKey string
+
+const lanPlaybackAllowedKey agentContextKey = "lanPlaybackAllowed"
+
+// agentPlaybackAllowed is the double switch: the global agent.playback.enabled
+// plus, when present, the LAN-scoped allow_playback marker set by the LAN
+// middleware. Local (loopback) requests carry no marker and only need #1.
+func (h *handler) agentPlaybackAllowed(r *http.Request) bool {
+	if !h.b.AgentPlaybackEnabled() {
+		return false
+	}
+	if v, ok := r.Context().Value(lanPlaybackAllowedKey).(bool); ok {
+		return v
+	}
+	return true
+}
+
+func writeAgentPlayErr(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]any{"error": msg, "code": code})
+}
+
+// agentPlayError adds a now-playing snapshot to busy/idle errors so models can
+// explain the current state to the user.
+func agentPlayError(code, msg string) map[string]any {
+	return map[string]any{
+		"error": msg, "code": code, "now_playing": map[string]any{"playing": false},
+	}
+}
+
+// agentPlay starts local or Emby playback. It never accepts a path or audio
+// track: callers can only pick an id already in a library.
+func (h *handler) agentPlay(w http.ResponseWriter, r *http.Request) {
+	if !h.agentPlaybackAllowed(r) {
+		writeAgentPlayErr(w, http.StatusForbidden, "playback_disabled", "playback is disabled")
+		return
+	}
+	var req struct {
+		Source    string `json:"source"`
+		ID        string `json:"id"`
+		FromStart bool   `json:"from_start"`
+		Replace   bool   `json:"replace"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeAgentPlayErr(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	req.ID = strings.TrimSpace(req.ID)
+	if (req.Source != "local" && req.Source != "emby") || req.ID == "" {
+		writeAgentPlayErr(w, http.StatusBadRequest, "bad_request", `source must be "local" or "emby" and id is required`)
+		return
+	}
+	// Do not interrupt active playback unless explicitly asked.
+	if np := h.agentNowPlayingSnapshot(); np.Playing && !req.Replace {
+		body := agentPlayError("playback_busy", "something is already playing; set replace=true to override")
+		body["now_playing"] = np
+		writeJSON(w, http.StatusConflict, body)
+		return
+	}
+	switch req.Source {
+	case "local":
+		st := h.b.LocalLibrary()
+		if st == nil {
+			writeAgentPlayErr(w, http.StatusServiceUnavailable, "local_disabled", "local library is disabled")
+			return
+		}
+		id, err := strconv.ParseInt(req.ID, 10, 64)
+		if err != nil {
+			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "invalid local item id")
+			return
+		}
+		it, err := st.GetItem(id)
+		if err != nil || it == nil || len(it.Paths) == 0 {
+			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
+			return
+		}
+		if err := h.b.LocalPlay(id, LocalPlayOptions{FromStart: req.FromStart}); err != nil {
+			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
+			return
+		}
+	case "emby":
+		lib := h.b.Library()
+		player := h.b.Player()
+		if lib == nil || player == nil {
+			writeAgentPlayErr(w, http.StatusServiceUnavailable, "emby_not_connected", "media server is not connected")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		item, err := lib.Item(ctx, req.ID)
+		if err != nil || item == nil {
+			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
+			return
+		}
+		switch item.Type {
+		case "Movie", "Series", "Season", "Episode":
+		default:
+			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item type is not playable")
+			return
+		}
+		ids, _, ticks, err := buildPlayQueue(ctx, lib, *item)
+		if err != nil {
+			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item has no playable episodes")
+			return
+		}
+		if req.FromStart {
+			ticks = 0
+		}
+		if err := player.Play(ids, 0, ticks); err != nil {
+			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, h.agentNowPlayingSnapshot())
+}
+
+var agentPlaybackCommands = map[string]remote.PlaystateCommand{
+	"pause":      remote.StatePause,
+	"resume":     remote.StateUnpause,
+	"play_pause": remote.StatePlayPause,
+	"stop":       remote.StateStop,
+	"seek":       remote.StateSeek,
+}
+
+// agentPlayback applies a transport command to the active cast or local
+// session. Cast takes priority; seek position is in seconds.
+func (h *handler) agentPlayback(w http.ResponseWriter, r *http.Request) {
+	if !h.agentPlaybackAllowed(r) {
+		writeAgentPlayErr(w, http.StatusForbidden, "playback_disabled", "playback is disabled")
+		return
+	}
+	var req struct {
+		Command  string   `json:"command"`
+		Position *float64 `json:"position"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeAgentPlayErr(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	cmd, ok := agentPlaybackCommands[req.Command]
+	if !ok {
+		writeAgentPlayErr(w, http.StatusBadRequest, "bad_request", "unsupported playback command")
+		return
+	}
+	if req.Command == "seek" && req.Position == nil {
+		writeAgentPlayErr(w, http.StatusBadRequest, "bad_request", "seek requires a position")
+		return
+	}
+	position := 0.0
+	if req.Position != nil {
+		position = *req.Position
+	}
+	if position < 0 {
+		writeAgentPlayErr(w, http.StatusBadRequest, "bad_request", "position must not be negative")
+		return
+	}
+	// Cast session first, then local.
+	if pl := h.b.Player(); pl != nil && pl.NowPlaying() != nil {
+		if err := pl.PlaystateAt(cmd, int64(position*10_000_000)); err != nil {
+			writeAgentPlayErr(w, http.StatusConflict, "nothing_playing", "no session is playing")
+			return
+		}
+		writeJSON(w, http.StatusOK, h.agentNowPlayingSnapshot())
+		return
+	}
+	if h.b.LocalNowPlaying() != nil {
+		name := map[remote.PlaystateCommand]string{
+			remote.StatePause: "Pause", remote.StateUnpause: "Resume",
+			remote.StatePlayPause: "PlayPause", remote.StateStop: "Stop", remote.StateSeek: "Seek",
+		}[cmd]
+		if err := h.b.LocalPlaystate(name, position); err != nil {
+			writeAgentPlayErr(w, http.StatusConflict, "nothing_playing", "no session is playing")
+			return
+		}
+		writeJSON(w, http.StatusOK, h.agentNowPlayingSnapshot())
+		return
+	}
+	body := agentPlayError("nothing_playing", "nothing is playing")
+	body["now_playing"] = h.agentNowPlayingSnapshot()
+	writeJSON(w, http.StatusConflict, body)
 }

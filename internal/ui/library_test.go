@@ -29,20 +29,24 @@ func (f fakeLib) Episodes(context.Context, string, string) ([]mediaserver.Librar
 }
 
 type fakePlayer struct {
-	ids    []string
-	start  int
-	ticks  int64
-	now    *playback.NowPlaying
-	lastAt int64
+	ids     []string
+	start   int
+	ticks   int64
+	now     *playback.NowPlaying
+	lastAt  int64
+	lastCmd remote.PlaystateCommand
 }
 
 func (p *fakePlayer) Play(ids []string, start int, ticks int64) error {
 	p.ids, p.start, p.ticks = ids, start, ticks
 	return nil
 }
-func (p *fakePlayer) Playstate(remote.PlaystateCommand) error { return nil }
-func (p *fakePlayer) PlaystateAt(_ remote.PlaystateCommand, seekTicks int64) error {
-	p.lastAt = seekTicks
+func (p *fakePlayer) Playstate(cmd remote.PlaystateCommand) error {
+	p.lastCmd = cmd
+	return nil
+}
+func (p *fakePlayer) PlaystateAt(cmd remote.PlaystateCommand, seekTicks int64) error {
+	p.lastCmd, p.lastAt = cmd, seekTicks
 	return nil
 }
 func (p *fakePlayer) NowPlaying() *playback.NowPlaying { return p.now }
