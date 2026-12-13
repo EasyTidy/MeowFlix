@@ -400,6 +400,7 @@ func (h *handler) routes() http.Handler {
 	h.localRoutes(mux)
 	h.scrapeRoutes(mux)
 	h.traktRoutes(mux)
+	h.agentRoutes(mux)
 	mux.HandleFunc("GET /api/events", h.events)
 	mux.HandleFunc("GET /login", h.login)
 	mux.HandleFunc("POST /api/launch", h.launch)

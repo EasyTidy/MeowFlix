@@ -1,0 +1,646 @@
+package ui
+
+// The AI agent API: read-only endpoints under /api/agent/*, plus the two
+// opt-in playback endpoints added in a later step. Handlers stay thin and
+// delegate parsing, shaping and statistics to internal/agent. Responses never
+// carry file paths, credentials, tokens or image URLs.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/EasyTidy/MeowFlix/internal/agent"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
+	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
+	"github.com/EasyTidy/MeowFlix/pkg/mediaserver/emby"
+	"github.com/EasyTidy/MeowFlix/pkg/playback"
+	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+)
+
+const agentSampleLimit = 2000
+
+func (h *handler) agentRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/agent/overview", h.agentOverview)
+	mux.HandleFunc("GET /api/agent/search", h.agentSearch)
+	mux.HandleFunc("GET /api/agent/candidates", h.agentCandidates)
+	mux.HandleFunc("GET /api/agent/history", h.agentHistory)
+	mux.HandleFunc("GET /api/agent/taste", h.agentTaste)
+	mux.HandleFunc("GET /api/agent/item", h.agentItem)
+	mux.HandleFunc("GET /api/agent/now_playing", h.agentNowPlaying)
+}
+
+func writeAgentErr(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, errorBody{Error: msg, Code: code})
+}
+
+func (h *handler) agentParams(w http.ResponseWriter, r *http.Request, defaultWatched string) (agent.Params, bool) {
+	p, err := agent.ParseParams(r.URL.Query(), defaultWatched)
+	if err != nil {
+		writeAgentErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return agent.Params{}, false
+	}
+	return p, true
+}
+
+// ---- shaping ----------------------------------------------------------------
+
+func idsOf(items []scrape.Item) []int64 {
+	out := make([]int64, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.ID)
+	}
+	return out
+}
+
+func localToAgent(it scrape.Item, w scrape.WatchInfo, fields string) agent.Item {
+	item := agent.Item{
+		Source: "local", ID: strconv.FormatInt(it.ID, 10), Kind: string(it.Kind),
+		Title: it.Title, Year: it.Year, Rating: it.Rating, Runtime: it.Runtime,
+		Genres: it.Genres, Certification: it.Certification, Favorite: it.Favorite,
+		TMDBID: it.TMDBID, Watched: w.Played(),
+	}
+	if w.Duration > 0 {
+		item.Progress = w.Position / w.Duration
+	}
+	if fields == "full" {
+		item.Overview = agent.Truncate(it.Overview, agent.MaxOverviewRunes)
+		for _, p := range it.People {
+			item.People = append(item.People, agent.Person{Name: p.Name, Role: p.Role})
+		}
+	}
+	return item
+}
+
+func embyToAgent(it mediaserver.LibraryItem, fields string) agent.Item {
+	item := agent.Item{
+		Source: "emby", ID: it.ID, Kind: strings.ToLower(it.Type),
+		Title: it.Name, Year: it.Year, Rating: it.Rating,
+		Certification: it.OfficialRating, Watched: it.Played, Favorite: it.Favorite,
+		Progress: it.PlayedPercentage / 100, Genres: it.Genres,
+	}
+	if it.RunTimeTicks > 0 {
+		item.Runtime = int(it.RunTimeTicks / (60 * 10_000_000))
+	}
+	if v, ok := it.ProviderIDs["tmdb"]; ok {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			item.TMDBID = n
+		}
+	}
+	if fields == "full" {
+		item.Overview = agent.Truncate(it.Overview, agent.MaxOverviewRunes)
+		for _, p := range it.People {
+			item.People = append(item.People, agent.Person{Name: p.Name, Role: p.Role})
+		}
+	}
+	return item
+}
+
+func localQuery(p agent.Params) scrape.Query {
+	q := scrape.Query{
+		Genre: p.Genre, Person: p.Person, Search: p.Search,
+		YearFrom: p.YearFrom, YearTo: p.YearTo, RatingMin: p.RatingMin,
+		RuntimeMax: p.RuntimeMax, Start: p.Offset, Limit: p.Limit, Dir: p.Dir,
+	}
+	switch p.Kind {
+	case "movie":
+		q.Kind = scrape.KindMovie
+	case "series":
+		q.Kind = scrape.KindSeries
+	default:
+		q.Kind = scrape.KindAny
+	}
+	switch p.Watched {
+	case "unwatched":
+		q.PlayStatus = "unplayed"
+	case "watched":
+		q.PlayStatus = "played"
+	}
+	switch p.Sort {
+	case "title":
+		q.Sort = scrape.SortTitle
+	case "year":
+		q.Sort = scrape.SortYear
+	case "rating":
+		q.Sort = scrape.SortRating
+	case "added":
+		q.Sort = scrape.SortUpdated
+	case "runtime":
+		q.Sort = scrape.SortRuntime
+	}
+	return q
+}
+
+// ---- sources ----------------------------------------------------------------
+
+func (h *handler) agentLocal(p agent.Params) ([]agent.Item, int, *agent.SourceState) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		return nil, 0, &agent.SourceState{Code: "local_disabled", Error: "local library is disabled"}
+	}
+	items, total, err := st.ListItems(localQuery(p))
+	if err != nil {
+		return nil, 0, &agent.SourceState{Code: "upstream_failed", Error: err.Error()}
+	}
+	progress, _ := st.ProgressBatch(idsOf(items))
+	out := make([]agent.Item, 0, len(items))
+	for _, it := range items {
+		out = append(out, localToAgent(it, progress[it.ID], p.Fields))
+	}
+	return out, total, nil
+}
+
+func (h *handler) agentEmby(ctx context.Context, p agent.Params) ([]agent.Item, int, *agent.SourceState) {
+	lib := h.b.Library()
+	if lib == nil {
+		return nil, 0, &agent.SourceState{Code: "emby_not_connected", Error: "media server is not connected"}
+	}
+	iq := mediaserver.ItemQuery{
+		Search: p.Search, Genre: p.Genre, Start: p.Offset, Limit: p.Limit,
+		YearFrom: p.YearFrom, YearTo: p.YearTo, RatingMin: p.RatingMin,
+	}
+	switch p.Kind {
+	case "movie":
+		iq.Types = []string{"Movie"}
+	case "series":
+		iq.Types = []string{"Series"}
+	default:
+		iq.Types = []string{"Movie", "Series"}
+	}
+	switch p.Watched {
+	case "unwatched":
+		v := false
+		iq.Played = &v
+	case "watched":
+		v := true
+		iq.Played = &v
+	}
+	switch p.Sort {
+	case "title":
+		iq.SortBy = "SortName"
+	case "year":
+		iq.SortBy = "ProductionYear"
+	case "rating":
+		iq.SortBy = "CommunityRating"
+	case "added":
+		iq.SortBy = "DateCreated"
+	default:
+		iq.SortBy = "SortName"
+	}
+	if p.Dir == "asc" {
+		iq.SortOrder = "Ascending"
+	} else {
+		iq.SortOrder = "Descending"
+	}
+	if p.Person != "" {
+		people, err := lib.Persons(ctx, p.Person, 1)
+		if err != nil {
+			return nil, 0, &agent.SourceState{Code: "upstream_failed", Error: err.Error()}
+		}
+		if len(people) == 0 {
+			return nil, 0, nil
+		}
+		iq.PersonID = people[0].ID
+	}
+	page, err := lib.Items(ctx, iq)
+	if err != nil {
+		code := "upstream_failed"
+		if errors.Is(err, emby.ErrNoUser) {
+			code = "emby_no_user"
+		}
+		return nil, 0, &agent.SourceState{Code: code, Error: err.Error()}
+	}
+	out := make([]agent.Item, 0, len(page.Items))
+	for _, it := range page.Items {
+		if p.RuntimeMax > 0 && it.RunTimeTicks > int64(p.RuntimeMax)*60*10_000_000 {
+			continue
+		}
+		out = append(out, embyToAgent(it, p.Fields))
+	}
+	if p.RuntimeMax > 0 {
+		return out, page.Total, &agent.SourceState{OK: true, Note: "runtime_max applied client-side"}
+	}
+	return out, page.Total, nil
+}
+
+func sortAgentItems(items []agent.Item, sortKey, dir string) {
+	less := func(a, b agent.Item) bool {
+		switch sortKey {
+		case "title":
+			return a.Title < b.Title
+		case "year":
+			return a.Year < b.Year
+		case "runtime":
+			return a.Runtime < b.Runtime
+		case "added":
+			return false
+		default:
+			return a.Rating < b.Rating
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if dir == "asc" {
+			return less(items[i], items[j])
+		}
+		return less(items[j], items[i])
+	})
+}
+
+func mergeSource(list *agent.List, key string, items []agent.Item, total int, st *agent.SourceState) {
+	if st != nil {
+		list.Sources[key] = *st
+	}
+	if st != nil && !st.OK {
+		return
+	}
+	list.Items = append(list.Items, items...)
+	list.Total += total
+	if st == nil {
+		list.Sources[key] = agent.SourceState{OK: true}
+	}
+}
+
+func (h *handler) agentList(w http.ResponseWriter, r *http.Request, p agent.Params) {
+	list := agent.List{
+		Items: []agent.Item{}, Limit: p.Limit, Offset: p.Offset,
+		Sources: map[string]agent.SourceState{},
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	if p.Source == "local" || p.Source == "all" {
+		items, total, st := h.agentLocal(p)
+		mergeSource(&list, "local", items, total, st)
+	}
+	if p.Source == "emby" || p.Source == "all" {
+		items, total, st := h.agentEmby(ctx, p)
+		mergeSource(&list, "emby", items, total, st)
+	}
+	sortAgentItems(list.Items, p.Sort, p.Dir)
+	agent.CapList(&list, agent.MaxResponseBytes)
+	writeJSON(w, http.StatusOK, list)
+}
+
+// ---- handlers ---------------------------------------------------------------
+
+func (h *handler) agentCandidates(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.agentParams(w, r, "unwatched")
+	if !ok {
+		return
+	}
+	h.agentList(w, r, p)
+}
+
+func (h *handler) agentSearch(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.agentParams(w, r, "all")
+	if !ok {
+		return
+	}
+	if p.Search == "" && p.Person == "" {
+		writeAgentErr(w, http.StatusBadRequest, "bad_request", "search or person is required")
+		return
+	}
+	h.agentList(w, r, p)
+}
+
+func (h *handler) agentItem(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	source, id := q.Get("source"), strings.TrimSpace(q.Get("id"))
+	if (source != "local" && source != "emby") || id == "" {
+		writeAgentErr(w, http.StatusBadRequest, "bad_request", `source must be "local" or "emby" and id is required`)
+		return
+	}
+	switch source {
+	case "local":
+		st := h.b.LocalLibrary()
+		if st == nil {
+			writeAgentErr(w, http.StatusServiceUnavailable, "local_disabled", "local library is disabled")
+			return
+		}
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			writeAgentErr(w, http.StatusBadRequest, "bad_request", "id must be a number for source=local")
+			return
+		}
+		it, err := st.GetItem(n)
+		if err != nil || it == nil {
+			writeAgentErr(w, http.StatusNotFound, "not_found", "no such item")
+			return
+		}
+		pos, dur, ok := st.Progress(it.ID)
+		w2 := scrape.WatchInfo{}
+		if ok {
+			w2 = scrape.WatchInfo{Position: pos, Duration: dur}
+		}
+		writeJSON(w, http.StatusOK, localToAgent(*it, w2, "full"))
+	case "emby":
+		lib := h.b.Library()
+		if lib == nil {
+			writeAgentErr(w, http.StatusServiceUnavailable, "emby_not_connected", "media server is not connected")
+			return
+		}
+		it, err := lib.Item(r.Context(), id)
+		if err != nil || it == nil {
+			writeAgentErr(w, http.StatusNotFound, "not_found", "no such item")
+			return
+		}
+		writeJSON(w, http.StatusOK, embyToAgent(*it, "full"))
+	}
+}
+
+func (h *handler) agentNowPlayingSnapshot() agent.NowPlaying {
+	var np *playback.NowPlaying
+	source := ""
+	if pl := h.b.Player(); pl != nil {
+		if cast := pl.NowPlaying(); cast != nil {
+			np, source = cast, "emby"
+		}
+	}
+	if np == nil {
+		if local := h.b.LocalNowPlaying(); local != nil {
+			np, source = local, "local"
+		}
+	}
+	if np == nil {
+		return agent.NowPlaying{}
+	}
+	return agent.NowPlaying{
+		Playing: true, Source: source, ID: np.ItemID, Title: np.Title,
+		Position: np.Position, Duration: np.Duration, Paused: np.Paused, Player: np.Player,
+	}
+}
+
+func (h *handler) agentNowPlaying(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, h.agentNowPlayingSnapshot())
+}
+
+// ---- history ----------------------------------------------------------------
+
+type agentHistoryEntry struct {
+	agent.TraktEntry
+	InLibrary bool   `json:"in_library"`
+	Source    string `json:"source,omitempty"`
+	ID        string `json:"id,omitempty"`
+}
+
+type agentHistory struct {
+	Items   []agentHistoryEntry          `json:"items"`
+	Total   int                          `json:"total"`
+	Limit   int                          `json:"limit"`
+	Offset  int                          `json:"offset"`
+	Sources map[string]agent.SourceState `json:"sources"`
+}
+
+func (h *handler) agentHistory(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.agentParams(w, r, "all")
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	out := agentHistory{
+		Items: []agentHistoryEntry{}, Limit: p.Limit, Offset: p.Offset,
+		Sources: map[string]agent.SourceState{},
+	}
+	byTMDB := map[int64]agent.Item{}
+	if p.Source == "local" || p.Source == "all" {
+		items, _, st := h.agentLocal(agent.Params{Source: "local", Limit: agentSampleLimit, Fields: "basic", Kind: "any", Watched: "all", Sort: "title", Dir: "asc"})
+		if st != nil && !st.OK {
+			out.Sources["local"] = *st
+		} else {
+			out.Sources["local"] = agent.SourceState{OK: true}
+			for _, it := range items {
+				if it.TMDBID != 0 {
+					byTMDB[it.TMDBID] = it
+				}
+			}
+		}
+	}
+	if p.Source == "emby" || p.Source == "all" {
+		items, _, st := h.agentEmby(ctx, agent.Params{Source: "emby", Limit: agentSampleLimit, Fields: "basic", Kind: "any", Watched: "all", Sort: "title", Dir: "asc"})
+		if st != nil && !st.OK {
+			out.Sources["emby"] = *st
+		} else {
+			out.Sources["emby"] = agent.SourceState{OK: true}
+			for _, it := range items {
+				if it.TMDBID != 0 {
+					byTMDB[it.TMDBID] = it
+				}
+			}
+		}
+	}
+	hist, err := h.b.TraktHistory(ctx, p.Page, p.Limit, p.Fresh)
+	if err != nil {
+		out.Sources["trakt"] = agent.SourceState{Code: agentUpstreamCode(err), Error: err.Error()}
+	} else {
+		out.Sources["trakt"] = agent.SourceState{OK: true}
+		entries := agent.AggregateTraktHistory(hist)
+		out.Total = len(entries)
+		for _, e := range entries {
+			row := agentHistoryEntry{TraktEntry: e}
+			if item, ok := byTMDB[e.TMDBID]; ok && e.TMDBID != 0 {
+				row.InLibrary, row.Source, row.ID = true, item.Source, item.ID
+			}
+			out.Items = append(out.Items, row)
+		}
+	}
+	raw, _ := json.Marshal(out)
+	if len(raw) > agent.MaxResponseBytes && len(out.Items) > 0 {
+		out.Items = out.Items[:len(out.Items)/2]
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func agentUpstreamCode(err error) string {
+	if errors.Is(err, trakt.ErrNotConnected) {
+		return "trakt_not_connected"
+	}
+	return "upstream_failed"
+}
+
+// ---- taste ------------------------------------------------------------------
+
+func (h *handler) agentTaste(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.agentParams(w, r, "all")
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	var watched, favorites []agent.Watched
+	var gems []agent.Gem
+	byTMDB := map[int64]agent.Item{}
+	sampled := false
+	toWatched := func(it agent.Item) agent.Watched {
+		return agent.Watched{
+			Genres: it.Genres, Year: it.Year, Runtime: it.Runtime, Rating: it.Rating,
+			People: it.People,
+		}
+	}
+	if p.Source == "local" || p.Source == "all" {
+		qp := agent.Params{Source: "local", Kind: "any", Watched: "all", Fields: "basic", Sort: "title", Dir: "asc", Limit: agentSampleLimit}
+		items, total, st := h.agentLocal(qp)
+		if st == nil || st.OK {
+			if total > agentSampleLimit {
+				sampled = true
+			}
+			for _, it := range items {
+				if it.TMDBID != 0 {
+					byTMDB[it.TMDBID] = it
+				}
+			}
+			qp.Watched = "played"
+			seen, _, _ := h.agentLocal(qp)
+			for _, it := range seen {
+				watched = append(watched, toWatched(it))
+			}
+			for _, it := range items {
+				if it.Favorite {
+					favorites = append(favorites, toWatched(it))
+				}
+			}
+			qp.Watched = "unwatched"
+			qp.RatingMin = agent.GemRatingMin
+			qp.Limit = agent.MaxGems
+			unseen, _, _ := h.agentLocal(qp)
+			for _, it := range unseen {
+				gems = append(gems, agent.Gem{Source: it.Source, ID: it.ID, Title: it.Title, Rating: it.Rating})
+			}
+		}
+	}
+	if p.Source == "emby" || p.Source == "all" {
+		qp := agent.Params{Source: "emby", Kind: "any", Watched: "all", Fields: "basic", Sort: "title", Dir: "asc", Limit: agentSampleLimit}
+		items, total, st := h.agentEmby(ctx, qp)
+		if st == nil || st.OK {
+			if total > agentSampleLimit {
+				sampled = true
+			}
+			for _, it := range items {
+				w := toWatched(it)
+				if it.TMDBID != 0 {
+					byTMDB[it.TMDBID] = it
+				}
+				if it.Watched {
+					watched = append(watched, w)
+				}
+				if it.Favorite {
+					favorites = append(favorites, w)
+				}
+			}
+			qp.Watched = "unwatched"
+			qp.RatingMin = agent.GemRatingMin
+			qp.Limit = agent.MaxGems
+			unseen, _, _ := h.agentEmby(ctx, qp)
+			for _, it := range unseen {
+				gems = append(gems, agent.Gem{Source: it.Source, ID: it.ID, Title: it.Title, Rating: it.Rating})
+			}
+		}
+	}
+	var ratings []int
+	if rates, err := h.b.TraktRatings(ctx, p.Page, agentSampleLimit, p.Fresh); err == nil {
+		for _, r := range rates {
+			if r.Rating >= 1 && r.Rating <= 10 {
+				ratings = append(ratings, r.Rating)
+			}
+		}
+	}
+	if hist, err := h.b.TraktHistory(ctx, p.Page, agentSampleLimit, p.Fresh); err == nil {
+		for _, e := range agent.AggregateTraktHistory(hist) {
+			// Only aligned entries contribute genres/people; an unaligned
+			// Trakt item is counted as a watch but carries no taste signal.
+			if item, ok := byTMDB[e.TMDBID]; ok && e.TMDBID != 0 && !item.Watched {
+				watched = append(watched, toWatched(item))
+			}
+			if len(watched) >= agentSampleLimit {
+				sampled = true
+				break
+			}
+		}
+	}
+	profile := agent.BuildProfile(watched, favorites, ratings, gems, sampled, agentSampleLimit)
+	raw, _ := json.Marshal(profile)
+	if len(raw) > agent.MaxResponseBytes && len(gems) > 0 {
+		profile.GemsUnwatched = nil
+	}
+	writeJSON(w, http.StatusOK, profile)
+}
+
+// ---- overview ---------------------------------------------------------------
+
+type agentSourceOverview struct {
+	OK    bool   `json:"ok"`
+	Code  string `json:"code,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+type agentLocalOverview struct {
+	agentSourceOverview
+	Counts map[string]int      `json:"counts,omitempty"`
+	Genres []scrape.GenreCount `json:"genres,omitempty"`
+}
+
+type agentView struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"collection_type,omitempty"`
+}
+
+type agentEmbyOverview struct {
+	agentSourceOverview
+	Views []agentView `json:"views,omitempty"`
+}
+
+type agentTraktOverview struct {
+	Configured bool `json:"configured"`
+	Connected  bool `json:"connected"`
+}
+
+type agentOverview struct {
+	Local           agentLocalOverview `json:"local"`
+	Emby            agentEmbyOverview  `json:"emby"`
+	Trakt           agentTraktOverview `json:"trakt"`
+	PlaybackControl string             `json:"playback_control"`
+}
+
+func (h *handler) agentOverview(w http.ResponseWriter, r *http.Request) {
+	out := agentOverview{PlaybackControl: "disabled"}
+	if h.b.AgentPlaybackEnabled() {
+		out.PlaybackControl = "enabled"
+	}
+	if st := h.b.LocalLibrary(); st != nil {
+		out.Local.OK = true
+		if counts, err := st.Counts(0); err == nil {
+			out.Local.Counts = map[string]int{}
+			for k, v := range counts {
+				out.Local.Counts[string(k)] = v
+			}
+		}
+		if genres, err := st.GenreCounts(0); err == nil {
+			out.Local.Genres = genres
+		}
+	} else {
+		out.Local.Code, out.Local.Error = "local_disabled", "local library is disabled"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if lib := h.b.Library(); lib != nil {
+		views, err := lib.Views(ctx)
+		if err != nil {
+			out.Emby.Code, out.Emby.Error = "upstream_failed", err.Error()
+		} else {
+			out.Emby.OK = true
+			for _, v := range views {
+				out.Emby.Views = append(out.Emby.Views, agentView{ID: v.ID, Name: v.Name, Type: v.CollectionType})
+			}
+		}
+	} else {
+		out.Emby.Code, out.Emby.Error = "emby_not_connected", "media server is not connected"
+	}
+	ts := h.b.TraktStatus()
+	out.Trakt = agentTraktOverview{Configured: ts.Configured, Connected: ts.Connected}
+	writeJSON(w, http.StatusOK, out)
+}
