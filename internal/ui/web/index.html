@@ -142,6 +142,9 @@
     <button type="button" data-tab="emby">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg>
       <span class="tab-label">Emby 插件</span><small class="tab-desc">串流插件连接与状态</small></button>
+    <button type="button" data-tab="ai">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 10h.01M12 10h.01M16 10h.01M8 14h8"/></svg>
+      <span class="tab-label">AI 接入</span><small class="tab-desc">MCP、CLI 与局域网</small></button>
     <button type="button" data-tab="yaml" class="advanced">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13 5l-2 14"/></svg>
       <span class="tab-label">高级</span><small class="tab-desc">直接编辑 YAML 配置</small></button>
@@ -192,6 +195,40 @@
       <p class="muted small">启用后，网页端「Play On」会把播放投到本机。插件停用或连接失败时，本地媒体库仍可扫描、浏览和用本地播放器播放。</p>
       <div class="plugin-state"><span id="emby-state" class="badge">…</span></div>
       <p id="emby-error" class="err small"></p>
+    </section>
+  </div>
+
+  <div id="ai-card" class="tab" hidden>
+    <section class="card">
+      <h2>AI 接入</h2>
+      <p class="muted small">把本地媒体库与播放能力开放给 AI 客户端（CLI / MCP）。只读能力始终可用；播放与局域网需显式打开，均默认关闭。</p>
+      <p id="ai-plaintext" class="err small" hidden>未启用 TLS，局域网流量为明文。建议同时配置 tls_cert 与 tls_key。</p>
+      <div class="field">
+        <label for="ai-mcp-url">MCP 端点</label>
+        <div><input id="ai-mcp-url" type="text" readonly></div>
+      </div>
+      <div class="row-actions">
+        <button type="button" id="btn-ai-copy" class="small">复制 MCP 地址</button>
+        <button type="button" id="btn-ai-copy-token" class="small">复制 token</button>
+        <button type="button" id="btn-ai-token" class="small">重新生成 token</button>
+      </div>
+      <p class="muted small">监听地址为 0.0.0.0 时，请把端点里的 &lt;局域网 IP&gt; 换成本机实际地址。</p>
+      <details>
+        <summary>CLI 与 MCP 用法</summary>
+        <pre><code>meowflix lib overview
+meowflix lib search "片名" --limit 10
+meowflix lib item --id &lt;id&gt; --source local
+meowflix lib now-playing
+meowflix lib play --id &lt;id&gt; --source local
+meowflix lib control pause|resume|stop|seek --position 300
+
+# MCP stdio 服务器（Claude Desktop 等）
+command: meowflix
+args: ["mcp"]
+
+# 局域网客户端：把上面的 MCP 端点作为 streamable HTTP 地址，
+# 请求头带 Authorization: Bearer &lt;token&gt;</code></pre>
+      </details>
     </section>
   </div>
 

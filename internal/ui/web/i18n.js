@@ -345,4 +345,39 @@ Object.assign(window.meowLang.EN, {
   "出品：": "Studios: ", "播放": "Play",
   "已在本机播放器中开始播放": "Started playing in the local player", "播放失败：": "Playback failed: ",
   "第 {0}/{1} 项 · ": "Item {0}/{1} · ",
+
+  // ---- AI access ----
+  "AI 接入": "AI access", "MCP、CLI 与局域网": "MCP, CLI and LAN",
+  "把本地媒体库与播放能力开放给 AI 客户端（CLI / MCP）。只读能力始终可用；播放与局域网需显式打开，均默认关闭。":
+    "Expose the local library and playback to AI clients (CLI / MCP). Read-only tools always work; playback and LAN access are opt-in and off by default.",
+  "MCP 端点": "MCP endpoint",
+  "CLI 与 MCP 用法": "CLI and MCP usage",
+  "未启用 TLS，局域网流量为明文。建议同时配置 tls_cert 与 tls_key。":
+    "TLS is off, so LAN traffic is plaintext. Configure tls_cert and tls_key as well.",
+  "复制 MCP 地址": "Copy MCP URL", "复制 token": "Copy token", "重新生成 token": "Regenerate token",
+  "已复制 MCP 地址": "MCP URL copied", "已复制 token": "Token copied",
+  "复制失败，请手动选择": "Copy failed; select the text manually",
+  "已生成新的 token，点「保存并应用」后生效": "New token generated; click Save and apply to use it",
+  "监听地址为 0.0.0.0 时，请把端点里的 <局域网 IP> 换成本机实际地址。":
+    "With a 0.0.0.0 listener, replace <LAN IP> in the endpoint with this machine's actual address.",
+  "局域网 IP": "LAN IP",
+  "允许 AI 控制播放": "Allow AI to control playback",
+  "开启后 MCP / CLI 可暂停、继续、跳转或发起播放；关闭时只读工具照常":
+    "When on, MCP / CLI can pause, resume, seek or start playback; read-only tools work either way",
+  "启用局域网监听": "Enable LAN listener",
+  "开启后局域网设备可用独立 token 访问 agent API 与 MCP":
+    "When on, LAN devices can reach the agent API and MCP with a separate token",
+  "监听地址": "Listen address",
+  "形如 0.0.0.0:18097；启用局域网时必填": "Such as 0.0.0.0:18097; required when LAN is on",
+  "局域网 token": "LAN token",
+  "启用局域网时必填；可点下方重新生成": "Required when LAN is on; regenerate below if needed",
+  "TLS 证书": "TLS certificate", "TLS 私钥": "TLS private key",
+  "证书与私钥必须成对配置；留空走明文 HTTP": "Certificate and key must be configured together; empty means plaintext HTTP",
+  "证书与私钥必须成对配置": "Certificate and key must be configured together",
+  "允许局域网播放": "Allow LAN playback",
+  "还需同时开启「允许 AI 控制播放」，否则局域网写操作返回 playback_disabled":
+    "Requires \"Allow AI to control playback\" too, otherwise LAN writes return playback_disabled",
+  "允许的 Origin": "Allowed origins",
+  "每行一个；留空则拒绝一切带 Origin 的浏览器请求。非浏览器客户端通常不带 Origin":
+    "One per line; empty rejects every browser request carrying an Origin. Non-browser clients usually send none",
 });

@@ -65,6 +65,20 @@ const SECTIONS = [
     { path: "log.level", label: t("级别"), type: "select", options: ["debug", "info", "warn", "error"] },
     { path: "log.file", label: t("日志文件"), type: "text", hint: t("留空输出到控制台") },
   ]},
+  { title: t("AI 接入"), tab: "ai", fields: [
+    { path: "agent.playback.enabled", label: t("允许 AI 控制播放"), type: "bool",
+      hint: t("开启后 MCP / CLI 可暂停、继续、跳转或发起播放；关闭时只读工具照常") },
+    { path: "agent.lan.enabled", label: t("启用局域网监听"), type: "bool",
+      hint: t("开启后局域网设备可用独立 token 访问 agent API 与 MCP") },
+    { path: "agent.lan.listen", label: t("监听地址"), type: "text", hint: t("形如 0.0.0.0:18097；启用局域网时必填") },
+    { path: "agent.lan.token", label: t("局域网 token"), type: "password", hint: t("启用局域网时必填；可点下方重新生成") },
+    { path: "agent.lan.tls_cert", label: t("TLS 证书"), type: "text", hint: t("证书与私钥必须成对配置；留空走明文 HTTP") },
+    { path: "agent.lan.tls_key", label: t("TLS 私钥"), type: "text", hint: t("证书与私钥必须成对配置") },
+    { path: "agent.lan.allow_playback", label: t("允许局域网播放"), type: "bool",
+      hint: t("还需同时开启「允许 AI 控制播放」，否则局域网写操作返回 playback_disabled") },
+    { path: "agent.lan.allowed_origins", label: t("允许的 Origin"), type: "lines",
+      hint: t("每行一个；留空则拒绝一切带 Origin 的浏览器请求。非浏览器客户端通常不带 Origin") },
+  ]},
 ];
 
 const $ = (sel) => document.querySelector(sel);
@@ -396,7 +410,7 @@ async function busy(btn, fn) {
 // switches to that category; the back button returns to the hub.
 const settingsTabs = () => document.querySelector("#view-settings .tabs");
 function hideSettingsContent() {
-  for (const sel of ["#general-cards", "#emby-card", "#form", "#libraries", "#scrape", "#yaml", "#about"]) {
+  for (const sel of ["#general-cards", "#emby-card", "#ai-card", "#form", "#libraries", "#scrape", "#yaml", "#about"]) {
     const node = $(sel);
     if (node) node.hidden = true;
   }
@@ -426,6 +440,7 @@ async function showSettingsTab(name) {
   $("#settings-title").textContent = b.querySelector(".tab-label")?.textContent || b.textContent.trim();
   $("#general-cards").hidden = name !== "general";
   $("#emby-card").hidden = name !== "emby";
+  $("#ai-card").hidden = name !== "ai";
   $("#form").hidden = name === "library" || name === "yaml" || name === "about";
   $("#libraries").hidden = name !== "library";
   $("#scrape").hidden = name !== "library";
@@ -440,6 +455,7 @@ async function showSettingsTab(name) {
     await loadTrakt();
   } else if (name !== "about") await loadConfig();
   if (name === "emby") await loadEmbyServers();
+  if (name === "ai") renderAI();
 }
 window.meowSelectSettingsTab = showSettingsTab;
 
@@ -659,6 +675,72 @@ async function activateEmby(id) {
   }
 }
 
+// ---- AI access ---------------------------------------------------------------
+
+// The form fields for the agent section are built by renderForm; the card above
+// them only shows derived values (MCP URL, plaintext warning).
+const aiField = (name) => document.getElementById("f-agent-lan-" + name);
+
+function aiTLSConfigured() {
+  return !!aiField("tls_cert")?.value.trim() && !!aiField("tls_key")?.value.trim();
+}
+
+function aiMCPURL() {
+  const raw = aiField("listen")?.value.trim() || "";
+  let host = raw;
+  let port = "18097";
+  if (raw.startsWith("[")) {
+    const end = raw.indexOf("]");
+    if (end > 0) {
+      host = raw.slice(0, end + 1);
+      const rest = raw.slice(end + 1);
+      if (rest.startsWith(":") && rest.length > 1) port = rest.slice(1);
+    }
+  } else if ((raw.match(/:/g) || []).length === 1) {
+    const i = raw.lastIndexOf(":");
+    host = raw.slice(0, i);
+    if (raw.slice(i + 1)) port = raw.slice(i + 1);
+  }
+  // A wildcard listener has no usable host name; the user must paste their LAN IP.
+  if (!host || host === "0.0.0.0" || host === "::" || host === "[::]") host = "<" + t("局域网 IP") + ">";
+  return `${aiTLSConfigured() ? "https" : "http"}://${host}:${port}/mcp`;
+}
+
+function renderAI() {
+  const url = $("#ai-mcp-url");
+  if (url) url.value = aiMCPURL();
+  const plain = $("#ai-plaintext");
+  if (plain) plain.hidden = !aiField("enabled")?.checked || aiTLSConfigured();
+}
+
+async function copyText(text) {
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = el("textarea");
+    ta.value = text;
+    Object.assign(ta.style, { position: "fixed", top: "-1000px", left: "-1000px", opacity: "0" });
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+function regenerateAgentToken() {
+  const input = aiField("token");
+  if (!input) return;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  input.value = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  input.type = "text"; // the fresh value is meant to be copied right away
+  say(t("已生成新的 token，点「保存并应用」后生效"));
+}
+
+
 document.addEventListener("DOMContentLoaded", async () => {
   for (const b of document.querySelectorAll(".tabs button")) {
     b.addEventListener("click", () => {
@@ -696,6 +778,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
   $("#btn-reset").addEventListener("click", () => renderForm(loaded));
+
+  $("#btn-ai-copy")?.addEventListener("click", async () => {
+    const ok = await copyText($("#ai-mcp-url")?.value || "");
+    say(ok ? t("已复制 MCP 地址") : t("复制失败，请手动选择"), !ok);
+  });
+  $("#btn-ai-copy-token")?.addEventListener("click", async () => {
+    const ok = await copyText(aiField("token")?.value || "");
+    say(ok ? t("已复制 token") : t("复制失败，请手动选择"), !ok);
+  });
+  $("#btn-ai-token")?.addEventListener("click", regenerateAgentToken);
+  for (const ev of ["input", "change"]) {
+    $("#fields")?.addEventListener(ev, () => { if (activeSettingsTab === "ai") renderAI(); });
+  }
 
   $("#btn-yaml-reload").addEventListener("click", loadYAML);
   $("#btn-yaml-save").addEventListener("click", (ev) => busy(ev.target, async () => {
