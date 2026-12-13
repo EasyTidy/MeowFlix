@@ -6,6 +6,7 @@ import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
 import 'about_page.dart';
+import 'agent_page.dart';
 import 'general_page.dart';
 import 'library_page.dart';
 import 'nav_page.dart';
@@ -98,6 +99,13 @@ class SettingsPage extends ConsumerWidget {
       labelKey: 'settings.update',
       descriptionKey: 'settings.updateDesc',
       builder: UpdateSettingsPage.new,
+    ),
+    SettingsCategory(
+      id: 'agent',
+      icon: Icons.smart_toy_outlined,
+      labelKey: 'settings.agent',
+      descriptionKey: 'settings.agentDesc',
+      builder: AgentSettingsPage.new,
     ),
     SettingsCategory(
       id: 'about',

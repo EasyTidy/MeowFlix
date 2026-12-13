@@ -203,6 +203,7 @@ const Map<String, String> enMessages = {
   'settings.scrape': 'Scraping',
   'settings.library': 'Library',
   'settings.update': 'Updates',
+  'settings.agent': 'AI access',
   'settings.about': 'About',
   'settings.generalDesc': 'Interface, language, logging and the tray',
   'settings.playbackDesc':
@@ -213,7 +214,48 @@ const Map<String, String> enMessages = {
   'settings.traktDesc': 'Trakt app credentials and account authorization',
   'settings.libraryDesc': 'Home shelves, genres and artwork ambience',
   'settings.updateDesc': 'Check for and install new versions',
+  'settings.agentDesc': 'MCP / CLI access and local playback control',
   'settings.aboutDesc': 'Version, connection status and the recent log',
+
+  // AI access (agent section).
+  'settings.agentTitle': 'AI access',
+  'settings.agentIntro':
+      'Expose the local library and playback to AI clients (CLI / MCP). Read-only tools always work; playback and LAN access are opt-in and off by default.',
+  'settings.agentMcpUrl': 'MCP endpoint',
+  'settings.agentUrlHint':
+      'With a 0.0.0.0 listener, replace <LAN IP> with this machine\'s actual address.',
+  'settings.agentLanIp': 'LAN IP',
+  'settings.agentCopyUrl': 'Copy MCP URL',
+  'settings.agentCopyToken': 'Copy token',
+  'settings.agentRegen': 'Regenerate token',
+  'settings.agentCopied': 'Copied',
+  'settings.agentPlaintext':
+      'TLS is off, so LAN traffic is plaintext. Configure the certificate and key as well.',
+  'settings.agentPlaybackSection': 'Playback control',
+  'settings.agentPlayback': 'Allow AI to control playback',
+  'settings.agentPlaybackHint':
+      'When on, MCP / CLI can pause, resume, seek or start playback; read-only tools work either way',
+  'settings.agentLanSection': 'LAN access',
+  'settings.agentLanEnabled': 'Enable LAN listener',
+  'settings.agentLanEnabledHint':
+      'When on, LAN devices can reach the agent API and MCP with a separate token',
+  'settings.agentListen': 'Listen address',
+  'settings.agentListenHint':
+      'Such as 0.0.0.0:18097; required when LAN is on',
+  'settings.agentToken': 'LAN token',
+  'settings.agentTokenHint':
+      'Required when LAN is on; regenerate below if needed',
+  'settings.agentTlsCert': 'TLS certificate',
+  'settings.agentTlsKey': 'TLS private key',
+  'settings.agentTlsHint':
+      'Certificate and key must be configured together; empty means plaintext HTTP',
+  'settings.agentAllowPlayback': 'Allow LAN playback',
+  'settings.agentAllowPlaybackHint':
+      'Requires "Allow AI to control playback" too, otherwise LAN writes return playback_disabled',
+  'settings.agentOrigins': 'Allowed origins',
+  'settings.agentOriginsHint':
+      'Comma separated; empty rejects every browser request carrying an Origin',
+  'settings.agentUsage': 'CLI and MCP usage',
   'common.back': 'Back',
   'common.save': 'Save',
   'common.edit': 'Edit',
