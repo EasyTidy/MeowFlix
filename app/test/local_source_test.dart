@@ -72,6 +72,17 @@ class _RouteAdapter implements HttpClientAdapter {
           'total': 1,
         });
       }
+      // A genre page asks for kind=all and the daemon returns one merged
+      // list, already sorted by rating.
+      if (kind == 'all') {
+        return _json({
+          'items': [
+            {'id': 2, 'type': 'Series', 'name': '剧集', 'rating': 8.0},
+            {'id': 1, 'type': 'Movie', 'name': '电影', 'rating': 5.0},
+          ],
+          'total': 2,
+        });
+      }
     }
     return _json({'error': 'not found', 'code': 'not_found'}, status: 404);
   }
