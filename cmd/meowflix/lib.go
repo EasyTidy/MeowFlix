@@ -76,43 +76,91 @@ func printLib(raw []byte, table bool) error {
 	return nil
 }
 
-func runLib(args []string) int {
+// libOptions is one parsed `meowflix lib` invocation. Every flag is declared
+// once, in newLibOptions, so a duplicated name fails a unit test instead of
+// panicking when the CLI runs.
+type libOptions struct {
+	fs *flag.FlagSet
+
+	configPath, remote, token string
+	table                     bool
+	source, kind, genre       string
+	watched, sortKey, dir     string
+	fromYear, toYear          int
+	ratingMin                 float64
+	runtimeMax                int
+	limit, offset, page       int
+	fresh, fromStart, replace bool
+	person                    bool
+	id                        string
+	position                  float64
+}
+
+func newLibOptions() *libOptions {
 	fs := flag.NewFlagSet("lib", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	configPath := fs.String("config", "meowflix.yaml", "config file used to find the running daemon")
-	remote := fs.String("remote", "", "remote agent base URL")
-	token := fs.String("token", "", "remote agent token")
-	table := fs.Bool("table", false, "human-readable table output")
-	_ = fs.Bool("json", true, "JSON output (default)")
-	source := fs.String("source", "all", "local | emby | all")
-	kind := fs.String("kind", "any", "movie | series | any")
-	genre := fs.String("genre", "", "genre name")
-	person := fs.String("person", "", "cast or crew name")
-	personFlag := fs.Bool("person", false, "treat the search query as a person name")
-	fromYear := fs.Int("year-from", 0, "earliest year")
-	toYear := fs.Int("year-to", 0, "latest year")
-	ratingMin := fs.Float64("rating-min", 0, "minimum rating")
-	runtimeMax := fs.Int("runtime-max", 0, "maximum runtime in minutes")
-	watched := fs.String("watched", "", "unwatched | watched | all")
-	sortKey := fs.String("sort", "rating", "title | year | rating | added | runtime")
-	dir := fs.String("dir", "desc", "asc | desc")
-	limit := fs.Int("limit", 0, "page size (1-50)")
-	offset := fs.Int("offset", 0, "page offset")
-	page := fs.Int("page", 0, "Trakt history page")
-	fresh := fs.Bool("fresh", false, "bypass the Trakt read cache")
-	fromStart := fs.Bool("from-start", false, "start playback from the beginning")
-	replace := fs.Bool("replace", false, "replace the current playback")
-	id := fs.String("id", "", "library item id")
-	position := fs.Float64("position", 0, "seek target in seconds")
-	if err := fs.Parse(args); err != nil {
+	o := &libOptions{fs: fs}
+	fs.StringVar(&o.configPath, "config", "meowflix.yaml", "config file used to find the running daemon")
+	fs.StringVar(&o.remote, "remote", "", "remote agent base URL")
+	fs.StringVar(&o.token, "token", "", "remote agent token")
+	fs.BoolVar(&o.table, "table", false, "human-readable table output")
+	fs.Bool("json", true, "JSON output (default)") // accepted for symmetry; output is JSON unless --table
+	fs.StringVar(&o.source, "source", "all", "local | emby | all")
+	fs.StringVar(&o.kind, "kind", "any", "movie | series | any")
+	fs.StringVar(&o.genre, "genre", "", "genre name")
+	fs.BoolVar(&o.person, "person", false, "treat the search query as a person name")
+	fs.IntVar(&o.fromYear, "year-from", 0, "earliest year")
+	fs.IntVar(&o.toYear, "year-to", 0, "latest year")
+	fs.Float64Var(&o.ratingMin, "rating-min", 0, "minimum rating")
+	fs.IntVar(&o.runtimeMax, "runtime-max", 0, "maximum runtime in minutes")
+	fs.StringVar(&o.watched, "watched", "", "unwatched | watched | all")
+	fs.StringVar(&o.sortKey, "sort", "rating", "title | year | rating | added | runtime")
+	fs.StringVar(&o.dir, "dir", "desc", "asc | desc")
+	fs.IntVar(&o.limit, "limit", 0, "page size (1-50)")
+	fs.IntVar(&o.offset, "offset", 0, "page offset")
+	fs.IntVar(&o.page, "page", 0, "Trakt history page")
+	fs.BoolVar(&o.fresh, "fresh", false, "bypass the Trakt read cache")
+	fs.BoolVar(&o.fromStart, "from-start", false, "start playback from the beginning")
+	fs.BoolVar(&o.replace, "replace", false, "replace the current playback")
+	fs.StringVar(&o.id, "id", "", "library item id")
+	fs.Float64Var(&o.position, "position", 0, "seek target in seconds")
+	return o
+}
+
+// parse accepts flags before or after the subcommand and the query words.
+// flag.Parse stops at the first non-flag word, so `lib search "Heat" --limit 5`
+// needs to be scanned in rounds: every round consumes the flags up to the next
+// positional word, which is then kept as the command or part of the query.
+func (o *libOptions) parse(args []string) (cmd string, tail []string, err error) {
+	cur := args
+	for len(cur) > 0 {
+		if err := o.fs.Parse(cur); err != nil {
+			return "", nil, err
+		}
+		rest := o.fs.Args()
+		if len(rest) == 0 {
+			break
+		}
+		if cmd == "" {
+			cmd = rest[0]
+		} else {
+			tail = append(tail, rest[0])
+		}
+		cur = rest[1:]
+	}
+	return cmd, tail, nil
+}
+
+func runLib(args []string) int {
+	o := newLibOptions()
+	cmd, tail, err := o.parse(args)
+	if err != nil {
 		return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: err.Error()})
 	}
-	rest := fs.Args()
-	if len(rest) == 0 {
+	if cmd == "" {
 		return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: "usage: meowflix lib <overview|search|candidates|taste|history|item|now-playing|play|control>"})
 	}
-	cmd, tail := rest[0], rest[1:]
-	c, err := libClient(*configPath, *remote, *token)
+	c, err := libClient(o.configPath, o.remote, o.token)
 	if err != nil {
 		return writeLibError(os.Stderr, err)
 	}
@@ -122,35 +170,34 @@ func runLib(args []string) int {
 			q.Set(key, value)
 		}
 	}
-	add("source", *source)
-	add("kind", *kind)
-	add("genre", *genre)
-	add("person", *person)
-	add("watched", *watched)
-	add("sort", *sortKey)
-	add("dir", *dir)
-	if *fromYear > 0 {
-		add("year_from", strconv.Itoa(*fromYear))
+	add("source", o.source)
+	add("kind", o.kind)
+	add("genre", o.genre)
+	add("watched", o.watched)
+	add("sort", o.sortKey)
+	add("dir", o.dir)
+	if o.fromYear > 0 {
+		add("year_from", strconv.Itoa(o.fromYear))
 	}
-	if *toYear > 0 {
-		add("year_to", strconv.Itoa(*toYear))
+	if o.toYear > 0 {
+		add("year_to", strconv.Itoa(o.toYear))
 	}
-	if *ratingMin > 0 {
-		add("rating_min", strconv.FormatFloat(*ratingMin, 'f', -1, 64))
+	if o.ratingMin > 0 {
+		add("rating_min", strconv.FormatFloat(o.ratingMin, 'f', -1, 64))
 	}
-	if *runtimeMax > 0 {
-		add("runtime_max", strconv.Itoa(*runtimeMax))
+	if o.runtimeMax > 0 {
+		add("runtime_max", strconv.Itoa(o.runtimeMax))
 	}
-	if *limit > 0 {
-		add("limit", strconv.Itoa(*limit))
+	if o.limit > 0 {
+		add("limit", strconv.Itoa(o.limit))
 	}
-	if *offset > 0 {
-		add("offset", strconv.Itoa(*offset))
+	if o.offset > 0 {
+		add("offset", strconv.Itoa(o.offset))
 	}
-	if *page > 0 {
-		add("page", strconv.Itoa(*page))
+	if o.page > 0 {
+		add("page", strconv.Itoa(o.page))
 	}
-	if *fresh {
+	if o.fresh {
 		q.Set("fresh", "true")
 	}
 	var endpoint string
@@ -162,7 +209,7 @@ func runLib(args []string) int {
 		if len(tail) == 0 {
 			return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: "search requires a query"})
 		}
-		if *personFlag {
+		if o.person {
 			add("person", strings.Join(tail, " "))
 		} else {
 			add("search", strings.Join(tail, " "))
@@ -175,25 +222,25 @@ func runLib(args []string) int {
 	case "history":
 		endpoint = "api/agent/history"
 	case "item":
-		if *id == "" || (*source != "local" && *source != "emby") {
+		if o.id == "" || (o.source != "local" && o.source != "emby") {
 			return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: "item requires --id and --source local|emby"})
 		}
-		add("id", *id)
+		add("id", o.id)
 		endpoint = "api/agent/item"
 	case "now-playing":
 		endpoint = "api/agent/now_playing"
 	case "play":
-		if *id == "" || (*source != "local" && *source != "emby") {
+		if o.id == "" || (o.source != "local" && o.source != "emby") {
 			return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: "play requires --id and --source local|emby"})
 		}
 		endpoint = "api/agent/play"
-		body = map[string]any{"source": *source, "id": *id, "from_start": *fromStart, "replace": *replace}
+		body = map[string]any{"source": o.source, "id": o.id, "from_start": o.fromStart, "replace": o.replace}
 	case "control":
 		if len(tail) == 0 {
 			return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: "control requires pause|resume|play-pause|stop|seek"})
 		}
 		endpoint = "api/agent/playback"
-		body = map[string]any{"command": strings.ReplaceAll(tail[0], "-", "_"), "position": *position}
+		body = map[string]any{"command": strings.ReplaceAll(tail[0], "-", "_"), "position": o.position}
 	default:
 		return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: "unknown lib command " + cmd})
 	}
@@ -206,7 +253,7 @@ func runLib(args []string) int {
 	if err != nil {
 		return writeLibError(os.Stderr, err)
 	}
-	if err := printLib(raw, *table); err != nil {
+	if err := printLib(raw, o.table); err != nil {
 		return writeLibError(os.Stderr, err)
 	}
 	return 0
