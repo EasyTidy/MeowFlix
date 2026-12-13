@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -8,16 +10,18 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api_client.dart';
 import '../models/media.dart';
 import '../providers.dart'
-    show apiClientProvider, mediaSourceProvider, sessionProvider;
+    show apiClientProvider, mediaSourceProvider, sessionProvider, statusProvider;
 import '../theme/tokens.dart';
+import 'disk_image_cache.dart';
 
 /// Bounded in-memory cache of poster bytes. A 5,000-item grid only ever has a
 /// few dozen cells on screen, so keeping the last [_maxEntries] is enough to
 /// avoid re-fetching while scrolling without letting memory grow forever.
 class ImageCache {
-  ImageCache(this._client);
+  ImageCache(this._client, {this.disk});
 
   final ApiClient _client;
+  final DiskImageCache? disk;
   final Dio _dio = Dio();
   final LinkedHashMap<String, Uint8List> _entries =
       LinkedHashMap<String, Uint8List>();
@@ -27,10 +31,20 @@ class ImageCache {
 
   int get length => _entries.length;
 
-  Uint8List? peek(Uri uri) => _entries[uri.toString()];
+  /// The loopback port can change between daemon runs, so only path + query
+  /// identify an image; dropping the origin keeps the on-disk cache useful
+  /// across launches.
+  static String cacheKey(Uri uri) {
+    if (uri.scheme == 'http' || uri.scheme == 'https') {
+      return uri.hasQuery ? '${uri.path}?${uri.query}' : uri.path;
+    }
+    return uri.toString();
+  }
+
+  Uint8List? peek(Uri uri) => _entries[cacheKey(uri)];
 
   Future<Uint8List?> load(Uri uri) {
-    final key = uri.toString();
+    final key = cacheKey(uri);
     final cached = _entries[key];
     if (cached != null) return Future.value(cached);
     final pending = _inflight[key];
@@ -42,6 +56,16 @@ class ImageCache {
   }
 
   Future<Uint8List?> _fetch(String key, Uri uri) async {
+    // The disk layer outlives the process; a hit here is returned without
+    // touching the daemon at all. A broken cache must never stop the network
+    // path, so failures here are swallowed separately.
+    try {
+      final stored = await disk?.read(key);
+      if (stored != null && stored.isNotEmpty) return _remember(key, stored);
+    } catch (_) {
+      // Fall through to the daemon.
+    }
+
     try {
       final resp = await _dio.get<List<int>>(
         uri.toString(),
@@ -53,10 +77,8 @@ class ImageCache {
       final data = resp.data;
       if (data == null || data.isEmpty) return null;
       final bytes = Uint8List.fromList(data);
-      _entries[key] = bytes;
-      while (_entries.length > _maxEntries) {
-        _entries.remove(_entries.keys.first);
-      }
+      _remember(key, bytes);
+      unawaited(disk?.write(key, bytes));
       return bytes;
     } catch (_) {
       return null;
@@ -65,12 +87,55 @@ class ImageCache {
     }
   }
 
+  Uint8List _remember(String key, Uint8List bytes) {
+    _entries[key] = bytes;
+    while (_entries.length > _maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+    return bytes;
+  }
+
   void clear() => _entries.clear();
 }
 
+/// Image disk-cache settings from the daemon status (`ui.image_cache` and
+/// `ui.image_cache_days`). Dart records compare by value, so the image cache
+/// is rebuilt only when one of these two values changes, not on every status
+/// event.
+final imageCacheSettingsProvider = Provider<({bool enabled, int days})>((ref) {
+  final status = ref.watch(statusProvider);
+  final days = status?.imageCacheDays ?? 30;
+  return (
+    enabled: status?.imageCache ?? true,
+    days: days > 0 ? days : 30,
+  );
+});
+
 final imageCacheProvider = Provider<ImageCache>((ref) {
-  return ImageCache(ref.watch(apiClientProvider));
+  final session = ref.watch(sessionProvider);
+  final settings = ref.watch(imageCacheSettingsProvider);
+  DiskImageCache? disk;
+  if (settings.enabled) {
+    disk = DiskImageCache(
+      directory: _imageCacheDirectory(session.configPath),
+      ttl: Duration(days: settings.days),
+    );
+    // Creates the directory and drops entries that lapsed while the app was
+    // closed; runs in the background so the first frame is not blocked.
+    unawaited(disk.prepare());
+  }
+  return ImageCache(ref.watch(apiClientProvider), disk: disk);
 }, dependencies: [apiClientProvider, sessionProvider]);
+
+/// `<config dir>/cache/images`. The config directory is the app's data
+/// directory (instance record, log, database all live there), so this cache is
+/// cleaned up with the rest of the app's state.
+Directory _imageCacheDirectory(String configPath) {
+  final root = File(configPath).absolute.parent.path;
+  return Directory(
+    '$root${Platform.pathSeparator}cache${Platform.pathSeparator}images',
+  );
+}
 
 /// A poster/backdrop cell that shows a neutral tile until the bytes arrive.
 /// Failures stay neutral instead of surfacing an error, so one missing image
@@ -83,6 +148,7 @@ class MeowImage extends ConsumerStatefulWidget {
     this.height,
     this.fit = BoxFit.cover,
     this.icon = Icons.image_outlined,
+    this.fallback,
   });
 
   final ImageRef? ref;
@@ -91,6 +157,10 @@ class MeowImage extends ConsumerStatefulWidget {
   final BoxFit fit;
   final IconData icon;
 
+  /// Replaces the default icon tile when there is no image, or the fetch
+  /// fails. The source icon uses it for the server-type badge.
+  final Widget? fallback;
+
   @override
   ConsumerState<MeowImage> createState() => _MeowImageState();
 }
@@ -98,6 +168,10 @@ class MeowImage extends ConsumerStatefulWidget {
 class _MeowImageState extends ConsumerState<MeowImage> {
   Uint8List? _bytes;
   String? _loadedKey;
+
+  /// The fetch finished without bytes. Only then is the empty placeholder
+  /// shown; while the request is in flight the skeleton is painted instead.
+  bool _failed = false;
 
   @override
   void didChangeDependencies() {
@@ -112,6 +186,7 @@ class _MeowImageState extends ConsumerState<MeowImage> {
       setState(() {
         _bytes = null;
         _loadedKey = null;
+        _failed = false;
       });
       _maybeLoad();
     }
@@ -129,12 +204,18 @@ class _MeowImageState extends ConsumerState<MeowImage> {
     final cache = ref.read(imageCacheProvider);
     final cached = cache.peek(uri);
     if (cached != null) {
-      setState(() => _bytes = cached);
+      setState(() {
+        _bytes = cached;
+        _failed = false;
+      });
       return;
     }
     cache.load(uri).then((bytes) {
       if (mounted && uri.toString() == _loadedKey) {
-        setState(() => _bytes = bytes);
+        setState(() {
+          _bytes = bytes;
+          _failed = bytes == null;
+        });
       }
     });
   }
@@ -151,12 +232,18 @@ class _MeowImageState extends ConsumerState<MeowImage> {
     final tokens = context.tokens;
     final bytes = _bytes;
     if (bytes == null) {
-      return Container(
-        width: widget.width,
-        height: widget.height,
-        color: tokens.placeholder,
-        child: Icon(widget.icon, color: tokens.muted, size: 28),
-      );
+      if (_failed || widget.ref == null) {
+        return widget.fallback ??
+            Container(
+              width: widget.width,
+              height: widget.height,
+              color: tokens.placeholder,
+              child: Icon(widget.icon, color: tokens.muted, size: 28),
+            );
+      }
+      // Bytes are still on their way: a quiet pulse instead of the dead
+      // placeholder, which now means "this image failed to load".
+      return _ImageSkeleton(width: widget.width, height: widget.height);
     }
     return Image.memory(
       bytes,
@@ -164,12 +251,85 @@ class _MeowImageState extends ConsumerState<MeowImage> {
       height: widget.height,
       fit: widget.fit,
       gaplessPlayback: true,
-      errorBuilder: (_, _, _) => Container(
-        width: widget.width,
-        height: widget.height,
-        color: tokens.placeholder,
-        child: Icon(widget.icon, color: tokens.muted, size: 28),
-      ),
+      errorBuilder: (_, _, _) =>
+          widget.fallback ??
+          Container(
+            width: widget.width,
+            height: widget.height,
+            color: tokens.placeholder,
+            child: Icon(widget.icon, color: tokens.muted, size: 28),
+          ),
+    );
+  }
+}
+
+/// The loading state of an artwork cell: the neutral tile breathing between
+/// two surface tones. It stops (holds one tone) when the platform asks for
+/// reduced motion.
+class _ImageSkeleton extends StatefulWidget {
+  const _ImageSkeleton({this.width, this.height});
+
+  final double? width;
+  final double? height;
+
+  @override
+  State<_ImageSkeleton> createState() => _ImageSkeletonState();
+}
+
+class _ImageSkeletonState extends State<_ImageSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pulse.stop();
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final base = tokens.placeholder;
+    // A light sweep is more legible than a breathing fill, which disappeared
+    // against the page background on dark themes.
+    final highlight = Color.lerp(
+      base,
+      dark ? Colors.white : Colors.black,
+      dark ? 0.10 : 0.06,
+    )!;
+    return AnimatedBuilder(
+      animation: _pulse,
+      builder: (context, _) {
+        final t = _pulse.isAnimating ? _pulse.value : 0.5;
+        final sweep = -1.8 + 3.6 * t;
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            border: Border.all(color: tokens.border),
+            gradient: LinearGradient(
+              begin: Alignment(sweep - 0.5, 0),
+              end: Alignment(sweep + 0.5, 0),
+              colors: [base, highlight, base],
+              stops: const [0.3, 0.5, 0.7],
+            ),
+          ),
+        );
+      },
     );
   }
 }

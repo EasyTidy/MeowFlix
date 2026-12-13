@@ -9,6 +9,7 @@ import '../../core/theme/page_chrome.dart';
 import '../../core/theme/tokens.dart';
 import 'nav_items.dart';
 import 'now_playing_bar.dart';
+import 'multi_select_bar.dart';
 import 'scan_bubble.dart';
 import 'side_nav.dart';
 import 'status_banner.dart';
@@ -70,13 +71,13 @@ class AppShell extends ConsumerWidget {
     if (chrome.isSide) {
       body = Column(
         children: [
-          const TitleBar(),
+          TitleBar(location: location),
           const StatusBanner(),
           Expanded(
             child: Row(
               children: [
                 SideNav(items: items, location: location),
-                Expanded(child: _content(chrome, child)),
+                Expanded(child: child),
               ],
             ),
           ),
@@ -86,53 +87,47 @@ class AppShell extends ConsumerWidget {
       // Keep the artwork at y=0 in both states so scrolling does not shift the
       // page when the bar turns solid; the bar covers it instead.
       final bar = strip(overStage: overStage, frosted: !overStage);
+      final Widget barLayer;
+      if (overStage) {
+        // A light scrim keeps the bar's ink readable over busy stills. It is
+        // deliberately faint: the point is legibility, not a solid band.
+        final scrim = Theme.of(context).brightness == Brightness.light
+            ? Colors.white.withValues(alpha: 0.30)
+            : tokens.stageScrim.withValues(alpha: 0.30);
+        barLayer = DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [scrim, scrim.withValues(alpha: 0)],
+            ),
+          ),
+          child: bar,
+        );
+      } else {
+        // Once scrolled, the artwork passing underneath is frosted instead of
+        // hidden, so the bar keeps the page's colour.
+        barLayer = ClipRect(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(
+              sigmaX: LumenMaterial.blurNav,
+              sigmaY: LumenMaterial.blurNav,
+            ),
+            child: bar,
+          ),
+        );
+      }
       body = Stack(
         children: [
-          Positioned.fill(child: _content(chrome, child)),
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: overStage
-                ? DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          // Dark stills get a dark scrim; the light theme's
-                          // bright stills take a white wash so the dark chrome
-                          // stays readable.
-                          Theme.of(context).brightness == Brightness.light
-                              ? Colors.white.withValues(alpha: 0.6)
-                              : tokens.stageScrim.withValues(alpha: 0.5),
-                          Theme.of(context).brightness == Brightness.light
-                              ? Colors.white.withValues(alpha: 0)
-                              : tokens.stageScrim.withValues(alpha: 0),
-                        ],
-                      ),
-                    ),
-                    child: bar,
-                  )
-                // Once scrolled, the artwork passing underneath is frosted
-                // instead of hidden, so the bar keeps the page's colour.
-                : ClipRect(
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(
-                        sigmaX: LumenMaterial.blurNav,
-                        sigmaY: LumenMaterial.blurNav,
-                      ),
-                      child: bar,
-                    ),
-                  ),
-          ),
+          Positioned.fill(child: child),
+          Positioned(top: 0, left: 0, right: 0, child: barLayer),
         ],
       );
     } else {
       body = Column(
         children: [
           strip(overStage: false, frosted: false),
-          Expanded(child: _content(chrome, child)),
+          Expanded(child: child),
         ],
       );
     }
@@ -156,16 +151,16 @@ class AppShell extends ConsumerWidget {
             bottom: MeowTokens.nowBarH + LumenSpace.md,
             child: const ScanBubble(),
           ),
+          // The grid's multi-select actions float at the top, Emby-style.
+          const Positioned(
+            left: 0,
+            right: 0,
+            top: 10,
+            child: Center(child: MultiSelectBar()),
+          ),
         ],
       ),
     );
   }
 
-  Widget _content(PageChrome chrome, Widget child) {
-    // Detail and settings pages manage their own scrolling.
-    if (chrome.page == PageKind.detail || chrome.page == PageKind.settings) {
-      return child;
-    }
-    return child;
-  }
 }

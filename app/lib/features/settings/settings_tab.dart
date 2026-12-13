@@ -22,6 +22,14 @@ abstract class SettingsTabState<T extends SettingsTab>
   /// The form. Called inside a scroll view.
   List<Widget> buildFields(BuildContext context, SettingsDraft draft);
 
+  /// Called after a save lands, so a tab whose fields own server-side state
+  /// (a switch that gates a list, for instance) can refetch it.
+  void onSaved() {}
+
+  /// Called just before the draft is sent, for defaults a switch implies
+  /// (an address and a token behind "enable the listener", for instance).
+  void beforeSave(SettingsDraft draft) {}
+
   SettingsDraft? _draft;
   bool _saving = false;
   String? _saveError;
@@ -92,26 +100,33 @@ abstract class SettingsTabState<T extends SettingsTab>
     );
   }
 
-  Future<void> _save() async {
+  Future<void> _save() => saveNow();
+
+  /// Saves the draft right away. A control whose state must reach the daemon
+  /// before the user touches the save bar (a switch that unlocks the rows
+  /// below it, for instance) calls this. Returns whether the save landed.
+  Future<bool> saveNow() async {
     final draft = _draft;
-    if (draft == null) return;
+    if (draft == null) return false;
+    beforeSave(draft);
     setState(() {
       _saving = true;
       _saveError = null;
     });
     try {
-      await ref.read(apiClientProvider).put<void>(
+      await ref
+          .read(apiClientProvider)
+          .put<void>(
             'api/config',
-            body: {
-              ...draft.changedSections(),
-              'revision': draft.revision,
-            },
+            body: {...draft.changedSections(), 'revision': draft.revision},
           );
       draft.markSaved();
       if (mounted) setState(() {});
       // The saved file is newer than any snapshot we hold; drop it and fetch.
       ref.read(configDocProvider.notifier).apply(null);
       ref.invalidate(configProvider);
+      onSaved();
+      return true;
     } on ApiException catch (e) {
       if (mounted) {
         setState(() {
@@ -125,6 +140,7 @@ abstract class SettingsTabState<T extends SettingsTab>
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+    return false;
   }
 
   void _reload() {

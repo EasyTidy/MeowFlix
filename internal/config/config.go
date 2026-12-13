@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
 )
 
 // ServerType identifies the media server flavour.
@@ -35,16 +37,77 @@ type Config struct {
 	Version  VersionConfig  `yaml:"version" json:"version"`
 	Log      LogConfig      `yaml:"log" json:"log"`
 	UI       UIConfig       `yaml:"ui" json:"ui"`
+	Nav      NavConfig      `yaml:"nav" json:"nav"`
 	Tray     TrayConfig     `yaml:"tray" json:"tray"`
 	Update   UpdateConfig   `yaml:"update" json:"update"`
 	Scrape   ScrapeConfig   `yaml:"scrape" json:"scrape"`
 	Library  LibraryConfig  `yaml:"library" json:"library"`
+	Agent    AgentConfig    `yaml:"agent" json:"agent"`
 }
+
+// AgentConfig is the AI agent surface. Read-only endpoints are always on;
+// playback is opt-in. LAN is off until explicitly configured.
+type AgentConfig struct {
+	Playback AgentPlaybackConfig `yaml:"playback" json:"playback"`
+	LAN      AgentLANConfig      `yaml:"lan" json:"lan"`
+	Skills   AgentSkillsConfig   `yaml:"skills" json:"skills"`
+}
+
+// AgentSkillsConfig gates the Agent Skills installer. It is off by default:
+// until it is on, the settings page neither lists nor writes into the
+// assistants' home directories.
+type AgentSkillsConfig struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
+}
+
+// AgentPlaybackConfig gates the agent's playback tools.
+type AgentPlaybackConfig struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
+}
+
+// AgentLANConfig configures the optional LAN listener that exposes the same
+// agent handlers plus MCP over streamable HTTP. It is independent of the
+// loopback settings page and uses its own token and Origin allow-list.
+type AgentLANConfig struct {
+	Enabled        bool     `yaml:"enabled" json:"enabled"`
+	Listen         string   `yaml:"listen" json:"listen"`
+	Token          string   `yaml:"token" json:"token"`
+	TLSCert        string   `yaml:"tls_cert" json:"tls_cert"`
+	TLSKey         string   `yaml:"tls_key" json:"tls_key"`
+	AllowPlayback  bool     `yaml:"allow_playback" json:"allow_playback"`
+	AllowedOrigins []string `yaml:"allowed_origins" json:"allowed_origins"`
+}
+
+// Validate checks listen/token requirements and TLS pairing. Unlike the
+// settings page, listen may bind a non-loopback address.
+func (a AgentLANConfig) Validate() error {
+	if !a.Enabled {
+		return nil
+	}
+	if a.Listen == "" {
+		return i18n.Errorf(i18n.KeyConfigAgentLANListen)
+	}
+	if a.Token == "" {
+		return i18n.Errorf(i18n.KeyConfigAgentLANToken)
+	}
+	if (a.TLSCert == "") != (a.TLSKey == "") {
+		return i18n.Errorf(i18n.KeyConfigAgentLANTLSPair)
+	}
+	return nil
+}
+
+// Validate checks the agent section on its own.
+func (a AgentConfig) Validate() error { return a.LAN.Validate() }
 
 // LibraryConfig controls how the local library homepage is laid out.
 type LibraryConfig struct {
 	GenreShelves bool     `yaml:"genre_shelves" json:"genre_shelves"`
 	GenreRows    []string `yaml:"genre_rows" json:"genre_rows"` // empty = pick the most common genres
+	// Shelves is the ordered home-shelf list. Empty means the default order
+	// (continue → recent → favorites → collections → genre → top). The old
+	// genre_shelves / genre_rows keys are still read and mapped when Shelves is
+	// absent.
+	Shelves []ShelfConfig `yaml:"shelves" json:"shelves"`
 	// Ambient selects the colour the home artwork fades into: follow (sample
 	// the artwork's dominant colour) or theme (the page's own colours). The
 	// older dark/light values are still accepted as theme.
@@ -57,11 +120,38 @@ type LibraryConfig struct {
 	TopFade bool `yaml:"top_fade" json:"top_fade"`
 }
 
+// ShelfConfig is one home shelf: its kind, the genre for a genre shelf and an
+// optional per-row item limit. Enabled is a pointer so a missing key means
+// "shown": only an explicit enabled: false hides the shelf.
+type ShelfConfig struct {
+	Kind    string `yaml:"kind" json:"kind"` // continue|recent|favorites|collections|genre|top
+	Genre   string `yaml:"genre,omitempty" json:"genre,omitempty"`
+	Limit   int    `yaml:"limit,omitempty" json:"limit,omitempty"`
+	Enabled *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+}
+
+// IsEnabled reports whether the shelf should be rendered on the home page.
+func (s ShelfConfig) IsEnabled() bool { return s.Enabled == nil || *s.Enabled }
+
+// ShelfKinds are the shelf kinds a config may name.
+var ShelfKinds = []string{"continue", "recent", "favorites", "collections", "genre", "top"}
+
 // Validate checks the library section on its own.
 func (l LibraryConfig) Validate() error {
 	for i, g := range l.GenreRows {
 		if strings.TrimSpace(g) == "" {
 			return fmt.Errorf("library.genre_rows[%d] is empty", i)
+		}
+	}
+	for i, s := range l.Shelves {
+		if !slices.Contains(ShelfKinds, s.Kind) {
+			return fmt.Errorf("library.shelves[%d].kind must be one of %s, got %q", i, strings.Join(ShelfKinds, "|"), s.Kind)
+		}
+		if s.Kind == "genre" && strings.TrimSpace(s.Genre) == "" {
+			return fmt.Errorf("library.shelves[%d] (genre) needs a genre name", i)
+		}
+		if s.Limit < 0 {
+			return fmt.Errorf("library.shelves[%d].limit must be >= 0", i)
 		}
 	}
 	switch l.Ambient {
@@ -148,6 +238,11 @@ type UIConfig struct {
 	// other platforms keep their native stack. Empty = the bundled Source Han
 	// Sans (思源黑体 / Noto Sans SC); otherwise one of Fonts (a system family).
 	Font string `yaml:"font" json:"font"`
+	// ImageCache keeps posters and stills on disk between launches so the
+	// shell does not re-download them every time. ImageCacheDays is the entry
+	// lifetime in days; an entry read near its expiry is renewed silently.
+	ImageCache     bool `yaml:"image_cache" json:"image_cache"`
+	ImageCacheDays int  `yaml:"image_cache_days" json:"image_cache_days"`
 }
 
 // Shells are the ui.shell values.
@@ -161,16 +256,107 @@ var Backdrops = []string{"off", "mica"}
 // ui.font empty.
 var Fonts = []string{"microsoft_yahei", "simsun", "simhei", "dengxian", "kaiti", "fangsong"}
 
+// Image cache defaults: one month, renewed silently near expiry.
+const (
+	DefaultImageCacheDays = 30
+	MaxImageCacheDays     = 3650
+)
+
 // languageTag accepts "auto" or a BCP-47 style tag: zh, en, ja, zh-CN, pt-BR.
 // The daemon itself only ships Chinese and English copy, but the settings page
 // may provide more, so the config must not reject a tag the UI already speaks.
 var languageTag = regexp.MustCompile(`^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$`)
 
-// Themes are the settings page color themes; "auto" follows the system.
-var Themes = []string{"auto", "light", "dark"}
+// Themes are the four fixed ui.theme colour schemes. The pre-four-scheme
+// auto/light/dark values are still accepted so an existing config keeps
+// working; the UIs map them to the closest scheme.
+var Themes = []string{"dark_gold", "dark_warm", "light_full", "light_warm", "oled"}
+
+var legacyThemes = []string{"auto", "light", "dark"}
 
 // Navs are the ui.nav layouts; top is the original header bar.
 var Navs = []string{"top", "side"}
+
+// NavConfig is the navigation bar's layout and entries. It has its own section
+// so the nav settings tab and the general tab never hold the same section:
+// two tabs writing one section would collide on the config revision.
+type NavConfig struct {
+	// Position is where the navigation sits: top (default) or side. It
+	// replaces ui.nav, which is still read while this is empty.
+	Position string `yaml:"position" json:"position"`
+	// Start is the side rail's state at launch: expanded (default) or
+	// collapsed.
+	Start string `yaml:"start" json:"start"`
+	// Search keeps the search field at the top of the rail. When it is off
+	// the search entry moves back into the item list.
+	Search *bool `yaml:"search,omitempty" json:"search,omitempty"`
+	// Genres are the genre shortcuts shown under the rail's type section, in
+	// order. It replaces library.nav_genres.
+	Genres []string `yaml:"genres" json:"genres"`
+	// Items are the rail's entries in order. An entry that is not listed is
+	// appended in its default position; `on: false` hides it.
+	Items []NavItemConfig `yaml:"items" json:"items"`
+}
+
+// NavItemConfig is one side-rail entry. On is a pointer so a missing key means
+// "shown".
+type NavItemConfig struct {
+	Path string `yaml:"path" json:"path"`
+	On   *bool  `yaml:"on,omitempty" json:"on,omitempty"`
+}
+
+// NavStarts are the nav.start values.
+var NavStarts = []string{"expanded", "collapsed"}
+
+// NavItemPaths are the entries nav.items may hold, in their default order.
+// Home is always first and Settings always last, so neither is listed; the
+// search entry follows nav.search instead of the list.
+var NavItemPaths = []string{"/recent", "/movies", "/tv", "/collections"}
+
+// DefaultNavItems is the rail order used when nav.items is empty.
+func DefaultNavItems() []NavItemConfig {
+	out := make([]NavItemConfig, 0, len(NavItemPaths))
+	for _, p := range NavItemPaths {
+		out = append(out, NavItemConfig{Path: p})
+	}
+	return out
+}
+
+// NavItems returns the configured entries, or the default order when the key
+// is absent (an older config, or a user who never opened the nav settings).
+func (n NavConfig) NavItems() []NavItemConfig {
+	if len(n.Items) == 0 {
+		return DefaultNavItems()
+	}
+	return n.Items
+}
+
+// SearchShown reports whether the rail's search field is on (the default).
+func (n NavConfig) SearchShown() bool { return n.Search == nil || *n.Search }
+
+// Visible reports whether an entry should be rendered.
+func (i NavItemConfig) Visible() bool { return i.On == nil || *i.On }
+
+// Validate checks the nav section on its own.
+func (n NavConfig) Validate() error {
+	if n.Position != "" && !slices.Contains(Navs, n.Position) {
+		return fmt.Errorf("nav.position must be one of %s, got %q", strings.Join(Navs, "|"), n.Position)
+	}
+	if n.Start != "" && !slices.Contains(NavStarts, n.Start) {
+		return fmt.Errorf("nav.start must be one of %s, got %q", strings.Join(NavStarts, "|"), n.Start)
+	}
+	seen := map[string]bool{}
+	for i, it := range n.Items {
+		if !slices.Contains(NavItemPaths, it.Path) {
+			return fmt.Errorf("nav.items[%d].path must be one of %s, got %q", i, strings.Join(NavItemPaths, "|"), it.Path)
+		}
+		if seen[it.Path] {
+			return fmt.Errorf("nav.items[%d] repeats %q", i, it.Path)
+		}
+		seen[it.Path] = true
+	}
+	return nil
+}
 
 // TrayConfig controls the system tray icon (Windows, console/autostart mode
 // only) and the logo style used by the tray and the settings page.
@@ -322,10 +508,38 @@ func ParseBytes(raw []byte, name string, withEnv bool) (*Config, error) {
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("parse config %q: %w", name, err)
 	}
+	cfg.migrateNav()
 	if withEnv {
 		cfg.applyEnvOverrides()
 	}
 	return cfg, nil
+}
+
+// migrateNav folds the pre-nav-section keys into nav while the old ones are
+// still readable: ui.nav → nav.position, library.nav_genres → nav.genres.
+// The old keys are only read, never written by the UIs.
+// NavPosition is the effective navigation layout: nav.position, falling back
+// to the older ui.nav and finally to top.
+func (c Config) NavPosition() string {
+	if c.Nav.Position != "" {
+		return c.Nav.Position
+	}
+	if c.UI.Nav != "" {
+		return c.UI.Nav
+	}
+	return "top"
+}
+
+func (c *Config) migrateNav() {
+	if c.Nav.Position == "" {
+		c.Nav.Position = c.UI.Nav
+	}
+	if c.Nav.Position == "" {
+		c.Nav.Position = "top"
+	}
+	if len(c.Nav.Genres) == 0 && len(c.Library.NavGenres) > 0 {
+		c.Nav.Genres = append([]string(nil), c.Library.NavGenres...)
+	}
 }
 
 // WithEnv returns a deep copy of c with environment overrides applied.
@@ -363,9 +577,10 @@ func Default() *Config {
 		Playback: PlaybackConfig{PathCheck: false, OneInstance: false},
 		Players:  PlayersConfig{Default: "mpv", Exe: map[string]string{}},
 		Log:      LogConfig{Level: "info", MaskSensitive: true},
-		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto", Nav: "top", Backdrop: "off"},
+		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "dark_gold", Language: "auto", Nav: "top", Backdrop: "off", ImageCache: true, ImageCacheDays: DefaultImageCacheDays},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
 		Library:  LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}, TopFade: true},
+		Agent:    AgentConfig{},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
 			APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
 		}},
@@ -458,6 +673,9 @@ func (c *Config) Validate() error {
 	if err := c.UI.Validate(); err != nil {
 		return err
 	}
+	if err := c.Nav.Validate(); err != nil {
+		return err
+	}
 	if err := c.Tray.Validate(); err != nil {
 		return err
 	}
@@ -465,6 +683,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Library.Validate(); err != nil {
+		return err
+	}
+	if err := c.Agent.Validate(); err != nil {
 		return err
 	}
 	return c.Update.Validate()
@@ -475,7 +696,7 @@ func (u UIConfig) Validate() error {
 	if u.Language != "" && u.Language != "auto" && !languageTag.MatchString(u.Language) {
 		return fmt.Errorf(`ui.language must be "auto" or a language tag such as zh, en or zh-CN, got %q`, u.Language)
 	}
-	if u.Theme != "" && !slices.Contains(Themes, u.Theme) {
+	if u.Theme != "" && !slices.Contains(Themes, u.Theme) && !slices.Contains(legacyThemes, u.Theme) {
 		return fmt.Errorf("ui.theme must be one of %s, got %q", strings.Join(Themes, "|"), u.Theme)
 	}
 	if u.Nav != "" && !slices.Contains(Navs, u.Nav) {
@@ -489,6 +710,9 @@ func (u UIConfig) Validate() error {
 	}
 	if u.Font != "" && !slices.Contains(Fonts, u.Font) {
 		return fmt.Errorf("ui.font must be one of %s, got %q", strings.Join(Fonts, "|"), u.Font)
+	}
+	if u.ImageCacheDays != 0 && (u.ImageCacheDays < 1 || u.ImageCacheDays > MaxImageCacheDays) {
+		return fmt.Errorf("ui.image_cache_days must be between 1 and %d, got %d", MaxImageCacheDays, u.ImageCacheDays)
 	}
 	if !u.Enabled {
 		return nil

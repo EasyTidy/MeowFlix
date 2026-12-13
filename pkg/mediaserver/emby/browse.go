@@ -21,7 +21,7 @@ var _ mediaserver.Browser = (*Client)(nil)
 var ErrNoUser = errors.New("browsing the library needs username + password login (api_key has no user)")
 
 // listFields are requested for every listing.
-const listFields = "Overview,Genres,ProductionYear,PremiereDate,CommunityRating,OfficialRating,ChildCount,Status"
+const listFields = "Overview,Genres,ProductionYear,PremiereDate,CommunityRating,OfficialRating,ChildCount,Status,ProviderIds"
 
 // baseItem is the BaseItemDto subset we read.
 type baseItem struct {
@@ -44,6 +44,7 @@ type baseItem struct {
 	Studios         []struct {
 		Name string `json:"Name"`
 	} `json:"Studios"`
+	ProviderIds map[string]string `json:"ProviderIds"`
 	People []struct {
 		ID              string `json:"Id"`
 		Name            string `json:"Name"`
@@ -109,6 +110,12 @@ func (b *baseItem) toDomain() mediaserver.LibraryItem {
 	if b.Type == "Season" {
 		it.SeasonNumber = b.IndexNumber
 		it.EpisodeNumber = 0
+	}
+	if len(b.ProviderIds) > 0 {
+		it.ProviderIDs = make(map[string]string, len(b.ProviderIds))
+		for k, v := range b.ProviderIds {
+			it.ProviderIDs[strings.ToLower(k)] = v
+		}
 	}
 	for _, s := range b.Studios {
 		it.Studios = append(it.Studios, s.Name)
@@ -259,6 +266,29 @@ func (c *Client) Items(ctx context.Context, iq mediaserver.ItemQuery) (*mediaser
 	}
 	if iq.PersonID != "" {
 		q.Set("PersonIds", iq.PersonID)
+	}
+	var filters []string
+	if iq.Played != nil {
+		if *iq.Played {
+			filters = append(filters, "IsPlayed")
+		} else {
+			filters = append(filters, "IsUnplayed")
+		}
+	}
+	if iq.Favorite != nil {
+		filters = append(filters, "IsFavorite")
+	}
+	if len(filters) > 0 {
+		q.Set("Filters", strings.Join(filters, ","))
+	}
+	if iq.YearFrom > 0 {
+		q.Set("MinPremiereDate", fmt.Sprintf("%04d-01-01", iq.YearFrom))
+	}
+	if iq.YearTo > 0 {
+		q.Set("MaxPremiereDate", fmt.Sprintf("%04d-12-31", iq.YearTo))
+	}
+	if iq.RatingMin > 0 {
+		q.Set("MinCommunityRating", strconv.FormatFloat(iq.RatingMin, 'f', -1, 64))
 	}
 	var res itemsResult
 	if err := c.doJSON(ctx, "GET", "/Users/"+u+"/Items?"+q.Encode(), nil, &res); err != nil {

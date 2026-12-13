@@ -3,12 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/brand.dart';
-import '../../core/models/emby_server.dart';
+import '../../core/image/image_cache.dart';
+import '../../core/models/media.dart';
 import '../../core/providers.dart';
-import '../../core/source/media_source.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
 import 'nav_items.dart';
+import 'source_menu.dart';
 import 'title_bar.dart';
 
 /// Ink for chrome painted directly on the stage artwork. The dark theme shows
@@ -57,27 +58,6 @@ class TopNav extends ConsumerWidget {
   /// Translucent on top of the shell's backdrop blur once a page scrolls.
   final bool frosted;
 
-  /// Pages opened on top of the main sections get a back arrow in the bar.
-  static bool _isInnerPage(String location) =>
-      location.startsWith('/item/') ||
-      location.startsWith('/collection/') ||
-      location.startsWith('/search');
-
-  static void _goBack(BuildContext context, WidgetRef ref) {
-    // The route stack is replaced on every navigation, so the recorded trail
-    // is the only reliable answer to "where did I come from".
-    final target = ref.read(navHistoryProvider.notifier).takeBack();
-    if (target != null) {
-      context.go(target);
-      return;
-    }
-    if (context.canPop()) {
-      context.pop();
-      return;
-    }
-    context.go('/home');
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
@@ -97,10 +77,10 @@ class TopNav extends ConsumerWidget {
     final tint = ref.watch(stageTintProvider);
     final follow = status?.ambient == 'follow';
     final gradientBase = follow && tint != null
-        ? Color.lerp(tokens.headerBg, tint, 0.32)!
+        ? Color.lerp(tokens.headerBg, tint, 0.55)!
         : tokens.headerBg;
     final barColor = mica || frosted
-        ? tokens.headerBg.withValues(alpha: 0.72)
+        ? tokens.headerBg.withValues(alpha: LumenMaterial.micaChromeAlpha)
         : tokens.headerBg;
     return Container(
       height: height,
@@ -140,12 +120,12 @@ class TopNav extends ConsumerWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (_isInnerPage(location)) ...[
+                          if (isInnerPage(location)) ...[
                             _ToolIcon(
                               icon: Icons.arrow_back_rounded,
                               tooltip: i18n.t('common.back'),
                               overStage: overStage,
-                              onTap: () => _goBack(context, ref),
+                              onTap: () => goBack(context, ref),
                             ),
                             const SizedBox(width: MeowTokens.spaceSm),
                           ],
@@ -204,11 +184,18 @@ class TopNav extends ConsumerWidget {
           ),
           if (shell.drawsOwnControls)
             // Flush with the top edge, like the system caption buttons; the
-            // bar's own content stays vertically centred.
+            // bar's own content stays vertically centred. The opaque backing
+            // hides DWM's caption glyphs behind the translucent bar.
             Positioned(
               top: 0,
               right: 0,
-              child: WindowButtons(overStage: overStage, height: height),
+              child: CaptionBackdrop(
+                opaque: mica && !overStage && !frosted,
+                color: tokens.headerBg,
+                height: height,
+                alignment: Alignment.topRight,
+                child: WindowButtons(overStage: overStage, height: height),
+              ),
             ),
         ],
       ),
@@ -251,7 +238,10 @@ class _Brand extends ConsumerWidget {
               const SizedBox(width: 8),
               Text(
                 status.version,
-                style: TextStyle(color: muted, fontSize: 11),
+                style: TextStyle(
+                  color: muted,
+                  fontSize: 11,
+                ),
               ),
             ],
           ],
@@ -416,7 +406,11 @@ class _ToolIconState extends State<_ToolIcon> {
                   : (_hover ? p.hairline : Colors.transparent),
               shape: BoxShape.circle,
             ),
-            child: Icon(widget.icon, size: 19, color: color),
+            child: Icon(
+              widget.icon,
+              size: 19,
+              color: color,
+            ),
           ),
         ),
       ),
@@ -426,241 +420,162 @@ class _ToolIconState extends State<_ToolIcon> {
 
 /// The library button: a menu with the local index and every saved media
 /// server. Picking a server also makes it the daemon's current one, which is
-/// the same runtime switch the settings page performs.
-class _SourceMenu extends ConsumerStatefulWidget {
+/// the same runtime switch the settings page performs. The menu itself is
+/// shared with the side rail.
+class _SourceMenu extends ConsumerWidget {
   const _SourceMenu({required this.overStage});
 
   final bool overStage;
 
   @override
-  ConsumerState<_SourceMenu> createState() => _SourceMenuState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final i18n = ref.watch(i18nProvider);
+    return SourceMenu(
+      trigger: (context, open, toggle, useLib, saved) {
+        final current = saved?.selected?.name ??
+            ((saved?.configName.isNotEmpty ?? false)
+                ? saved!.configName
+                : (saved?.configAddress ?? ''));
+        final label = useLib
+            ? (current.isEmpty ? i18n.t('shell.mediaServer') : current)
+            : i18n.t('shell.localLibrary');
+        return useLib
+            ? _SourceIcon(
+                serverId: saved?.selected?.id ?? 0,
+                version: saved?.selected?.address ?? saved?.configAddress ?? '',
+                type: saved?.selected?.type ?? saved?.configType ?? 'emby',
+                tooltip: label,
+                overStage: overStage,
+                selected: open,
+                onTap: toggle,
+              )
+            : _ToolIcon(
+                icon: Icons.video_library_outlined,
+                tooltip: label,
+                overStage: overStage,
+                selected: open,
+                onTap: toggle,
+              );
+      },
+    );
+  }
 }
 
-class _SourceMenuState extends ConsumerState<_SourceMenu> {
-  static const _width = 260.0;
-  static const _rowHeight = 44.0;
+/// The source trigger for a media-server library: the server's avatar or
+/// splashscreen, then its favicon, then a type letter badge (E/J/P).
+class _SourceIcon extends ConsumerStatefulWidget {
+  const _SourceIcon({
+    required this.serverId,
+    required this.version,
+    required this.type,
+    required this.tooltip,
+    required this.overStage,
+    required this.selected,
+    required this.onTap,
+  });
 
-  final _link = LayerLink();
-  final _portal = OverlayPortalController();
+  final int serverId;
 
-  bool get _open => _portal.isShowing;
+  /// Server address, used as a cache-busting query so editing the address (or
+  /// pointing at a new avatar) refreshes the icon.
+  final String version;
+  final String type;
+  final String tooltip;
+  final bool overStage;
+  final bool selected;
+  final VoidCallback onTap;
 
-  void _toggle() => _open ? _portal.hide() : _portal.show();
+  @override
+  ConsumerState<_SourceIcon> createState() => _SourceIconState();
+}
 
-  Future<void> _pickLocal() async {
-    _portal.hide();
-    ref.read(sourceModeProvider.notifier).set(SourceMode.local);
-    ref.invalidate(mediaSourceProvider);
-  }
-
-  Future<void> _pickServer(EmbyServers saved, EmbyServer server) async {
-    _portal.hide();
-    final mode = ref.read(sourceModeProvider);
-    // Already reading this server: only the pinned mode needs fixing.
-    if (mode != SourceMode.lib) {
-      ref.read(sourceModeProvider.notifier).set(SourceMode.lib);
-    }
-    if (saved.currentId == server.id) {
-      ref.invalidate(mediaSourceProvider);
-      return;
-    }
-    try {
-      await ref
-          .read(apiClientProvider)
-          .post<void>('api/emby/servers/current', body: {'id': server.id});
-      ref.invalidate(embyServersProvider);
-      ref.invalidate(mediaSourceProvider);
-    } on Object catch (error) {
-      if (!mounted) return;
-      final i18n = ref.read(i18nProvider);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(i18n.t('settings.sourceSwitchFailed', {'msg': '$error'})),
-        ),
-      );
-    }
-  }
+class _SourceIconState extends ConsumerState<_SourceIcon> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
-    final i18n = ref.watch(i18nProvider);
     final tokens = context.tokens;
-    final useLib = ref.watch(useLibSourceProvider);
-    final saved = ref.watch(embyServersProvider).value;
-    final servers = saved?.servers ?? const <EmbyServer>[];
-    final current = saved?.selected?.name ?? saved?.configAddress ?? '';
-
-    final label = useLib
-        ? (current.isEmpty ? i18n.t('shell.mediaServer') : current)
-        : i18n.t('shell.localLibrary');
-
-    final rows = <Widget>[
-      _SourceRow(
-        label: i18n.t('shell.localLibrary'),
-        selected: !useLib,
-        onTap: _pickLocal,
-      ),
-      const SizedBox(height: 4),
-      Container(
-        height: 1,
-        margin: const EdgeInsets.symmetric(horizontal: 10),
-        color: tokens.border,
-      ),
-      const SizedBox(height: 4),
-      if (servers.isEmpty)
-        _SourceRow(
-          label: (saved?.configAddress.isNotEmpty ?? false)
-              ? saved!.configAddress
-              : i18n.t('settings.sourceNotConnected'),
-          selected: useLib && current.isNotEmpty,
-          // A server only named in the config file has no row to switch to.
-          onTap: null,
-        )
-      else
-        for (final server in servers)
-          _SourceRow(
-            label: server.name,
-            detail: server.address,
-            selected: useLib && saved?.currentId == server.id,
-            onTap: () => _pickServer(saved!, server),
-          ),
-    ];
-
-    return OverlayPortal(
-      controller: _portal,
-      overlayLocation: OverlayChildLocation.rootOverlay,
-      overlayChildBuilder: (context) => Stack(
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _portal.hide(),
+    final p = LumenPalette.of(context);
+    final (stageInk, stageInk2) = _stageInk(context);
+    final color = widget.selected
+        ? p.accent
+        : (_hover
+              ? (widget.overStage ? stageInk : p.textPrimary)
+              : (widget.overStage ? stageInk2 : tokens.muted));
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Tooltip(
+          message: widget.tooltip,
+          waitDuration: const Duration(milliseconds: 500),
+          child: AnimatedContainer(
+            duration: LumenMotion.fast,
+            curve: LumenMotion.standard,
+            width: 40,
+            height: 40,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: widget.selected
+                  ? p.accentSoft
+                  : (_hover ? p.hairline : Colors.transparent),
+              shape: BoxShape.circle,
+            ),
+            child: ClipOval(
+              child: MeowImage(
+                ref: ImageRef(
+                  path:
+                      '/api/emby/server/${widget.serverId}/image'
+                      '?v=${Uri.encodeComponent(widget.version)}',
+                ),
+                width: 24,
+                height: 24,
+                fallback: _TypeBadge(type: widget.type, color: color),
+              ),
             ),
           ),
-          CompositedTransformFollower(
-            link: _link,
-            showWhenUnlinked: false,
-            targetAnchor: Alignment.bottomRight,
-            followerAnchor: Alignment.topRight,
-            offset: const Offset(0, LumenSpace.sm),
-            child: _SourceCard(rows: rows),
-          ),
-        ],
-      ),
-      child: CompositedTransformTarget(
-        link: _link,
-        child: _ToolIcon(
-          icon: Icons.video_library_outlined,
-          tooltip: label,
-          overStage: widget.overStage,
-          selected: _open,
-          onTap: _toggle,
         ),
       ),
     );
   }
 }
 
-class _SourceCard extends StatelessWidget {
-  const _SourceCard({required this.rows});
+/// The letter badge shown when a server has no usable image.
+class _TypeBadge extends StatelessWidget {
+  const _TypeBadge({required this.type, required this.color});
 
-  final List<Widget> rows;
+  final String type;
+  final Color color;
+
+  String get _letter => switch (type.toLowerCase()) {
+        'jellyfin' => 'J',
+        'plex' => 'P',
+        'emby' => 'E',
+        _ => 'L',
+      };
 
   @override
   Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
     return Container(
-      width: _SourceMenuState._width,
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      width: 20,
+      height: 20,
       decoration: BoxDecoration(
-        color: p.overlay,
-        borderRadius: LumenRadius.rSm,
+        color: p.raised,
+        borderRadius: BorderRadius.circular(5),
         border: Border.all(color: p.hairline),
-        boxShadow: LumenShadow.e3,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: rows,
-      ),
-    );
-  }
-}
-
-class _SourceRow extends StatefulWidget {
-  const _SourceRow({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.detail,
-  });
-
-  final String label;
-  final String? detail;
-  final bool selected;
-  final VoidCallback? onTap;
-
-  @override
-  State<_SourceRow> createState() => _SourceRowState();
-}
-
-class _SourceRowState extends State<_SourceRow> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = LumenPalette.of(context);
-    final enabled = widget.onTap != null;
-    final ink = widget.selected
-        ? p.accent
-        : (enabled ? p.textPrimary : p.textTertiary);
-    return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          height: _SourceMenuState._rowHeight,
-          margin: const EdgeInsets.symmetric(horizontal: 6),
-          padding: const EdgeInsets.symmetric(horizontal: LumenSpace.sm),
-          decoration: BoxDecoration(
-            color: _hover && enabled ? p.hairline : null,
-            borderRadius: LumenRadius.rSm,
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 24,
-                child: widget.selected
-                    ? Icon(Icons.check, size: 16, color: p.accent)
-                    : null,
-              ),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: LumenType.body.copyWith(color: ink),
-                    ),
-                    if (widget.detail case final detail? when detail.isNotEmpty)
-                      Text(
-                        detail,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: LumenType.caption
-                            .copyWith(color: p.textTertiary),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+      alignment: Alignment.center,
+      child: Text(
+        _letter,
+        style: TextStyle(
+          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          height: 1,
         ),
       ),
     );

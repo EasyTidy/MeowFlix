@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
+import '../../core/media_actions.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
+import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/lumen.dart';
 import '../../core/widgets/media_card.dart';
@@ -193,6 +195,7 @@ class CollectionPage extends ConsumerWidget {
                       )
                     : _grid(
                         collection.items,
+                        onPlay: (item) => playMedia(context, ref, item),
                         onRemove:
                             editable ? (item) => _remove(ref, item) : null,
                         removeTooltip: i18n.t('collection.remove'),
@@ -281,6 +284,7 @@ class CollectionPage extends ConsumerWidget {
 Widget _grid(
   List<MediaItem> items, {
   void Function(MediaItem)? onTap,
+  void Function(MediaItem)? onPlay,
   void Function(MediaItem)? onRemove,
   String? removeTooltip,
 }) {
@@ -293,6 +297,7 @@ Widget _grid(
       final card = MediaCard(
         item: item,
         onTap: onTap == null ? null : () => onTap(item),
+        onPlay: onPlay == null ? null : () => onPlay(item),
       );
       if (onRemove == null) return card;
       // Hover-only remove button so a box set can be pruned without leaving the
@@ -384,7 +389,7 @@ class _NameDialogState extends State<_NameDialog> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return AlertDialog(
-      backgroundColor: tokens.card,
+      backgroundColor: LumenPalette.of(context).overlay,
       title: Text(widget.title, style: TextStyle(color: tokens.text)),
       content: SizedBox(
         width: 360,
@@ -429,7 +434,7 @@ class _ConfirmDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return AlertDialog(
-      backgroundColor: tokens.card,
+      backgroundColor: LumenPalette.of(context).overlay,
       title: Text(title, style: TextStyle(color: tokens.text)),
       content: SizedBox(
         width: 360,
@@ -508,7 +513,7 @@ class _AddItemsDialogState extends ConsumerState<_AddItemsDialog> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return AlertDialog(
-      backgroundColor: tokens.card,
+      backgroundColor: LumenPalette.of(context).overlay,
       title: Text(widget.title, style: TextStyle(color: tokens.text)),
       content: SizedBox(
         width: 480,

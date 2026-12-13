@@ -25,6 +25,14 @@ const (
 	KeyDaemonTrayAfterRestart Key = "daemon.trayAfterRestart"
 )
 
+// Configuration the settings page can ask for. These replace the raw field
+// names the daemon used to return for an incomplete agent.lan section.
+const (
+	KeyConfigAgentLANListen  Key = "config.agent.lan.listen"
+	KeyConfigAgentLANToken   Key = "config.agent.lan.token"
+	KeyConfigAgentLANTLSPair Key = "config.agent.lan.tlsPair"
+)
+
 // Tray: the state line and the menu items.
 const (
 	KeyTrayStateStarting      Key = "tray.state.starting"
@@ -112,6 +120,10 @@ const (
 	KeyLibraryCollections        Key = "library.collections"
 	KeyLibraryCollectionNotFound Key = "library.collectionNotFound"
 	KeyLibraryFavorites          Key = "library.favorites"
+	KeyLibraryAllMovies          Key = "library.allMovies"
+	KeyLibraryRuleByAdded        Key = "library.ruleByAdded"
+	KeyLibraryRuleGenreNewest    Key = "library.ruleGenreNewest"
+	KeyLibraryAll                Key = "library.all"
 )
 
 // Scraping and metadata.

@@ -114,7 +114,7 @@ void main() {
           mediaSourceProvider.overrideWithValue(const EmptyMediaSource()),
         ],
         child: MaterialApp.router(
-          theme: meowTheme(Brightness.dark),
+          theme: meowTheme(MeowTheme.darkWarm),
           routerConfig: router,
         ),
       ),
@@ -172,12 +172,16 @@ void main() {
         child: MaterialApp.router(routerConfig: router),
       ),
     );
-    await tester.pumpAndSettle();
+    // The bubble runs looping motion, so pump fixed frames instead of
+    // pumpAndSettle.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('正在识别'), findsOneWidget);
     expect(find.textContaining('3/10'), findsOneWidget);
     await tester.tap(find.text('正在识别'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('scraper page'), findsOneWidget);
   });

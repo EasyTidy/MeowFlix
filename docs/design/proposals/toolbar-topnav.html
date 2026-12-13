@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MeowFlix 设计方案 · 库页工具栏 + 首页顶栏</title>
+<style>
+:root{
+  --canvas:#08090C; --surface:#101218; --raised:#171A22; --overlay:#1F232C;
+  --hairline:rgba(255,255,255,.07); --hairline-strong:rgba(255,255,255,.16);
+  --text:#F4F5F7; --text2:#9AA1AF; --text3:#626878;
+  --accent:#E8B45F; --accent-pressed:#D19E48; --accent-soft:rgba(232,180,95,.12); --on-accent:#1A1305;
+  --e1:0 1px 2px rgba(0,0,0,.40); --e2:0 8px 24px rgba(0,0,0,.45); --e3:0 20px 48px rgba(0,0,0,.55);
+  --r-sm:10px; --r-md:14px; --r-lg:20px; --r-full:999px; --control:38px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0b0c10;color:var(--text);font:14px/1.5 Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;padding:40px 24px 72px}
+.wrap{max-width:1340px;margin:0 auto}
+h1{font-size:22px;font-weight:600;letter-spacing:-.3px}
+.sub{color:var(--text2);margin:6px 0 32px;font-size:13px}
+h2{font-size:17px;font-weight:600;margin:40px 0 6px}
+.note{color:var(--text2);font-size:13px;margin-bottom:16px;max-width:74ch}
+.label{font-size:11px;letter-spacing:1.2px;color:var(--text3);text-transform:uppercase;margin:20px 0 8px}
+.panel{background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-md);overflow:hidden}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- 工具栏 ---------- */
+.libhead{display:flex;align-items:center;gap:12px;padding:18px 24px}
+.libtitle{font-size:20px;font-weight:600;white-space:nowrap}
+.toolbar{display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+.ctl{height:var(--control);display:inline-flex;align-items:center;gap:8px;padding:0 12px;border-radius:var(--r-sm);
+  background:var(--raised);border:1px solid var(--hairline);color:var(--text);font-size:14px;font-weight:500;white-space:nowrap}
+.ctl .ic{color:var(--text2)}
+.ctl.on{background:var(--accent-soft);border-color:rgba(232,180,95,.5);color:var(--accent);font-weight:600}
+.ctl.on .ic{color:var(--accent)}
+.ctl .chev{color:var(--text3);width:14px;height:14px}
+.divider{width:1px;height:20px;background:var(--hairline);margin:0 4px}
+.seg{height:var(--control);display:inline-flex;align-items:center;padding:3px;border-radius:var(--r-full);
+  background:var(--raised);border:1px solid var(--hairline)}
+.seg button{all:unset;width:34px;height:32px;display:grid;place-items:center;border-radius:var(--r-full);color:var(--text2)}
+.seg button.on{background:var(--overlay);color:var(--text);box-shadow:var(--e1)}
+.count{font-size:13px;color:var(--text3);font-variant-numeric:tabular-nums;white-space:nowrap;padding-left:4px}
+.count b{color:var(--text2);font-weight:500}
+.badge{position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;padding:0 4px;border-radius:3px;
+  background:rgba(0,0,0,.55);color:#fff;font-size:9.5px;font-weight:700;letter-spacing:.7px;display:grid;place-items:center}
+.relwrap{position:relative;display:inline-flex}
+
+/* ---------- 排序菜单 ---------- */
+.stage2{position:relative;height:340px;overflow:hidden;background:var(--canvas)}
+.fakegrid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(7,1fr);gap:16px;padding:84px 24px 0}
+.fakegrid i{background:linear-gradient(160deg,#2a3344,#151a24);border-radius:12px;aspect-ratio:2/3}
+.dim{position:absolute;inset:0;background:rgba(8,9,12,.55)}
+.menu{position:absolute;left:24px;top:74px;width:212px;background:var(--overlay);border:1px solid var(--hairline);
+  border-radius:var(--r-md);box-shadow:var(--e3);padding:6px;z-index:3}
+.menu .grp{font-size:10px;letter-spacing:1.2px;color:var(--text3);padding:6px 8px 4px;text-transform:uppercase}
+.mi{height:42px;display:flex;align-items:center;padding:0 8px;border-radius:8px;font-size:14px;color:var(--text)}
+.mi:hover{background:rgba(255,255,255,.05)}
+.mi.sel{color:var(--accent);font-weight:600}
+.mi svg{margin-left:auto;color:var(--accent)}
+.mi .soon{margin-left:auto;font-size:10.5px;color:var(--text3);border:1px solid var(--hairline-strong);border-radius:4px;padding:1px 5px}
+
+/* ---------- 筛选弹窗 ---------- */
+.dialog{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:520px;max-height:72vh;
+  background:var(--surface);border:1px solid var(--hairline);border-radius:var(--r-lg);box-shadow:var(--e3);
+  display:flex;flex-direction:column;z-index:3}
+.dhead{display:flex;align-items:center;gap:10px;padding:18px 20px 10px}
+.dtitle{font-size:17px;font-weight:600}
+.dcount{font-size:12px;color:var(--text2)}
+.dclose{margin-left:auto;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:var(--text2);background:var(--raised)}
+.dbody{padding:4px 20px 8px;overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:14px 16px;align-items:end}
+.field label{display:block;font-size:12px;color:var(--text2);margin-bottom:6px}
+.sel{height:44px;display:flex;align-items:center;padding:0 14px;border-radius:var(--r-md);background:var(--raised);
+  border:1px solid var(--hairline);font-size:14.5px;color:var(--text)}
+.sel span{color:var(--text3)}
+.sel svg{margin-left:auto;color:var(--text2);width:18px;height:18px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{height:30px;padding:0 14px;border-radius:var(--r-full);background:var(--raised);border:1px solid var(--hairline);
+  font-size:12.5px;font-weight:500;display:inline-flex;align-items:center;gap:6px;color:var(--text)}
+.chip.on{background:var(--accent-soft);border-color:rgba(232,180,95,.5);color:var(--accent);font-weight:600}
+.dfoot{display:flex;align-items:center;gap:12px;padding:12px 20px 18px;border-top:1px solid var(--hairline)}
+.dfoot .live{font-size:13px;color:var(--text2);font-variant-numeric:tabular-nums}
+.dfoot .live b{color:var(--text);font-weight:600}
+.btn{height:38px;padding:0 16px;border-radius:var(--r-sm);display:inline-flex;align-items:center;font-size:14px;font-weight:600}
+.btn.ghost{color:var(--text2)}
+.btn.primary{margin-left:auto;background:var(--accent);color:var(--on-accent);position:relative;box-shadow:var(--e1)}
+.btn.primary::before{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.16),transparent 55%)}
+.btn.primary span{position:relative}
+.statelabel{position:absolute;left:20px;bottom:12px;z-index:4;font-size:11px;letter-spacing:1.2px;color:rgba(255,255,255,.72);text-transform:uppercase}
+
+/* ---------- 列表视图 ---------- */
+.list{padding:4px 24px 20px}
+.row{display:flex;align-items:center;gap:14px;height:72px;border-radius:var(--r-sm);padding:0 10px}
+.row:hover{background:var(--surface)}
+.thumb{width:48px;height:68px;border-radius:6px;background:linear-gradient(150deg,#3b4a63,#1e2533);flex:none}
+.rt{font-size:15px;font-weight:600}
+.rm{font-size:12px;color:var(--text3);margin-top:2px}
+.rright{margin-left:auto;display:flex;align-items:center;gap:12px;font-size:13px;color:var(--text2);font-variant-numeric:tabular-nums}
+.bar{width:72px;height:3px;border-radius:2px;background:rgba(244,245,247,.14);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent)}
+.narrow{width:560px}
+.narrow .libhead{flex-direction:column;align-items:stretch;gap:10px}
+.narrow .toolbar{margin-left:0;justify-content:flex-start}
+
+/* ---------- 首页顶栏 ---------- */
+.stage{position:relative;height:300px;overflow:hidden;container-type:inline-size}
+.hero{position:absolute;inset:0;background:linear-gradient(165deg,#f3dcb4 0%,#e8b88a 32%,#9fb6cb 66%,#2c3a4b 100%)}
+.hero::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(8,9,12,.92) 0%,rgba(8,9,12,.62) 34%,rgba(8,9,12,.10) 70%,rgba(8,9,12,.35) 100%)}
+.heroCopy{position:absolute;left:32px;bottom:34px;z-index:2;max-width:46ch}
+.heroCopy h3{font-size:32px;font-weight:700;letter-spacing:-.6px;line-height:1.2}
+.heroCopy p{color:#d8dce3;font-size:13px;margin:8px 0 16px}
+.cta{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-radius:var(--r-md);background:var(--accent);color:var(--on-accent);font-weight:600;font-size:15px;position:relative;box-shadow:var(--e1)}
+.cta::before{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.16),transparent 55%)}
+.cta span{position:relative}
+.cta2{display:inline-flex;align-items:center;height:44px;padding:0 18px;border-radius:var(--r-md);background:rgba(8,9,12,.42);color:#fff;font-weight:500;margin-left:10px}
+.topbar{position:absolute;left:0;right:0;top:0;height:68px;z-index:3;display:flex;align-items:center;padding:0 20px}
+.scrim{position:absolute;inset:0;height:112px;background:linear-gradient(180deg,rgba(8,9,12,.78) 0%,rgba(8,9,12,.45) 55%,rgba(8,9,12,0) 100%)}
+.scrim.solid{height:68px;background:rgba(10,11,15,.84);border-bottom:1px solid var(--hairline);box-shadow:var(--e2)}
+.topbar>*{position:relative}
+.brand{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;letter-spacing:.2px;color:#F5F6F7}
+.logo{width:24px;height:24px;border-radius:7px;background:linear-gradient(140deg,#ff7a59,#e8452c)}
+.tag{font-size:11px;font-weight:500;color:#D0D4D9;border:1px solid rgba(255,255,255,.16);border-radius:5px;padding:1px 6px}
+.nav{position:absolute;left:50%;transform:translateX(-50%);display:flex;gap:2px}
+.nav a{height:var(--control);display:inline-flex;align-items:center;padding:0 12px;border-radius:var(--r-md);font-size:14px;font-weight:500;color:#D0D4D9;text-decoration:none}
+.nav a.on{background:rgba(0,0,0,.30);color:#F5F6F7;font-weight:600}
+.tools{margin-left:auto;display:flex;align-items:center;gap:6px}
+.search{height:34px;width:180px;display:inline-flex;align-items:center;gap:8px;padding:0 12px;border-radius:var(--r-full);
+  background:rgba(8,9,12,.42);border:1px solid rgba(255,255,255,.12);color:#D0D4D9;font-size:13px}
+.search .ph{color:#aeb4bf}
+.kbd{margin-left:auto;font-size:10.5px;border:1px solid rgba(255,255,255,.22);border-radius:6px;padding:1px 5px;color:#D0D4D9}
+.iconbtn{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:#F5F6F7;background:rgba(0,0,0,.28)}
+.iconbtn.plain{background:transparent;color:#D0D4D9}
+.win{display:flex;margin-left:8px}
+.win i{width:44px;height:34px;display:grid;place-items:center;color:#F5F6F7}
+.cap{position:absolute;right:0;top:0;width:200px;height:68px;background:linear-gradient(270deg,rgba(8,9,12,.42),rgba(8,9,12,0));z-index:1}
+.scroll{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--r-md);background:var(--canvas)}
+.scroll .panel{border:none;border-radius:0}
+.wide .stage{width:1360px}
+.narrowdemo .stage{width:960px}
+@container (max-width:1180px){
+  .search{width:40px;height:40px;padding:0;justify-content:center;border-radius:50%}
+  .search .ph,.search .kbd{display:none}
+}
+</style>
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></symbol>
+  <symbol id="i-src" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M12 5l-5 5M12 5l5 5"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M12 19l-5-5M12 19l5-5"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-9.3A4 4 0 0 1 12 8a4 4 0 0 1 7 2.7C19 15.6 12 20 12 20z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5h16l-6 7v6l-4 2v-8L4 5z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5-11-6.5z" fill="currentColor"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+<div class="wrap">
+  <h1>MeowFlix 设计方案 · 库页工具栏 + 首页顶栏</h1>
+  <p class="sub">按 LUMEN-SPEC v1.0 的 token 绘制。筛选改为弹窗，加入日期作为排序规则。背景图用亮色渐变代替真实剧照。</p>
+
+  <h2>一、库页工具栏：排序下拉 + 筛选弹窗 + 视图 + 计数</h2>
+  <p class="note">筛选全部收进弹窗后，工具栏只剩四个控件：排序（带方向）、筛选（带已启用角标）、视图切换、结果计数。排序紧跟标题，筛选与视图在右侧。</p>
+
+  <div class="label">① 默认态</div>
+  <div class="panel">
+    <div class="libhead">
+      <div class="libtitle">电影</div>
+      <span class="ctl"><svg class="ic"><use href="#i-sort"/></svg>加入日期<svg class="ic"><use href="#i-down"/></svg></span>
+      <div class="toolbar">
+        <span class="ctl"><svg class="ic"><use href="#i-filter"/></svg>筛选</span>
+        <span class="divider"></span>
+        <span class="seg"><button class="on"><svg><use href="#i-grid"/></svg></button><button><svg><use href="#i-list"/></svg></button></span>
+        <span class="count"><b>466</b> 项</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="label">② 筛选生效：按钮变选中态 + 角标，计数显示"结果 / 总数"</div>
+  <div class="panel">
+    <div class="libhead">
+      <div class="libtitle">电影</div>
+      <span class="ctl"><svg class="ic"><use href="#i-sort"/></svg>出品年份<svg class="ic"><use href="#i-down"/></svg></span>
+      <div class="toolbar">
+        <span class="relwrap"><span class="ctl on"><svg class="ic"><use href="#i-filter"/></svg>筛选</span><span class="badge">2</span></span>
+        <span class="divider"></span>
+        <span class="seg"><button class="on"><svg><use href="#i-grid"/></svg></button><button><svg><use href="#i-list"/></svg></button></span>
+        <span class="count"><b>12</b> / 466 项</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="label">③ 排序菜单：当前项高亮并显示方向，再点一次当前项切换升/降</div>
+  <div class="panel">
+    <div class="stage2" style="height:440px">
+      <div class="fakegrid"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="dim"></div>
+      <div class="libhead" style="position:absolute;left:0;right:0;top:0;z-index:2">
+        <div class="libtitle">电影</div>
+        <span class="ctl"><svg class="ic"><use href="#i-sort"/></svg>加入日期<svg class="ic"><use href="#i-down"/></svg></span>
+      </div>
+      <div class="menu">
+        <div class="grp">排序方式</div>
+        <div class="mi sel">加入日期<svg><use href="#i-down"/></svg></div>
+        <div class="mi">标题</div>
+        <div class="mi">出品年份</div>
+        <div class="mi">评分</div>
+        <div class="mi">播放时长<span class="soon">需后端</span></div>
+        <div class="mi">播放日期<span class="soon">需后端</span></div>
+      </div>
+      <div class="statelabel">菜单贴触发器下方 8px · 同宽或 212px · 最大高 42vh 可滚动</div>
+    </div>
+  </div>
+
+  <div class="label">④ 筛选弹窗：改完实时生效，底部显示结果数</div>
+  <div class="panel">
+    <div class="stage2" style="height:700px">
+      <div class="fakegrid"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="dim"></div>
+      <div class="dialog">
+        <div class="dhead">
+          <div class="dtitle">筛选</div>
+          <div class="dcount">2 项已启用</div>
+          <div class="dclose"><svg><use href="#i-close"/></svg></div>
+        </div>
+        <div class="dbody">
+          <div class="field"><label>播放状态</label><div class="sel">未看<svg><use href="#i-chev"/></svg></div></div>
+          <div class="field"><label>收藏</label><div class="chips"><span class="chip on"><svg><use href="#i-heart"/></svg>仅收藏</span></div></div>
+          <div class="field"><label>类型</label><div class="sel">科幻<svg><use href="#i-chev"/></svg></div></div>
+          <div class="field"><label>年份</label><div class="sel"><span>任何</span><svg><use href="#i-chev"/></svg></div></div>
+          <div class="field"><label>评分</label><div class="sel"><span>任何</span><svg><use href="#i-chev"/></svg></div></div>
+          <div class="field"><label>匹配状态</label><div class="sel"><span>任何</span><svg><use href="#i-chev"/></svg></div></div>
+        </div>
+        <div class="dfoot">
+          <span class="btn ghost">重置</span>
+          <span class="live">显示 <b>12</b> 项</span>
+          <span class="btn primary"><span>完成</span></span>
+        </div>
+      </div>
+      <div class="statelabel">宽 520 · 短字段两列 · 圆角 20 · 背景 40% 黑 + blur 32 · Esc / 点外部关闭</div>
+    </div>
+  </div>
+
+  <div class="label">⑤ 列表视图</div>
+  <div class="panel">
+    <div class="libhead">
+      <div class="libtitle">电影</div>
+      <span class="ctl"><svg class="ic"><use href="#i-sort"/></svg>出品年份<svg class="ic"><use href="#i-down"/></svg></span>
+      <div class="toolbar">
+        <span class="relwrap"><span class="ctl on"><svg class="ic"><use href="#i-filter"/></svg>筛选</span><span class="badge">2</span></span>
+        <span class="divider"></span>
+        <span class="seg"><button><svg><use href="#i-grid"/></svg></button><button class="on"><svg><use href="#i-list"/></svg></button></span>
+        <span class="count"><b>12</b> / 466 项</span>
+      </div>
+    </div>
+    <div class="list">
+      <div class="row"><div class="thumb"></div><div><div class="rt">007：大破天幕杀机</div><div class="rm">2012 · 动作 · 冒险</div></div><div class="rright"><span>★ 7.8</span><span class="bar"><i style="width:38%"></i></span><span>1:58:12</span></div></div>
+      <div class="row"><div class="thumb"></div><div><div class="rt">007：幽灵党</div><div class="rm">2015 · 动作 · 悬疑</div></div><div class="rright"><span>★ 6.9</span><span class="bar"><i style="width:0%"></i></span><span>2:28:04</span></div></div>
+      <div class="row"><div class="thumb"></div><div><div class="rt">007：择日而亡</div><div class="rm">2002 · 动作 · 惊悚</div></div><div class="rright"><span>★ 7.1</span><span class="bar"><i style="width:72%"></i></span><span>2:13:40</span></div></div>
+    </div>
+  </div>
+
+  <div class="label">⑥ 窄窗口（&lt; 1000px）</div>
+  <div class="panel narrow">
+    <div class="libhead">
+      <div class="libtitle">电影</div>
+      <div class="toolbar">
+        <span class="ctl"><svg class="ic"><use href="#i-sort"/></svg>加入日期<svg class="ic"><use href="#i-down"/></svg></span>
+        <span class="relwrap"><span class="ctl on"><svg class="ic"><use href="#i-filter"/></svg>筛选</span><span class="badge">2</span></span>
+        <span class="divider"></span>
+        <span class="seg"><button class="on"><svg><use href="#i-grid"/></svg></button><button><svg><use href="#i-list"/></svg></button></span>
+        <span class="count"><b>12</b> / 466 项</span>
+      </div>
+    </div>
+  </div>
+
+  <h2>二、首页顶栏（图 3）</h2>
+  <p class="note">核心问题是亮画面上的可读性：右侧图标和「最近观看」在亮天空上几乎消失。方案给透明态加遮罩底座、把搜索做成常驻胶囊，滚动后换成磨砂实底。</p>
+
+  <div class="label">现状 · 透明态无底座（对照）</div>
+  <div class="panel">
+    <div class="stage">
+      <div class="hero"></div>
+      <div class="topbar">
+        <div class="brand"><span class="logo"></span>MeowFlix<span class="tag">dev</span></div>
+        <div class="nav"><a class="on">首页</a><a>电影</a><a>剧集</a><a>合集</a><a>最近观看</a></div>
+        <div class="tools">
+          <span class="iconbtn plain"><svg><use href="#i-search"/></svg></span>
+          <span class="iconbtn plain"><svg><use href="#i-set"/></svg></span>
+          <span class="iconbtn plain"><svg><use href="#i-src"/></svg></span>
+          <span class="win"><i><svg><use href="#i-min"/></svg></i><i><svg><use href="#i-max"/></svg></i><i><svg><use href="#i-close"/></svg></i></span>
+        </div>
+      </div>
+      <div class="heroCopy"><h3>数风流人物</h3><p>五四运动爆发后，李大钊、陈独秀等人探讨中国的危局和出路。</p><span class="cta"><svg><use href="#i-play"/></svg><span>播放</span></span><span class="cta2">详情</span></div>
+      <div class="statelabel">现状：图标压在亮画面上，无底座</div>
+    </div>
+  </div>
+
+  <div class="label">方案 · 透明态（scrollY ≤ 40）· 宽窗口 ≥1320px，搜索为常驻胶囊</div>
+  <div class="scroll"><div class="panel wide">
+    <div class="stage">
+      <div class="hero"></div>
+      <div class="scrim"></div>
+      <div class="cap"></div>
+      <div class="topbar">
+        <div class="brand"><span class="logo"></span>MeowFlix</div>
+        <div class="nav"><a class="on">首页</a><a>电影</a><a>剧集</a><a>合集</a><a>最近观看</a></div>
+        <div class="tools">
+          <span class="search"><svg><use href="#i-search"/></svg><span class="ph">搜索影片、剧集</span><span class="kbd">⌘K</span></span>
+          <span class="iconbtn"><svg><use href="#i-set"/></svg></span>
+          <span class="iconbtn"><svg><use href="#i-src"/></svg></span>
+          <span class="win"><i><svg><use href="#i-min"/></svg></i><i><svg><use href="#i-max"/></svg></i><i><svg><use href="#i-close"/></svg></i></span>
+        </div>
+      </div>
+      <div class="heroCopy"><h3>数风流人物</h3><p>五四运动爆发后，李大钊、陈独秀等人探讨中国的危局和出路。</p><span class="cta"><svg><use href="#i-play"/></svg><span>播放</span></span><span class="cta2">详情</span></div>
+      <div class="statelabel">遮罩 78% → 45% → 0 · 图标带 28% 黑底座 · 搜索胶囊 42% 黑底</div>
+    </div>
+  </div></div>
+
+  <div class="label">方案 · 滚动后（scrollY &gt; 40）· 宽窗口</div>
+  <div class="scroll"><div class="panel wide">
+    <div class="stage">
+      <div class="hero"></div>
+      <div class="scrim solid"></div>
+      <div class="topbar">
+        <div class="brand"><span class="logo"></span>MeowFlix</div>
+        <div class="nav"><a class="on">首页</a><a>电影</a><a>剧集</a><a>合集</a><a>最近观看</a></div>
+        <div class="tools">
+          <span class="search" style="background:var(--raised);border-color:var(--hairline)"><svg><use href="#i-search"/></svg><span class="ph" style="color:var(--text3)">搜索影片、剧集</span><span class="kbd" style="border-color:var(--hairline-strong);color:var(--text2)">⌘K</span></span>
+          <span class="iconbtn" style="background:transparent;color:var(--text2)"><svg><use href="#i-set"/></svg></span>
+          <span class="iconbtn" style="background:transparent;color:var(--text2)"><svg><use href="#i-src"/></svg></span>
+          <span class="win"><i style="color:var(--text2)"><svg><use href="#i-min"/></svg></i><i style="color:var(--text2)"><svg><use href="#i-max"/></svg></i><i style="color:var(--text2)"><svg><use href="#i-close"/></svg></i></span>
+        </div>
+      </div>
+      <div class="heroCopy"><h3>数风流人物</h3><p>五四运动爆发后，李大钊、陈独秀等人探讨中国的危局和出路。</p><span class="cta"><svg><use href="#i-play"/></svg><span>播放</span></span><span class="cta2">详情</span></div>
+      <div class="statelabel">84% 实底 + blur 22 + 1px 底边 · 文字回落到 token 色</div>
+    </div>
+  </div></div>
+
+  <div class="label">方案 · 窄窗口（&lt; 1000px）：搜索胶囊收成图标按钮</div>
+  <div class="panel narrowdemo">
+    <div class="stage">
+      <div class="hero"></div>
+      <div class="scrim"></div>
+      <div class="cap"></div>
+      <div class="topbar">
+        <div class="brand"><span class="logo"></span>MeowFlix</div>
+        <div class="nav"><a class="on">首页</a><a>电影</a><a>剧集</a><a>合集</a><a>最近观看</a></div>
+        <div class="tools">
+          <span class="search"><svg><use href="#i-search"/></svg><span class="ph">搜索影片、剧集</span><span class="kbd">⌘K</span></span>
+          <span class="iconbtn"><svg><use href="#i-set"/></svg></span>
+          <span class="iconbtn"><svg><use href="#i-src"/></svg></span>
+          <span class="win"><i><svg><use href="#i-min"/></svg></i><i><svg><use href="#i-max"/></svg></i><i><svg><use href="#i-close"/></svg></i></span>
+        </div>
+      </div>
+      <div class="heroCopy"><h3>数风流人物</h3><p>五四运动爆发后，李大钊、陈独秀等人探讨中国的危局和出路。</p><span class="cta"><svg><use href="#i-play"/></svg><span>播放</span></span><span class="cta2">详情</span></div>
+      <div class="statelabel">搜索收成 40×40 图标 · 导航仍居中</div>
+    </div>
+  </div>
+  <p class="note" style="margin-top:14px">说明：示意图用渐变代替剧照，真实 hero 顶部亮度更低时会比这里更易读；实际实现时遮罩不透明度曲线不变，只跟随 ambient 取色。</p>
+</div>
+</body>
+</html>

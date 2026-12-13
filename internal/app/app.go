@@ -297,12 +297,17 @@ func (a *App) Play(itemIDs []string, startIndex int, startTicks int64) error {
 
 // Playstate applies a transport command to local playback.
 func (a *App) Playstate(cmd remote.PlaystateCommand) error {
+	return a.PlaystateAt(cmd, 0)
+}
+
+// PlaystateAt applies a transport command with an explicit seek position in
+// 100ns ticks; non-seek commands ignore seekTicks.
+func (a *App) PlaystateAt(cmd remote.PlaystateCommand, seekTicks int64) error {
 	c := a.ctrl.Load()
 	if c == nil {
 		return ErrNotConnected
 	}
-	c.Playstate(cmd)
-	return nil
+	return c.PlaystateAt(cmd, seekTicks)
 }
 
 // NowPlaying describes local playback, or nil when idle.

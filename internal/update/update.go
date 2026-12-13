@@ -53,9 +53,9 @@ type Options struct {
 	Prerelease     bool   // consider pre-releases
 	CurrentVersion string // running version, e.g. v1.2.3
 	// CurrentBuildDate is when the running binary was built. The fourth
-	// version part is MMDD with no year, so a cross-year rebuild cannot be
-	// ordered numerically; comparing publication time with the build date
-	// decides those cases.
+	// version part is that build date (YYYYMMDD), so different builds compare
+	// correctly across years; publication time still decides a rebuild of the
+	// same tag, which compares equal.
 	CurrentBuildDate time.Time
 	Client           *http.Client
 	GOOS, GOARCH     string // target platform; empty = runtime values
@@ -217,8 +217,8 @@ func buildResult(opts Options, rel *release) *Result {
 		!opts.CurrentBuildDate.IsZero() && !rel.PublishedAt.IsZero() &&
 		rel.PublishedAt.After(opts.CurrentBuildDate) {
 		// The latest release was published after this binary was built, so
-		// it is newer even when the year-less MMDD part compares smaller
-		// (a rebuild in January after a December release).
+		// it is newer even when the tag compares equal or smaller (the same
+		// tag rebuilt, or a rebuild whose date segment is older).
 		res.Available = true
 	}
 

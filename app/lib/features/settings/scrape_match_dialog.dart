@@ -201,7 +201,7 @@ class _ScrapeMatchDialogState extends ConsumerState<_ScrapeMatchDialog> {
       actions: [
         LumenButton(
           label: i18n.t('common.cancel'),
-          variant: LumenButtonVariant.ghost,
+          variant: LumenButtonVariant.secondary,
           size: LumenButtonSize.medium,
           onPressed: () => Navigator.of(context).pop(),
         ),

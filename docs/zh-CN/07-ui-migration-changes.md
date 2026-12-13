@@ -1097,3 +1097,334 @@ TMDB 合集是从刮削结果派生出来的（`items.collection_id`），每次
 | `flutter analyze` / `flutter test` | No issues；124 / 124（新增 5 例顶栏：三段位置、图标化、菜单内容、菜单不出界、窗口按钮不重叠） |
 | 真机 | 首页顶栏如图：`MeowFlix dev` 靠左、导航正中、右侧搜索/齿轮/媒体库 + 最小化/最大化/关闭，互不重叠 |
 
+
+## 31. 图片磁盘缓存与设置项（2026-12-11）
+
+**缓存格式**：`<配置目录>/cache/images/<16 位 FNV-1a>.mfc`。文件不是裸图片，而是自描述容器：8 字节魔数 `MFCIMG01`、元数据长度、载荷 FNV-1a 校验和、JSON 元数据（URL、创建/过期/续期时间）、原始图片字节。扩展名与魔数让图片查看器、缩略图服务不会把它当成图片，只有本程序会读写。
+
+**TTL 与续期**：默认 30 天（`ui.image_cache_days`）。读取命中时，如果剩余有效期 ≤ 7 天，就在原地把过期时间延长 30 天，不回源、不联网；每个周期只续一次。软件关闭期间没有读取，条目到期后下次启动 `purgeExpired()` 删除，用到时重新下载。
+
+**缓存键**：只取 URL 的 path + query，丢掉回环地址和端口，daemon 换端口后缓存仍然有效。
+
+**设置项**：`ui.image_cache`（默认 true）与 `ui.image_cache_days`（默认 30，1–3650）。Flutter「设置 → 常规 → 界面与语言」新增「图片缓存」开关与「缓存时长」下拉；状态事件把两个值发给界面，`imageCacheSettingsProvider` 只在值变化时重建缓存。网页设置页同步加了两个字段。
+
+| 检查 | 结果 |
+|---|---|
+| `go build ./...` / `go test ./...` | 全通过（新增 1 例 image cache 配置校验；API 契约 `status.json` 增加 `image_cache` / `image_cache_days`） |
+| `flutter analyze` / `flutter test` | No issues；142 / 142（新增 8 例磁盘缓存：容器往返、过期删除、静默续期、启动清理、损坏条目、无魔数、不同 URL、缓存键） |
+| 真机 | 首页加载后生成 16 个 `.mfc`（约 1.1 MB），魔数 `MFCIMG01`，`expires = created + 30 天`；重启前后 17 → 17 个文件，重写 0、新增 0，全部命中磁盘缓存 |
+
+## 32. 五套固定主题（2026-12-11）
+
+`ui.theme` 从 auto/light/dark 改为五套固定配色，默认 `dark_gold`：
+
+| id | 名称 | 来源 | 强调色 |
+|---|---|---|---|
+| `dark_gold` | 曜石金（默认） | `docs/design/dark-gold.html` | 铜金 `#E8B45F` |
+| `dark_warm` | 暖夜金 | `docs/design/index(1).html` 暗色 | 铜金 `#E8B45F` |
+| `light_full` | 素白靛 | `docs/design/light-full.html` | 靛蓝 `#3B3FA8` / 白字 |
+| `light_warm` | 暖沙靛 | `docs/design/index(1).html` 亮色 | 靛蓝 `#3B3FA8` / 白字 |
+| `oled` | 纯黑金 | `docs/design/oled-full.html` | 亮铜金 `#F2C46B` |
+
+- Flutter：`MeowTheme` 枚举 + `LumenPalette.paletteFor(scheme)`；每套调色板各自 const，`meowTheme(scheme)` 同时挂 `LumenPalette` 与 `MeowTokens`。`LumenRating` 使用独立的 `star` 色，靛蓝亮色主题下星级仍是金色。
+- 旧值 `auto/light/dark` 仍被接受：`dark → dark_warm`、`light → light_warm`、`auto/空 → dark_gold`，旧配置或旧 daemon 不会报错。
+- 设置页与网页设置页都列出五套名称；网页自身仍只分 light/dark，按方案亮度映射。
+- 页面切换动画同时调整：进入 260ms / 返回 200ms，`emphasized` 缓出，新页淡入上浮、旧页交叉淡出到 55%。
+
+| 检查 | 结果 |
+|---|---|
+| `go test ./internal/config ./internal/ui ./internal/daemon` | 通过（主题取值含旧值校验） |
+| `flutter analyze` / `flutter test --no-pub` | No issues；150 / 150 |
+
+## 33. 云母材质覆盖设置页、卡片与对话框（2026-12-12）
+
+### 33.1 修复云母在本机不生效
+
+Dart 3.14 在中文 Windows 上把系统版本报告为 `"Windows 11 专业版" 10.0 (Build 26300)`，原 `supportsMicaVersion` 只认 `10.0.26300` 这种点分格式，导致 `WindowBackdrop.isSupported` 恒为 false：配置写了 `ui.backdrop: mica`，窗口实际仍是纯色，顶栏/侧栏/首页的 72% / 62% 透明规则也全部没生效。
+
+- 解析改为先找 `\d+\.\d+\.(\d+)`，找不到再找 `\(Build\s+(\d+)\)`；两段都返回 build 号，仍以 22621（Windows 11 22H2）为门槛。
+- `backdrop_test.dart` 增加中文 Windows 版本串的正反例。
+
+### 33.2 设置页与卡片的云母层
+
+- 普通内容页（浏览、搜索、合集、设置）在云母开启时由 shell 铺一层 62% 不透明度的 `canvas`（与首页/详情页一致）；首页/详情页自己已经铺了同一层，不重复叠加。
+- 设置分类卡、设置分组卡改为 72% 不透明度的 `surface`；图标块与分隔线不变。
+- 设置页底部保存条属于 chrome，改为 72% `canvas`，让云母在底边透出。
+- 透明度常量集中到 `LumenMaterial.micaChromeAlpha / micaPageAlpha / micaCardAlpha / micaDialogAlpha`，顶栏、标题栏、侧栏的原字面量 0.72 一并改用常量。
+
+### 33.3 对话框
+
+- 主题的 `dialogTheme.backgroundColor` 在云母开启时改为 86% 不透明度的 `overlay`；`meowTheme` / `lumenTheme` 新增 `mica` 参数，由 `_App` 依据 `windowBackdropProvider` 传入，切换材质时主题随之重建。
+- 新增 `MicaDialogSurface`：在对话框内容后面叠一层按对话框圆角裁剪的 `BackdropFilter`（σ=24），把页面内容磨砂化；云母关闭时原样返回，不产生额外图层。
+- 只包裹没有自定义底色的对话框：刮削目录删除、TMDB 手动匹配、详情页拆分版本、多选合并/加入合集。合集页的三个对话框自己指定了 `tokens.card` 底色，保持原样。
+
+### 33.4 托盘
+
+系统托盘菜单由 Go 侧 `internal/tray/systray` 用 Win32 `TrackPopupMenu` 绘制，Windows 不为此类经典菜单提供云母背景，Flutter 与 Go 都无法套用；本次不改托盘。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 151 / 151 通过（新增 1 个版本串测试） |
+| 真机（Windows 11 26300，`ui.backdrop: mica`） | 云母生效；设置页/卡片半透明，删除确认对话框背景磨砂 |
+
+## 34. 卡片菜单改版：合集选择对话框、编辑元数据 / 图像（2026-12-12）
+
+### 34.1 菜单结构
+
+- 「加入合集」从菜单内联的合集列表改为一行按钮；点击关闭菜单并弹出合集选择对话框（云母开启时同样走 `MicaDialogSurface`）。没有合集或加载失败时用 SnackBar 提示。
+- 本地条目（数字 id）新增「编辑元数据」「编辑图像」两行；Emby 条目仍只显示详情/多选。
+
+### 34.2 编辑元数据
+
+- 对话框编辑标题、年份、简介（简介支持多行，`LumenTextField` 新增 `maxLines` / `minLines`，多行时控件高度改为自适应）。
+- 保存走 `POST /api/local/item/metadata`，`Store.SetItemMetadata` 只更新 title / year / overview / updated_at，不动 TMDB id 与匹配状态；守护进程随后 `publishLibrary`，网格与详情页自动刷新。
+
+### 34.3 编辑图像
+
+- `GET /api/local/item/{id}/images` 用条目的 TMDB id 拉取详情（`append_to_response=images`），返回海报（w342）与背景图（w780）候选；当前选中的图排在最前。未匹配、未配置 API Key 分别返回可读错误。
+- `TMDB.Images` 增加 `posters` / `backdrops` 两个数组；`Store.SetItemImages` 写入所选 TMDB 路径；`POST /api/local/item/images` 保存，路径按图片代理同样的规则校验。
+- 对话框分「海报」「背景图」两栏，选中项带金色边框与对勾；保存后同样广播 library 事件。
+
+### 34.4 取消按钮对比度
+
+- 主题 `textButtonTheme` 的前景色由 `textSecondary` 改为 `textPrimary`，对话框里的文字型「取消」不再发灰。
+- 刮削目录删除、TMDB 手动匹配两个对话框的取消按钮由 ghost 改为 secondary（`raised` 底 + `textPrimary` 文字 + 描边）。
+
+| 检查 | 结果 |
+|---|---|
+| `go test ./...` | 通过（新增元数据/图像写入的 store 测试） |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 152 / 152 通过（卡片菜单测试覆盖合集对话框与元数据编辑器） |
+
+### 34.5 多选栏的批量操作
+
+- 多选浮动栏新增「收藏」「标记已播放」：对勾选的每个条目依次调用当前源的 `setFavorite(true)` / `setWatched(true)`，完成后清空选择并刷新浏览、搜索、首页与详情缓存。
+- 收藏按钮按 `SourceCapabilities.favorites` 显示；失败时保留选择并用 SnackBar 报告原因，方便重试。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter test --no-pub` | 154 / 154 通过（新增多选栏两个批量操作用例） |
+
+## 35. 对话框去掉磨砂层、托盘改为石墨色圆角菜单（2026-12-12）
+
+### 35.1 对话框只做半透明，不再模糊
+
+截图里对话框四周的「光线散射」来自 `MicaDialogSurface`：`AlertDialog` 的外层布局占满整个窗口，所以那层 `BackdropFilter`（σ=24）实际把整页控件都糊开了，窗口两边的开关、按钮被拉成一条条光斑。
+
+- 删除 `MicaDialogSurface` 与全部调用点，对话框恢复为普通的主题 86% 半透明面板；背景仍是原来的 barrier 压暗，不再有模糊和光斑。
+- 取消按钮的对比度调整（secondary 变体 + 主文字色）保持不变。
+
+### 35.2 托盘菜单
+
+托盘是 Go 侧 `internal/tray/systray` 自绘的原生菜单。原来用的是偏蓝的 `#20242C / #2C323C`，与应用的曜石金主题不一致。
+
+- 底色改为应用 `dark_gold` 的石墨色：菜单底 `#161616`（surface）、悬浮行 `#1D1D1D`（raised）、正文 `#F0F0F0`、禁用 `#808080`、分隔线 `#2A2A2A`；强调色仍为铜金 `#E8B45F`。悬浮行不再把文字染成金色，和应用内的菜单行一致。
+- 圆角：在 `WM_INITMENUPOPUP` 时枚举本线程的 `#32768`（系统弹出菜单类）窗口，设置 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`（Windows 11 系统圆角），同时设置 `DWMWA_USE_IMMERSIVE_DARK_MODE` 与 `DWMWA_BORDER_COLOR`。
+- 不能直接用 `FindWindow("#32768")`（会命中其他窗口的隐藏菜单），因此按线程枚举；也不能用 `SetWindowRgn` 剪纸——实测会让菜单只画出左半截，最终交给 DWM 圆角。
+- 真机（Windows 11 26300）截图确认：四角为系统圆角，底色石墨，分隔线与文字层级与设置页一致。
+
+| 检查 | 结果 |
+|---|---|
+| `go test ./...` | 通过 |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 154 / 154 通过 |
+
+## 36. 主界面改用原生云母，修复标题栏按钮重影（2026-12-12）
+
+### 36.1 去掉应用自己加的透明层
+
+云母开启时，窗口本身已经是透明的；此前又叠了 62% 的页面纸面、72% 的设置卡片和 72% 的标题栏/顶栏/侧栏，等于在云母上再加一层自制玻璃。现在：
+
+- 浏览、搜索、合集、设置等普通页不再铺任何底色，Scaffold 透明直接透出 DWM 云母；
+- 设置分组卡、分类卡改回实心 `surface`，保存条改回实心 `canvas`；
+- 标题栏、顶栏、侧栏改回实心 `headerBg`；只有滚动后的毛玻璃顶栏和沉浸式顶栏仍使用 72% 纸面（它们叠在作品图上，不属于云母层）；
+- 首页 / 详情页的 62% 舞台色遮罩属于「特殊颜色逻辑」，维持原样；
+- 对话框（86% 半透明、无模糊）与托盘弹出菜单的逻辑不变。
+
+### 36.2 标题栏按钮重影
+
+重影来自窗口的原生标题栏按钮：窗口保留 `WS_CAPTION`（`DwmExtendFrameIntoClientArea(-1)` 让 DWM 在客户区绘制标题栏字形），而 Flutter 自绘的三个按钮叠在上面。之前标题栏是 72% 半透明，原生字形从后面透出来，位置又因按钮宽度（44 vs 46px）略有偏移，看起来就是重影。
+
+标题栏改为实心后，原生字形被完全盖住；真机截图确认最小化/最大化/关闭均为单层清晰图标。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 154 / 154 通过 |
+| 真机（Windows 11 26300） | 标题栏无重影；设置页背景直接透出原生云母，卡片实心 |
+
+## 37. 侧栏/顶栏云母与设置玻璃卡片（2026-12-12）
+
+### 37.1 侧栏和顶栏
+
+- 侧栏、标题栏、顶栏恢复云母透出（72% `headerBg`）；首页/详情页的沉浸式顶栏逻辑不变。
+- 窗口按钮下新增 `CaptionBackdrop`：在按钮后面垫一条不透明的 `headerBg`，左侧 28px 渐入，宽度比自绘按钮多 40px（原生按钮 3×46，自绘 3×44）。这样 DWM 画在扩展边框里的原生标题栏字形被盖住，又不会留下一个硬边黑块。
+- 试过用 `DwmExtendFrameIntoClientArea(hwnd, {0,0,1,0})` 重置边框来去掉原生按钮，实测云母区会变成纯黑，因此保留扩展边框，只用垫层解决。
+
+### 37.2 设置卡片与保存条
+
+- 云母下的设置分类卡、分组卡改为 WinUI 的 `CardBackgroundFillColorDefault` 思路：不是实心 surface，而是一层极淡的提亮/压暗——暗色主题 `white 5%` 底、`white 8%` 边框、`white 6%` 分隔线，hover 提到 8%；亮色主题改用黑色同比例。
+- 颜色集中在 `LumenMaterial.micaCardFill / micaCardFillHover / micaCardBorder / micaCardDivider`。
+- 设置页底部保存条由实心 `canvas` 改为 72% `surface` 的 chrome 条，和标题栏同一层，云母从背后透出。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 154 / 154 通过 |
+| 真机（Windows 11 26300） | 侧栏/顶栏云母可见；窗口按钮无重影；设置卡片与保存条融入云母 |
+
+### 37.3 表单控件（输入框 / 下拉）
+
+截图里的输入框和下拉触发器还是实心 `raised`，压在玻璃卡片上像一块块黑砖。现在云母下改用 WinUI 的控件填充：
+
+- 新增主题扩展 `LumenGlass`（`enabled / controlFill / controlFillHover / controlBorder`），由 `lumenTheme` / `meowTheme` 随 `mica` 参数挂载；控件只读 `Theme`，不依赖 Riverpod，测试里没有 `ProviderScope` 也能正常渲染。
+- `_LumenControlFrame`（输入框和下拉共用）在启用时：底色为 `white 5.5%`（亮色主题 `black 4%`），hover 提到 `9% / 6%`，边框 `white 9%`；聚焦仍是金色描边。未启用云母时保持原来的实心 `raised`。
+- 下拉展开的菜单仍用实心 `overlay`（弹出菜单逻辑不变）。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 154 / 154 通过 |
+| 真机（Windows 11 26300） | 输入框/下拉与卡片、云母融为一体，文字对比度不变 |
+
+### 37.4 「跟随封面」取不到可见颜色
+
+原因有两层：
+
+1. `ambientColorFromRgba` 返回的是整张剧照的 **RGB 平均值**。电影剧照大多偏暗，平均值接近黑色（实测一张剧照是 `#1F2823`）；再以 45% 混进 `#0F0F0F` 的画布后，几乎看不出变化。
+2. 旧网页版的 `computePalette` 并不是直接用平均值，而是把平均值转成 HSL，**固定亮度**（暗色 0.185 / 亮色 0.88）、把饱和度压到 10%–32%，只保留作品色相。
+
+现在按旧版算法修正：
+
+- 采样权重改为「离中间调 0.45 越近权重越高」，跳过近黑/近白；
+- 平均值转 HSL 后固定亮度、钳制饱和度；`ambientColorProvider` 读取 `effectiveThemeProvider`，暗色给深色 tint、亮色给浅色 tint；
+- 舞台渐变直接用 tint 作为 `fadeBase`（不再先和画布混 45%），顶栏的 tint 混合比例由 0.32 提到 0.55；
+- 单测覆盖：纯红保留红色相且为深色、暗色剧照能得到比画布亮的 tint、亮色模式得到浅色 tint。
+
+真机（首页 Batman 剧照）确认渐变区出现明显的红紫色调，随首页轮播切换。
+
+| 检查 | 结果 |
+|---|---|
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 156 / 156 通过 |
+
+### 37.5 首页/详情页底色跟随作品色
+
+37.4 只修好了 hero 下方的渐变，但货架区仍压在 `tokens.bg`（纯黑）上，所以往下滚动后看不到任何作品色。现在：
+
+- 首页和详情页的页面底色改为 `tint ?? tokens.bg`；云母开启时仍以 62% 叠在云母上。
+- `StageBackdrop` 渐变最后一档、以及滚动时盖住作品图的遮罩都改用同一个 `fadeBase`（tint），货架与渐变落到同一种颜色，不再出现纯黑带。
+- 未启用「跟随封面」或没有 tint 时，行为回到原来的页面色。
+
+真机滚动到货架确认：Titanic 作品下整页呈暖棕色调，不再纯黑。
+
+### 37.6 关闭「顶部渐变」后仍有渐变 / 图上文字可读性
+
+**多余渐变**：`library.top_fade` 之前只控制了 `TopNav` 自己的渐变，`AppShell` 在沉浸式状态下还会无条件叠一层 scrim（浅色主题为白色 60%），所以关掉开关后顶部依旧发白。现在 shell 的 scrim 同样受 `top_fade` 控制；关闭时顶栏完全透明，只保留图标与文字。
+
+**图上文字可读性**：没有 scrim 后，导航、窗口按钮、首页/详情的标题、评分、简介直接压在作品图上，亮图或暗图上都可能看不清。新增 `stageTextShadows(context)`：暗色主题给白色文字配黑色柔光，浅色主题给深色文字配白色柔光。应用在：
+
+- 顶栏导航项、品牌文字/版本号、工具图标；
+- 窗口最小化/最大化/关闭图标（仅在沉浸式状态下）；
+- 首页主视觉的标题、元信息、简介；
+- 详情页的标题、元信息、简介。
+
+标题 logo（透明 PNG）无法加文字阴影，保持原样。
+
+### 37.7 去掉柔光，改回更淡的顶部 scrim（2026-12-12）
+
+浅色模式下给图上文字加白色柔光观感不佳。最终方案：
+
+- 移除 `stageTextShadows` 及顶栏、窗口按钮、首页/详情标题与简介上的全部阴影；
+- `AppShell` 恢复原来的顶部 scrim（不再受 `top_fade` 间接影响），但透明度从浅色 60% / 暗色 50% 降到 **30%**，渐变到 0；
+- `top_fade` 继续控制 `TopNav` 自己的“融入作品图”渐变；scrim 只负责最低限度的可读性。
+
+真机浅色模式确认：顶部只有很淡的一层白色渐变，文字恢复无光晕的干净字形。
+
+## 38. 来源切换、跨库合并与电影/剧集筛选排序（2026-12-12）
+
+### 38.1 媒体库切换
+
+来源菜单里「只在配置文件里写了地址」的媒体服务器以前是灰色不可点的（`onTap: null`）。守护进程其实已经通过同一个 `/api/library/*` 读取它，所以现在点这一行会把来源固定为 `lib` 并刷新媒体源，可以在本地库和 Emby 之间来回切换。
+
+### 38.2 不同存储位置的版本/季度合并
+
+扫描器按根目录逐库运行，同一个电影放在两个磁盘、或一部剧的两季分散在两个根目录时，会生成两行（键可能因文件夹解析不同而不同）。新增 `Store.MergeDuplicates`，在守护进程启动时和每次全量扫描结束后运行：
+
+- 先按 **TMDB id + kind** 合并（同一部片的中英文键也能合并，例如 `m:bumblebee:2018` 与 `m:大黄蜂bumblebee:2018`）；不同 TMDB id 的同名片（1998/2014 的《哥斯拉》）不会误合。
+- 再按 **key** 合并剩余重复（未匹配的同一文件、同一集）。
+- 电影/单集复用 `CombineItems`（路径并集 + 按所属库写 path override，后续扫描不会重建副本）；剧集额外把被合并剧集的**所有单集**的 `series_key`/`key` 改写到保留的剧集键上，并给这些文件写 override，详情页就能按 `series_key` 跨库列出全部季度。
+- 详情页查询单集时去掉了 `library_id` 限制，改为按 `series_key` 跨库读取。
+- `stripOverriddenPaths` 同时过滤剧集行，避免已合并的剧集目录在下次扫描时重建。
+
+实测本机库：重复的《鬼灭之刃》剧集合为一条且两季都在；《大黄蜂》《头号玩家》《碟中谍4》等跨 123Pan/本地盘的影片合为多版本；同名不同片的《哥斯拉》《神奇四侠》《神奇女侠》保持两条。
+
+### 38.3 电影/剧集筛选与排序
+
+电影、剧集页顶部新增筛选栏（Emby 常用子集）：**排序、类型、年代、最低评分、收藏**，以及「重置」。
+
+- 排序：标题 / 最近添加 / 年份 / 评分，**永久生效**：保存在 SQLite `settings` 的 `browse.sort`，通过 `GET/PUT /api/local/prefs` 读写，重启守护进程或界面后仍然使用。
+- 筛选：`GET /api/local/items` 新增 `year_from`、`year_to`、`rating_min`、`favorite` 参数，`scrape.Query` 对应新增字段；类型下拉来自 `/api/local/genres`。
+- 变更筛选后网格回到顶部；排序切换会重建网格并持久化。界面不区分电影/剧集，两页共用同一个排序偏好。
+
+| 检查 | 结果 |
+|---|---|
+| `go test ./...` | 通过（新增按 TMDB 合并的 store 测试） |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 156 / 156 通过 |
+
+### 38.4 筛选条与标题同一行
+
+窗口内容宽度 ≥ 1000 逻辑像素时，「电影/剧集 + 数量」和筛选条排成一行（标题居左、筛选居右）；更窄时自动回退为上下两行，避免溢出。
+
+## 39. 图片加载骨架（2026-12-12）
+
+`MeowImage` 以前把「加载中」和「加载失败」都画成同一个带图标的占位块，看不出区别。现在：
+
+- 加载中：`_ImageSkeleton` 在 `placeholder` 与 `chipHover` 之间做 1.1s 的往返呼吸动画（系统开启“减少动画”时停在静态色）；
+- 只有请求返回空字节、图片解码失败，或根本没有图片引用时，才显示原来的带图标占位块；
+- 图片切换（ref 变化）时重置失败标记并重新进入骨架状态。
+
+## 40. 库页工具栏按设计稿重做（2026-12-12）
+
+参考 `docs/design/proposals/toolbar-topnav.html` 的「库页工具栏」：
+
+- **排序**：紧跟标题的 212px 菜单（当前项高亮、勾选），选项为最近添加 / 标题 / 年份 / 评分；选择仍写入 SQLite 的 `browse.sort`，重启保持。
+- **筛选**：收进一个 520px 弹窗（类型 / 年份 / 评分 / 收藏），改动实时生效，弹窗内直接显示结果数；工具栏按钮在筛选生效时变为金色并带数量角标；底部有重置 / 结果显示 / 完成。弹窗改为实心 `surface` 背景，避免海报透过 86% 半透明弹窗影响可读性。
+- **视图**：网格 / 列表分段开关。列表行含 48×68 缩略图、标题、年份与类型、评分、进度条、时长，点击进入详情。
+- **计数**：右侧显示「466 项」；筛选生效时显示「12 / 466 项」（未筛选总数由 `browseTotalProvider` 轻量请求得到）。
+- 窄窗口（<1000）仍回退为标题+排序一行、工具栏一行的布局。
+
+## 41. 图片骨架更明显（2026-12-12）
+
+上一版骨架只在两种接近的颜色之间呼吸，暗色下几乎与页面背景溶在一起。现在改为**横向扫光**：底色 `placeholder`、高光混入 10% 白（亮色主题 6% 黑），并加 1px `hairline` 边框；开启“减少动画”时停在中间帧。加载失败仍回到带图标的占位块。
+
+## 42. 两处点击/裁切问题（2026-12-12）
+
+- **非首页最右按钮点不到**：`CaptionBackdrop` 的不透明垫层比工具图标区域更宽，会拦截右侧「媒体库」按钮的点击。垫层改为 `IgnorePointer`，只负责绘制。
+- **最右侧海报的 ⋯ 菜单被裁切**：`LumenMenuAnchor` 打开菜单时计算水平余量，超出窗口就从右边缘向左偏移，菜单不再被窗口裁掉。
+
+## 43. 来源名称/图标、排序筛选扩展、横竖版与随机播放（2026-12-12）
+
+### 43.1 来源名称与图标
+
+- 守护进程新增 `EmbyServerName(id)`：请求 `/System/Info/Public` 读取 `ServerName`，缓存 10 分钟，启动时预取配置服务器的名字；`/api/emby/servers` 增加 `config_name` / `config_type`。来源菜单优先显示服务器名，取不到名字才显示地址。
+- 来源图标在媒体库模式下按顺序取图：**用户头像 → splashscreen → favicon → 类型字母徽标（E/J/P）**。daemon 把 Emby/Jellyfin 的 ICO favicon 解析成 PNG（支持 PNG/BMP 两种负载），`MeowImage` 新增 `fallback` 参数用于字母徽标。
+
+### 43.2 排序与筛选
+
+- 排序新增「播放时长」「播放日期」：`runtime DESC`；播放日期用 `play_history.updated_at` 的 LEFT JOIN，未播放排最后；仍存入 SQLite `browse.sort`。
+- 筛选新增「播放状态」（未看 / 观看中 / 已看，按 `play_history` 的 position/duration 判定）与「分级」（TMDB 的 US release_dates / content_ratings，schema 12 的 `items.certification`，启动/扫描后回填）。
+- 筛选弹窗实时生效，按钮带已启用数量角标；`GET /api/local/random` 按同一组筛选随机返回一条。
+
+### 43.3 视图与随机播放
+
+- 视图切换由「网格/列表」改为「竖版 2:3 海报 / 横版 16:9 宽卡」，横版每列最大 380px；列表视图及其行组件删除。
+- 工具栏新增「随机播放」：本地库调用 `/api/local/random`（整库随机），Emby 来源在已加载条目中随机；结果立即播放，无结果时提示。
+
+| 检查 | 结果 |
+|---|---|
+| `go test ./...` | 通过（新增排序/筛选/随机/ICO/服务器名测试） |
+| `flutter analyze --no-pub` | No issues |
+| `flutter test --no-pub` | 161 / 161 通过 |

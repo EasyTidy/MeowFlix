@@ -109,8 +109,39 @@ func Remove(cfgPath string, pid int) {
 // A live pid whose settings page no longer answers is treated as stale
 // (the pid was reused after a crash).
 func Running(cfgPath string) *Record {
+	rec := readRecord(cfgPath)
+	if rec == nil || rec.PID == os.Getpid() {
+		return nil
+	}
+	return usable(rec)
+}
+
+// Current returns the record this process wrote for cfgPath, or nil. Code
+// that runs inside the daemon (the LAN MCP listener reaching the settings
+// API) uses it: Running rejects the record of the calling process, because
+// its question is "is another daemon already running".
+func Current(cfgPath string) *Record {
+	rec := readRecord(cfgPath)
+	if rec == nil || rec.PID != os.Getpid() {
+		return nil
+	}
+	return usable(rec)
+}
+
+// readRecord loads the record for cfgPath unless it belongs to another config
+// file in the same directory.
+func readRecord(cfgPath string) *Record {
 	rec, err := Read(cfgPath)
-	if err != nil || !forConfig(rec, cfgPath) || rec.PID == os.Getpid() || !Alive(rec.PID) || !SameImage(rec.PID) {
+	if err != nil || !forConfig(rec, cfgPath) {
+		return nil
+	}
+	return rec
+}
+
+// usable reports whether rec still describes a live daemon whose settings
+// page answers.
+func usable(rec *Record) *Record {
+	if !Alive(rec.PID) || !SameImage(rec.PID) {
 		return nil
 	}
 	if rec.URL != "" {

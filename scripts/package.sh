@@ -69,7 +69,10 @@ if command -v makensis >/dev/null 2>&1; then
   cp docs/zh-CN/Getting-Started-Windows.md "$src/新手入门指南.md"
   cp docs/Getting-Started-Windows.md "$src/Getting-Started-Windows.md"
   cp internal/tray/icons/classic.ico "$src/meowflix.ico"
-  numver="$(echo "${VERSION#v}" | sed 's/[-+].*//' | awk -F. '{for(i=1;i<=4;i++) printf "%s%d", (i>1?".":""), $i+0}')"
+  # VIProductVersion takes four 16-bit fields, so the YYYYMMDD build date
+  # cannot be used as-is (20261213 > 65535); keep the three version parts and
+  # use MMDD for the fourth: v1.7.0.20261213 -> 1.7.0.1213.
+  numver="$(echo "${VERSION#v}" | sed 's/[-+].*//' | awk -F. '{p4=$4+0; if (p4>65535) p4=substr($4,5)+0; printf "%s.%s.%s.%d", $1+0, $2+0, $3+0, p4}')"
   echo "==> meowflix_${VERSION}_windows_${arch}_setup.exe"
   makensis -INPUTCHARSET UTF8 -DVERSION="$VERSION" -DNUMVERSION="$numver" -DARCH="$arch" \
     -DSRCDIR="$src" -DOUTFILE="$ROOT/$OUT/meowflix_${VERSION}_windows_${arch}_setup.exe" \

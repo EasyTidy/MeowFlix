@@ -124,7 +124,7 @@ Future<_DetailSource> _pump(WidgetTester tester) async {
         i18nProvider.overrideWithValue(I18n('zh')),
       ],
       child: MaterialApp(
-        theme: meowTheme(Brightness.dark),
+        theme: meowTheme(MeowTheme.darkWarm),
         // Scaffold supplies the Material ancestor the ink wells and the
         // selectable file paths need.
         home: const Scaffold(body: DetailPage(id: '7')),
@@ -188,6 +188,10 @@ void main() {
     await _pump(tester);
 
     expect(find.text('版本'), findsOneWidget);
+    // The version control is a dropdown; the first version is selected.
+    expect(find.text('E01'), findsOneWidget);
+    await tester.tap(find.text('E01'));
+    await tester.pumpAndSettle();
     expect(find.text('E01 1080p'), findsOneWidget);
     expect(find.text('音频'), findsOneWidget);
     expect(find.text('章节'), findsOneWidget);
@@ -198,6 +202,8 @@ void main() {
       (tester) async {
     final source = await _pump(tester);
 
+    await tester.tap(find.text('E01'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('E01 1080p'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('播放'));
@@ -231,7 +237,7 @@ void main() {
           i18nProvider.overrideWithValue(I18n('zh')),
         ],
         child: MaterialApp(
-          theme: meowTheme(Brightness.dark),
+          theme: meowTheme(MeowTheme.darkWarm),
           home: const Scaffold(body: DetailPage(id: '404')),
         ),
       ),

@@ -38,7 +38,7 @@ void main() {
           mediaSourceProvider.overrideWithValue(_MenuSource()),
         ],
         child: MaterialApp(
-          theme: meowTheme(Brightness.dark),
+          theme: meowTheme(MeowTheme.darkWarm),
           home: const Scaffold(
             body: Center(
               child: SizedBox(
@@ -60,10 +60,58 @@ void main() {
     await tester.tap(find.byIcon(Icons.more_horiz));
     await tester.pumpAndSettle();
 
-    // Emby-style anchored dropdown: no centered Dialog, and the collections
-    // load inline inside the menu.
+    // Emby-style anchored dropdown: no centered Dialog. The collection is
+    // picked from a dialog opened by the single "add to collection" row.
     expect(find.byType(Dialog), findsNothing);
     expect(find.text('加入合集'), findsOneWidget);
+    expect(find.text('编辑元数据'), findsOneWidget);
+    expect(find.text('编辑图像'), findsOneWidget);
+    expect(find.text('我的合集'), findsNothing);
+
+    await tester.tap(find.text('加入合集'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
     expect(find.text('我的合集'), findsOneWidget);
+  });
+
+  testWidgets('the ⋯ menu opens the metadata editor', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          i18nProvider.overrideWithValue(I18n('zh')),
+          app.imageCacheProvider.overrideWithValue(_EmptyCache()),
+          mediaSourceProvider.overrideWithValue(_MenuSource()),
+        ],
+        child: MaterialApp(
+          theme: meowTheme(MeowTheme.darkWarm),
+          home: const Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 200,
+                height: 320,
+                child: MediaCard(item: MediaItem(id: '5', title: '本地影片')),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(find.byType(MediaCard)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.more_horiz));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑元数据'));
+    // The editor autofocuses a text field, whose cursor blink keeps
+    // pumpAndSettle busy forever; pump fixed frames instead.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.text('标题'), findsOneWidget);
+    expect(find.text('年份'), findsOneWidget);
+    expect(find.text('简介'), findsOneWidget);
   });
 }

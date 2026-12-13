@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>亮色完整方案</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:#5d5750; font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;
+         padding:16px 14px 32px; }
+
+  .light {
+    --wall:#EDEDED; --page:#F6F6F6; --raise:#FFFFFF; --sunken:#E7E7E7;
+    --line:#DFDFDF; --line-strong:#CDCDCD;
+    --t1:#171717; --t2:#565656; --t3:#6B6B6B; --disabled:#A3A3A3;
+    --accent:#3B3FA8; --accent-h:#2F3390; --accent-p:#26297A; --accent-soft:#ECEDFA;
+    --on-accent:#FFFFFF;
+    --ok:#1F7A4D; --warn:#8C5A10; --err:#B5342C; --info:#2A6FA8; --star:#D9A441;
+    --rim:rgba(0,0,0,.12);
+    --sh-card:0 2px 7px rgba(30,28,24,.14);
+    --sh-hover:0 10px 26px rgba(30,28,24,.20);
+    --sh-pop:0 8px 24px rgba(0,0,0,.11), 0 1px 2px rgba(0,0,0,.06);
+  }
+
+  .wrap { display:grid; grid-template-columns: 780px 340px; gap:14px;
+          max-width:1140px; margin:0 auto; justify-content:center; }
+
+  .app { width:780px; height:620px; background:var(--page); border-radius:10px; overflow:hidden;
+         display:flex; flex-direction:column; box-shadow:0 18px 44px rgba(0,0,0,.32); border:1px solid var(--line-strong); }
+
+  /* 顶栏 */
+  .top { height:44px; display:flex; align-items:center; gap:10px; padding:0 14px;
+         background:var(--page); border-bottom:1px solid var(--line); }
+  .logo { width:16px; height:16px; border-radius:4px; background:var(--accent); }
+  .nm0 { font-size:11.5px; color:var(--t1); font-weight:600; }
+  .search { margin-left:auto; width:180px; height:24px; border-radius:6px; background:var(--raise);
+            border:1px solid var(--line); display:flex; align-items:center; padding:0 8px;
+            font-size:10.5px; color:var(--t3); }
+  .wins { display:flex; gap:14px; color:var(--t3); font-size:11px; }
+
+  .body2 { display:flex; flex:1; min-height:0; }
+
+  /* 侧栏 */
+  .side { width:168px; flex:none; padding:10px 9px; border-right:1px solid var(--line);
+          background:var(--page); display:flex; flex-direction:column; }
+  .s1 { font-size:9px; color:var(--t3); letter-spacing:.13em; padding:11px 8px 5px; }
+  .it { font-size:11.5px; color:var(--t2); padding:7px 9px; border-radius:6px;
+        display:flex; align-items:center; gap:8px; margin-bottom:1px; position:relative; }
+  .it .ic { width:12px; height:12px; border-radius:3px; border:1.4px solid currentColor; opacity:.5; }
+  .it .n { margin-left:auto; font-size:9.5px; color:var(--t3); }
+  .it.on { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+  .it.on::before { content:""; position:absolute; left:0; top:6px; bottom:6px; width:2.5px;
+                   background:var(--accent); border-radius:0 2px 2px 0; }
+  .it.on .ic { border-color:var(--accent); opacity:1; }
+  .it.on .n { color:var(--accent); opacity:.75; }
+  .foot { margin-top:auto; }
+
+  /* 主区 */
+  .main { flex:1; min-width:0; background:var(--wall); display:flex; flex-direction:column; }
+  .head { padding:14px 16px 0; }
+  .h1 { font-size:14px; color:var(--t1); font-weight:600; margin-bottom:11px; }
+  .h1 small { font-size:10.5px; color:var(--t3); font-weight:400; margin-left:6px; }
+  .grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:13px 11px; }
+  .ph { position:relative; aspect-ratio:2/3; border-radius:6px; overflow:hidden;
+        box-shadow:var(--sh-card), inset 0 0 0 1px var(--rim); }
+  .ph img { width:100%; height:100%; object-fit:cover; display:block;
+            filter:brightness(.97) saturate(.96); transition:.18s; }
+  .card:hover .ph { box-shadow:var(--sh-hover), inset 0 0 0 1px var(--rim); transform:translateY(-1px); }
+  .card.sel .ph { box-shadow:0 0 0 2px var(--wall), 0 0 0 4px var(--accent), var(--sh-card); }
+  .t { font-size:10px; font-weight:600; color:var(--t1); margin-top:6px;
+       white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .y { font-size:9px; color:var(--t3); margin-top:2px; }
+  .pg { position:absolute; left:0; right:0; bottom:0; height:2.5px; background:rgba(255,255,255,.5); }
+  .pg i { display:block; height:100%; background:var(--accent); }
+  .badge { position:absolute; top:5px; left:5px; font-size:7.5px; font-weight:700;
+           padding:2px 5px; border-radius:3px; background:rgba(255,255,255,.92); color:var(--t1);
+           box-shadow:0 1px 3px rgba(0,0,0,.2); }
+
+  /* 播放条 */
+  .player { height:44px; flex:none; display:flex; align-items:center; gap:11px;
+            padding:0 16px; background:var(--page); border-top:1px solid var(--line); }
+  .pb { width:22px; height:22px; border-radius:50%; background:var(--accent); flex:none; position:relative; }
+  .pb::after { content:""; position:absolute; left:7.5px; top:6px; border-left:8px solid var(--on-accent);
+               border-top:5px solid transparent; border-bottom:5px solid transparent; }
+  .info { font-size:10.5px; color:var(--t2); }
+  .info b { color:var(--t1); font-weight:500; }
+  .tr { flex:1; height:3px; border-radius:2px; background:var(--sunken); position:relative; }
+  .tr i { position:absolute; left:0; top:0; height:100%; width:36%; background:var(--accent); border-radius:2px; }
+  .tr i::after { content:""; position:absolute; right:-4px; top:-3px; width:9px; height:9px;
+                 border-radius:50%; background:var(--accent); box-shadow:0 1px 3px rgba(0,0,0,.25); }
+  .tm { font-size:9.5px; color:var(--t3); font-variant-numeric:tabular-nums; }
+
+  /* 组件面板 */
+  .kit { background:var(--page); border-radius:10px; padding:14px 15px; height:620px;
+         box-shadow:0 18px 44px rgba(0,0,0,.32); border:1px solid var(--line-strong);
+         overflow:auto; }
+  .kit h3 { font-size:9px; color:var(--t3); letter-spacing:.14em; font-weight:500;
+            margin:0 0 8px; }
+  .kit section { margin-bottom:16px; }
+  .btn { font-family:inherit; font-size:11px; padding:6px 14px; border-radius:6px;
+         border:1px solid transparent; cursor:pointer; }
+  .btn.pri { background:var(--accent); color:var(--on-accent); }
+  .btn.pri:hover { background:var(--accent-h); }
+  .btn.sec { background:var(--raise); color:var(--t1); border-color:var(--line-strong); }
+  .btn.dan { background:var(--err); color:#fff; }
+  .btn.ghost { background:transparent; color:var(--accent); }
+  .row { display:flex; gap:7px; flex-wrap:wrap; align-items:center; }
+  .inp { width:100%; height:28px; border-radius:6px; border:1px solid var(--line-strong);
+         background:var(--raise); padding:0 9px; font-size:11px; color:var(--t1);
+         font-family:inherit; }
+  .inp.focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(59,63,168,.16); }
+  .inp::placeholder { color:var(--disabled); }
+  .sw2 { width:34px; height:19px; border-radius:10px; background:var(--accent); position:relative; }
+  .sw2::after { content:""; position:absolute; right:2px; top:2px; width:15px; height:15px;
+                border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.2); }
+  .sw2.off { background:var(--line-strong); }
+  .sw2.off::after { left:2px; right:auto; }
+  .menu { background:var(--overlay,#fff); border-radius:8px; padding:4px;
+          box-shadow:var(--sh-pop); border:1px solid var(--line); }
+  .menu div { font-size:11px; color:var(--t1); padding:6px 9px; border-radius:5px; }
+  .menu div:hover { background:var(--accent-soft); color:var(--accent); }
+  .menu .sep { height:1px; background:var(--line); margin:4px 2px; padding:0; }
+  .tags { display:flex; gap:5px; flex-wrap:wrap; }
+  .tag { font-size:9px; padding:2px 7px; border-radius:10px; }
+  .tag.ok { background:rgba(31,122,77,.12); color:var(--ok); }
+  .tag.warn { background:rgba(140,90,16,.12); color:var(--warn); }
+  .tag.err { background:rgba(181,52,44,.12); color:var(--err); }
+  .tag.info { background:rgba(42,111,168,.12); color:var(--info); }
+  .tag.n { background:var(--sunken); color:var(--t2); }
+  .stars { color:var(--star); font-size:12px; letter-spacing:1px; }
+  .stars b { color:var(--t2); font-size:10px; font-weight:400; margin-left:4px; letter-spacing:0; }
+
+  /* 表格 */
+  .tables { display:grid; grid-template-columns:1fr 1fr; gap:14px; max-width:1140px;
+            margin:16px auto 0; }
+  .box { background:#2b2823; border-radius:10px; padding:15px 18px; }
+  .box h2 { font-size:10.5px; color:#bfb6a6; letter-spacing:.12em; font-weight:500; margin-bottom:9px; }
+  table { width:100%; border-collapse:collapse; font-size:10.5px; }
+  td { padding:4px 0; border-bottom:1px solid rgba(255,255,255,.06); color:#b3ab9d; }
+  td.k { color:#e4ded2; }
+  td.v { font-family:ui-monospace,Menlo,monospace; text-align:right; color:#e4ded2; }
+  td.c { text-align:right; color:#6FCF97; font-family:ui-monospace,monospace; width:56px; }
+</style>
+</head>
+<body>
+<div class="wrap light" id="wrap">
+  <div class="app">
+    <div class="top">
+      <div class="logo"></div><span class="nm0">MeowFlix</span>
+      <div class="search">搜索标题、演员…</div>
+      <div class="wins">— □ ✕</div>
+    </div>
+    <div class="body2">
+      <div class="side">
+        <div class="s1">媒体库</div>
+        <div class="it"><span class="ic"></span>首页</div>
+        <div class="it"><span class="ic"></span>最近观看</div>
+        <div class="it on"><span class="ic"></span>电影<span class="n">485</span></div>
+        <div class="it"><span class="ic"></span>剧集<span class="n">62</span></div>
+        <div class="it"><span class="ic"></span>合集<span class="n">18</span></div>
+        <div class="s1">分类</div>
+        <div class="it"><span class="ic"></span>动作<span class="n">128</span></div>
+        <div class="it"><span class="ic"></span>剧情<span class="n">96</span></div>
+        <div class="foot"><div class="it"><span class="ic"></span>设置</div></div>
+      </div>
+      <div class="main">
+        <div class="head">
+          <div class="h1">电影<small>485</small></div>
+          <div class="grid" id="grid"></div>
+        </div>
+        <div style="flex:1"></div>
+        <div class="player">
+          <div class="pb"></div>
+          <div class="info"><b>俄罗斯之恋</b> · 1963</div>
+          <div class="tr"><i></i></div>
+          <div class="tm">01:12:04 / 01:55:20</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="kit">
+    <section>
+      <h3>按钮</h3>
+      <div class="row">
+        <button class="btn pri">播放</button>
+        <button class="btn sec">标记已看</button>
+        <button class="btn ghost">更多</button>
+        <button class="btn dan">删除</button>
+      </div>
+    </section>
+    <section>
+      <h3>输入框</h3>
+      <input class="inp" placeholder="搜索片名、演员、导演…">
+      <div style="height:7px"></div>
+      <input class="inp focus" value="／media/movies">
+    </section>
+    <section>
+      <h3>开关</h3>
+      <div class="row"><div class="sw2"></div><div class="sw2 off"></div>
+        <span style="font-size:10.5px;color:var(--t2)">自动刮削</span></div>
+    </section>
+    <section>
+      <h3>菜单（浮层）</h3>
+      <div class="menu">
+        <div>调用本地播放器</div>
+        <div>用内置播放器打开</div>
+        <div class="sep"></div>
+        <div>编辑元数据</div>
+        <div>在文件夹中显示</div>
+      </div>
+    </section>
+    <section>
+      <h3>状态徽标</h3>
+      <div class="tags">
+        <span class="tag ok">已观看</span>
+        <span class="tag warn">刮削缺失</span>
+        <span class="tag err">路径失效</span>
+        <span class="tag info">4K HDR</span>
+        <span class="tag n">未分类</span>
+      </div>
+    </section>
+    <section>
+      <h3>评分</h3>
+      <div class="stars">★★★★☆<b>8.6</b></div>
+    </section>
+    <section>
+      <h3>禁用态</h3>
+      <div class="row"><button class="btn pri" style="opacity:.4">不可用</button>
+        <span style="font-size:10.5px;color:var(--disabled)">未连接播放器</span></div>
+    </section>
+  </div>
+</div>
+
+<div class="tables">
+  <div class="box"><h2>亮色 · 中性 + 靛蓝</h2><table id="t1"></table></div>
+  <div class="box"><h2>实测对比度</h2><table id="t2"></table></div>
+</div>
+
+<script>
+const P0 = [
+  ["russia","俄罗斯之恋","1963",0,""],
+  ["never","巡弋飞弹","1983",0,""],
+  ["live","你死我活","1973",55,"4K"],
+  ["moonraker","太空城","1979",0,""],
+  ["majesty","女王密使","1969",0,""],
+  ["spectre","幽灵党","2015",0,""],
+  ["die","择日而亡","2002",0,""],
+  ["quantum","大破量子危机","2008",0,""],
+  ["octopussy","八爪女","1983",0,""],
+];
+const P = P0.slice(0, 8);
+document.getElementById('grid').innerHTML = P.map(([src,t,y,prog,badge], i) => `
+  <div class="card${i === 1 ? ' sel' : ''}">
+    <div class="ph"><img src="posters/${src}.jpg" alt="">
+      ${badge ? `<span class="badge">${badge}</span>` : ''}
+      ${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ''}
+    </div>
+    <div class="t">${t}</div><div class="y">${y}</div>
+  </div>`).join('');
+
+const T1 = [
+  ["海报墙底", "#EDEDED"], ["页面 / 侧栏", "#F6F6F6"],
+  ["卡片 / 输入框", "#FFFFFF"], ["下沉区 / 轨道", "#E7E7E7"],
+  ["分割线", "#DFDFDF"], ["控件描边", "#CDCDCD"],
+  ["文字一级", "#171717"], ["文字二级", "#565656"], ["文字三级", "#6B6B6B"],
+  ["禁用文字", "#A3A3A3"], ["强调", "#3B3FA8"],
+  ["强调 hover / press", "#2F3390 / #26297A"], ["强调浅底", "#ECEDFA"],
+  ["成功 / 警告 / 错误", "#1F7A4D / #8C5A10 / #B5342C"],
+  ["评分星", "#D9A441"],
+  ["卡片描边", "rgba(0,0,0,.12)"],
+  ["浮层阴影", "0 8px 24px rgba(0,0,0,.11)"],
+];
+document.getElementById('t1').innerHTML =
+  T1.map(([k,v]) => `<tr><td class="k">${k}</td><td class="v">${v}</td></tr>`).join('');
+
+const T2 = [
+  ["文字一级 / 页面底", "15.6"], ["文字二级 / 页面底", "6.6"], ["文字三级 / 页面底", "4.8"],
+  ["靛蓝 / 页面底", "7.9"], ["靛蓝 / 海报墙底", "7.3"], ["白字 / 靛蓝", "8.5"],
+  ["成功 / 页面底", "4.9"], ["警告 / 页面底", "5.4"], ["错误 / 页面底", "5.6"],
+  ["白字 / 错误", "6.0"], ["评分星（图形）", "3.7"],
+];
+document.getElementById('t2').innerHTML =
+  T2.map(([k,v]) => `<tr><td class="k">${k}</td><td class="c">${v} : 1</td></tr>`).join('');
+</script>
+</body>
+</html>

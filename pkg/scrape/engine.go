@@ -83,6 +83,15 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		_ = e.Store.FinishRun(run)
 		return nil, err
 	}
+	// Files the user split out of a multi-version item are not part of the
+	// scan any more; their rows stay in place and are protected on publish.
+	if overrides, oerr := e.Store.OverriddenPaths(lib.ID); oerr != nil {
+		run.Status, run.Message = "failed", oerr.Error()
+		_ = e.Store.FinishRun(run)
+		return nil, oerr
+	} else if len(overrides) > 0 {
+		stripOverriddenPaths(scanRes, overrides)
+	}
 	all := scanRes.All()
 	total := len(all)
 	progress(Progress{LibraryID: lib.ID, Phase: "scan", Total: total,
@@ -264,6 +273,31 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	return &Result{Library: lib, Run: run, Scan: scanRes, Export: exportStats}, nil
 }
 
+// stripOverriddenPaths removes manually split files from a scan result. Their
+// rows already exist in the store and are kept by ReplaceItems because of the
+// path_overrides rows.
+func stripOverriddenPaths(res *ScanResult, overrides map[string]struct{}) {
+	filter := func(items []*Item) []*Item {
+		out := items[:0]
+		for _, it := range items {
+			kept := it.Paths[:0]
+			for _, p := range it.Paths {
+				if _, split := overrides[p]; !split {
+					kept = append(kept, p)
+				}
+			}
+			it.Paths = kept
+			if len(it.Paths) > 0 {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	res.Movies = filter(res.Movies)
+	res.Series = filter(res.Series)
+	res.Episodes = filter(res.Episodes)
+}
+
 // publishFinal writes the authoritative result of a pass. Only a complete scan
 // may delete rows that vanished from the disk; an incomplete one is an upsert.
 func (e *Engine) publishFinal(libraryID int64, items []*Item, complete bool) error {
@@ -346,6 +380,7 @@ func copyMatchFields(dst, src *Item) {
 	dst.Title, dst.Year, dst.EndYear, dst.Status = src.Title, src.Year, src.EndYear, src.Status
 	dst.TMDBID, dst.Overview = src.TMDBID, src.Overview
 	dst.Poster, dst.Backdrop, dst.Logo = src.Poster, src.Backdrop, src.Logo
+	dst.Certification = src.Certification
 	dst.Rating, dst.Runtime = src.Rating, src.Runtime
 	dst.Genres, dst.People = src.Genres, src.People
 	dst.CollectionID, dst.CollectionName = src.CollectionID, src.CollectionName
@@ -700,6 +735,7 @@ func applyTVDetail(it *Item, d *TVDetail) {
 	it.Title = orDefault(d.Name, it.Title)
 	it.Overview = d.Overview
 	it.Poster, it.Backdrop, it.Logo = d.PosterPath, d.Backdrop, d.Logo
+	it.Certification = d.Certification
 	it.Rating = d.Rating
 	it.Genres = genreNames(d.Genres)
 	if y := yearFromDate(d.FirstAir); y > 0 {
@@ -801,6 +837,7 @@ func applyMovieDetail(it *Item, d *MovieDetail) {
 	it.Title = orDefault(d.Title, it.Title)
 	it.Overview = d.Overview
 	it.Poster, it.Backdrop, it.Logo = d.PosterPath, d.Backdrop, d.Logo
+	it.Certification = d.Certification
 	it.Rating = d.Rating
 	it.Runtime = d.Runtime
 	it.Genres = genreNames(d.Genres)
@@ -1245,6 +1282,42 @@ func BackfillLogos(ctx context.Context, st *Store, m Matcher, limit int) (int, e
 		}
 		if logo != "" {
 			if err := st.SetItemLogo(it.ID, logo); err == nil {
+				done++
+			}
+		}
+	}
+	return done, nil
+}
+
+// BackfillCertifications fills missing US certifications for matched movies
+// and series, so indexes created before the column existed catch up without a
+// full rescan.
+func BackfillCertifications(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingCertifications(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		var certification string
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				certification = d.Certification
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				certification = d.Certification
+			}
+		}
+		if certification != "" {
+			if err := st.SetItemCertification(it.ID, certification); err == nil {
 				done++
 			}
 		}

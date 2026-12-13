@@ -31,9 +31,16 @@ class LocalSource implements MediaSource {
   static Map<String, dynamic> apiQuery(ItemQuery q) => {
         'kind': ?kindOf(q.kind),
         if (q.sort != null) 'sort': q.sort,
+        if (q.dir != null) 'dir': q.dir,
         if (q.genre != null) 'genre': q.genre,
         if (q.library != null) 'library': q.library,
         if (q.search != null) 'search': q.search,
+        if (q.yearFrom != null) 'year_from': q.yearFrom,
+        if (q.yearTo != null) 'year_to': q.yearTo,
+        if (q.ratingMin != null) 'rating_min': q.ratingMin,
+        if (q.favorite) 'favorite': 1,
+        if (q.playStatus != null) 'play': q.playStatus,
+        if (q.certification != null) 'certification': q.certification,
         'start': q.offset,
         'limit': q.limit,
       };
@@ -41,13 +48,22 @@ class LocalSource implements MediaSource {
   static String? kindOf(String? kind) => switch (kind) {
         'movies' || 'movie' => 'movie',
         'tv' || 'series' => 'series',
+        'all' => 'all',
         _ => null,
       };
 
   @override
   Future<Page<MediaItem>> items(ItemQuery query) async {
-    // A genre page spans movies and series; the daemon takes one kind per
-    // request, so merge both and sort by rating like the old web page.
+    // Continue watching is a play_history datasource, not an items filter.
+    if (query.kind == 'continue') {
+      final json = await _client.get<Map<String, dynamic>>(
+        'api/local/continue',
+        query: {'start': query.offset, 'limit': query.limit},
+      );
+      return _page(json, query.offset);
+    }
+    // A genre page spans movies and series; the daemon now accepts kind=all so
+    // one request gives the merged list with a correct total and pagination.
     if (query.kind == null && query.genre != null) {
       return _genrePage(query);
     }
@@ -59,26 +75,11 @@ class LocalSource implements MediaSource {
   }
 
   Future<Page<MediaItem>> _genrePage(ItemQuery query) async {
-    Future<List<MediaItem>> fetch(String kind) async {
-      final json = await _client.get<Map<String, dynamic>>(
-        'api/local/items',
-        query: {
-          ...apiQuery(query),
-          'kind': kind,
-          'start': 0,
-          'limit': 5000,
-        },
-      );
-      return _items(json['items']);
-    }
-
-    final merged = [...await fetch('movie'), ...await fetch('series')]
-      ..sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0));
-    return Page(
-      items: merged.skip(query.offset).take(query.limit).toList(),
-      total: merged.length,
-      offset: query.offset,
+    final json = await _client.get<Map<String, dynamic>>(
+      'api/local/items',
+      query: {...apiQuery(query), 'kind': 'all'},
     );
+    return _page(json, query.offset);
   }
 
   @override
@@ -279,6 +280,7 @@ class LocalSource implements MediaSource {
       paths: _strings(json['paths']),
       played: json['played'] as bool? ?? false,
       favorite: json['favorite'] as bool? ?? false,
+      itemCount: (json['item_count'] as num?)?.toInt(),
     );
   }
 
@@ -312,6 +314,7 @@ class LocalSource implements MediaSource {
       ));
     }
     return MediaInfo(
+      itemId: (json['item_id'] as num?)?.toInt() ?? 0,
       file: json['file'] as String?,
       versions: versions,
       audio: audio,
@@ -339,6 +342,8 @@ class LocalSource implements MediaSource {
           kind: row['kind'] as String? ?? '',
           title: row['title'] as String? ?? '',
           genre: row['genre'] as String?,
+          rule: row['rule'] as String?,
+          total: (row['total'] as num?)?.toInt(),
           items: items,
         ));
       }

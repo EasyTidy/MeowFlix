@@ -36,11 +36,17 @@ var (
 	pGetTextExtentPoint32W  = g32.NewProc("GetTextExtentPoint32W")
 
 	// shcore is present on Windows 8.1+; the proc is probed before use.
-	shcore              = windows.NewLazySystemDLL("Shcore.dll")
-	pGetDpiForMonitor   = shcore.NewProc("GetDpiForMonitor")
+	shcore            = windows.NewLazySystemDLL("Shcore.dll")
+	pGetDpiForMonitor = shcore.NewProc("GetDpiForMonitor")
 
-	k32              = windows.NewLazySystemDLL("Kernel32.dll")
-	pGetModuleHandle = k32.NewProc("GetModuleHandleW")
+	// dwmapi gives the popup menu the Windows 11 rounded corners and a dark
+	// frame; the calls are best-effort on older systems.
+	dwm                    = windows.NewLazySystemDLL("Dwmapi.dll")
+	pDwmSetWindowAttribute = dwm.NewProc("DwmSetWindowAttribute")
+
+	k32                 = windows.NewLazySystemDLL("Kernel32.dll")
+	pGetModuleHandle    = k32.NewProc("GetModuleHandleW")
+	pGetCurrentThreadID = k32.NewProc("GetCurrentThreadId")
 
 	s32              = windows.NewLazySystemDLL("Shell32.dll")
 	pShellNotifyIcon = s32.NewProc("Shell_NotifyIconW")
@@ -58,6 +64,8 @@ var (
 	pDrawIconEx            = u32.NewProc("DrawIconEx")
 	pGetCursorPos          = u32.NewProc("GetCursorPos")
 	pGetDC                 = u32.NewProc("GetDC")
+	pGetClassName          = u32.NewProc("GetClassNameW")
+	pEnumThreadWindows     = u32.NewProc("EnumThreadWindows")
 	pGetMessage            = u32.NewProc("GetMessageW")
 	pGetSystemMetrics      = u32.NewProc("GetSystemMetrics")
 	pInsertMenuItem        = u32.NewProc("InsertMenuItemW")
@@ -248,16 +256,16 @@ const (
 )
 
 // Lumen palette as COLORREF (0x00BBGGRR), kept in sync with the Flutter shell's
-// core/theme/lumen.dart. The surface and overlay approximate the Windows 11
-// Mica dark material (a native popup menu cannot be truly translucent), while
-// the ink and accent stay on the Lumen scale.
+// dark_gold scheme (core/theme/lumen.dart). The menu uses the same graphite
+// surface/raised steps as the app's cards, so it reads as part of the window
+// rather than the system's blue-gray default.
 const (
-	lumenSurface      = 0x2C2420 // #20242C, Mica dark approximation
-	lumenOverlay      = 0x3C322C // #2C323C, hover
-	lumenTextPrimary  = 0xF7F5F4 // #F4F5F7
-	lumenTextDisabled = 0x786862 // #626878
-	lumenAccent       = 0x5FB4E8 // #E8B45F
-	lumenHairline     = 0x403A35 // ~18% white on the surface
+	lumenSurface      = 0x161616 // #161616, app surface (graphite)
+	lumenOverlay      = 0x1D1D1D // #1D1D1D, app raised / hover
+	lumenTextPrimary  = 0xF0F0F0 // #F0F0F0
+	lumenTextDisabled = 0x808080 // #808080
+	lumenAccent       = 0x5FB4E8 // #E8B45F (COLORREF)
+	lumenHairline     = 0x2A2A2A // #2A2A2A
 )
 
 // Logical (96 DPI) metrics, multiplied by the cursor monitor's scale factor.
@@ -322,11 +330,11 @@ type winTray struct {
 	muSeparators sync.RWMutex
 	// GDI objects are cached for the process lifetime (a handful of handles,
 	// never freed) so drawing does not create/delete them per repaint.
-	muGDI    sync.Mutex
-	fonts    map[int]windows.Handle  // pixel height -> font
-	brushes  map[uintptr]windows.Handle // COLORREF -> solid brush
-	visibleItems    map[uint32][]uint32
-	muVisibleItems  sync.RWMutex
+	muGDI          sync.Mutex
+	fonts          map[int]windows.Handle     // pixel height -> font
+	brushes        map[uintptr]windows.Handle // COLORREF -> solid brush
+	visibleItems   map[uint32][]uint32
+	muVisibleItems sync.RWMutex
 
 	nid   *notifyIconData
 	muNID sync.RWMutex
@@ -394,14 +402,19 @@ var wt = winTray{}
 // https://msdn.microsoft.com/en-us/library/windows/desktop/ms633573(v=vs.85).aspx
 func (t *winTray) wndProc(hWnd windows.Handle, message uint32, wParam, lParam uintptr) (lResult uintptr) {
 	const (
-		WM_RBUTTONUP  = 0x0205
-		WM_LBUTTONUP  = 0x0202
-		WM_COMMAND    = 0x0111
-		WM_ENDSESSION = 0x0016
-		WM_CLOSE      = 0x0010
-		WM_DESTROY    = 0x0002
+		WM_RBUTTONUP     = 0x0205
+		WM_LBUTTONUP     = 0x0202
+		WM_COMMAND       = 0x0111
+		WM_INITMENUPOPUP = 0x0117
+		WM_ENDSESSION    = 0x0016
+		WM_CLOSE         = 0x0010
+		WM_DESTROY       = 0x0002
 	)
 	switch message {
+	case WM_INITMENUPOPUP:
+		// The popup exists by the time it asks its owner to populate it, so
+		// this is where the system menu window can be restyled.
+		t.applyMenuWindowStyle()
 	case WM_COMMAND:
 		menuItemId := int32(wParam)
 		// https://docs.microsoft.com/en-us/windows/win32/menurc/wm-command#menus
@@ -906,6 +919,63 @@ func (t *winTray) showMenu() error {
 	return nil
 }
 
+// menuPopupHwnd receives the popup-menu window found on the tray thread.
+var menuPopupHwnd uintptr
+
+// enumMenuPopupProc stops at the first window of the system popup-menu class.
+var enumMenuPopupProc = windows.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
+	const menuClass = "#32768"
+	var buf [32]uint16
+	n, _, _ := pGetClassName.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n > 0 && windows.UTF16ToString(buf[:n]) == menuClass {
+		menuPopupHwnd = hwnd
+		return 0 // stop enumerating
+	}
+	return 1
+})
+
+// findMenuPopup returns the popup menu the tray thread is about to show.
+// FindWindow would also match hidden menus from other windows, so the search
+// is restricted to this thread.
+func findMenuPopup() uintptr {
+	menuPopupHwnd = 0
+	tid, _, _ := pGetCurrentThreadID.Call()
+	pEnumThreadWindows.Call(tid, enumMenuPopupProc, 0)
+	return menuPopupHwnd
+}
+
+// applyMenuWindowStyle gives the native popup menu the Windows 11 rounded
+// corners and a graphite border. Classic menus are square and light-framed;
+// DWM's corner preference is ignored for the system menu class, so a window
+// region provides the radius. Best-effort: older builds keep the square menu.
+func (t *winTray) applyMenuWindowStyle() {
+	hwnd := findMenuPopup()
+	if hwnd == 0 {
+		return
+	}
+	const (
+		dwmwaUseImmersiveDarkMode   = 20
+		dwmwaWindowCornerPreference = 33
+		dwmwaBorderColor            = 34
+		dwmwcpRound                 = 2
+	)
+	dark := int32(1)
+	_, _, _ = pDwmSetWindowAttribute.Call(
+		hwnd, dwmwaUseImmersiveDarkMode,
+		uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark),
+	)
+	corner := int32(dwmwcpRound)
+	_, _, _ = pDwmSetWindowAttribute.Call(
+		hwnd, dwmwaWindowCornerPreference,
+		uintptr(unsafe.Pointer(&corner)), unsafe.Sizeof(corner),
+	)
+	border := uint32(lumenSurface)
+	_, _, _ = pDwmSetWindowAttribute.Call(
+		hwnd, dwmwaBorderColor,
+		uintptr(unsafe.Pointer(&border)), unsafe.Sizeof(border),
+	)
+}
+
 func (t *winTray) isSeparator(id uint32) bool {
 	t.muSeparators.RLock()
 	defer t.muSeparators.RUnlock()
@@ -921,8 +991,8 @@ func (t *winTray) drawMenuItem(di *drawItemStruct) {
 	bg := uintptr(lumenSurface)
 	text := uintptr(lumenTextPrimary)
 	if selected {
+		// Same hover step as the app's menu rows: one raised surface, same ink.
 		bg = lumenOverlay
-		text = lumenAccent
 	}
 	if disabled {
 		text = lumenTextDisabled
@@ -990,7 +1060,7 @@ func (t *winTray) scale() float64 {
 			if err := pGetDpiForMonitor.Find(); err == nil {
 				var dpiX, dpiY uint32
 				if r, _, _ := pGetDpiForMonitor.Call(
-					mon, 0 /*MDT_EFFECTIVE_DPI*/,
+					mon, 0, /*MDT_EFFECTIVE_DPI*/
 					uintptr(unsafe.Pointer(&dpiX)), uintptr(unsafe.Pointer(&dpiY)),
 				); r == 0 && dpiX > 0 {
 					return float64(dpiX) / 96

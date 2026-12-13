@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestStoreRoundTrip(t *testing.T) {
@@ -488,4 +489,631 @@ func TestListItemsByPerson(t *testing.T) {
 	if n, _, _ := st.ListItems(Query{Person: "Nobody Here"}); n != nil {
 		t.Fatalf("unknown person matched %d items", len(n))
 	}
+}
+
+func TestStoreSplitItemSurvivesRescan(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{{
+		Key: "m:1", Kind: KindMovie, Title: "Once Upon a Time in China",
+		Year: 1992, Paths: []string{"/media/a.mkv", "/media/b.mkv"},
+		State: MatchAuto, TMDBID: 1,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 1 {
+		t.Fatalf("movies: %+v %v", movies, err)
+	}
+	original := movies[0]
+
+	split, err := st.SplitItem(original.ID, "/media/b.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if split.ID == 0 || split.State != MatchUnmatched || len(split.Paths) != 1 || split.Paths[0] != "/media/b.mkv" {
+		t.Fatalf("split item = %+v", split)
+	}
+	got, err := st.GetItem(original.ID)
+	if err != nil || len(got.Paths) != 1 || got.Paths[0] != "/media/a.mkv" {
+		t.Fatalf("original after split: %+v %v", got, err)
+	}
+	overrides, err := st.OverriddenPaths(lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := overrides["/media/b.mkv"]; !ok {
+		t.Fatalf("override missing: %+v", overrides)
+	}
+
+	// A complete rescan only contains the remaining version; the split row
+	// must not be deleted.
+	if err := st.ReplaceItems(lib.ID, []*Item{{
+		Key: "m:1", Kind: KindMovie, Title: "Once Upon a Time in China",
+		Year: 1992, Paths: []string{"/media/a.mkv"}, State: MatchAuto, TMDBID: 1,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(after) != 2 {
+		t.Fatalf("split item deleted on rescan: %+v %v", after, err)
+	}
+}
+
+func TestStoreCombineItemsSurvivesRescan(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "Once Upon a Time in China II", Year: 1992, Paths: []string{"/media/a.mkv"}, State: MatchAuto, TMDBID: 2},
+		{Key: "m:b", Kind: KindMovie, Title: "Once Upon a Time in China III", Year: 1992, Paths: []string{"/media/b.mkv"}, State: MatchAuto, TMDBID: 3},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 2 {
+		t.Fatalf("movies: %+v %v", movies, err)
+	}
+	combined, err := st.CombineItems([]int64{movies[0].ID, movies[1].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(combined.Paths) != 2 {
+		t.Fatalf("combined paths = %+v", combined.Paths)
+	}
+	overrides, err := st.OverriddenPaths(lib.ID)
+	if err != nil || len(overrides) != 2 {
+		t.Fatalf("overrides: %+v %v", overrides, err)
+	}
+
+	// Simulate the next complete scan: both files are split out, so the scan
+	// result has no movie rows; the combined row must survive.
+	scan := &ScanResult{Movies: []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "Once Upon a Time in China II", Paths: []string{"/media/a.mkv"}},
+		{Key: "m:b", Kind: KindMovie, Title: "Once Upon a Time in China III", Paths: []string{"/media/b.mkv"}},
+	}}
+	stripOverriddenPaths(scan, overrides)
+	if len(scan.Movies) != 0 {
+		t.Fatalf("scan not stripped: %+v", scan.Movies)
+	}
+	if err := st.ReplaceItems(lib.ID, scan.All()); err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(after) != 1 || len(after[0].Paths) != 2 {
+		t.Fatalf("combined item lost: %+v %v", after, err)
+	}
+}
+
+func TestStoreCombineAcrossLibraries(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	libA, _ := st.AddLibrary("/media/a", "auto")
+	libB, _ := st.AddLibrary("/media/b", "auto")
+	if err := st.ReplaceItems(libA.ID, []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "Interstellar", Year: 2014, Paths: []string{"/media/a/i.mkv"}, State: MatchAuto, TMDBID: 157336},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(libB.ID, []*Item{
+		{Key: "m:b", Kind: KindMovie, Title: "星际穿越", Year: 2014, Paths: []string{"/media/b/i.mkv"}, State: MatchUnmatched},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 2 {
+		t.Fatalf("movies: %+v %v", movies, err)
+	}
+	// Put the matched row first so it becomes the target.
+	var matched, unmatched int64
+	for _, m := range movies {
+		if m.TMDBID != 0 {
+			matched = m.ID
+		} else {
+			unmatched = m.ID
+		}
+	}
+	combined, err := st.CombineItems([]int64{unmatched, matched})
+	if err != nil {
+		t.Fatalf("combine across libraries: %v", err)
+	}
+	if combined.TMDBID != 157336 || len(combined.Paths) != 2 {
+		t.Fatalf("combined = %+v", combined)
+	}
+	for _, lib := range []int64{libA.ID, libB.ID} {
+		overrides, err := st.OverriddenPaths(lib)
+		if err != nil || len(overrides) != 1 {
+			t.Fatalf("library %d overrides: %+v %v", lib, overrides, err)
+		}
+	}
+	all, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(all) != 1 {
+		t.Fatalf("after combine: %+v %v", all, err)
+	}
+}
+
+func TestStoreSetItemMetadataAndImages(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{{
+		Key: "m:a", Kind: KindMovie, Title: "Old title", Year: 1999,
+		Overview: "old", Poster: "/old.jpg", Backdrop: "/old-bd.jpg",
+		Paths: []string{"/media/a.mkv"}, State: MatchAuto, TMDBID: 42,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 1 {
+		t.Fatalf("movies: %+v %v", movies, err)
+	}
+	id := movies[0].ID
+	if err := st.SetItemMetadata(id, "New title", 2001, "new overview"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetItemImages(id, "/new.jpg", "/new-bd.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetItem(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "New title" || got.Year != 2001 || got.Overview != "new overview" {
+		t.Fatalf("metadata = %q %d %q", got.Title, got.Year, got.Overview)
+	}
+	if got.Poster != "/new.jpg" || got.Backdrop != "/new-bd.jpg" {
+		t.Fatalf("images = %q %q", got.Poster, got.Backdrop)
+	}
+	// The TMDB identity and match state must survive a text edit.
+	if got.TMDBID != 42 || got.State != MatchAuto {
+		t.Fatalf("match changed: %+v", got)
+	}
+}
+
+func TestStoreMergeDuplicatesAcrossLibraries(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	libA, err := st.AddLibrary("/media/a", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	libB, err := st.AddLibrary("/media/b", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seriesKey := "s:test%20show"
+	epKey := func(season int) string { return "e:" + seriesKey + ":" + itoa(season) + ":1" }
+	if err := st.ReplaceItems(libA.ID, []*Item{
+		{Key: "m:same:2020", Kind: KindMovie, Title: "Same", Year: 2020, Paths: []string{"/media/a/same.mkv"}, State: MatchAuto, TMDBID: 7},
+		{Key: seriesKey, Kind: KindSeries, Title: "Test Show", SeriesKey: seriesKey, Paths: []string{"/media/a/show"}, State: MatchAuto, TMDBID: 9},
+		{Key: epKey(1), Kind: KindEpisode, Title: "One", SeriesKey: seriesKey, Season: 1, Episode: 1, Paths: []string{"/media/a/s1e1.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(libB.ID, []*Item{
+		{Key: "m:same:2020", Kind: KindMovie, Title: "Same", Year: 2020, Paths: []string{"/media/b/same.mkv"}, State: MatchUnmatched},
+		{Key: seriesKey, Kind: KindSeries, Title: "Test Show", SeriesKey: seriesKey, Paths: []string{"/media/b/show"}, State: MatchUnmatched},
+		{Key: epKey(1), Kind: KindEpisode, Title: "One", SeriesKey: seriesKey, Season: 1, Episode: 1, Paths: []string{"/media/b/s1e1.mkv"}},
+		{Key: epKey(2), Kind: KindEpisode, Title: "Two", SeriesKey: seriesKey, Season: 2, Episode: 1, Paths: []string{"/media/b/s2e1.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := st.MergeDuplicates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if merged != 3 { // movie, show and the duplicate s1e1
+		t.Fatalf("merged = %d, want 3", merged)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 1 || len(movies[0].Paths) != 2 {
+		t.Fatalf("movies: %+v %v", movies, err)
+	}
+	series, _, err := st.ListItems(Query{Kind: KindSeries})
+	if err != nil || len(series) != 1 {
+		t.Fatalf("series: %+v %v", series, err)
+	}
+	eps, _, err := st.ListItems(Query{Kind: KindEpisode, SeriesKey: seriesKey, Sort: SortSeasonEp, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eps) != 2 {
+		t.Fatalf("episodes = %d, want 2 (both seasons): %+v", len(eps), eps)
+	}
+	if len(eps[0].Paths) != 2 {
+		t.Fatalf("s1e1 paths = %+v, want two versions", eps[0].Paths)
+	}
+}
+
+func TestStoreMergeDuplicatesByTMDB(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	libA, _ := st.AddLibrary("/media/a", "auto")
+	libB, _ := st.AddLibrary("/media/b", "auto")
+	showA, showB := "s:英文名", "s:中文名"
+	ep := func(series string, season int) string {
+		return "e:" + series + ":" + itoa(season) + ":1"
+	}
+	if err := st.ReplaceItems(libA.ID, []*Item{
+		{Key: "m:bumblebee:2018", Kind: KindMovie, Title: "大黄蜂", Year: 2018, Paths: []string{"/a/b.mkv"}, State: MatchAuto, TMDBID: 42},
+		{Key: "m:godzilla:2014", Kind: KindMovie, Title: "哥斯拉", Year: 2014, Paths: []string{"/a/g.mkv"}, State: MatchAuto, TMDBID: 1},
+		{Key: showA, Kind: KindSeries, Title: "英文名", SeriesKey: showA, Paths: []string{"/a/show"}, State: MatchAuto, TMDBID: 99},
+		{Key: ep(showA, 1), Kind: KindEpisode, Title: "One", SeriesKey: showA, Season: 1, Episode: 1, Paths: []string{"/a/s1e1.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(libB.ID, []*Item{
+		{Key: "m:大黄蜂:2018", Kind: KindMovie, Title: "大黄蜂", Year: 2018, Paths: []string{"/b/b.mkv"}, State: MatchAuto, TMDBID: 42},
+		{Key: "m:godzilla:1998", Kind: KindMovie, Title: "哥斯拉", Year: 1998, Paths: []string{"/b/g.mkv"}, State: MatchAuto, TMDBID: 2},
+		{Key: showB, Kind: KindSeries, Title: "中文名", SeriesKey: showB, Paths: []string{"/b/show"}, State: MatchAuto, TMDBID: 99},
+		{Key: ep(showB, 1), Kind: KindEpisode, Title: "One", SeriesKey: showB, Season: 1, Episode: 1, Paths: []string{"/b/s1e1.mkv"}},
+		{Key: ep(showB, 2), Kind: KindEpisode, Title: "Two", SeriesKey: showB, Season: 2, Episode: 1, Paths: []string{"/b/s2e1.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.MergeDuplicates(); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 3 {
+		t.Fatalf("movies = %d %v, want 3 (two Godzilla films + merged Bumblebee)", len(movies), err)
+	}
+	for _, m := range movies {
+		if m.TMDBID == 42 && len(m.Paths) != 2 {
+			t.Fatalf("bumblebee paths = %+v", m.Paths)
+		}
+	}
+	series, _, err := st.ListItems(Query{Kind: KindSeries})
+	if err != nil || len(series) != 1 {
+		t.Fatalf("series = %+v %v", series, err)
+	}
+	mergedKey := series[0].Key
+	eps, _, err := st.ListItems(Query{Kind: KindEpisode, SeriesKey: mergedKey, Sort: SortSeasonEp, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eps) != 2 {
+		t.Fatalf("episodes = %+v, want both seasons under %q", eps, mergedKey)
+	}
+	if eps[0].Season != 1 || len(eps[0].Paths) != 2 {
+		t.Fatalf("s1e1 = %+v, want two versions", eps[0])
+	}
+}
+
+func TestStoreCertificationRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a:2020", Kind: KindMovie, Title: "A", Year: 2020, Paths: []string{"/a.mkv"}, State: MatchAuto, TMDBID: 1},
+		{Key: "m:b:2021", Kind: KindMovie, Title: "B", Year: 2021, Paths: []string{"/b.mkv"}, State: MatchUnmatched},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matchedID int64
+	for _, m := range movies {
+		if m.TMDBID == 1 {
+			matchedID = m.ID
+		}
+	}
+	if matchedID == 0 {
+		t.Fatal("matched item missing")
+	}
+	if err := st.SetItemCertification(matchedID, "PG-13"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetItem(matchedID)
+	if err != nil || got.Certification != "PG-13" {
+		t.Fatalf("certification = %q err=%v", got.Certification, err)
+	}
+	missing, err := st.ItemsMissingCertifications(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("missing = %+v, want none (unmatched items have no TMDB id)", missing)
+	}
+	if err := st.SetItemCertification(matchedID, ""); err != nil {
+		t.Fatal(err)
+	}
+	missing, err = st.ItemsMissingCertifications(10)
+	if err != nil || len(missing) != 1 || missing[0].ID != matchedID {
+		t.Fatalf("missing after clear = %+v %v", missing, err)
+	}
+}
+
+func TestStoreCertificationMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`ALTER TABLE items DROP COLUMN certification`); err != nil {
+		t.Skipf("sqlite build cannot drop column: %v", err)
+	}
+	if _, err := st.DB().Exec(`PRAGMA user_version=11`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	st, err = Open(path)
+	if err != nil {
+		t.Fatalf("reopen old db: %v", err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a:2020", Kind: KindMovie, Title: "A", Paths: []string{"/a.mkv"}, State: MatchAuto, TMDBID: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 1 {
+		t.Fatalf("movies after migration: %+v %v", movies, err)
+	}
+	if err := st.SetItemCertification(movies[0].ID, "R"); err != nil {
+		t.Fatalf("certification column missing after migration: %v", err)
+	}
+}
+
+func TestStoreSortRuntimeAndLastPlayed(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "A", Runtime: 120, Paths: []string{"/a.mkv"}, State: MatchAuto},
+		{Key: "m:b", Kind: KindMovie, Title: "B", Runtime: 90, Paths: []string{"/b.mkv"}, State: MatchAuto},
+		{Key: "m:c", Kind: KindMovie, Title: "C", Runtime: 0, Paths: []string{"/c.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTitle := map[string]*Item{}
+	for i := range movies {
+		byTitle[movies[i].Title] = &movies[i]
+	}
+	if err := st.SetProgress(byTitle["A"].ID, 10, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProgress(byTitle["B"].ID, 20, 100); err != nil {
+		t.Fatal(err)
+	}
+	// Make B the most recent play.
+	if _, err := st.DB().Exec(`UPDATE play_history SET updated_at=? WHERE item_id=?`, time.Now().Add(time.Hour).Unix(), byTitle["B"].ID); err != nil {
+		t.Fatal(err)
+	}
+	runtime, _, err := st.ListItems(Query{Kind: KindMovie, Sort: SortRuntime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(runtime); len(got) != 3 || got[0] != "A" || got[1] != "B" || got[2] != "C" {
+		t.Fatalf("runtime order = %v", got)
+	}
+	recent, _, err := st.ListItems(Query{Kind: KindMovie, Sort: SortLastPlayed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(recent); len(got) != 3 || got[0] != "B" || got[1] != "A" || got[2] != "C" {
+		t.Fatalf("last played order = %v", got)
+	}
+}
+
+func TestStorePlayStatusFilter(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/movies", "auto")
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:none", Kind: KindMovie, Title: "None", Paths: []string{"/n.mkv"}, State: MatchAuto},
+		{Key: "m:half", Kind: KindMovie, Title: "Half", Paths: []string{"/h.mkv"}, State: MatchAuto},
+		{Key: "m:full", Kind: KindMovie, Title: "Full", Paths: []string{"/f.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, _ := st.ListItems(Query{Kind: KindMovie})
+	byTitle := map[string]*Item{}
+	for i := range movies {
+		byTitle[movies[i].Title] = &movies[i]
+	}
+	if err := st.SetProgress(byTitle["Half"].ID, 50, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProgress(byTitle["Full"].ID, 100, 100); err != nil {
+		t.Fatal(err)
+	}
+	for status, want := range map[string]string{
+		"unplayed": "None",
+		"progress": "Half",
+		"played":   "Full",
+	} {
+		items, _, err := st.ListItems(Query{Kind: KindMovie, PlayStatus: status})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 1 || items[0].Title != want {
+			t.Fatalf("%s = %v, want %s", status, titles(items), want)
+		}
+	}
+}
+
+func TestStorePlayStatusSeries(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/tv", "auto")
+	sk := "s:show"
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: sk, Kind: KindSeries, Title: "Show", SeriesKey: sk, Paths: []string{"/show"}, State: MatchAuto},
+		{Key: "e1", Kind: KindEpisode, Title: "E1", SeriesKey: sk, Season: 1, Episode: 1, Paths: []string{"/e1.mkv"}, State: MatchAuto},
+		{Key: "e2", Kind: KindEpisode, Title: "E2", SeriesKey: sk, Season: 1, Episode: 2, Paths: []string{"/e2.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eps, _, _ := st.ListItems(Query{Kind: KindEpisode})
+	if len(eps) != 2 {
+		t.Fatalf("episodes = %+v", eps)
+	}
+	status := func() map[string]int {
+		out := map[string]int{}
+		for _, s := range []string{"unplayed", "progress", "played"} {
+			items, _, err := st.ListItems(Query{Kind: KindSeries, PlayStatus: s})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[s] = len(items)
+		}
+		return out
+	}
+	if got := status(); got["unplayed"] != 1 || got["progress"] != 0 || got["played"] != 0 {
+		t.Fatalf("fresh status = %v", got)
+	}
+	if err := st.SetProgress(eps[0].ID, 50, 100); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got["unplayed"] != 0 || got["progress"] != 1 || got["played"] != 0 {
+		t.Fatalf("in-progress status = %v", got)
+	}
+	if err := st.SetProgress(eps[0].ID, 100, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProgress(eps[1].ID, 100, 100); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got["unplayed"] != 0 || got["progress"] != 0 || got["played"] != 1 {
+		t.Fatalf("watched status = %v", got)
+	}
+}
+
+func TestStoreCertificationFilter(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/movies", "auto")
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "A", Paths: []string{"/a.mkv"}, State: MatchAuto},
+		{Key: "m:b", Kind: KindMovie, Title: "B", Paths: []string{"/b.mkv"}, State: MatchAuto},
+		{Key: "m:c", Kind: KindMovie, Title: "C", Paths: []string{"/c.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, _ := st.ListItems(Query{Kind: KindMovie})
+	for i := range movies {
+		cert := ""
+		switch movies[i].Title {
+		case "A":
+			cert = "PG-13"
+		case "B":
+			cert = "R"
+		}
+		if err := st.SetItemCertification(movies[i].ID, cert); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _, err := st.ListItems(Query{Kind: KindMovie, Certification: "R"})
+	if err != nil || len(got) != 1 || got[0].Title != "B" {
+		t.Fatalf("certification filter = %v %v", titles(got), err)
+	}
+	distinct, err := st.Certifications(0, KindMovie)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(distinct) != 2 || distinct[0] != "PG-13" || distinct[1] != "R" {
+		t.Fatalf("certifications = %v", distinct)
+	}
+	if seriesCerts, _ := st.Certifications(0, KindSeries); len(seriesCerts) != 0 {
+		t.Fatalf("series certifications = %v", seriesCerts)
+	}
+}
+
+func TestStoreRandomItem(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/movies", "auto")
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "Action A", Genres: []string{"动作"}, Paths: []string{"/a.mkv"}, State: MatchAuto},
+		{Key: "m:b", Kind: KindMovie, Title: "Drama B", Genres: []string{"剧情"}, Paths: []string{"/b.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		it, err := st.RandomItem(Query{Kind: KindMovie, Genre: "动作"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if it == nil || it.Title != "Action A" {
+			t.Fatalf("random = %+v", it)
+		}
+	}
+	none, err := st.RandomItem(Query{Kind: KindMovie, Genre: "不存在"})
+	if err != nil || none != nil {
+		t.Fatalf("empty random = %+v %v", none, err)
+	}
+}
+
+func titles(items []Item) []string {
+	out := make([]string, len(items))
+	for i := range items {
+		out[i] = items[i].Title
+	}
+	return out
 }

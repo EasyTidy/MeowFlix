@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,9 +60,53 @@ func (p *Player) Name() string { return "mpv" }
 func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Handle, error) {
 	id := randomID()
 	ipcArg, dialAddr := ipcServerName(id)
+	args := p.startArgs(req, ipcArg)
 
+	cmd := exec.CommandContext(ctx, p.exePath, args...)
+	// A player that dies during startup explains itself on its terminal output
+	// ("Failed to open ...", "Error parsing option ..."). mpv picks stdout or
+	// stderr depending on what is a terminal, so capture both and keep the
+	// tail: otherwise the failure reaches the log as a bare "exited".
+	var output tailBuffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("launch mpv: %w", err)
+	}
+
+	h := &handle{cmd: cmd, canSeek: true, done: make(chan struct{})}
+	// Reap the process even if the IPC handshake never succeeds, so a failed
+	// start does not leave a zombie and does not wait out the full timeout.
+	go h.watch()
+	conn, err := dialWithRetry(ctx, dialAddr, p.dialTimeout, h.done)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		<-h.done
+		return nil, fmt.Errorf("connect mpv ipc: %w%s", err, h.startupReport(output.String()))
+	}
+	h.mu.Lock()
+	h.ipc = newIPCClient(conn, h.onEvent)
+	h.mu.Unlock()
+
+	// Observe playback properties for progress reporting.
+	obsCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = h.ipc.observeProperty(obsCtx, obsTimePos, "time-pos")
+	_ = h.ipc.observeProperty(obsCtx, obsDuration, "duration")
+	_ = h.ipc.observeProperty(obsCtx, obsPause, "pause")
+
+	return h, nil
+}
+
+// startArgs builds mpv's command line. mpv's own resume is switched off so the
+// position the app asks for is the only starting point: mpv keeps its own
+// watch-later state (--save-position-on-quit), and without this a request that
+// passes no --start ("play from the start") silently resumes wherever mpv last
+// left that file, ignoring the app's progress.
+func (p *Player) startArgs(req player.PlayRequest, ipcArg string) []string {
 	args := []string{
 		"--input-ipc-server=" + ipcArg,
+		"--no-resume-playback",
 		"--force-window=yes",
 		"--keep-open=no",
 	}
@@ -85,34 +130,7 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 	for _, q := range req.Playlist {
 		args = append(args, q.MediaPath)
 	}
-
-	cmd := exec.CommandContext(ctx, p.exePath, args...)
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("launch mpv: %w", err)
-	}
-
-	h := &handle{cmd: cmd, canSeek: true, done: make(chan struct{})}
-	// Reap the process even if the IPC handshake never succeeds, so a failed
-	// start does not leave a zombie and does not wait out the full timeout.
-	go h.watch()
-	conn, err := dialWithRetry(ctx, dialAddr, p.dialTimeout, h.done)
-	if err != nil {
-		_ = cmd.Process.Kill()
-		<-h.done
-		return nil, fmt.Errorf("connect mpv ipc: %w", err)
-	}
-	h.mu.Lock()
-	h.ipc = newIPCClient(conn, h.onEvent)
-	h.mu.Unlock()
-
-	// Observe playback properties for progress reporting.
-	obsCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = h.ipc.observeProperty(obsCtx, obsTimePos, "time-pos")
-	_ = h.ipc.observeProperty(obsCtx, obsDuration, "duration")
-	_ = h.ipc.observeProperty(obsCtx, obsPause, "pause")
-
-	return h, nil
+	return args
 }
 
 // randomID returns a short random hex id for the IPC endpoint name.
@@ -120,6 +138,31 @@ func randomID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// tailBuffer keeps the last few KB a child process wrote, so a player that
+// died during startup can say why.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+const tailLimit = 2048
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf = append(b.buf, p...)
+	if len(b.buf) > tailLimit {
+		b.buf = b.buf[len(b.buf)-tailLimit:]
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(string(b.buf))
 }
 
 // handle observes and controls a running mpv instance. Implements player.Handle.
@@ -170,6 +213,22 @@ func (h *handle) onEvent(ev ipcEvent) {
 func (h *handle) watch() {
 	_ = h.cmd.Wait()
 	h.signalDone()
+}
+
+// startupReport explains a failed start with the exit code and whatever mpv
+// printed before it died, or an empty string when it gave no clue at all.
+func (h *handle) startupReport(output string) string {
+	var parts []string
+	if st := h.cmd.ProcessState; st != nil {
+		parts = append(parts, fmt.Sprintf("exit %d", st.ExitCode()))
+	}
+	if tail := strings.TrimSpace(output); tail != "" {
+		parts = append(parts, tail)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ": ") + ")"
 }
 
 func (h *handle) signalDone() {

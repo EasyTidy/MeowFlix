@@ -44,6 +44,9 @@ type mediaChapter struct {
 }
 
 type mediaInfoDoc struct {
+	// ItemID is the row the versions belong to. For a series this is the
+	// resume episode, so the split action targets the episode, not the series.
+	ItemID   int64          `json:"item_id,omitempty"`
 	File     string         `json:"file,omitempty"`
 	Versions []mediaVersion `json:"versions,omitempty"`
 	Audio    []mediaAudio   `json:"audio,omitempty"`
@@ -106,7 +109,7 @@ func (h *handler) localMedia(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	paths := scrape.SortedPaths(target.Paths)
-	doc := mediaInfoDoc{}
+	doc := mediaInfoDoc{ItemID: target.ID}
 	for _, p := range paths {
 		if p == "" {
 			continue

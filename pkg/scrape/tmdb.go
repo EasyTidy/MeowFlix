@@ -147,7 +147,27 @@ type Credits struct {
 
 // Images is the appended images block of a detail response.
 type Images struct {
-	Logos []Image `json:"logos"`
+	Logos     []Image `json:"logos"`
+	Posters   []Image `json:"posters"`
+	Backdrops []Image `json:"backdrops"`
+}
+
+// ReleaseDates is the appended release_dates block (movie certifications).
+type ReleaseDates struct {
+	Results []struct {
+		ISO   string `json:"iso_3166_1"`
+		Dates []struct {
+			Certification string `json:"certification"`
+		} `json:"release_dates"`
+	} `json:"results"`
+}
+
+// ContentRatings is the appended content_ratings block (TV certifications).
+type ContentRatings struct {
+	Results []struct {
+		ISO    string `json:"iso_3166_1"`
+		Rating string `json:"rating"`
+	} `json:"results"`
 }
 
 // MovieDetail is the subset of /movie/{id} we store.
@@ -164,6 +184,10 @@ type MovieDetail struct {
 	Genres     []Genre `json:"genres"`
 	Images     Images  `json:"images"`
 	Credits    Credits `json:"credits"`
+	// ReleaseDates carries the regional certifications; Certification is the
+	// picked US value.
+	ReleaseDates  ReleaseDates `json:"release_dates"`
+	Certification string       `json:"-"`
 	// Collection is the franchise the movie belongs to (nil for stand-alone
 	// films). TMDB always includes it in movie details.
 	Collection *CollectionRef `json:"belongs_to_collection"`
@@ -192,6 +216,10 @@ type TVDetail struct {
 	Genres     []Genre `json:"genres"`
 	Images     Images  `json:"images"`
 	Credits    Credits `json:"credits"`
+	// ContentRatings carries the regional TV ratings; Certification is the
+	// picked US value.
+	ContentRatings ContentRatings `json:"content_ratings"`
+	Certification  string         `json:"-"`
 }
 
 // EpisodeInfo is one episode of a season.
@@ -270,20 +298,22 @@ func (t *TMDB) search(ctx context.Context, path string, q url.Values) ([]SearchR
 // Movie loads movie details.
 func (t *TMDB) Movie(ctx context.Context, id int64) (*MovieDetail, error) {
 	var out MovieDetail
-	if err := t.get(ctx, fmt.Sprintf("/movie/%d", id), t.detailQuery(), &out); err != nil {
+	if err := t.get(ctx, fmt.Sprintf("/movie/%d", id), t.detailQuery("release_dates"), &out); err != nil {
 		return nil, err
 	}
 	out.Logo = pickLogo(out.Images.Logos, t.language)
+	out.Certification = pickMovieCertification(out.ReleaseDates)
 	return &out, nil
 }
 
 // TV loads series details.
 func (t *TMDB) TV(ctx context.Context, id int64) (*TVDetail, error) {
 	var out TVDetail
-	if err := t.get(ctx, fmt.Sprintf("/tv/%d", id), t.detailQuery(), &out); err != nil {
+	if err := t.get(ctx, fmt.Sprintf("/tv/%d", id), t.detailQuery("content_ratings"), &out); err != nil {
 		return nil, err
 	}
 	out.Logo = pickLogo(out.Images.Logos, t.language)
+	out.Certification = pickTVCertification(out.ContentRatings)
 	return &out, nil
 }
 
@@ -300,10 +330,11 @@ func (t *TMDB) Season(ctx context.Context, tvID int64, season int) ([]EpisodeInf
 
 func (t *TMDB) langOnly() url.Values { return url.Values{"language": {t.language}} }
 
-// detailQuery asks for the title logos along with the details.
-func (t *TMDB) detailQuery() url.Values {
+// detailQuery asks for the title logos plus one extra block (release_dates
+// for movies, content_ratings for TV).
+func (t *TMDB) detailQuery(extra string) url.Values {
 	q := t.langOnly()
-	q.Set("append_to_response", "images,credits")
+	q.Set("append_to_response", "images,credits,"+extra)
 	lang := strings.ToLower(t.language)
 	if i := strings.IndexAny(lang, "-_"); i > 0 {
 		lang = lang[:i]
@@ -315,6 +346,31 @@ func (t *TMDB) detailQuery() url.Values {
 	inc += ",null"
 	q.Set("include_image_language", inc)
 	return q
+}
+
+// pickMovieCertification returns the first non-empty US certification.
+func pickMovieCertification(rd ReleaseDates) string {
+	for _, region := range rd.Results {
+		if region.ISO != "US" {
+			continue
+		}
+		for _, d := range region.Dates {
+			if d.Certification != "" {
+				return d.Certification
+			}
+		}
+	}
+	return ""
+}
+
+// pickTVCertification returns the US TV rating.
+func pickTVCertification(cr ContentRatings) string {
+	for _, region := range cr.Results {
+		if region.ISO == "US" && region.Rating != "" {
+			return region.Rating
+		}
+	}
+	return ""
 }
 
 // pickLogo chooses a title logo, preferring the configured language, then

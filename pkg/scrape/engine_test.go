@@ -23,7 +23,7 @@ func (f *fakeMatcher) SearchTV(context.Context, string, int) ([]SearchResult, er
 	return f.tvHits, nil
 }
 func (f *fakeMatcher) Movie(_ context.Context, id int64) (*MovieDetail, error) {
-	return &MovieDetail{ID: id, Title: "Inception", Overview: "A dream heist.", PosterPath: "/inc.jpg", Backdrop: "/inc-b.jpg", Runtime: 148, Rating: 8.4, Genres: []Genre{{Name: "科幻"}, {Name: "动作"}}}, nil
+	return &MovieDetail{ID: id, Title: "Inception", Overview: "A dream heist.", PosterPath: "/inc.jpg", Backdrop: "/inc-b.jpg", Runtime: 148, Rating: 8.4, Certification: "PG-13", Genres: []Genre{{Name: "科幻"}, {Name: "动作"}}}, nil
 }
 func (f *fakeMatcher) TV(_ context.Context, id int64) (*TVDetail, error) {
 	return &TVDetail{ID: id, Name: "九门", Overview: "九门故事", PosterPath: "/jm.jpg", Backdrop: "/jm-b.jpg", Rating: 9, Genres: []Genre{{Name: "剧情"}}}, nil
@@ -838,5 +838,51 @@ func TestTitleVariants(t *testing.T) {
 	}
 	if !has("知否知否应是绿肥红瘦") || !has("The Story of Ming Lan") {
 		t.Fatalf("variants = %q", vs)
+	}
+}
+
+func TestBackfillCertifications(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media/movies", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a:2010", Kind: KindMovie, Title: "Inception", Year: 2010, Paths: []string{"/a.mkv"}, State: MatchAuto, TMDBID: 1},
+		{Key: "m:b:2011", Kind: KindMovie, Title: "Unmatched", Year: 2011, Paths: []string{"/b.mkv"}, State: MatchUnmatched},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := BackfillCertifications(context.Background(), st, &fakeMatcher{}, 10)
+	if err != nil || n != 1 {
+		t.Fatalf("backfilled = %d err=%v", n, err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range movies {
+		if m.TMDBID == 1 && m.Certification != "PG-13" {
+			t.Fatalf("certification = %q", m.Certification)
+		}
+		if m.TMDBID == 0 && m.Certification != "" {
+			t.Fatalf("unmatched item got certification %q", m.Certification)
+		}
+	}
+	if missing, _ := st.ItemsMissingCertifications(10); len(missing) != 0 {
+		t.Fatalf("still missing: %+v", missing)
+	}
+}
+
+func TestCopyMatchFieldsKeepsCertification(t *testing.T) {
+	dst := &Item{Title: "fresh"}
+	src := &Item{Title: "old", Certification: "PG-13", TMDBID: 1, Rating: 8, Runtime: 100}
+	copyMatchFields(dst, src)
+	if dst.Certification != "PG-13" {
+		t.Fatalf("certification = %q, want PG-13", dst.Certification)
 	}
 }

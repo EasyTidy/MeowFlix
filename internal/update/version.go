@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// semver is a parsed vN.N[.N...][-PRE] version. The project tags releases
-// with four numeric parts (v1.0.2.0725: semver + release date), so any number
-// of numeric parts is accepted; missing parts compare as 0.
+// semver is a parsed vN.N[.N...][-PRE] version. Releases are tagged with a
+// three-part version plus the build date (v1.7.0.20261213), so any number of
+// numeric parts is accepted; missing parts compare as 0.
 type semver struct {
 	nums []int
 	pre  []string

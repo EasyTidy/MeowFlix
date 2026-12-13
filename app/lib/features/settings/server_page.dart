@@ -2,8 +2,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
+import '../../core/models/emby_server.dart';
 import '../../core/providers.dart';
 import '../../core/source/media_source.dart';
+import '../../core/theme/lumen.dart';
+import '../../core/widgets/lumen.dart';
+import 'server_dialog.dart';
 import 'settings_draft.dart';
 import 'settings_tab.dart';
 import 'settings_widgets.dart';
@@ -39,6 +43,162 @@ class _ServerState extends SettingsTabState<ServerSettingsPage> {
         ),
       );
     }
+  }
+
+  /// Drops both the saved-server list and the pages' cached source, so a new
+  /// or edited server shows up everywhere without a restart.
+  void _refreshServers() {
+    ref.invalidate(embyServersProvider);
+    ref.invalidate(mediaSourceProvider);
+  }
+
+  void _say(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _addServer(I18n i18n) async {
+    final saved = await showServerDialog(context);
+    if (saved != true) return;
+    _refreshServers();
+    _say(i18n.t('common.saved'));
+  }
+
+  Future<void> _editServer(I18n i18n, EmbyServer server) async {
+    final saved = await showServerDialog(context, server: server);
+    if (saved != true) return;
+    _refreshServers();
+    _say(i18n.t('common.saved'));
+  }
+
+  /// Makes a saved server the persistent default (`active_id`), which also
+  /// rewrites the config's `server` section on the daemon side.
+  Future<void> _activateServer(I18n i18n, int id) async {
+    try {
+      await ref
+          .read(apiClientProvider)
+          .post<void>('api/emby/servers/activate', body: {'id': id});
+      _refreshServers();
+    } on Object catch (error) {
+      _say(i18n.t('settings.sourceSwitchFailed', {'msg': '$error'}));
+    }
+  }
+
+  Future<void> _deleteServer(I18n i18n, EmbyServer server) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: LumenPalette.of(context).overlay,
+        title: Text(i18n.t('settings.serverDelete')),
+        content: Text(
+          i18n.t('settings.serverDeleteConfirm', {
+            'name': server.name.isEmpty ? server.address : server.name,
+          }),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(i18n.t('common.cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(i18n.t('common.delete')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref
+          .read(apiClientProvider)
+          .delete<void>('api/emby/servers/${server.id}');
+      _refreshServers();
+    } on Object catch (error) {
+      _say('$error');
+    }
+  }
+
+  /// The saved servers, with the same actions the web page offers: make one
+  /// the default, edit it, delete it — and this is where a server is added.
+  Widget _savedServers(I18n i18n) {
+    final servers = ref.watch(embyServersProvider);
+    final data = servers.asData?.value;
+    final rows = <Widget>[];
+
+    for (final server in data?.servers ?? const <EmbyServer>[]) {
+      final isDefault = data?.activeId == server.id;
+      final title = server.name.isEmpty ? server.address : server.name;
+      final detail = [
+        server.address,
+        if (server.username.isNotEmpty) server.username,
+      ].join(' · ');
+      rows.add(
+        SettingsRow(
+          label: title,
+          helper: detail,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isDefault)
+                SettingsBadge(i18n.t('settings.serverDefault'))
+              else
+                LumenButton(
+                  label: i18n.t('settings.serverSetDefault'),
+                  variant: LumenButtonVariant.secondary,
+                  size: LumenButtonSize.compact,
+                  onPressed: () => _activateServer(i18n, server.id),
+                ),
+              const SizedBox(width: LumenSpace.sm),
+              LumenButton(
+                label: i18n.t('common.edit'),
+                variant: LumenButtonVariant.ghost,
+                size: LumenButtonSize.compact,
+                onPressed: () => _editServer(i18n, server),
+              ),
+              LumenButton(
+                label: i18n.t('common.delete'),
+                variant: LumenButtonVariant.ghost,
+                size: LumenButtonSize.compact,
+                onPressed: () => _deleteServer(i18n, server),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SettingsSection(
+      title: i18n.t('settings.servers'),
+      children: [
+        if (rows.isEmpty)
+          SettingsRow(
+            label: i18n.t('settings.serversEmpty'),
+            helper: i18n.t('settings.serversEmptyHint'),
+            child: LumenButton(
+              icon: Icons.add,
+              label: i18n.t('settings.serverAdd'),
+              variant: LumenButtonVariant.secondary,
+              size: LumenButtonSize.medium,
+              onPressed: () => _addServer(i18n),
+            ),
+          )
+        else ...[
+          ...rows,
+          SettingsRow(
+            label: i18n.t('settings.serverAdd'),
+            helper: i18n.t('settings.serversHint'),
+            child: LumenButton(
+              icon: Icons.add,
+              label: i18n.t('settings.serverAdd'),
+              variant: LumenButtonVariant.secondary,
+              size: LumenButtonSize.medium,
+              onPressed: () => _addServer(i18n),
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
   /// Which backend the pages read, plus the server picker when the media
@@ -141,8 +301,9 @@ class _ServerState extends SettingsTabState<ServerSettingsPage> {
 
     return [
       _sourceSection(i18n),
+      _savedServers(i18n),
       SettingsSection(
-        title: i18n.t('settings.server'),
+        title: i18n.t('settings.serverConfig'),
         children: [
           SettingsToggle(
             label: i18n.t('settings.serverEnabled'),

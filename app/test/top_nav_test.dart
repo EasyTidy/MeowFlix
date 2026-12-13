@@ -1,7 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide Page;
+import 'dart:typed_data';
+
+import 'package:meowflix_ui/core/api/api_client.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
+import 'package:meowflix_ui/core/image/image_cache.dart' as app;
 import 'package:meowflix_ui/core/models/emby_server.dart';
 import 'package:meowflix_ui/core/providers.dart';
 import 'package:meowflix_ui/core/source/media_source.dart';
@@ -56,9 +60,18 @@ const _servers = EmbyServers(
   currentId: 1,
 );
 
+class _NullCache extends app.ImageCache {
+  _NullCache() : super(ApiClient(baseUrl: 'http://test/', language: 'zh'));
+
+  @override
+  Future<Uint8List?> load(Uri uri) async => null;
+}
+
 Future<ProviderContainer> _pump(
   WidgetTester tester, {
   SourceMode mode = SourceMode.local,
+  EmbyServers servers = _servers,
+  MediaSource? mediaSource,
 }) async {
   tester.view.physicalSize = const Size(1200, 800);
   tester.view.devicePixelRatio = 1;
@@ -69,7 +82,11 @@ Future<ProviderContainer> _pump(
     overrides: [
       windowShellProvider.overrideWithValue(_FakeShell()),
       i18nProvider.overrideWithValue(I18n('zh')),
-      embyServersProvider.overrideWith((ref) async => _servers),
+      embyServersProvider.overrideWith((ref) async => servers),
+      mediaSourceProvider.overrideWithValue(
+        mediaSource ?? const EmptyMediaSource(),
+      ),
+      app.imageCacheProvider.overrideWithValue(_NullCache()),
     ],
   );
   addTearDown(container.dispose);
@@ -79,7 +96,7 @@ Future<ProviderContainer> _pump(
     UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
-        theme: meowTheme(Brightness.dark),
+        theme: meowTheme(MeowTheme.darkWarm),
         home: const Scaffold(
           body: TopNav(items: _items, location: '/home'),
         ),
@@ -144,6 +161,35 @@ void main() {
     expect(find.text('客厅'), findsNothing);
   });
 
+  testWidgets('the source menu names the config server', (tester) async {
+    await _pump(
+      tester,
+      servers: const EmbyServers(
+        servers: [],
+        configAddress: 'http://192.168.1.2:8096',
+        configName: '客厅服务器',
+        configType: 'emby',
+      ),
+    );
+    await tester.tap(find.byIcon(Icons.video_library_outlined));
+    await tester.pumpAndSettle();
+
+    expect(find.text('客厅服务器'), findsOneWidget);
+    expect(find.text('http://192.168.1.2:8096'), findsNothing);
+  });
+
+  testWidgets('the source icon falls back to the server type badge',
+      (tester) async {
+    await _pump(
+      tester,
+      mode: SourceMode.lib,
+      mediaSource: const EmptyMediaSource(),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('E'), findsOneWidget);
+  });
+
   testWidgets('picking a server pins the media server as the source',
       (tester) async {
     final container = await _pump(tester);
@@ -155,5 +201,27 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(container.read(sourceModeProvider), SourceMode.lib);
+  });
+
+  test('shelf lists reached from home count as inner pages', () {
+    // Every "全部" link on the home page opens one of these; without the back
+    // arrow the only way out was the home entry in the navigation.
+    for (final location in [
+      '/continue',
+      '/recent',
+      '/all',
+      '/all?favorite=1',
+      '/collections',
+      '/genre/%E5%8A%A8%E4%BD%9C',
+      '/item/12',
+      '/collection/3',
+      '/search?q=abc',
+    ]) {
+      expect(isInnerPage(location), isTrue, reason: location);
+    }
+    // Top-level sections keep their plain header.
+    for (final location in ['/home', '/movies', '/tv', '/settings']) {
+      expect(isInnerPage(location), isFalse, reason: location);
+    }
   });
 }

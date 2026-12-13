@@ -82,8 +82,7 @@ class _LumenButtonState extends State<LumenButton> {
       LumenButtonVariant.primary => disabled ? p.textTertiary : p.onAccent,
       LumenButtonVariant.danger => p.danger,
       LumenButtonVariant.ghost => disabled ? p.textTertiary : p.textSecondary,
-      LumenButtonVariant.secondary =>
-        disabled ? p.textTertiary : p.textPrimary,
+      LumenButtonVariant.secondary => disabled ? p.textTertiary : p.textPrimary,
     };
 
     final size = widget.size;
@@ -254,16 +253,27 @@ class _LumenHeroPlayState extends State<LumenHeroPlay> {
     final p = LumenPalette.of(context);
     final size = widget.large ? LumenSizes.heroPlayLarge : LumenSizes.heroPlay;
     final inset = size == LumenSizes.heroPlayLarge ? 12.0 : 10.0;
-    final glow = _hover
-        ? LumenShadow.accentGlow +
-            [
-              const BoxShadow(
-                color: Color(0x26E8B45F),
-                blurRadius: 40,
-                spreadRadius: 3,
-              ),
-            ]
-        : LumenShadow.accentGlow;
+    // The glow follows the theme's accent: gold in the dark theme, indigo in
+    // the light one, so the button does not keep a gold halo around a blue
+    // face.
+    final glow = <BoxShadow>[
+      BoxShadow(
+        color: p.accent.withValues(alpha: 0.25),
+        blurRadius: 28,
+        offset: const Offset(0, 8),
+      ),
+      const BoxShadow(
+        color: Color(0x66000000),
+        blurRadius: 12,
+        offset: Offset(0, 4),
+      ),
+      if (_hover)
+        BoxShadow(
+          color: p.accent.withValues(alpha: 0.15),
+          blurRadius: 40,
+          spreadRadius: 3,
+        ),
+    ];
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
@@ -352,13 +362,7 @@ class _PlayRingPainter extends CustomPainter {
     canvas.drawArc(rect, -math.pi / 2, math.pi * 2, false, paint);
     if (progress > 0) {
       paint.color = progressColor;
-      canvas.drawArc(
-        rect,
-        -math.pi / 2,
-        math.pi * 2 * progress,
-        false,
-        paint,
-      );
+      canvas.drawArc(rect, -math.pi / 2, math.pi * 2 * progress, false, paint);
     }
   }
 
@@ -456,10 +460,15 @@ class LumenProgress extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: (d) => onSeek!(_fractionAt(context, d.localPosition.dx)),
-        onTapUp: (d) => onSeekEnd?.call(_fractionAt(context, d.localPosition.dx)),
-        onHorizontalDragUpdate: (d) => onSeek!(_fractionAt(context, d.localPosition.dx)),
-        onHorizontalDragEnd: (d) => onSeekEnd?.call(_fractionAt(context, d.localPosition.dx)),
-        child: Center(child: SizedBox(height: height, child: bar)),
+        onTapUp: (d) =>
+            onSeekEnd?.call(_fractionAt(context, d.localPosition.dx)),
+        onHorizontalDragUpdate: (d) =>
+            onSeek!(_fractionAt(context, d.localPosition.dx)),
+        onHorizontalDragEnd: (d) =>
+            onSeekEnd?.call(_fractionAt(context, d.localPosition.dx)),
+        child: Center(
+          child: SizedBox(height: height, child: bar),
+        ),
       ),
     );
   }
@@ -479,19 +488,22 @@ class LumenRating extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Icon(Icons.star_rounded, size: compact ? 13 : 15, color: p.accent),
+        Icon(Icons.star_rounded, size: compact ? 13 : 15, color: p.star),
         const SizedBox(width: 3),
         Text(
           rating.toStringAsFixed(1),
           style: LumenType.numeric.copyWith(
-            color: p.accent,
+            color: p.star,
             fontWeight: FontWeight.w600,
             fontSize: compact ? 12 : 13,
           ),
         ),
         if (!compact) ...[
           const SizedBox(width: 2),
-          Text('/ 10', style: LumenType.caption.copyWith(color: p.textTertiary)),
+          Text(
+            '/ 10',
+            style: LumenType.caption.copyWith(color: p.textTertiary),
+          ),
         ],
       ],
     );
@@ -501,11 +513,7 @@ class LumenRating extends StatelessWidget {
 enum LumenBadgeTone { outline, gold, solid }
 
 class LumenBadge extends StatelessWidget {
-  const LumenBadge(
-    this.label, {
-    super.key,
-    this.tone = LumenBadgeTone.outline,
-  });
+  const LumenBadge(this.label, {super.key, this.tone = LumenBadgeTone.outline});
 
   final String label;
   final LumenBadgeTone tone;
@@ -514,13 +522,16 @@ class LumenBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
     final (bg, fg, border) = switch (tone) {
-      LumenBadgeTone.outline =>
-        (Colors.transparent, p.textSecondary, p.hairlineStrong),
+      LumenBadgeTone.outline => (
+        Colors.transparent,
+        p.textSecondary,
+        p.hairlineStrong,
+      ),
       LumenBadgeTone.gold => (p.accentSoft, p.accent, Colors.transparent),
       LumenBadgeTone.solid => (
         Colors.black.withValues(alpha: 0.55),
         Colors.white,
-        Colors.transparent
+        Colors.transparent,
       ),
     };
     return Container(
@@ -610,8 +621,9 @@ class LumenSegmented<T> extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: LumenType.label.copyWith(
                           color: i == index ? p.textPrimary : p.textSecondary,
-                          fontWeight:
-                              i == index ? FontWeight.w600 : FontWeight.w500,
+                          fontWeight: i == index
+                              ? FontWeight.w600
+                              : FontWeight.w500,
                         ),
                       ),
                     ),
@@ -627,11 +639,7 @@ class LumenSegmented<T> extends StatelessWidget {
 
 /// 40×24 开关，拇指位移 200ms emphasized。
 class LumenSwitch extends StatelessWidget {
-  const LumenSwitch({
-    super.key,
-    required this.value,
-    required this.onChanged,
-  });
+  const LumenSwitch({super.key, required this.value, required this.onChanged});
 
   final bool value;
   final ValueChanged<bool> onChanged;
@@ -682,6 +690,7 @@ class _LumenControlFrame extends StatelessWidget {
     required this.hover,
     required this.padding,
     required this.child,
+    this.height = LumenSizes.control,
   });
 
   final bool active;
@@ -689,16 +698,28 @@ class _LumenControlFrame extends StatelessWidget {
   final EdgeInsets padding;
   final Widget child;
 
+  /// Null lets a multi-line field grow past the single-line control height.
+  final double? height;
+
   @override
   Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
+    final glass = LumenGlass.of(context);
+    // Over Mica the control is a faint wash on top of the card instead of a
+    // solid raised block, so the material still reads through it.
+    final fill = glass.enabled
+        ? (hover && !active ? glass.controlFillHover : glass.controlFill)
+        : p.raised;
+    final border = glass.enabled
+        ? glass.controlBorder
+        : (hover ? p.hairlineStrong : p.hairline);
     return AnimatedContainer(
       duration: LumenMotion.fast,
       curve: LumenMotion.standard,
-      height: LumenSizes.control,
+      height: height,
       padding: padding,
       decoration: BoxDecoration(
-        color: p.raised,
+        color: fill,
         borderRadius: LumenRadius.rSm,
         boxShadow: [
           BoxShadow(
@@ -710,9 +731,7 @@ class _LumenControlFrame extends StatelessWidget {
       foregroundDecoration: BoxDecoration(
         borderRadius: LumenRadius.rSm,
         border: Border.all(
-          color: active
-              ? p.accent
-              : (hover ? p.hairlineStrong : p.hairline),
+          color: active ? p.accent : border,
           width: active ? 1.5 : 1,
         ),
       ),
@@ -734,6 +753,8 @@ class LumenTextField extends StatefulWidget {
     this.hint,
     this.obscure = false,
     this.autofocus = false,
+    this.maxLines = 1,
+    this.minLines,
     this.onChanged,
     this.onSubmitted,
   });
@@ -742,6 +763,10 @@ class LumenTextField extends StatefulWidget {
   final String? hint;
   final bool obscure;
   final bool autofocus;
+
+  /// More than one line grows the control; used by the metadata editor.
+  final int maxLines;
+  final int? minLines;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
 
@@ -782,9 +807,12 @@ class _LumenTextFieldState extends State<LumenTextField> {
         child: _LumenControlFrame(
           active: _focus.hasFocus,
           hover: _hover,
+          height: widget.maxLines > 1 ? null : LumenSizes.control,
           padding: EdgeInsets.only(
             left: LumenSpace.md,
             right: widget.obscure ? LumenSpace.xs : LumenSpace.md,
+            top: widget.maxLines > 1 ? LumenSpace.sm : 0,
+            bottom: widget.maxLines > 1 ? LumenSpace.sm : 0,
           ),
           child: Row(
             children: [
@@ -796,6 +824,11 @@ class _LumenTextFieldState extends State<LumenTextField> {
                   enableSuggestions: !widget.obscure,
                   autocorrect: false,
                   autofocus: widget.autofocus,
+                  maxLines: widget.maxLines,
+                  minLines: widget.minLines,
+                  textAlignVertical: widget.maxLines > 1
+                      ? TextAlignVertical.top
+                      : TextAlignVertical.center,
                   onChanged: widget.onChanged,
                   onSubmitted: widget.onSubmitted,
                   cursorColor: p.accent,
@@ -898,9 +931,9 @@ class _LumenSelectState<T> extends State<LumenSelect<T>> {
 
   void _show({bool keyboard = false}) {
     final trigger = context.findRenderObject()! as RenderBox;
-    final overlay = Overlay.of(context, rootOverlay: true)
-        .context
-        .findRenderObject()! as RenderBox;
+    final overlay =
+        Overlay.of(context, rootOverlay: true).context.findRenderObject()!
+            as RenderBox;
     final top = trigger.localToGlobal(Offset.zero, ancestor: overlay).dy;
     final below = overlay.size.height - top - trigger.size.height - _gap * 2;
     final above = top - _gap * 2;
@@ -912,7 +945,10 @@ class _LumenSelectState<T> extends State<LumenSelect<T>> {
     setState(() {
       _menuWidth = trigger.size.width;
       _opensUp = up;
-      _menuMaxHeight = math.min(wanted, math.max(up ? above : below, _rowHeight));
+      _menuMaxHeight = math.min(
+        wanted,
+        math.max(up ? above : below, _rowHeight),
+      );
       _focusFromPointer = !keyboard;
     });
     _focus.requestFocus();
@@ -1018,10 +1054,8 @@ class _LumenSelectState<T> extends State<LumenSelect<T>> {
           CompositedTransformFollower(
             link: _link,
             showWhenUnlinked: false,
-            targetAnchor:
-                _opensUp ? Alignment.topLeft : Alignment.bottomLeft,
-            followerAnchor:
-                _opensUp ? Alignment.bottomLeft : Alignment.topLeft,
+            targetAnchor: _opensUp ? Alignment.topLeft : Alignment.bottomLeft,
+            followerAnchor: _opensUp ? Alignment.bottomLeft : Alignment.topLeft,
             offset: Offset(0, _opensUp ? -_gap : _gap),
             child: _LumenSelectMenu<T>(
               width: _menuWidth,
@@ -1093,10 +1127,7 @@ class _LumenSelectMenuState<T> extends State<_LumenSelectMenu<T>>
       builder: (context, child) => Opacity(
         opacity: _fade.value,
         child: Transform.translate(
-          offset: Offset(
-            0,
-            (1 - _fade.value) * (widget.opensUp ? 4 : -4),
-          ),
+          offset: Offset(0, (1 - _fade.value) * (widget.opensUp ? 4 : -4)),
           child: child,
         ),
       ),
@@ -1182,12 +1213,13 @@ class _LumenSelectRowState extends State<_LumenSelectRow> {
                   widget.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: _controlText(
-                    widget.selected ? p.accent : p.textPrimary,
-                  ).copyWith(
-                    fontWeight:
-                        widget.selected ? FontWeight.w600 : FontWeight.w400,
-                  ),
+                  style:
+                      _controlText(widget.selected ? p.accent : p.textPrimary)
+                          .copyWith(
+                            fontWeight: widget.selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
                 ),
               ),
               if (widget.selected)
@@ -1243,8 +1275,7 @@ class LumenSearchField extends StatelessWidget {
             ),
             if (showShortcut)
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                 decoration: BoxDecoration(
                   borderRadius: LumenRadius.rXs,
                   border: Border.all(color: p.hairlineStrong),
@@ -1352,6 +1383,7 @@ class _LumenMenuAnchorState extends State<LumenMenuAnchor> {
   final _focus = FocusNode();
   bool _opensUp = false;
   double _menuMaxHeight = _maxMenuHeight;
+  double _menuDx = 0;
 
   bool get _open => _portal.isShowing;
 
@@ -1363,15 +1395,24 @@ class _LumenMenuAnchorState extends State<LumenMenuAnchor> {
 
   void _show() {
     final trigger = context.findRenderObject()! as RenderBox;
-    final overlay = Overlay.of(context, rootOverlay: true)
-        .context
-        .findRenderObject()! as RenderBox;
-    final top = trigger.localToGlobal(Offset.zero, ancestor: overlay).dy;
+    final overlay =
+        Overlay.of(context, rootOverlay: true).context.findRenderObject()!
+            as RenderBox;
+    final origin = trigger.localToGlobal(Offset.zero, ancestor: overlay);
+    final top = origin.dy;
     final below = overlay.size.height - top - trigger.size.height - _gap * 2;
     final above = top - _gap * 2;
     final up = below < _maxMenuHeight && above > below;
+    // Keep the menu inside the window: a card in the last column would
+    // otherwise open a menu that is clipped by the right edge.
+    const margin = 12.0;
+    var dx = 0.0;
+    if (origin.dx + widget.width + margin > overlay.size.width) {
+      dx = overlay.size.width - margin - widget.width - origin.dx;
+    }
     setState(() {
       _opensUp = up;
+      _menuDx = dx;
       _menuMaxHeight = math.min(
         _maxMenuHeight,
         math.max(up ? above : below, 120.0),
@@ -1407,7 +1448,7 @@ class _LumenMenuAnchorState extends State<LumenMenuAnchor> {
             showWhenUnlinked: false,
             targetAnchor: _opensUp ? Alignment.topLeft : Alignment.bottomLeft,
             followerAnchor: _opensUp ? Alignment.bottomLeft : Alignment.topLeft,
-            offset: Offset(0, _opensUp ? -_gap : _gap),
+            offset: Offset(_menuDx, _opensUp ? -_gap : _gap),
             child: _menuContainer(context),
           ),
         ],
@@ -1544,11 +1585,7 @@ class _CardActionButton extends StatelessWidget {
             shape: BoxShape.circle,
             color: Color(0x8C000000),
           ),
-          child: Icon(
-            icon,
-            size: 16,
-            color: active ? p.accent : Colors.white,
-          ),
+          child: Icon(icon, size: 16, color: active ? p.accent : Colors.white),
         ),
       ),
     );

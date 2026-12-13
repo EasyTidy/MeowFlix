@@ -30,9 +30,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/agentskills"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/install"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
@@ -54,7 +56,8 @@ type Status struct {
 	Commit         string   `json:"commit"`
 	BuildDate      string   `json:"build_date"`
 	ConfigPath     string   `json:"config_path"`
-	State          string   `json:"state"` // starting | running | retrying | config_error | stopped
+	Exe            string   `json:"exe,omitempty"` // running binary, for MCP client configs
+	State          string   `json:"state"`         // starting | running | retrying | config_error | stopped
 	Error          string   `json:"error,omitempty"`
 	Playing        bool     `json:"playing"`
 	PendingReload  bool     `json:"pending_reload"`
@@ -64,21 +67,38 @@ type Status struct {
 	Icon           string   `json:"icon"`     // logo style in use
 	Theme          string   `json:"theme"`    // ui.theme: auto | light | dark
 	Language       string   `json:"language"` // ui.language: auto | zh | en
-	Nav            string   `json:"nav"`      // ui.nav: top | side
+	Nav            string   `json:"nav"`      // nav.position: top | side
+	// The side rail's own settings: start state, search field, genre
+	// shortcuts and entry order. nav_search is a pointer so an older daemon
+	// that does not send it keeps the field visible.
+	NavStart  string          `json:"nav_start,omitempty"` // expanded | collapsed
+	NavSearch *bool           `json:"nav_search,omitempty"`
+	NavGenres []string        `json:"nav_genres,omitempty"`
+	NavItems  []NavItemStatus `json:"nav_items,omitempty"`
 	// TopFade / Ambient mirror library.top_fade and library.ambient so the
 	// shell can style the top bar and the page fades.
-	TopFade     bool                 `json:"top_fade"`
-	Ambient     string               `json:"ambient,omitempty"`
-	Backdrop    string               `json:"backdrop,omitempty"` // ui.backdrop: off | mica
-	Font        string               `json:"font,omitempty"`     // ui.font: "" (bundled) | system family
-	Emby        *EmbyStatus          `json:"emby,omitempty"`
-	Connected   bool                 `json:"connected"` // authenticated with the media server
-	Local       bool                 `json:"local"`     // scraped local library available
-	LocalItems  int                  `json:"local_items,omitempty"`
-	NowPlaying  *playback.NowPlaying `json:"now_playing,omitempty"`
-	Update      *update.Result       `json:"update,omitempty"`
-	UpdateError string               `json:"update_error,omitempty"`
-	Updating    bool                 `json:"updating"`
+	TopFade        bool                 `json:"top_fade"`
+	Ambient        string               `json:"ambient,omitempty"`
+	Backdrop       string               `json:"backdrop,omitempty"`         // ui.backdrop: off | mica
+	Font           string               `json:"font,omitempty"`             // ui.font: "" (bundled) | system family
+	ImageCache     bool                 `json:"image_cache"`                // ui.image_cache
+	ImageCacheDays int                  `json:"image_cache_days,omitempty"` // ui.image_cache_days
+	Emby           *EmbyStatus          `json:"emby,omitempty"`
+	Connected      bool                 `json:"connected"` // authenticated with the media server
+	Local          bool                 `json:"local"`     // scraped local library available
+	LocalItems     int                  `json:"local_items,omitempty"`
+	NowPlaying     *playback.NowPlaying `json:"now_playing,omitempty"`
+	Update         *update.Result       `json:"update,omitempty"`
+	UpdateError    string               `json:"update_error,omitempty"`
+	Updating       bool                 `json:"updating"`
+}
+
+// NavItemStatus is one side-rail entry as the shell renders it: a path and
+// whether it is on. The default order and the "on" default are applied by the
+// daemon, so the shell never has to guess from a partial list.
+type NavItemStatus struct {
+	Path string `json:"path"`
+	On   bool   `json:"on"`
 }
 
 // EmbyStatus is the state of the optional Emby casting plugin, shown in the
@@ -124,6 +144,10 @@ type EmbyServersStatus struct {
 	// ConfigAddress lets the page mark the saved server that the config file
 	// currently mirrors when CurrentID is 0.
 	ConfigAddress string `json:"config_address,omitempty"`
+	// ConfigName / ConfigType describe the config-file server, so the source
+	// menu can show a readable name and a type badge before it is saved.
+	ConfigName string `json:"config_name,omitempty"`
+	ConfigType string `json:"config_type,omitempty"`
 }
 
 // LocalPlayOptions selects where and how local playback starts.
@@ -163,6 +187,9 @@ type Backend interface {
 	LocalImageBase() string
 	// LocalSettings controls the local library homepage layout.
 	LocalSettings() config.LibraryConfig
+	// NavSettings is the navigation section, which decides the side rail's
+	// genre shortcuts and entry order (and fills nav_genres for the web UI).
+	NavSettings() config.NavConfig
 	// LocalPlay plays a local-library item; LocalStop stops it.
 	LocalPlay(itemID int64, opts LocalPlayOptions) error
 	LocalStop() error
@@ -177,12 +204,27 @@ type Backend interface {
 	LocalWatched(itemID int64, watched bool) error
 	// LocalFavorite sets the favorite flag of a local item.
 	LocalFavorite(itemID int64, favorite bool) error
+	// LocalItemImages lists the TMDB poster/backdrop paths for a matched item.
+	LocalItemImages(ctx context.Context, itemID int64) (posters, backdrops []string, err error)
+	// EditLocalItem saves user-edited title/year/overview for a local item.
+	EditLocalItem(itemID int64, title string, year int, overview string) error
+	// SetLocalItemImages writes the chosen poster/backdrop TMDB paths.
+	SetLocalItemImages(itemID int64, poster, backdrop string) error
 	// Trakt integration (local library -> Trakt, one way).
 	TraktStatus() TraktStatus
 	TraktSaveSettings(clientID, clientSecret string) error
 	TraktStartDevice() (*TraktDevice, error)
 	TraktPollDevice(deviceCode string) (TraktPoll, error)
 	TraktDisconnect() error
+	// Agent read side (see internal/ui/agent.go).
+	TraktHistory(ctx context.Context, page, limit int, fresh bool) ([]trakt.HistoryItem, error)
+	TraktRatings(ctx context.Context, page, limit int, fresh bool) ([]trakt.RatingItem, error)
+	AgentPlaybackEnabled() bool
+	LocalNowPlaying() *playback.NowPlaying
+	// Agent skills installer (see internal/agentskills).
+	AgentSkillsEnabled() bool
+	AgentSkills() []agentskills.Status
+	InstallAgentSkill(id string) (agentskills.Status, error)
 	// Scraping management.
 	ScrapeStatus() ScrapeStatus
 	ScrapeStart(root string) error
@@ -364,6 +406,11 @@ func (h *handler) routes() http.Handler {
 	h.localRoutes(mux)
 	h.scrapeRoutes(mux)
 	h.traktRoutes(mux)
+	h.agentRoutes(mux)
+	// The agent-skills installer writes into the user's home directories, so
+	// it is served here (loopback settings page only), not on the LAN mux.
+	mux.HandleFunc("GET /api/agent/skills", h.agentSkills)
+	mux.HandleFunc("POST /api/agent/skills/install", h.agentSkillsInstall)
 	mux.HandleFunc("GET /api/events", h.events)
 	mux.HandleFunc("GET /login", h.login)
 	mux.HandleFunc("POST /api/launch", h.launch)
@@ -729,6 +776,8 @@ func (h *handler) putConfig(w http.ResponseWriter, r *http.Request) {
 			derr = json.Unmarshal(val, &base.Log)
 		case "ui":
 			derr = json.Unmarshal(val, &base.UI)
+		case "nav":
+			derr = json.Unmarshal(val, &base.Nav)
 		case "tray":
 			derr = json.Unmarshal(val, &base.Tray)
 		case "update":
@@ -737,6 +786,8 @@ func (h *handler) putConfig(w http.ResponseWriter, r *http.Request) {
 			derr = json.Unmarshal(val, &base.Scrape)
 		case "library":
 			derr = json.Unmarshal(val, &base.Library)
+		case "agent":
+			derr = json.Unmarshal(val, &base.Agent)
 		default:
 			writeErr(w, r, http.StatusBadRequest, fmt.Errorf("unknown config section %q", key))
 			return

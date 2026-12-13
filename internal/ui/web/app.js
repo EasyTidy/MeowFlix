@@ -38,15 +38,18 @@ const SECTIONS = [
   { title: t("界面与托盘"), tab: "general", fields: [
     { path: "ui.language", label: t("界面语言"), type: "select", options: ["auto", "zh", "en"],
       labels: { auto: t("跟随系统"), zh: "中文", en: "English" }, hint: t("右上角 文/A 按钮可在本窗口临时切换") },
-    { path: "ui.theme", label: t("界面风格"), type: "select", options: ["auto", "light", "dark"],
-      labels: { auto: t("跟随系统"), light: t("明亮"), dark: t("暗色") }, hint: t("右上角 ◐ 按钮可在本窗口临时切换") },
-    { path: "ui.nav", label: t("导航栏位置"), type: "select", options: ["top", "side"],
+    { path: "ui.theme", label: t("界面风格"), type: "select", options: ["dark_gold", "dark_warm", "light_full", "light_warm", "oled"],
+      labels: { dark_gold: t("曜石金"), dark_warm: t("暖夜金"), light_full: t("素白靛"), light_warm: t("暖沙靛"), oled: t("纯黑金") },
+      hint: t("五套固定配色；右上角 ◐ 按钮可在本窗口临时切换明暗") },
+    { path: "nav.position", label: t("导航栏位置"), type: "select", options: ["top", "side"],
       labels: { top: t("顶部"), side: t("侧边") }, hint: t("侧边导航会显示媒体库设置入口") },
     { path: "tray.enabled", label: t("显示托盘图标"), type: "bool", hint: t("仅 Windows。以服务方式运行时不显示") },
     { path: "tray.icon", label: t("图标样式"), type: "icon", hint: t("托盘图标和本页图标，保存后立即切换"),
       options: [["classic", t("经典")], ["screen", t("屏幕猫")], ["line", t("线条")], ["night", t("夜猫")]] },
     { path: "ui.enabled", label: t("启用设置页"), type: "bool", hint: t("关闭后只能编辑配置文件来修改设置") },
     { path: "ui.listen", label: t("设置页监听地址"), type: "text", hint: t("只能是本机回环地址，如 127.0.0.1:18096") },
+    { path: "ui.image_cache", label: t("图片缓存"), type: "bool", hint: t("海报与剧照缓存到本地，减少重复网络请求") },
+    { path: "ui.image_cache_days", label: t("缓存时长（天）"), type: "number", min: 1, hint: t("默认 30 天，快到期时自动续期") },
   ]},
   { title: t("自动更新"), tab: "general", fields: [
     { path: "update.enabled", label: t("定期检查更新"), type: "bool" },
@@ -61,6 +64,20 @@ const SECTIONS = [
   { title: t("日志"), tab: "general", fields: [
     { path: "log.level", label: t("级别"), type: "select", options: ["debug", "info", "warn", "error"] },
     { path: "log.file", label: t("日志文件"), type: "text", hint: t("留空输出到控制台") },
+  ]},
+  { title: t("AI 接入"), tab: "ai", fields: [
+    { path: "agent.playback.enabled", label: t("允许 AI 控制播放"), type: "bool",
+      hint: t("开启后 MCP / CLI 可暂停、继续、跳转或发起播放；关闭时只读工具照常") },
+    { path: "agent.lan.enabled", label: t("启用局域网监听"), type: "bool",
+      hint: t("开启后局域网设备可用独立 token 访问 agent API 与 MCP") },
+    { path: "agent.lan.listen", label: t("监听地址"), type: "text", hint: t("形如 0.0.0.0:18097；启用局域网时必填") },
+    { path: "agent.lan.token", label: t("局域网 token"), type: "password", hint: t("启用局域网时必填；可点下方重新生成") },
+    { path: "agent.lan.tls_cert", label: t("TLS 证书"), type: "text", hint: t("证书与私钥必须成对配置；留空走明文 HTTP") },
+    { path: "agent.lan.tls_key", label: t("TLS 私钥"), type: "text", hint: t("证书与私钥必须成对配置") },
+    { path: "agent.lan.allow_playback", label: t("允许局域网播放"), type: "bool",
+      hint: t("还需同时开启「允许 AI 控制播放」，否则局域网写操作返回 playback_disabled") },
+    { path: "agent.lan.allowed_origins", label: t("允许的 Origin"), type: "lines",
+      hint: t("每行一个；留空则拒绝一切带 Origin 的浏览器请求。非浏览器客户端通常不带 Origin") },
   ]},
 ];
 
@@ -127,7 +144,12 @@ function rowsEditor(container, rows, makeRow) {
 
 function renderField(f, cfg) {
   const id = "f-" + f.path.replace(/\./g, "-");
-  const val = get(cfg, f.path);
+  let val = get(cfg, f.path);
+  if (f.path === "ui.theme") {
+    // Old files may still say auto/light/dark; show the closest new scheme so
+    // saving the form migrates the value.
+    val = val === "dark" ? "dark_warm" : val === "light" ? "light_warm" : (!val || val === "auto" ? "dark_gold" : val);
+  }
   const wrap = el("div", { class: "field" }, el("label", { for: id }, f.label));
   const box = el("div");
   let read;
@@ -254,6 +276,13 @@ function collect() {
   // Start from the loaded document so fields the form doesn't show survive.
   const cfg = structuredClone(loaded);
   for (const r of readers) set(cfg, r.path, r.read());
+  // Turning the LAN listener on implies a working default: an address and a
+  // token, so the switch alone is enough and the config passes validation.
+  const lan = cfg.agent?.lan;
+  if (lan?.enabled) {
+    if (!String(lan.listen ?? "").trim()) lan.listen = "0.0.0.0:18097";
+    if (!String(lan.token ?? "").trim()) lan.token = newAgentToken();
+  }
   return cfg;
 }
 
@@ -388,7 +417,7 @@ async function busy(btn, fn) {
 // switches to that category; the back button returns to the hub.
 const settingsTabs = () => document.querySelector("#view-settings .tabs");
 function hideSettingsContent() {
-  for (const sel of ["#general-cards", "#emby-card", "#form", "#libraries", "#scrape", "#yaml", "#about"]) {
+  for (const sel of ["#general-cards", "#emby-card", "#ai-card", "#form", "#libraries", "#scrape", "#yaml", "#about"]) {
     const node = $(sel);
     if (node) node.hidden = true;
   }
@@ -418,6 +447,7 @@ async function showSettingsTab(name) {
   $("#settings-title").textContent = b.querySelector(".tab-label")?.textContent || b.textContent.trim();
   $("#general-cards").hidden = name !== "general";
   $("#emby-card").hidden = name !== "emby";
+  $("#ai-card").hidden = name !== "ai";
   $("#form").hidden = name === "library" || name === "yaml" || name === "about";
   $("#libraries").hidden = name !== "library";
   $("#scrape").hidden = name !== "library";
@@ -432,17 +462,20 @@ async function showSettingsTab(name) {
     await loadTrakt();
   } else if (name !== "about") await loadConfig();
   if (name === "emby") await loadEmbyServers();
+  if (name === "ai") renderAI();
 }
 window.meowSelectSettingsTab = showSettingsTab;
 
 // Toggle between the side rail and the top bar. The settings page keeps the
-// same option (ui.nav); both write the config file.
+// same option (nav.position); both write the config file. ui.nav is only read
+// as the fallback for configurations written before the nav section existed.
 async function toggleNavPosition() {
   try {
     const doc = await api("GET", "api/config");
     const cfg = doc.config;
-    const next = cfg.ui?.nav === "side" ? "top" : "side";
-    cfg.ui = Object.assign({}, cfg.ui, { nav: next });
+    const current = cfg.nav?.position || cfg.ui?.nav || "top";
+    const next = current === "side" ? "top" : "side";
+    cfg.nav = Object.assign({}, cfg.nav, { position: next });
     cfg.revision = doc.revision || "";
     const s = await api("PUT", "api/config", cfg);
     renderStatus(s);
@@ -649,6 +682,98 @@ async function activateEmby(id) {
   }
 }
 
+// ---- AI access ---------------------------------------------------------------
+
+// The form fields for the agent section are built by renderForm; the card above
+// them only shows derived values (MCP URL, plaintext warning).
+const aiField = (name) => document.getElementById("f-agent-lan-" + name);
+
+function aiTLSConfigured() {
+  return !!aiField("tls_cert")?.value.trim() && !!aiField("tls_key")?.value.trim();
+}
+
+function aiMCPURL() {
+  const raw = aiField("listen")?.value.trim() || "";
+  let host = raw;
+  let port = "18097";
+  if (raw.startsWith("[")) {
+    const end = raw.indexOf("]");
+    if (end > 0) {
+      host = raw.slice(0, end + 1);
+      const rest = raw.slice(end + 1);
+      if (rest.startsWith(":") && rest.length > 1) port = rest.slice(1);
+    }
+  } else if ((raw.match(/:/g) || []).length === 1) {
+    const i = raw.lastIndexOf(":");
+    host = raw.slice(0, i);
+    if (raw.slice(i + 1)) port = raw.slice(i + 1);
+  }
+  // A wildcard listener has no usable host name; the user must paste their LAN IP.
+  if (!host || host === "0.0.0.0" || host === "::" || host === "[::]") host = "<" + t("局域网 IP") + ">";
+  return `${aiTLSConfigured() ? "https" : "http"}://${host}:${port}/mcp`;
+}
+
+function renderAI() {
+  const url = $("#ai-mcp-url");
+  if (url) url.value = aiMCPURL();
+  const plain = $("#ai-plaintext");
+  if (plain) plain.hidden = !aiField("enabled")?.checked || aiTLSConfigured();
+}
+
+async function copyText(text) {
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = el("textarea");
+    ta.value = text;
+    Object.assign(ta.style, { position: "fixed", top: "-1000px", left: "-1000px", opacity: "0" });
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+function regenerateAgentToken() {
+  const input = aiField("token");
+  if (!input) return;
+  input.value = newAgentToken();
+  input.type = "text"; // the fresh value is meant to be copied right away
+  say(t("已生成新的 token，点「保存并应用」后生效"));
+}
+
+// Same shape the desktop shell generates: MF_ plus 32 mixed-case
+// alphanumerics, at least one of each class, no look-alike glyphs (0/O, 1/l/I).
+function newAgentToken() {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const all = upper + lower + digits;
+  const pick = (set) => set[randomIndex(set.length)];
+  const chars = [pick(upper), pick(lower), pick(digits)];
+  while (chars.length < 32) chars.push(pick(all));
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = randomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return "MF_" + chars.join("");
+}
+
+// Uniform index in [0, n) without modulo bias.
+function randomIndex(n) {
+  const buf = new Uint8Array(1);
+  const max = 256 - (256 % n);
+  for (;;) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < max) return buf[0] % n;
+  }
+}
+
+
 document.addEventListener("DOMContentLoaded", async () => {
   for (const b of document.querySelectorAll(".tabs button")) {
     b.addEventListener("click", () => {
@@ -686,6 +811,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
   $("#btn-reset").addEventListener("click", () => renderForm(loaded));
+
+  $("#btn-ai-copy")?.addEventListener("click", async () => {
+    const ok = await copyText($("#ai-mcp-url")?.value || "");
+    say(ok ? t("已复制 MCP 地址") : t("复制失败，请手动选择"), !ok);
+  });
+  $("#btn-ai-copy-token")?.addEventListener("click", async () => {
+    const ok = await copyText(aiField("token")?.value || "");
+    say(ok ? t("已复制 token") : t("复制失败，请手动选择"), !ok);
+  });
+  $("#btn-ai-token")?.addEventListener("click", regenerateAgentToken);
+  for (const ev of ["input", "change"]) {
+    $("#fields")?.addEventListener(ev, () => { if (activeSettingsTab === "ai") renderAI(); });
+  }
 
   $("#btn-yaml-reload").addEventListener("click", loadYAML);
   $("#btn-yaml-save").addEventListener("click", (ev) => busy(ev.target, async () => {
@@ -1418,7 +1556,10 @@ async function loadLibAppearance() {
   if (!box || !btn || !menu || !label) return;
   let all = [];
   try { all = (await api("GET", "api/local/genres")).genres || []; } catch { /* keep empty */ }
-  const chosen = new Set(lib.nav_genres || []);
+  // nav.genres replaced library.nav_genres; the daemon migrates the old key
+  // into the new section when it reads the file.
+  const nav = (loaded && loaded.nav) || {};
+  const chosen = new Set(nav.genres || lib.nav_genres || []);
   const updateLabel = () => {
     const picked = [...box.querySelectorAll("input:checked")].map((x) => x.value);
     label.textContent = picked.length ? picked.join("、") : t("未选择");
@@ -1557,7 +1698,12 @@ $("#lib-appearance-save").addEventListener("click", async (ev) => {
     if (!loaded) await loadConfig();
     const cfg = structuredClone(loaded);
     const navGenres = [...document.querySelectorAll("#lib-nav-genres-list input:checked")].map((x) => x.value);
-    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, top_fade: $("#lib-top-fade").checked, nav_genres: navGenres };
+    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, top_fade: $("#lib-top-fade").checked };
+    // The nav page in the desktop shell owns this key too; both write nav.genres
+    // so the two interfaces never disagree about which genres the rail shows.
+    // The old library.nav_genres is no longer written.
+    delete cfg.library.nav_genres;
+    cfg.nav = { ...(cfg.nav || {}), genres: navGenres };
     cfg.revision = configRevision;
     renderStatus(await api("PUT", "api/config", cfg));
     await loadConfig();

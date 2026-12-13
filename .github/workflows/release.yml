@@ -1,6 +1,8 @@
 name: Release
 
-# Triggered when a version tag is pushed, e.g. `git tag v1.2.3 && git push origin v1.2.3`.
+# Triggered when a version tag is pushed, e.g.
+# `git tag v1.7.0.20261213 && git push origin v1.7.0.20261213`
+# (three version parts + the YYYYMMDD build date).
 on:
   push:
     tags:
@@ -329,8 +331,11 @@ jobs:
           unzip -q "dl/${NAME}.zip" -d stage
           SRC="$PWD/stage/${NAME}"
           cp internal/tray/icons/classic.ico "$SRC/meowflix.ico"
-          # VIProductVersion needs exactly four numeric parts: v1.0.2.0725 -> 1.0.2.725
-          NUMVER=$(echo "${TAG#v}" | sed 's/[-+].*//' | awk -F. '{for(i=1;i<=4;i++) printf "%s%d", (i>1?".":""), $i+0}')
+          # VIProductVersion takes four 16-bit fields, so the YYYYMMDD build
+          # date cannot be used as-is (20261213 > 65535). Keep the three
+          # version parts and use MMDD for the fourth:
+          # v1.7.0.20261213 -> 1.7.0.1213, a three-part tag -> 1.7.0.0.
+          NUMVER=$(echo "${TAG#v}" | sed 's/[-+].*//' | awk -F. '{p4=$4+0; if (p4>65535) p4=substr($4,5)+0; printf "%s.%s.%s.%d", $1+0, $2+0, $3+0, p4}')
           mkdir -p out
           makensis -INPUTCHARSET UTF8 \
             -DVERSION="$TAG" -DNUMVERSION="$NUMVER" -DARCH="$ARCH" \

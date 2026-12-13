@@ -1,8 +1,7 @@
 import 'dart:io';
+import 'dart:ui' show Color;
 
 import 'package:flutter_acrylic/flutter_acrylic.dart' as acrylic;
-
-import '../theme/tokens.dart';
 
 /// Optional Windows window material. Mica needs Windows 11 22H2 (build
 /// 22621+); everywhere else the window stays solid paper. The effect is
@@ -12,6 +11,7 @@ class WindowBackdrop {
 
   static acrylic.WindowEffect? _effect;
   static bool? _dark;
+  static Color? _color;
   static bool _busy = false;
 
   static bool get isSupported {
@@ -19,13 +19,22 @@ class WindowBackdrop {
     return supportsMicaVersion(Platform.operatingSystemVersion);
   }
 
-  /// Parses Flutter's `Windows 10.0.<build>` style version string. The build
-  /// number is what distinguishes Windows 11 22H2 from earlier releases.
+  /// Parses the OS version string Flutter reports. Depending on the Windows
+  /// locale it is either `Windows 10.0.22631` or
+  /// `"Windows 11 专业版" 10.0 (Build 26300)`. The build number is what
+  /// distinguishes Windows 11 22H2 from earlier releases.
   static bool supportsMicaVersion(String version) {
-    final match = RegExp(r'\d+\.\d+\.(\d+)').firstMatch(version);
-    if (match == null) return false;
-    final build = int.tryParse(match.group(1) ?? '') ?? 0;
-    return build >= 22621;
+    final dotted = RegExp(r'\d+\.\d+\.(\d+)').firstMatch(version);
+    final build = dotted != null
+        ? int.tryParse(dotted.group(1) ?? '')
+        : int.tryParse(
+            RegExp(
+                  r'\(Build\s+(\d+)\)',
+                  caseSensitive: false,
+                ).firstMatch(version)?.group(1) ??
+                '',
+          );
+    return build != null && build >= 22621;
   }
 
   /// Hook for the platform channel; call once in main before runApp.
@@ -40,19 +49,20 @@ class WindowBackdrop {
 
   /// Applies (or removes) Mica. Falls back to a solid window whenever the
   /// operating system cannot show it.
-  static Future<void> apply({required bool mica, required bool dark}) async {
+  static Future<void> apply({
+    required bool mica,
+    required bool dark,
+    required Color color,
+  }) async {
     if (!Platform.isWindows || _busy) return;
     final effect = mica && isSupported
         ? acrylic.WindowEffect.mica
         : acrylic.WindowEffect.solid;
-    if (_effect == effect && _dark == dark) return;
+    if (_effect == effect && _dark == dark && _color == color) return;
     _busy = true;
     try {
-      await acrylic.Window.setEffect(
-        effect: effect,
-        dark: dark,
-        color: dark ? MeowTokens.dark.bg : MeowTokens.light.bg,
-      );
+      await acrylic.Window.setEffect(effect: effect, dark: dark, color: color);
+      _color = color;
       _effect = effect;
       _dark = dark;
     } on Object {

@@ -1,9 +1,13 @@
 ; MeowFlix Windows installer (NSIS 3, Unicode). Per-user, no admin.
 ;
 ; Build (from the staged release layout, i.e. the extracted release .zip):
-;   makensis -DVERSION=v1.2.3 -DNUMVERSION=1.2.3.0 -DARCH=amd64 \
-;            -DSRCDIR=/path/to/stage -DOUTFILE=/path/to/meowflix_v1.2.3_windows_amd64_setup.exe \
+;   makensis -DVERSION=v1.7.0.20261213 -DNUMVERSION=1.7.0.1213 -DARCH=amd64 \
+;            -DSRCDIR=/path/to/stage -DOUTFILE=/path/to/meowflix_v1.7.0.20261213_windows_amd64_setup.exe \
 ;            packaging/windows/meowflix.nsi
+;
+; VERSION is the release tag. NUMVERSION is the four 16-bit numbers
+; VIProductVersion takes: the three version parts plus MMDD (the full
+; YYYYMMDD build date is too large for the last field).
 ;
 ; SRCDIR must contain: meowflix.exe, meowflix.example.yaml, meowflix.ico,
 ; README.md, CHANGELOG.md, 新手入门指南.md, Getting-Started-Windows.md,

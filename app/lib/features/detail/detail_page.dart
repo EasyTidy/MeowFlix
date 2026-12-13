@@ -248,6 +248,9 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     final tint = follow && backdrop != null
         ? ref.watch(ambientColorProvider(backdrop)).value
         : null;
+    // The page's own colour follows the artwork, so the copy below the hero
+    // sits on the tint instead of plain black.
+    final pageColor = tint ?? tokens.bg;
     _publishTint(tint);
     final episodes =
         _season == null ? const <MediaItem>[] : detail.episodesOf(_season!);
@@ -256,7 +259,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
       children: [
         Positioned.fill(
           child: ColoredBox(
-            color: mica ? tokens.bg.withValues(alpha: 0.62) : tokens.bg,
+            color: mica ? pageColor.withValues(alpha: 0.62) : pageColor,
           ),
         ),
         // Same stage treatment as the home billboard: the still fills the page,
@@ -436,7 +439,9 @@ class _Info extends StatelessWidget {
         i18n.t('detail.minutes', {'n': item.runtimeMinutes}),
     ];
     final status = item.status?.isNotEmpty == true ? item.status! : null;
-    final figureStyle = LumenType.numeric.copyWith(color: p.textSecondary);
+    final figureStyle = LumenType.numeric.copyWith(
+      color: p.textSecondary,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -459,7 +464,12 @@ class _Info extends StatelessWidget {
             if (item.rating != null) LumenRating(rating: item.rating!),
             for (final figure in figures) Text(figure, style: figureStyle),
             if (status != null)
-              Text(status, style: LumenType.label.copyWith(color: p.textSecondary)),
+              Text(
+                status,
+                style: LumenType.label.copyWith(
+                  color: p.textSecondary,
+                ),
+              ),
           ],
         ),
         if (item.genres.isNotEmpty) ...[
@@ -502,7 +512,12 @@ class _Info extends StatelessWidget {
             ),
           ],
         ),
-        _MediaOptions(itemId: item.id, onChanged: onMediaChoice),
+        _MediaOptions(
+          itemId: item.id,
+          canSplit: item.type == mediaKindMovie ||
+              item.type == mediaKindSeries,
+          onChanged: onMediaChoice,
+        ),
         if (item.overview != null && item.overview!.isNotEmpty) ...[
           const SizedBox(height: 20),
           ConstrainedBox(
@@ -525,9 +540,17 @@ class _Info extends StatelessWidget {
 /// daemon probes the selected file with ffprobe; when it is unavailable the
 /// whole block stays hidden and playback uses the player defaults.
 class _MediaOptions extends ConsumerStatefulWidget {
-  const _MediaOptions({required this.itemId, required this.onChanged});
+  const _MediaOptions({
+    required this.itemId,
+    required this.onChanged,
+    this.canSplit = false,
+  });
 
   final String itemId;
+
+  /// Movies can detach one file into its own item when the scanner merged
+  /// versions that are actually different films.
+  final bool canSplit;
 
   /// Reports the chosen file version (null = first) and 1-based audio id
   /// (0 = player default) to the page that starts playback.
@@ -569,6 +592,67 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
     widget.onChanged(_path, id);
   }
 
+  Future<void> _confirmSplit() async {
+    final info = _lastInfo;
+    final path = _path ?? info?.file;
+    if (info == null || path == null || info.versions.length < 2) return;
+    final version = info.versions.firstWhere(
+      (v) => v.path == path,
+      orElse: () => info.versions.first,
+    );
+    final i18n = ref.read(i18nProvider);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(i18n.t('detail.splitVersion')),
+        content: Text(
+          i18n.t('detail.splitVersionConfirm', {'name': version.name}),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(i18n.t('common.cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(i18n.t('detail.splitVersionAction')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    // A series' versions belong to the resume episode; the probe document
+    // reports that row so the split targets the episode, not the series.
+    final id = info.itemId != 0 ? info.itemId : int.tryParse(widget.itemId);
+    if (id == null) return;
+    try {
+      await ref.read(apiClientProvider).post<void>(
+            'api/local/split',
+            body: {'id': id, 'path': path},
+          );
+      if (!mounted) return;
+      setState(() {
+        _path = null;
+        _audio = 0;
+        _lastInfo = null;
+      });
+      widget.onChanged(null, 0);
+      ref.invalidate(mediaInfoProvider((widget.itemId, null)));
+      ref.invalidate(detailProvider(widget.itemId));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(i18n.t('detail.splitVersionDone'))),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content:
+              Text(i18n.t('detail.splitVersionFailed', {'msg': '$error'})),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(mediaInfoProvider((widget.itemId, _path)));
@@ -577,7 +661,9 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
     if (info == null) return const SizedBox.shrink();
 
     final i18n = ref.watch(i18nProvider);
-    final selectedFile = _path ?? info.file;
+    final selectedFile = _path ??
+        info.file ??
+        (info.versions.isEmpty ? '' : info.versions.first.path);
     final selectedAudio = _audio > 0
         ? _audio
         : info.audio.isEmpty
@@ -597,21 +683,37 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (showVersions)
-            _optionRow(
-              context,
-              i18n.t('detail.versions'),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final v in info.versions)
-                    _VersionChip(
-                      label: v.name,
-                      selected: v.path == selectedFile,
-                      onTap: () => _pickVersion(v.path),
+            Row(
+              children: [
+                SizedBox(
+                  width: 56,
+                  child: Text(
+                    i18n.t('detail.versions'),
+                    style: TextStyle(
+                      color: context.tokens.muted,
+                      fontSize: 12,
                     ),
+                  ),
+                ),
+                SizedBox(
+                  width: 340,
+                  child: LumenSelect<String>(
+                    value: selectedFile,
+                    options: [
+                      for (final v in info.versions) (v.path, v.name),
+                    ],
+                    onChanged: _pickVersion,
+                  ),
+                ),
+                if (widget.canSplit) ...[
+                  const SizedBox(width: 8),
+                  LumenIconButton(
+                    icon: Icons.call_split,
+                    tooltip: i18n.t('detail.splitVersion'),
+                    onTap: _confirmSplit,
+                  ),
                 ],
-              ),
+              ],
             ),
           if (showAudio)
             Padding(
@@ -646,21 +748,6 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
             ),
         ],
       ),
-    );
-  }
-
-  Widget _optionRow(BuildContext context, String label, Widget child) {
-    return Row(
-      children: [
-        SizedBox(
-          width: 56,
-          child: Text(
-            label,
-            style: TextStyle(color: context.tokens.muted, fontSize: 12),
-          ),
-        ),
-        Expanded(child: child),
-      ],
     );
   }
 
@@ -892,48 +979,6 @@ class _ChapterArrowState extends State<_ChapterArrow> {
             ),
           ),
           child: Icon(widget.icon, size: 20, color: p.textSecondary),
-        ),
-      ),
-    );
-  }
-}
-
-/// A file-version pill. Material's ChoiceChip brings its own Material colours
-/// and shape, which never match the rest of the page.
-class _VersionChip extends StatelessWidget {
-  const _VersionChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = LumenPalette.of(context);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          decoration: BoxDecoration(
-            color: selected ? p.accentSoft : p.canvas.withValues(alpha: 0.35),
-            borderRadius: BorderRadius.circular(LumenRadius.full),
-            border: Border.all(
-              color: selected ? p.accent : p.hairline,
-            ),
-          ),
-          child: Text(
-            label,
-            style: LumenType.caption.copyWith(
-              fontSize: 11.5,
-              color: selected ? p.accent : p.textSecondary,
-            ),
-          ),
         ),
       ),
     );

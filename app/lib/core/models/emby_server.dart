@@ -9,6 +9,8 @@ class EmbyServer {
     this.username = '',
     this.passwordSet = false,
     this.apiKeySet = false,
+    this.deviceName = '',
+    this.skipTlsVerify = false,
   });
 
   final int id;
@@ -18,6 +20,8 @@ class EmbyServer {
   final String username;
   final bool passwordSet;
   final bool apiKeySet;
+  final String deviceName;
+  final bool skipTlsVerify;
 
   factory EmbyServer.fromJson(Map<String, dynamic> json) => EmbyServer(
         id: (json['id'] as num?)?.toInt() ?? 0,
@@ -27,6 +31,8 @@ class EmbyServer {
         username: json['username'] as String? ?? '',
         passwordSet: json['password_set'] as bool? ?? false,
         apiKeySet: json['api_key_set'] as bool? ?? false,
+        deviceName: json['device_name'] as String? ?? '',
+        skipTlsVerify: json['skip_tls_verify'] as bool? ?? false,
       );
 }
 
@@ -38,12 +44,18 @@ class EmbyServers {
     this.activeId = 0,
     this.currentId = 0,
     this.configAddress = '',
+    this.configName = '',
+    this.configType = 'emby',
   });
 
   final List<EmbyServer> servers;
   final int activeId;
   final int currentId;
   final String configAddress;
+
+  /// Friendly name / type of the config-file server, used before it is saved.
+  final String configName;
+  final String configType;
 
   /// The server the daemon is actually reading from: the runtime switch wins,
   /// otherwise the config default, otherwise the first saved server.
@@ -66,5 +78,7 @@ class EmbyServers {
         activeId: (json['active_id'] as num?)?.toInt() ?? 0,
         currentId: (json['current_id'] as num?)?.toInt() ?? 0,
         configAddress: json['config_address'] as String? ?? '',
+        configName: json['config_name'] as String? ?? '',
+        configType: json['config_type'] as String? ?? 'emby',
       );
 }

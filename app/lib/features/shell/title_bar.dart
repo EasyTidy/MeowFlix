@@ -8,6 +8,7 @@ import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/window/window_hover.dart';
+import 'nav_items.dart';
 
 /// The window title strip. On Windows the app draws it (and the window
 /// buttons); on macOS the traffic lights sit in the inset and the buttons are
@@ -17,20 +18,31 @@ import '../../core/window/window_hover.dart';
 /// the top bar (the shell draws the scrim gradient for the whole strip).
 /// [frosted] keeps the bar translucent on top of the shell's backdrop blur.
 class TitleBar extends ConsumerWidget {
-  const TitleBar({super.key, this.overStage = false, this.frosted = false});
+  const TitleBar({
+    super.key,
+    this.overStage = false,
+    this.frosted = false,
+    this.location,
+  });
 
   static const height = 34.0;
   final bool overStage;
   final bool frosted;
 
+  /// Current route. Inner pages get a back arrow; the side layout has no top
+  /// bar to host one.
+  final String? location;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final shell = ref.watch(windowShellProvider);
     final tokens = context.tokens;
+    final i18n = ref.watch(i18nProvider);
     final status = ref.watch(statusProvider);
     final mica = ref.watch(micaEnabledProvider);
-    final headerMuted =
-        overStage ? tokens.stageInk2 : tokens.headerMuted;
+    final headerMuted = overStage ? tokens.stageInk2 : tokens.headerMuted;
+    final showBack = location != null && isInnerPage(location!);
+    final collapsed = ref.watch(sideNavCollapsedProvider);
 
     if (!shell.drawsOwnControls && shell.titleBarInsets == EdgeInsets.zero) {
       // Linux: the system title bar already says "MeowFlix".
@@ -39,8 +51,25 @@ class TitleBar extends ConsumerWidget {
 
     final row = Row(
       children: [
+        // On inner pages the back arrow comes first, then the pane toggle,
+        // then the brand (as in the reference).
+        if (showBack)
+          _TitleIconButton(
+            icon: Icons.arrow_back_rounded,
+            tooltip: i18n.t('common.back'),
+            color: headerMuted,
+            hover: overStage ? tokens.stageChip : tokens.chipHover,
+            onTap: () => goBack(context, ref),
+          ),
+        _TitleIconButton(
+          icon: Icons.menu_rounded,
+          tooltip: collapsed ? i18n.t('nav.expand') : i18n.t('nav.collapse'),
+          color: headerMuted,
+          hover: overStage ? tokens.stageChip : tokens.chipHover,
+          onTap: () => ref.read(sideNavCollapsedProvider.notifier).toggle(),
+        ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          padding: const EdgeInsets.only(left: 4, right: 12),
           child: Row(
             children: [
               BrandLogo(size: 16, style: status?.icon ?? 'classic'),
@@ -64,7 +93,15 @@ class TitleBar extends ConsumerWidget {
           ),
         ),
         const Spacer(),
-        if (shell.drawsOwnControls) WindowButtons(overStage: overStage),
+        if (shell.drawsOwnControls)
+          CaptionBackdrop(
+            // DWM paints its own caption glyphs into the Mica frame; keep an
+            // opaque strip behind our buttons so they do not show through.
+            opaque: mica && !overStage && !frosted,
+            color: tokens.headerBg,
+            height: height,
+            child: WindowButtons(overStage: overStage),
+          ),
       ],
     );
 
@@ -73,9 +110,68 @@ class TitleBar extends ConsumerWidget {
       color: overStage
           ? Colors.transparent
           : (mica || frosted
-              ? tokens.headerBg.withValues(alpha: 0.72)
-              : tokens.headerBg),
+                ? tokens.headerBg.withValues(alpha: LumenMaterial.micaChromeAlpha)
+                : tokens.headerBg),
       child: shell.dragArea(child: row),
+    );
+  }
+}
+
+/// The caption-button strip. [opaque] paints a backing wider than our own
+/// buttons: DWM draws its caption glyphs in the extended Mica frame, and they
+/// would otherwise show through a translucent bar, offset from ours. The
+/// backing fades in from the left so the seam is not a hard rectangle.
+class CaptionBackdrop extends StatelessWidget {
+  const CaptionBackdrop({
+    super.key,
+    required this.opaque,
+    required this.color,
+    required this.height,
+    required this.child,
+    this.alignment = Alignment.centerRight,
+  });
+
+  /// Our buttons are 3×44; the native ones are 3×46. The extra 40 px give
+  /// the native row 12 px of cover plus a 28 px fade into the bar.
+  static const _width = WindowButtons.width + 40;
+
+  final bool opaque;
+  final Color color;
+  final double height;
+  final Widget child;
+
+  /// The top bar hosts 34 px buttons in a 68 px strip and keeps them flush
+  /// with the top; the side layout's title strip is button-high already.
+  final Alignment alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: _width,
+      height: height,
+      child: Stack(
+        alignment: alignment,
+        children: [
+          if (opaque)
+            Positioned.fill(
+              // Paint only: the strip extends past the tool icons and must not
+              // swallow their taps on non-stage pages.
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: [color.withValues(alpha: 0), color],
+                      stops: const [0, 0.18],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          child,
+        ],
+      ),
     );
   }
 }
@@ -111,6 +207,7 @@ class WindowButtons extends ConsumerWidget {
         ? (light ? LumenPalette.of(context).textPrimary : tokens.stageInk)
         : tokens.headerMuted;
     final hover = overStage ? tokens.stageChip : tokens.chipHover;
+    // No scrim behind the stage bar, so the glyphs get a legibility halo.
     // Never taller than the bar itself (the side-mode strip is 34 px).
     final h = height < buttonHeight ? height : buttonHeight;
     return Row(
@@ -206,6 +303,58 @@ class _ButtonState extends State<_Button> {
             widget.icon,
             size: 12,
             color: hovered && widget.isClose ? tokens.accentInk : widget.color,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact icon button for the side layout's title strip. It sits in the drag
+/// area, so it is a plain gesture target (no ink) and has its own hover.
+class _TitleIconButton extends StatefulWidget {
+  const _TitleIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.color,
+    required this.hover,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final Color color;
+  final Color hover;
+  final VoidCallback onTap;
+
+  @override
+  State<_TitleIconButton> createState() => _TitleIconButtonState();
+}
+
+class _TitleIconButtonState extends State<_TitleIconButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 6, right: 2),
+      child: Tooltip(
+        message: widget.tooltip,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: GestureDetector(
+            onTap: widget.onTap,
+            child: Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: _hover ? widget.hover : Colors.transparent,
+                borderRadius: LumenRadius.rXs,
+              ),
+              child: Icon(widget.icon, size: 16, color: widget.color),
+            ),
           ),
         ),
       ),

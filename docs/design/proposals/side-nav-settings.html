@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MeowFlix 设计方案 · 侧边导航栏设置</title>
+<style>
+:root{
+  /* LUMEN dark_gold 实值（app/lib/core/theme/lumen.dart） */
+  --canvas:#0F0F0F; --surface:#161616; --raised:#1D1D1D; --overlay:#262626;
+  --hairline:#2A2A2A; --hairline-strong:rgba(255,255,255,.26);
+  --text:#F0F0F0; --text2:#A8A8A8; --text3:#808080;
+  --accent:#E8B45F; --accent-pressed:#D19E48; --accent-soft:rgba(232,180,95,.12); --on-accent:#1A1611;
+  --warn:#E0A44A; --ok:#5FBF8B;
+  --e1:0 1px 2px rgba(0,0,0,.40); --e2:0 8px 24px rgba(0,0,0,.45); --e3:0 20px 48px rgba(0,0,0,.55);
+  --r-xs:6px; --r-sm:10px; --r-md:14px; --r-full:999px; --control:38px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0b0b0b;color:var(--text);font:14px/1.5 "Microsoft YaHei UI","PingFang SC","Noto Sans SC",system-ui,sans-serif;padding:40px 24px 72px}
+.wrap{max-width:1340px;margin:0 auto}
+h1{font-size:22px;font-weight:600;letter-spacing:-.3px}
+.sub{color:var(--text2);margin:6px 0 32px;font-size:13px}
+h2{font-size:17px;font-weight:600;margin:40px 0 6px}
+.note{color:var(--text2);font-size:13px;margin-bottom:14px;max-width:78ch}
+.label{font-size:11px;letter-spacing:1.2px;color:var(--text3);text-transform:uppercase;margin:20px 0 8px}
+.panel{background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-md);overflow:hidden}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.cap{font-size:12px;color:var(--text3);padding:10px 16px;border-top:1px solid var(--hairline)}
+
+/* ---------- 设置首页分类卡 ---------- */
+.cats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:20px}
+.cat{height:72px;display:flex;align-items:center;gap:16px;padding:0 16px;border-radius:var(--r-md);
+  background:var(--surface);border:1px solid var(--hairline)}
+.cat .tile{width:40px;height:40px;border-radius:var(--r-sm);background:var(--raised);display:grid;place-items:center;color:var(--text2);flex:none}
+.cat .ct{font-size:14px;font-weight:600}
+.cat .cd{font-size:12px;color:var(--text2);margin-top:2px}
+.cat .chev{margin-left:auto;color:var(--text3)}
+.cat.new{border-color:rgba(232,180,95,.5)}
+.cat.new .tile{background:var(--accent-soft);color:var(--accent)}
+.cat.new .ct{color:var(--accent)}
+.tagnew{font-size:10px;font-weight:700;letter-spacing:.6px;color:var(--on-accent);background:var(--accent);border-radius:3px;padding:1px 5px;margin-left:8px;vertical-align:1px}
+
+/* ---------- 设置页 ---------- */
+.setpage{background:var(--canvas);padding:0 0 20px}
+.sp-head{display:flex;align-items:center;gap:8px;height:44px;padding:20px 0 12px;max-width:920px;margin:0 auto}
+.sp-head .bk{color:var(--text2);width:20px;height:20px}
+.sp-head .root{font-size:20px;font-weight:600;color:var(--text2)}
+.sp-head .sep{color:var(--text3)}
+.sp-head .cur{font-size:20px;font-weight:600}
+.sp-body{max-width:920px;margin:0 auto}
+.sec{margin-bottom:24px}
+.sec-t{font-size:13px;font-weight:600;color:var(--text2);padding:0 4px 8px}
+.card{background:var(--surface);border:1px solid var(--hairline);border-radius:var(--r-md);overflow:hidden}
+.row{display:flex;align-items:center;gap:16px;min-height:64px;padding:12px 16px;border-top:1px solid var(--hairline)}
+.row:first-child{border-top:none}
+.rt{flex:1;min-width:0}
+.rl{font-size:14px;font-weight:500}
+.rh{font-size:12px;color:var(--text2);margin-top:2px;line-height:1.45}
+.ctlcol{width:320px;flex:none;display:flex;justify-content:flex-end}
+
+.seg2{height:var(--control);display:inline-flex;padding:3px;border-radius:var(--r-sm);background:var(--raised);border:1px solid var(--hairline)}
+.seg2 span{display:inline-flex;align-items:center;gap:8px;padding:0 14px;border-radius:7px;font-size:13.5px;color:var(--text2);font-weight:500}
+.seg2 span.on{background:var(--overlay);color:var(--text);box-shadow:var(--e1)}
+.seg2 span.on svg{color:var(--accent)}
+.seg2 svg{width:15px;height:15px}
+
+.sw{width:40px;height:24px;border-radius:var(--r-full);background:var(--accent);position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:var(--e1)}
+.sw.off{background:var(--overlay);border:1px solid var(--hairline-strong)}
+.sw.off::after{right:auto;left:2px;background:var(--text3)}
+
+/* 入口列表 */
+.erow{display:flex;align-items:center;gap:12px;height:56px;padding:0 16px;border-top:1px solid var(--hairline)}
+.erow:first-child{border-top:none}
+.grip{color:var(--text3);cursor:grab}
+.eic{color:var(--text2);display:grid;place-items:center;width:20px}
+.en{font-size:14px;font-weight:500}
+.eb{font-size:11px;letter-spacing:.4px;color:var(--text2);border:1px solid var(--hairline-strong);border-radius:4px;padding:1px 6px}
+.erow .tail{margin-left:auto;display:flex;align-items:center;gap:12px}
+.lock{color:var(--text3);width:15px;height:15px}
+.erow.dis{opacity:.5}
+.erow.drag{background:var(--overlay);box-shadow:var(--e2);border-radius:var(--r-sm);border:1px solid rgba(232,180,95,.5);position:relative;z-index:2}
+.dropline{height:2px;background:var(--accent);border-radius:1px;margin:0 16px}
+.hint{font-size:12px;color:var(--text3);padding:8px 4px 0}
+
+/* 类型多选 */
+.msel{width:320px;height:var(--control);display:flex;align-items:center;gap:10px;padding:0 12px;border-radius:var(--r-sm);
+  background:var(--raised);border:1px solid var(--hairline);font-size:13.5px}
+.msel .mt{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msel .mc{margin-left:auto;font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums}
+.msel svg{color:var(--text3);width:14px;height:14px}
+.msel.open{border-color:var(--accent)}
+.pop{width:320px;background:var(--overlay);border:1px solid var(--hairline);border-radius:var(--r-md);box-shadow:var(--e3);padding:8px;margin-top:6px}
+.pop.float{position:absolute;right:0;top:calc(100% + 6px);margin-top:0;z-index:5}
+.card.over{overflow:visible}
+.row.top{position:relative;align-items:flex-start}
+.row.dis{opacity:.5}
+.pop .psearch{height:34px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:var(--r-xs);background:var(--raised);
+  border:1px solid var(--hairline);font-size:13px;color:var(--text3);margin-bottom:6px}
+.pop .pi{height:36px;display:flex;align-items:center;gap:10px;padding:0 8px;border-radius:var(--r-xs);font-size:13.5px}
+.pop .pi:hover{background:rgba(255,255,255,.05)}
+.pop .pi .cb{width:16px;height:16px;border-radius:4px;border:1px solid var(--hairline-strong);display:grid;place-items:center;flex:none}
+.pop .pi.on .cb{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.pop .pi.on{color:var(--text);font-weight:500}
+.pop .pi .n{margin-left:auto;font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums}
+.pop .pfoot{display:flex;align-items:center;gap:10px;padding:8px 8px 2px;margin-top:6px;border-top:1px solid var(--hairline);font-size:12px;color:var(--text3)}
+.pop .pfoot b{color:var(--text);font-weight:600}
+
+/* 窄窗口 */
+.narrow .sp-body,.narrow .sp-head{max-width:520px}
+.narrow .row{flex-direction:column;align-items:stretch;gap:10px}
+.narrow .ctlcol{width:auto;justify-content:flex-start}
+.narrow .msel{width:100%}
+
+/* ---------- 侧边栏 ---------- */
+.rails{display:flex;gap:24px;padding:20px;align-items:flex-start;flex-wrap:wrap}
+.railwrap{display:flex;flex-direction:column;gap:8px}
+.railcap{font-size:11px;letter-spacing:1px;color:var(--text3)}
+.rail{width:224px;height:580px;background:var(--surface);border-right:1px solid var(--hairline);display:flex;flex-direction:column;padding:14px 4px 12px}
+.rail.col{width:72px}
+.rsearch{height:38px;margin:0 6px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:8px;
+  background:var(--raised);border:1px solid var(--hairline);font-size:13.5px;color:var(--text3)}
+.rsearch svg{width:17px;height:17px}
+.rail.col .rsearch{height:42px;margin:0 11px;justify-content:center;padding:0}
+.rail.col .rsearch span{display:none}
+.rsec{font-size:12px;font-weight:600;letter-spacing:.6px;color:var(--text2);padding:22px 16px 8px 16px}
+.rail.col .rsec{display:none}
+.ritem{height:42px;display:flex;align-items:stretch;margin-bottom:4px}
+.ritem .bar{width:3px;flex:none;display:flex;align-items:center}
+.ritem .bar i{width:3px;height:18px;border-radius:3px;background:var(--accent);display:block}
+.ritem .gap{width:3px;flex:none}
+.ritem .fill{flex:1;display:flex;align-items:center;gap:12px;padding:0 10px;border-radius:var(--r-sm);font-size:14px;font-weight:500;color:var(--text2)}
+.ritem .fill svg{width:19px;height:19px}
+.ritem.on .fill{background:var(--raised);color:var(--text);font-weight:600}
+.ritem.on .fill svg{color:var(--accent)}
+.rail.col .ritem .fill{justify-content:center;padding:0}
+.rail.col .ritem .fill span{display:none}
+.rlist{flex:1;overflow:hidden}
+.rfoot{padding-top:8px}
+.rail.col .rfoot{padding-top:8px}
+.gtag{width:19px;height:19px;display:grid;place-items:center}
+.gtag svg{width:17px;height:17px}
+
+/* 来源切换与服务器分组 */
+.srcseg{height:38px;margin:8px 6px 0;display:flex;padding:3px;border-radius:var(--r-sm);background:var(--raised);border:1px solid var(--hairline)}
+.srcseg span{flex:1;display:grid;place-items:center;border-radius:7px;font-size:13px;font-weight:500;color:var(--text2)}
+.srcseg span.on{background:var(--overlay);color:var(--text);box-shadow:var(--e1)}
+.srcname{font-size:11.5px;color:var(--text3);padding:7px 16px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rail.tall{height:660px}
+.srcicon{height:42px;margin:8px 11px 0;display:grid;place-items:center;border-radius:var(--r-sm);background:var(--raised);border:1px solid var(--hairline)}
+.srvavatar{width:20px;height:20px;border-radius:50%;background:var(--raised);border:1px solid var(--hairline);display:grid;place-items:center;font-size:10.5px;font-weight:700;color:var(--text2);flex:none}
+.srvavatar.on{background:var(--accent-soft);border-color:rgba(232,180,95,.5);color:var(--accent)}
+.rowflex{display:flex;gap:16px;align-items:flex-start}
+.srcmenu{width:252px;background:var(--overlay);border:1px solid var(--hairline);border-radius:var(--r-sm);box-shadow:var(--e3);padding:6px}
+.srcmenu .mi{height:46px;display:flex;align-items:center;gap:10px;padding:0 8px;border-radius:var(--r-xs);font-size:13.5px}
+.srcmenu .mi .ck{width:18px;display:grid;place-items:center;color:var(--accent);flex:none}
+.srcmenu .mi .ck svg{width:15px;height:15px}
+.srcmenu .mi .nm{font-size:13.5px;font-weight:500}
+.srcmenu .mi .ad{font-size:11px;color:var(--text3)}
+.srcmenu .sep{height:1px;background:var(--hairline);margin:6px 4px}
+.srcmenu .add{height:38px;display:flex;align-items:center;gap:8px;padding:0 8px;font-size:13px;color:var(--text2)}
+
+/* 现状对照 */
+.compare{display:flex;gap:20px;padding:20px;align-items:flex-start;flex-wrap:wrap}
+.cmp-col{flex:1;min-width:300px}
+.cmp-t{font-size:12px;color:var(--text2);margin-bottom:8px}
+.oldfield{height:var(--control);display:flex;align-items:center;padding:0 12px;border-radius:var(--r-sm);background:var(--raised);
+  border:1px solid var(--hairline);font-size:13.5px;color:var(--text)}
+.oldrow{display:flex;align-items:center;gap:16px;min-height:64px;padding:12px 16px;background:var(--surface);border:1px solid var(--hairline);border-radius:var(--r-md)}
+.annot{font-size:12px;color:var(--warn);margin-top:10px;line-height:1.5}
+.annot b{font-weight:600}
+.mini{width:224px;height:330px}
+</style>
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-hist" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 5v4h4"/><path d="M12 8v4l3 2"/></symbol>
+  <symbol id="i-movie" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M8 3l4 3 4-3"/></symbol>
+  <symbol id="i-coll" viewBox="0 0 24 24"><rect x="3" y="7" width="12" height="12" rx="2"/><path d="M8 4h11a2 2 0 0 1 2 2v11"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.6 13.4 12 22l-9-9V4h9z"/><path d="M7.5 7.5h.01"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01" stroke-width="2.6"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2.4"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M5 12l6-6M5 12l6 6"/></symbol>
+  <symbol id="i-top" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></symbol>
+  <symbol id="i-side" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-nav" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+</svg>
+<div class="wrap">
+  <h1>MeowFlix 设计方案 · 侧边导航栏设置</h1>
+  <p class="sub">按 LUMEN dark_gold 实值绘制（canvas #0F0F0F / surface #161616 / 铜金 #E8B45F）。核心：新增「导航」设置分类，把入口顺序、类型快捷入口、搜索框、启动状态变成可配置项；不做图标、颜色、宽度这类装饰项。</p>
+
+  <h2>一、设置入口：新增「导航」分类</h2>
+  <p class="note">「导航布局」现在埋在「通用 → 界面」第 6 行，「侧边栏类型」在「库」里且不生效。两者都属于导航，合并成一个分类，插在「通用」之后。分类从 8 张变 9 张，卡片高度与间距不变。</p>
+  <div class="label">① 设置首页（节选）</div>
+  <div class="panel">
+    <div class="cats">
+      <div class="cat"><div class="tile"><svg><use href="#i-set"/></svg></div><div><div class="ct">通用</div><div class="cd">界面、语言、日志、托盘</div></div><svg class="chev"><use href="#i-right"/></svg></div>
+      <div class="cat new"><div class="tile"><svg><use href="#i-nav"/></svg></div><div><div class="ct">导航<span class="tagnew">新增</span></div><div class="cd">位置、入口、类型快捷入口</div></div><svg class="chev"><use href="#i-right"/></svg></div>
+      <div class="cat"><div class="tile"><svg><use href="#i-movie"/></svg></div><div><div class="ct">播放</div><div class="cd">播放器、路径映射、字幕</div></div><svg class="chev"><use href="#i-right"/></svg></div>
+    </div>
+    <div class="cap">「通用」里的「导航布局」行删除，「库」里的「侧边栏类型」文本框删除，两处都迁移到新分类。</div>
+  </div>
+
+  <h2>二、「导航」设置页</h2>
+  <p class="note">三组：布局（2 项）、入口（一张可拖拽的列表）、侧边栏元素（2 项）。控件列统一 320 宽，行最小高 64，与现有设置页的栅格一致。</p>
+
+  <div class="label">② 整页</div>
+  <div class="panel setpage">
+    <div class="sp-head"><svg class="bk"><use href="#i-back"/></svg><span class="root">设置</span><svg class="sep" style="width:14px;height:14px"><use href="#i-right"/></svg><span class="cur">导航</span></div>
+    <div class="sp-body">
+      <div class="sec">
+        <div class="sec-t">布局</div>
+        <div class="card">
+          <div class="row">
+            <div class="rt"><div class="rl">导航位置</div><div class="rh">顶部栏把入口横排，适合宽窗口；侧边栏把入口竖排，货架区更宽</div></div>
+            <div class="ctlcol"><div class="seg2"><span><svg><use href="#i-top"/></svg>顶部</span><span class="on"><svg><use href="#i-side"/></svg>侧边</span></div></div>
+          </div>
+          <div class="row">
+            <div class="rt"><div class="rl">启动时</div><div class="rh">标题栏的菜单按钮随时可折叠；这里只决定下次打开时的状态</div></div>
+            <div class="ctlcol"><div class="seg2"><span class="on">展开</span><span>折叠</span></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-t">入口</div>
+        <div class="card">
+          <div class="erow"><svg class="grip"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-home"/></svg></span><span class="en">首页</span><span class="eb">固定</span><div class="tail"><svg class="lock"><use href="#i-lock"/></svg></div></div>
+          <div class="erow"><svg class="grip"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-hist"/></svg></span><span class="en">最近添加</span><div class="tail"><span class="sw"></span></div></div>
+          <div class="erow"><svg class="grip"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-movie"/></svg></span><span class="en">电影</span><div class="tail"><span class="sw"></span></div></div>
+          <div class="erow"><svg class="grip"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-tv"/></svg></span><span class="en">剧集</span><div class="tail"><span class="sw"></span></div></div>
+          <div class="erow"><svg class="grip"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-coll"/></svg></span><span class="en">合集</span><div class="tail"><span class="sw"></span></div></div>
+          <div class="erow dis"><svg class="grip"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-search"/></svg></span><span class="en">搜索</span><span class="eb">由搜索框提供</span><div class="tail"><svg class="lock"><use href="#i-lock"/></svg></div></div>
+        </div>
+        <div class="hint">拖拽调整顺序；关闭的入口不在侧边栏显示。首页固定在首位，设置固定在底部，都不能关。源不支持的入口（例如未启用合集）显示为禁用，不隐藏。</div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-t">侧边栏元素</div>
+        <div class="card">
+          <div class="row">
+            <div class="rt"><div class="rl">搜索框</div><div class="rh">关闭后「搜索」回到入口列表里，侧边栏顶部不再有输入框</div></div>
+            <div class="ctlcol"><span class="sw"></span></div>
+          </div>
+          <div class="row">
+            <div class="rt"><div class="rl">类型快捷入口</div><div class="rh">最多 8 个，取自本地库的刮削类型；Emby 源下没有类型数据时整行禁用</div></div>
+            <div class="ctlcol"><div class="msel"><span class="mt">动作、科幻、动画</span><span class="mc">3 / 8</span><svg><use href="#i-chev"/></svg></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">底部仍是共用的保存条（未保存提示 / 重新加载 / 保存），本页只在有改动时激活。</div>
+  </div>
+
+  <div class="label">③ 类型快捷入口：多选下拉展开态（替换逗号文本框）</div>
+  <div class="panel setpage">
+    <div class="sp-body" style="padding-top:20px">
+      <div class="sec">
+        <div class="sec-t">侧边栏元素</div>
+        <div class="card over">
+          <div class="row">
+            <div class="rt"><div class="rl">搜索框</div><div class="rh">关闭后「搜索」回到入口列表里</div></div>
+            <div class="ctlcol"><span class="sw"></span></div>
+          </div>
+          <div class="row top">
+            <div class="rt"><div class="rl">类型快捷入口</div><div class="rh">最多 8 个，取自本地库的刮削类型</div></div>
+            <div class="ctlcol" style="position:relative">
+              <div class="msel open"><span class="mt">动作、科幻、动画</span><span class="mc">3 / 8</span><svg><use href="#i-chev"/></svg></div>
+              <div class="pop float">
+                <div class="psearch"><svg style="width:14px;height:14px"><use href="#i-search"/></svg>筛选类型</div>
+                <div class="pi on"><span class="cb"><svg style="width:11px;height:11px"><use href="#i-check"/></svg></span>动作<span class="n">214</span></div>
+                <div class="pi on"><span class="cb"><svg style="width:11px;height:11px"><use href="#i-check"/></svg></span>科幻<span class="n">168</span></div>
+                <div class="pi on"><span class="cb"><svg style="width:11px;height:11px"><use href="#i-check"/></svg></span>动画<span class="n">96</span></div>
+                <div class="pi"><span class="cb"></span>剧情<span class="n">312</span></div>
+                <div class="pi"><span class="cb"></span>冒险<span class="n">141</span></div>
+                <div class="pi"><span class="cb"></span>喜剧<span class="n">127</span></div>
+                <div class="pfoot">已选 <b>3</b> / 8<span style="margin-left:auto">按选择顺序显示</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div style="height:336px"></div>
+    <div class="cap">下拉与触发器同宽（320），贴在触发器下方 6px；最多 8 个，选满后其余项变禁用而不是消失。数量来自扩展后的 <code>/api/local/genres</code>（见方案 §4.3）。</div>
+  </div>
+
+  <div class="label">④ 入口列表：拖拽中</div>
+  <div class="panel setpage">
+    <div class="sp-body" style="padding-top:20px">
+      <div class="sec">
+        <div class="sec-t">入口</div>
+        <div class="card">
+          <div class="erow"><svg class="grip"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-home"/></svg></span><span class="en">首页</span><span class="eb">固定</span><div class="tail"><svg class="lock"><use href="#i-lock"/></svg></div></div>
+          <div class="erow"><svg class="grip"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-hist"/></svg></span><span class="en">最近添加</span><div class="tail"><span class="sw"></span></div></div>
+          <div class="erow drag"><svg class="grip" style="color:var(--accent)"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-movie"/></svg></span><span class="en">电影</span><div class="tail"><span class="sw"></span></div></div>
+          <div class="dropline"></div>
+          <div class="erow"><svg class="grip"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-tv"/></svg></span><span class="en">剧集</span><div class="tail"><span class="sw"></span></div></div>
+          <div class="erow"><svg class="grip"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-coll"/></svg></span><span class="en">合集</span><div class="tail"><span class="sw"></span></div></div>
+        </div>
+        <div class="hint">被拖的行抬起（overlay 底 + e2 阴影 + 铜金描边），落点用 2px 铜金线标出；松手即写草稿，保存后生效。首页不可拖出首位。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="label">⑤ 禁用态：源不支持的入口、Emby 源下的类型行</div>
+  <div class="panel setpage">
+    <div class="sp-body" style="padding-top:20px">
+      <div class="sec">
+        <div class="sec-t">入口 / 侧边栏元素</div>
+        <div class="card">
+          <div class="erow dis"><svg class="grip"><use href="#i-grip"/></svg><span class="eic"><svg><use href="#i-coll"/></svg></span><span class="en">合集</span><span class="eb">当前来源不支持</span><div class="tail"><span class="sw off"></span></div></div>
+          <div class="row dis">
+            <div class="rt"><div class="rl">类型快捷入口</div><div class="rh">当前来源不提供类型（Emby 声明 genres: false）；切回本地库后可用</div></div>
+            <div class="ctlcol"><div class="msel"><span class="mt" style="color:var(--text3)">未选择</span><span class="mc">0 / 8</span><svg><use href="#i-chev"/></svg></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">禁用项留在列表里并写明原因，不隐藏（规范 §3.11）；开关与下拉都不可点。</div>
+  </div>
+
+  <div class="label">⑥ 窄窗口（行宽 &lt; 560，控件落到标签下方）</div>
+  <div class="panel setpage narrow" style="width:560px">
+    <div class="sp-body" style="padding-top:20px">
+      <div class="sec">
+        <div class="sec-t">布局</div>
+        <div class="card">
+          <div class="row">
+            <div class="rt"><div class="rl">导航位置</div><div class="rh">顶部栏适合宽窗口；侧边栏货架区更宽</div></div>
+            <div class="ctlcol"><div class="seg2"><span><svg><use href="#i-top"/></svg>顶部</span><span class="on"><svg><use href="#i-side"/></svg>侧边</span></div></div>
+          </div>
+          <div class="row">
+            <div class="rt"><div class="rl">类型快捷入口</div><div class="rh">最多 8 个</div></div>
+            <div class="ctlcol"><div class="msel"><span class="mt">动作、科幻、动画</span><span class="mc">3 / 8</span><svg><use href="#i-chev"/></svg></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>三、侧边栏渲染结果</h2>
+  <p class="note">设置改的是内容与顺序，视觉语言不变：3px 铜金条 + 中性填充的选中态、42px 行高、12px 分组标题。类型入口用 web 端同款标签图标，折叠态整组隐藏（与 web 端一致）。</p>
+  <div class="label">⑦ 展开 224 / 折叠 72 / 精简（关搜索框、关合集、关类型）</div>
+  <div class="panel">
+    <div class="rails">
+      <div class="railwrap">
+        <div class="railcap">展开 · 224</div>
+        <div class="rail">
+          <div class="rsearch"><svg><use href="#i-search"/></svg><span>搜索</span></div>
+          <div class="rsec">媒体库</div>
+          <div class="rlist">
+            <div class="ritem on"><div class="bar"><i></i></div><div class="gap"></div><div class="fill"><svg><use href="#i-home"/></svg><span>首页</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-hist"/></svg><span>最近添加</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-movie"/></svg><span>电影</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-tv"/></svg><span>剧集</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-coll"/></svg><span>合集</span></div></div>
+            <div class="rsec" style="padding-top:18px">类型</div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><span class="gtag"><svg><use href="#i-tag"/></svg></span><span>动作</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><span class="gtag"><svg><use href="#i-tag"/></svg></span><span>科幻</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><span class="gtag"><svg><use href="#i-tag"/></svg></span><span>动画</span></div></div>
+          </div>
+          <div class="rfoot"><div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-set"/></svg><span>设置</span></div></div></div>
+        </div>
+      </div>
+
+      <div class="railwrap">
+        <div class="railcap">折叠 · 72</div>
+        <div class="rail col">
+          <div class="rsearch"><svg><use href="#i-search"/></svg><span>搜索</span></div>
+          <div class="rlist" style="padding-top:12px">
+            <div class="ritem on"><div class="bar"><i></i></div><div class="gap"></div><div class="fill"><svg><use href="#i-home"/></svg><span>首页</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-hist"/></svg><span>最近添加</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-movie"/></svg><span>电影</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-tv"/></svg><span>剧集</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-coll"/></svg><span>合集</span></div></div>
+          </div>
+          <div class="rfoot"><div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-set"/></svg><span>设置</span></div></div></div>
+        </div>
+      </div>
+
+      <div class="railwrap">
+        <div class="railcap">精简 · 搜索框 / 合集 / 类型都关</div>
+        <div class="rail">
+          <div class="rsec" style="padding-top:0">媒体库</div>
+          <div class="rlist">
+            <div class="ritem on"><div class="bar"><i></i></div><div class="gap"></div><div class="fill"><svg><use href="#i-home"/></svg><span>首页</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-hist"/></svg><span>最近添加</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-movie"/></svg><span>电影</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-tv"/></svg><span>剧集</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-search"/></svg><span>搜索</span></div></div>
+          </div>
+          <div class="rfoot"><div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-set"/></svg><span>设置</span></div></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">折叠态类型分组整组隐藏：72px 放不下文字，web 端也是这么处理的；展开后类型入口才出现。搜索框关闭时「搜索」条目回到列表，避免功能消失。</div>
+  </div>
+
+  <h2>四、媒体服务器（Emby / Jellyfin）来源下的侧边栏</h2>
+  <p class="note">来源切换放在侧栏顶部、搜索框下方（与 web 端 <code>.source-switch</code> 的位置一致）：两段分段「本地库 / 服务器」。当前来源决定哪些元素出现——Emby 源在能力上声明 <code>genres: false</code>，所以没有类型分组；服务器 ≥ 2 台时多出一个「服务器」分组。入口顺序与开关是全局配置，两个来源共用一套。</p>
+  <div class="label">⑧ 本地库展开 / Emby 展开 / Emby 折叠（来源收成图标，点击弹出菜单）</div>
+  <div class="panel">
+    <div class="rails">
+      <div class="railwrap">
+        <div class="railcap">本地库 · 展开</div>
+        <div class="rail tall">
+          <div class="rsearch"><svg><use href="#i-search"/></svg><span>搜索</span></div>
+          <div class="srcseg"><span class="on">本地库</span><span>服务器</span></div>
+          <div class="rsec">媒体库</div>
+          <div class="rlist">
+            <div class="ritem on"><div class="bar"><i></i></div><div class="gap"></div><div class="fill"><svg><use href="#i-home"/></svg><span>首页</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-hist"/></svg><span>最近添加</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-movie"/></svg><span>电影</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-tv"/></svg><span>剧集</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-coll"/></svg><span>合集</span></div></div>
+            <div class="rsec" style="padding-top:18px">类型</div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><span class="gtag"><svg><use href="#i-tag"/></svg></span><span>动作</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><span class="gtag"><svg><use href="#i-tag"/></svg></span><span>科幻</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><span class="gtag"><svg><use href="#i-tag"/></svg></span><span>动画</span></div></div>
+          </div>
+          <div class="rfoot"><div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-set"/></svg><span>设置</span></div></div></div>
+        </div>
+      </div>
+
+      <div class="railwrap">
+        <div class="railcap">Emby · 展开</div>
+        <div class="rail tall">
+          <div class="rsearch"><svg><use href="#i-search"/></svg><span>搜索</span></div>
+          <div class="srcseg"><span>本地库</span><span class="on">服务器</span></div>
+          <div class="srcname">当前：客厅 Emby</div>
+          <div class="rsec">媒体库</div>
+          <div class="rlist">
+            <div class="ritem on"><div class="bar"><i></i></div><div class="gap"></div><div class="fill"><svg><use href="#i-home"/></svg><span>首页</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-hist"/></svg><span>最近添加</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-movie"/></svg><span>电影</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-tv"/></svg><span>剧集</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-coll"/></svg><span>合集</span></div></div>
+            <div class="rsec" style="padding-top:18px">服务器</div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><span class="srvavatar on">E</span><span>客厅 Emby</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><span class="srvavatar">J</span><span>NAS Jellyfin</span></div></div>
+          </div>
+          <div class="rfoot"><div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-set"/></svg><span>设置</span></div></div></div>
+        </div>
+      </div>
+
+      <div class="railwrap">
+        <div class="railcap">Emby · 折叠 + 来源菜单</div>
+        <div class="rowflex">
+          <div class="rail col tall">
+            <div class="rsearch"><svg><use href="#i-search"/></svg><span>搜索</span></div>
+            <div class="srcicon"><span class="srvavatar on">E</span></div>
+            <div class="rlist" style="padding-top:12px">
+              <div class="ritem on"><div class="bar"><i></i></div><div class="gap"></div><div class="fill"><svg><use href="#i-home"/></svg><span>首页</span></div></div>
+              <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-hist"/></svg><span>最近添加</span></div></div>
+              <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-movie"/></svg><span>电影</span></div></div>
+              <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-tv"/></svg><span>剧集</span></div></div>
+              <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-coll"/></svg><span>合集</span></div></div>
+            </div>
+            <div class="rfoot"><div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-set"/></svg><span>设置</span></div></div></div>
+          </div>
+          <div class="srcmenu">
+            <div class="mi"><span class="ck"></span><span class="srvavatar">L</span><div><div class="nm">本地库</div><div class="ad">刮削索引 · 466 项</div></div></div>
+            <div class="sep"></div>
+            <div class="mi"><span class="ck"><svg><use href="#i-check"/></svg></span><span class="srvavatar on">E</span><div><div class="nm">客厅 Emby</div><div class="ad">192.168.1.20:8096</div></div></div>
+            <div class="mi"><span class="ck"></span><span class="srvavatar">J</span><div><div class="nm">NAS Jellyfin</div><div class="ad">192.168.1.30:8096</div></div></div>
+            <div class="sep"></div>
+            <div class="add"><svg><use href="#i-plus"/></svg>添加服务器…</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">分段只有两个来源；「服务器」分组 ≥ 2 台才出现（与 web 端一致），只有 1 台时靠分段下方这行 12px 的服务器名让用户知道连的是哪台。折叠态放不下分段，来源收成一个图标按钮，点击弹出与顶栏同款的来源菜单——web 端折叠态是直接隐藏来源切换，这里保留入口。服务器行不用导航选中态，当前服务器用铜金头像区分。</div>
+  </div>
+
+  <h2>五、现状对照：三个已经存在的问题</h2>
+  <div class="panel">
+    <div class="compare">
+      <div class="cmp-col">
+        <div class="cmp-t">现状 · 设置页「库」里的「侧边栏类型」</div>
+        <div class="oldrow">
+          <div class="rt"><div class="rl">侧边栏类型</div><div class="rh">用逗号分隔；留空自动选择</div></div>
+          <div class="oldfield" style="width:220px">动作, 剧情</div>
+        </div>
+        <div class="annot"><b>设置了不生效。</b>配置项、文档、i18n 都在，但 Flutter 的 SideNav 没有任何类型入口渲染；只有 web 端实现了（<code>library-core.js</code> 的 renderSideGenres）。</div>
+      </div>
+      <div class="cmp-col">
+        <div class="cmp-t">现状 · 侧边栏</div>
+        <div class="rail mini">
+          <div class="rsearch"><svg><use href="#i-search"/></svg><span>搜索</span></div>
+          <div class="rsec">媒体库</div>
+          <div class="rlist">
+            <div class="ritem on"><div class="bar"><i></i></div><div class="gap"></div><div class="fill"><svg><use href="#i-home"/></svg><span>首页</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-hist"/></svg><span>最近添加</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-movie"/></svg><span>电影</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-tv"/></svg><span>剧集</span></div></div>
+            <div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-coll"/></svg><span>合集</span></div></div>
+          </div>
+          <div class="rfoot"><div class="ritem"><div class="bar"></div><div class="gap"></div><div class="fill"><svg><use href="#i-set"/></svg><span>设置</span></div></div></div>
+        </div>
+        <div class="annot"><b>入口顺序写死</b>（<code>const preferred</code>），<b>折叠状态不持久化</b>（每次启动都是展开），<b>类型分组缺失</b>。</div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

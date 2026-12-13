@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -25,6 +26,10 @@ type session struct {
 	queue     []string
 	index     int
 	startTick int64
+
+	// firstStart carries the first item's outcome to a waiting Play(); buffered
+	// so a cast-started session (nobody waiting) never blocks.
+	firstStart chan error
 
 	mu          sync.Mutex
 	handle      player.Handle
@@ -87,13 +92,16 @@ func (s *session) playItem(itemID string, startTick int64) int {
 	item, dec, err := s.resolve(itemID)
 	if err != nil {
 		log.Error("resolve failed", slog.String("err", err.Error()))
+		s.signalStart(err)
 		return +1 // skip to next item rather than stalling the queue
 	}
 	dec = s.finalizeOpenlist(log, item, dec)
 
 	pl, ok := s.ctrl.opts.Players.Select(dec.MediaPath)
 	if !ok {
+		err := fmt.Errorf("no player available for %s", dec.Method)
 		log.Error("no player available for media", slog.String("path", dec.MediaPath))
+		s.signalStart(err)
 		return 0
 	}
 
@@ -108,6 +116,7 @@ func (s *session) playItem(itemID string, startTick int64) int {
 	handle, err := pl.Start(s.ctx, req)
 	if err != nil {
 		log.Error("player start failed", slog.String("err", err.Error()))
+		s.signalStart(err)
 		return 0
 	}
 	log.Info("playing", slog.String("method", dec.Method.String()),
@@ -118,7 +127,20 @@ func (s *session) playItem(itemID string, startTick int64) int {
 	s.paused = false
 	s.mu.Unlock()
 	s.setHandle(handle)
+	s.signalStart(nil)
 	return s.reportUntilExit(item, dec, handle, req.StartSec)
+}
+
+// signalStart reports the first item's outcome to a Play() waiting on it. Only
+// the first report counts; later queue items run with nobody listening.
+func (s *session) signalStart(err error) {
+	if s.firstStart == nil {
+		return
+	}
+	select {
+	case s.firstStart <- err:
+	default:
+	}
 }
 
 // resolve fetches playback info and runs the resolver decision for itemID.
@@ -288,6 +310,7 @@ func (s *session) nowPlaying() *NowPlaying {
 			np.Position, np.Duration = pos, dur
 		}
 	}
+	np.Paused = s.isPaused()
 	return np
 }
 

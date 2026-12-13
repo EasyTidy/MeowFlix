@@ -5,10 +5,16 @@ package daemon
 // the running server without touching the config (it resets on restart).
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -41,13 +47,20 @@ func (d *Daemon) EmbyServers() (ui.EmbyServersStatus, error) {
 	// The settings page is usable before the first valid config was loaded
 	// (no file, invalid YAML). A nil dereference here used to drop the
 	// connection and show an empty list.
-	configAddress := ""
+	configAddress, configType := "", "emby"
 	if cfg := d.config(); cfg != nil {
 		configAddress = cfg.Server.Address
+		if cfg.Server.Type != "" {
+			configType = string(cfg.Server.Type)
+		}
 	}
 	out := ui.EmbyServersStatus{
 		ActiveID: active, CurrentID: d.currentServer.Load(), Servers: []ui.EmbyServerInfo{},
 		ConfigAddress: configAddress,
+		ConfigType:    configType,
+	}
+	if configAddress != "" {
+		out.ConfigName = d.EmbyServerName(0)
 	}
 	for _, s := range list {
 		out.Servers = append(out.Servers, ui.EmbyServerInfo{
@@ -327,6 +340,191 @@ func (d *Daemon) embyServerFields(id int64) (address, typ, user, pass, key, devi
 	return srv.Address, srv.Type, srv.Username, srv.Password, srv.APIKey, srv.DeviceName, srv.SkipTLSVerify
 }
 
+var icoPNGMagic = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+
+// decodeICO converts an ICO file to PNG: a PNG payload is returned as-is, a
+// BMP payload is expanded to NRGBA and re-encoded. Only uncompressed 24/32bpp
+// entries are supported, which is what Emby and Jellyfin ship.
+func decodeICO(data []byte) ([]byte, error) {
+	if len(data) >= 8 && bytes.Equal(data[:8], icoPNGMagic) {
+		return data, nil
+	}
+	if len(data) < 22 {
+		return nil, errors.New("ico: truncated header")
+	}
+	if binary.LittleEndian.Uint16(data[2:]) != 1 {
+		return nil, errors.New("ico: not an icon file")
+	}
+	count := int(binary.LittleEndian.Uint16(data[4:]))
+	if count == 0 || len(data) < 6+count*16 {
+		return nil, errors.New("ico: no entries")
+	}
+	best, bestArea := -1, -1
+	for i := 0; i < count; i++ {
+		off := 6 + i*16
+		w, h := int(data[off]), int(data[off+1])
+		if w == 0 {
+			w = 256
+		}
+		if h == 0 {
+			h = 256
+		}
+		size := int(binary.LittleEndian.Uint32(data[off+8:]))
+		pos := int(binary.LittleEndian.Uint32(data[off+12:]))
+		if w*h <= bestArea || size <= 0 || pos < 0 || pos+size > len(data) {
+			continue
+		}
+		best, bestArea = i, w*h
+	}
+	if best < 0 {
+		return nil, errors.New("ico: no usable entry")
+	}
+	off := 6 + best*16
+	size := int(binary.LittleEndian.Uint32(data[off+8:]))
+	pos := int(binary.LittleEndian.Uint32(data[off+12:]))
+	payload := data[pos : pos+size]
+	if len(payload) >= 8 && bytes.Equal(payload[:8], icoPNGMagic) {
+		return payload, nil
+	}
+	return decodeICOBitmap(payload)
+}
+
+func decodeICOBitmap(d []byte) ([]byte, error) {
+	if len(d) < 40 {
+		return nil, errors.New("ico: truncated bitmap header")
+	}
+	headerSize := int(binary.LittleEndian.Uint32(d[0:]))
+	if headerSize < 40 || len(d) < headerSize {
+		return nil, errors.New("ico: unsupported bitmap header")
+	}
+	width := int(int32(binary.LittleEndian.Uint32(d[4:])))
+	height2 := int(int32(binary.LittleEndian.Uint32(d[8:])))
+	bpp := int(binary.LittleEndian.Uint16(d[14:]))
+	if width <= 0 || height2 <= 0 || height2%2 != 0 {
+		return nil, errors.New("ico: invalid bitmap size")
+	}
+	if compression := binary.LittleEndian.Uint32(d[16:]); compression != 0 {
+		return nil, errors.New("ico: compressed bitmaps are unsupported")
+	}
+	if bpp != 24 && bpp != 32 {
+		return nil, fmt.Errorf("ico: unsupported depth %d", bpp)
+	}
+	height := height2 / 2
+	rowSize := ((width*bpp + 31) / 32) * 4
+	pixelStart := headerSize
+	if bpp <= 8 {
+		used := int(binary.LittleEndian.Uint32(d[32:]))
+		if used == 0 {
+			used = 256
+		}
+		pixelStart += used * 4
+	}
+	if len(d) < pixelStart+rowSize*height {
+		return nil, errors.New("ico: truncated bitmap pixels")
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, width, height))
+	anyAlpha := false
+	for y := 0; y < height; y++ {
+		row := pixelStart + (height-1-y)*rowSize
+		for x := 0; x < width; x++ {
+			i := row + x*bpp/8
+			var r, g, b, a byte
+			if bpp == 32 {
+				b, g, r, a = d[i], d[i+1], d[i+2], d[i+3]
+			} else {
+				b, g, r, a = d[i], d[i+1], d[i+2], 255
+			}
+			if a != 0 {
+				anyAlpha = true
+			}
+			img.SetNRGBA(x, y, color.NRGBA{R: r, G: g, B: b, A: a})
+		}
+	}
+	// Legacy favicons keep transparency in the AND mask and leave the alpha
+	// channel at zero; treating those as opaque beats a blank icon.
+	if !anyAlpha {
+		for i := 3; i < len(img.Pix); i += 4 {
+			img.Pix[i] = 255
+		}
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+type serverNameEntry struct {
+	name    string
+	address string
+	at      time.Time
+}
+
+var embyNameCache = struct {
+	sync.Mutex
+	m map[int64]serverNameEntry
+}{m: map[int64]serverNameEntry{}}
+
+const serverNameTTL = 10 * time.Minute
+
+// EmbyServerName returns the friendly server name from /System/Info/Public,
+// cached per server for a few minutes. It returns "" when the server cannot
+// be reached; callers then fall back to the address.
+func (d *Daemon) EmbyServerName(id int64) string {
+	address, _, _, _, _, _, skip := d.embyServerFields(id)
+	if address == "" {
+		return ""
+	}
+	embyNameCache.Lock()
+	if e, ok := embyNameCache.m[id]; ok && e.address == address {
+		// A failed lookup is cached briefly too: an offline server must not
+		// stall every server-list request for the full timeout.
+		ttl := serverNameTTL
+		if e.name == "" {
+			ttl = time.Minute
+		}
+		if time.Since(e.at) < ttl {
+			embyNameCache.Unlock()
+			return e.name
+		}
+	}
+	embyNameCache.Unlock()
+
+	tr := &http.Transport{}
+	if skip {
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // opt-in per server
+	}
+	hc := &http.Client{Timeout: 2 * time.Second, Transport: tr}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	remember := func(name string) string {
+		embyNameCache.Lock()
+		embyNameCache.m[id] = serverNameEntry{name: name, address: address, at: time.Now()}
+		embyNameCache.Unlock()
+		return name
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(address, "/")+"/System/Info/Public", nil)
+	if err != nil {
+		return remember("")
+	}
+	req.Header.Set("User-Agent", "MeowFlix")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return remember("")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return remember("")
+	}
+	var out struct {
+		ServerName string `json:"ServerName"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return remember("")
+	}
+	return remember(strings.TrimSpace(out.ServerName))
+}
+
 // EmbyServerImage returns a server's branding splashscreen, or the signed-in
 // user's avatar, whichever the server actually has.
 func (d *Daemon) EmbyServerImage(id int64) ([]byte, string, error) {
@@ -388,12 +586,18 @@ func (d *Daemon) EmbyServerImage(id int64) ([]byte, string, error) {
 		embyAvatarCache.Unlock()
 		return data, ct, nil
 	}
-	if data, ct, err := fetch("/Branding/Splashscreen"); err == nil {
-		return save(data, ct)
-	}
 	if uid := client.UserID(); uid != "" {
 		if data, ct, err := fetch("/Users/" + uid + "/Images/Primary"); err == nil {
 			return save(data, ct)
+		}
+	}
+	if data, ct, err := fetch("/Branding/Splashscreen"); err == nil {
+		return save(data, ct)
+	}
+	// Emby/Jellyfin favicons are ICO; convert them to PNG the UI can decode.
+	if data, _, err := fetch("/favicon.ico"); err == nil {
+		if converted, derr := decodeICO(data); derr == nil {
+			return save(converted, "image/png")
 		}
 	}
 	return nil, "", errors.New("没有可用的服务器图片")

@@ -15,6 +15,11 @@ const (
 	KindMovie   Kind = "movie"
 	KindSeries  Kind = "series"
 	KindEpisode Kind = "episode"
+
+	// KindAny matches movies and series together. It is not a stored value; the
+	// query layer expands it to `kind IN ('movie','series')` so the merged
+	// "全部影片" browse page gets a correct total and pagination from one query.
+	KindAny Kind = "any"
 )
 
 // MatchState records how an item was matched against TMDB.
@@ -40,30 +45,32 @@ type Library struct {
 // Item is one movie, series or episode in the index. Paths holds every file
 // of that item (multi-version), best quality first.
 type Item struct {
-	ID        int64      `json:"id"`
-	LibraryID int64      `json:"library_id"`
-	Key       string     `json:"key"`
-	Kind      Kind       `json:"kind"`
-	Title     string     `json:"title"`
-	Year      int        `json:"year,omitempty"`
-	EndYear   int        `json:"end_year,omitempty"`
-	Status    string     `json:"status,omitempty"` // TMDB tv status: Returning Series / Ended / ...
-	Season    int        `json:"season,omitempty"`
-	Episode   int        `json:"episode,omitempty"`
-	SeriesKey string     `json:"series_key,omitempty"`
-	Paths     []string   `json:"paths"`
-	TMDBID    int64      `json:"tmdb_id,omitempty"`
-	Overview  string     `json:"overview,omitempty"`
-	Poster    string     `json:"poster,omitempty"`   // TMDB path, e.g. /abc.jpg
-	Backdrop  string     `json:"backdrop,omitempty"` // TMDB path
-	Logo      string     `json:"logo,omitempty"`     // TMDB title logo path (transparent PNG)
-	Rating    float64    `json:"rating,omitempty"`
-	Runtime   int        `json:"runtime,omitempty"` // minutes
-	Genres    []string   `json:"genres,omitempty"`
-	People    []Person   `json:"people,omitempty"`
-	State     MatchState `json:"match_state"`
-	Score     float64    `json:"match_score,omitempty"`
-	UpdatedAt time.Time  `json:"updated_at,omitempty"`
+	ID        int64    `json:"id"`
+	LibraryID int64    `json:"library_id"`
+	Key       string   `json:"key"`
+	Kind      Kind     `json:"kind"`
+	Title     string   `json:"title"`
+	Year      int      `json:"year,omitempty"`
+	EndYear   int      `json:"end_year,omitempty"`
+	Status    string   `json:"status,omitempty"` // TMDB tv status: Returning Series / Ended / ...
+	Season    int      `json:"season,omitempty"`
+	Episode   int      `json:"episode,omitempty"`
+	SeriesKey string   `json:"series_key,omitempty"`
+	Paths     []string `json:"paths"`
+	TMDBID    int64    `json:"tmdb_id,omitempty"`
+	Overview  string   `json:"overview,omitempty"`
+	Poster    string   `json:"poster,omitempty"`   // TMDB path, e.g. /abc.jpg
+	Backdrop  string   `json:"backdrop,omitempty"` // TMDB path
+	Logo      string   `json:"logo,omitempty"`     // TMDB title logo path (transparent PNG)
+	// Certification is the US film rating (PG-13, R, ...) or TV rating (TV-14).
+	Certification string     `json:"certification,omitempty"`
+	Rating        float64    `json:"rating,omitempty"`
+	Runtime       int        `json:"runtime,omitempty"` // minutes
+	Genres        []string   `json:"genres,omitempty"`
+	People        []Person   `json:"people,omitempty"`
+	State         MatchState `json:"match_state"`
+	Score         float64    `json:"match_score,omitempty"`
+	UpdatedAt     time.Time  `json:"updated_at,omitempty"`
 	// CreatedAt is when the row was first inserted; rescans keep it so
 	// "recently added" does not reshuffle on every scan.
 	CreatedAt time.Time `json:"created_at,omitempty"`
@@ -152,24 +159,41 @@ type Query struct {
 	CollectionID int64
 	Search       string
 	// Person matches cast/crew names instead of titles.
-	Person string
-	Genre  string
-	State        MatchState
-	Favorite     bool
-	Sort         Sort
-	Start        int
-	Limit        int
+	Person   string
+	Genre    string
+	State    MatchState
+	Favorite bool
+	// YearFrom / YearTo bound the release year (0 = no bound).
+	YearFrom int
+	YearTo   int
+	// RatingMin keeps items rated at least this high (0 = no bound).
+	RatingMin float64
+	// RuntimeMax keeps items no longer than this many minutes (0 = no bound).
+	RuntimeMax int
+	// PlayStatus filters by local watch state: unplayed | progress | played.
+	PlayStatus string
+	// Certification matches the US film/TV rating exactly (PG-13, TV-14...).
+	Certification string
+	Sort          Sort
+	// Dir flips the sort direction: "asc" or "desc" (empty keeps the default).
+	Dir string
+	// Exclude drops these item ids from the result (home cross-shelf dedupe).
+	Exclude []int64
+	Start   int
+	Limit   int
 }
 
 // Sort orders a listing.
 type Sort string
 
 const (
-	SortTitle    Sort = "title"
-	SortYear     Sort = "year"
-	SortRating   Sort = "rating"
-	SortUpdated  Sort = "updated"
-	SortSeasonEp Sort = "episode"
+	SortTitle      Sort = "title"
+	SortYear       Sort = "year"
+	SortRating     Sort = "rating"
+	SortUpdated    Sort = "updated"
+	SortSeasonEp   Sort = "episode"
+	SortRuntime    Sort = "runtime"
+	SortLastPlayed Sort = "lastplayed"
 )
 
 // Run is one scan/match pass.

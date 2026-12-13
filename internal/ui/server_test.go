@@ -13,10 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/agentskills"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/install"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
+	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
@@ -24,6 +27,18 @@ type fakeBackend struct {
 	path        string
 	imageBase   string
 	local       LocalLibrary // nil keeps /api/local/* answering 503
+	lib         mediaserver.Browser
+	traktHist   []trakt.HistoryItem
+	traktRates  []trakt.RatingItem
+	traktErr    error
+	playbackOn  bool
+	localNow    *playback.NowPlaying
+	localCmd    string
+	localPos    float64
+	skillsOn    bool
+	skills      []agentskills.Status
+	skillErr    error
+	skillCalls  []string
 	reloads     atomic.Int32
 	hub         *EventHub
 	statusCalls atomic.Int32
@@ -33,7 +48,8 @@ func (f *fakeBackend) Status(string) Status {
 	f.statusCalls.Add(1)
 	return Status{
 		APIVersion: APIVersion, Version: "1.2.3", State: "running",
-		Icon: "default", Theme: "dark", Language: "zh", Nav: "top",
+		Icon: "default", Theme: "dark_gold", Language: "zh", Nav: "top",
+		ImageCache: true, ImageCacheDays: 30,
 	}
 }
 
@@ -53,7 +69,7 @@ func (f *fakeBackend) CheckUpdate(context.Context) (*update.Result, error) {
 	return &update.Result{}, nil
 }
 func (f *fakeBackend) InstallUpdate(context.Context) error { return nil }
-func (f *fakeBackend) Library() mediaserver.Browser        { return nil }
+func (f *fakeBackend) Library() mediaserver.Browser        { return f.lib }
 func (f *fakeBackend) UserState() mediaserver.UserState    { return nil }
 func (f *fakeBackend) Player() Player                      { return nil }
 func (f *fakeBackend) InstallStatus() install.Status       { return install.Status{} }
@@ -71,19 +87,45 @@ func (f *fakeBackend) LocalImageBase() string {
 func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 	return config.LibraryConfig{GenreShelves: true}
 }
+func (f *fakeBackend) NavSettings() config.NavConfig           { return config.NavConfig{} }
 func (f *fakeBackend) LocalPlay(int64, LocalPlayOptions) error { return nil }
 func (f *fakeBackend) LocalStop() error                        { return nil }
-func (f *fakeBackend) LocalPlaystate(string, float64) error    { return nil }
-func (f *fakeBackend) LogTail(int) (string, error)             { return "line1\nline2", nil }
-func (f *fakeBackend) LocalWatched(int64, bool) error          { return nil }
-func (f *fakeBackend) LocalFavorite(int64, bool) error         { return nil }
-func (f *fakeBackend) TraktStatus() TraktStatus                { return TraktStatus{} }
-func (f *fakeBackend) TraktSaveSettings(string, string) error  { return nil }
-func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error) { return &TraktDevice{}, nil }
+func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
+	f.localCmd, f.localPos = command, position
+	return nil
+}
+func (f *fakeBackend) LogTail(int) (string, error)     { return "line1\nline2", nil }
+func (f *fakeBackend) LocalWatched(int64, bool) error  { return nil }
+func (f *fakeBackend) LocalFavorite(int64, bool) error { return nil }
+func (f *fakeBackend) LocalItemImages(context.Context, int64) ([]string, []string, error) {
+	return nil, nil, nil
+}
+func (f *fakeBackend) EditLocalItem(int64, string, int, string) error { return nil }
+func (f *fakeBackend) SetLocalItemImages(int64, string, string) error { return nil }
+func (f *fakeBackend) TraktStatus() TraktStatus                       { return TraktStatus{} }
+func (f *fakeBackend) TraktSaveSettings(string, string) error         { return nil }
+func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error)        { return &TraktDevice{}, nil }
 func (f *fakeBackend) TraktPollDevice(string) (TraktPoll, error) {
 	return TraktPoll{}, nil
 }
-func (f *fakeBackend) TraktDisconnect() error     { return nil }
+func (f *fakeBackend) TraktDisconnect() error { return nil }
+func (f *fakeBackend) TraktHistory(context.Context, int, int, bool) ([]trakt.HistoryItem, error) {
+	return f.traktHist, f.traktErr
+}
+func (f *fakeBackend) TraktRatings(context.Context, int, int, bool) ([]trakt.RatingItem, error) {
+	return f.traktRates, f.traktErr
+}
+func (f *fakeBackend) AgentPlaybackEnabled() bool            { return f.playbackOn }
+func (f *fakeBackend) LocalNowPlaying() *playback.NowPlaying { return f.localNow }
+func (f *fakeBackend) AgentSkillsEnabled() bool              { return f.skillsOn }
+func (f *fakeBackend) AgentSkills() []agentskills.Status     { return f.skills }
+func (f *fakeBackend) InstallAgentSkill(id string) (agentskills.Status, error) {
+	f.skillCalls = append(f.skillCalls, id)
+	if f.skillErr != nil {
+		return agentskills.Status{}, f.skillErr
+	}
+	return agentskills.Status{ID: id, Name: id, Detected: true, Installed: true}, nil
+}
 func (f *fakeBackend) ScrapeStatus() ScrapeStatus { return ScrapeStatus{} }
 func (f *fakeBackend) ScrapeStart(string) error   { return nil }
 func (f *fakeBackend) ScrapeCancel()              {}
@@ -189,13 +231,17 @@ func TestPutConfig(t *testing.T) {
 	}
 
 	valid := `{"server":{"enabled":true,"type":"emby","address":"http://emby:8096","api_key":"k"},"players":{"default":"mpv"},
-		"ui":{"enabled":true,"listen":"127.0.0.1:18096"},"update":{"enabled":true,"interval_hours":24}}`
+		"ui":{"enabled":true,"listen":"127.0.0.1:18096"},"update":{"enabled":true,"interval_hours":24},
+		"agent":{"playback":{"enabled":true}}}`
 	if code, body = do(t, "PUT", s.URL()+"api/config", valid, hdr); code != 200 {
 		t.Fatalf("valid config: %d %s", code, body)
 	}
 	raw, err := os.ReadFile(b.path)
 	if err != nil || !strings.Contains(string(raw), "address: http://emby:8096") {
 		t.Fatalf("config not written: %v %s", err, raw)
+	}
+	if !strings.Contains(string(raw), "agent:") {
+		t.Fatalf("agent section not written: %s", raw)
 	}
 	// A save that changes ui.listen answers first and reloads asynchronously.
 	for deadline := time.Now().Add(2 * time.Second); b.reloads.Load() == 0 && time.Now().Before(deadline); {

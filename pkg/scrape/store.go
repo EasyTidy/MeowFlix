@@ -1,7 +1,9 @@
 package scrape
 
 import (
+	"crypto/sha1"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,7 +18,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 11
+const schemaVersion = 12
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -49,6 +51,7 @@ CREATE TABLE IF NOT EXISTS items (
 	poster      TEXT NOT NULL DEFAULT '',
 	backdrop    TEXT NOT NULL DEFAULT '',
 	logo        TEXT NOT NULL DEFAULT '',
+	certification TEXT NOT NULL DEFAULT '',
 	rating      REAL NOT NULL DEFAULT 0,
 	runtime     INTEGER NOT NULL DEFAULT 0,
 	genres      TEXT NOT NULL DEFAULT '[]',
@@ -96,6 +99,11 @@ CREATE TABLE IF NOT EXISTS manual_collection_items (
 	item_id       INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
 	added_at      INTEGER NOT NULL,
 	PRIMARY KEY (collection_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS path_overrides (
+	path       TEXT PRIMARY KEY,
+	item_id    INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+	library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS scrape_runs (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -288,6 +296,11 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("scrape: migrate status: %w", err)
 	}
+	if _, err := db.Exec(`ALTER TABLE items ADD COLUMN certification TEXT NOT NULL DEFAULT ''`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		db.Close()
+		return nil, fmt.Errorf("scrape: migrate certification: %w", err)
+	}
 	if _, err := db.Exec(`ALTER TABLE items ADD COLUMN people TEXT NOT NULL DEFAULT '[]'`); err != nil &&
 		!strings.Contains(err.Error(), "duplicate column") {
 		db.Close()
@@ -473,14 +486,14 @@ func (s *Store) DeleteLibrary(id int64) error {
 // id stable, so local playback history and open detail pages survive rescans.
 var itemInsertSQL = `INSERT INTO items
 	(library_id, key, kind, title, year, end_year, status, season, episode, series_key, paths,
-	 tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
+	 tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
 	 collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, created_at)
-	VALUES (` + strings.Repeat("?,", 28) + `?)
+	VALUES (` + strings.Repeat("?,", 29) + `?)
 	ON CONFLICT(library_id, key) DO UPDATE SET
 		title=excluded.title, year=excluded.year, end_year=excluded.end_year, status=excluded.status,
 		season=excluded.season, episode=excluded.episode, series_key=excluded.series_key, paths=excluded.paths,
 		tmdb_id=excluded.tmdb_id, overview=excluded.overview, poster=excluded.poster, backdrop=excluded.backdrop,
-		logo=excluded.logo, collection_id=excluded.collection_id, collection_name=excluded.collection_name,
+		logo=excluded.logo, certification=excluded.certification, collection_id=excluded.collection_id, collection_name=excluded.collection_name,
 		collection_poster=excluded.collection_poster, collection_backdrop=excluded.collection_backdrop,
 		collection_checked=excluded.collection_checked, rating=excluded.rating, runtime=excluded.runtime,
 		genres=excluded.genres, people=excluded.people, match_state=excluded.match_state,
@@ -517,7 +530,7 @@ func execItem(stmt *sql.Stmt, libraryID int64, it *Item, now int64) error {
 	genres := jsonString(sliceOrEmpty(it.Genres))
 	people := jsonString(sliceOrEmpty(it.People))
 	if _, err := stmt.Exec(libraryID, it.Key, string(it.Kind), it.Title, it.Year, it.EndYear, it.Status, it.Season, it.Episode,
-		it.SeriesKey, paths, it.TMDBID, it.Overview, it.Poster, it.Backdrop, it.Logo,
+		it.SeriesKey, paths, it.TMDBID, it.Overview, it.Poster, it.Backdrop, it.Logo, it.Certification,
 		it.CollectionID, it.CollectionName, it.CollectionPoster, it.CollectionBackdrop, boolInt(it.CollectionChecked),
 		it.Rating, it.Runtime, genres, people, string(it.State), it.Score, now, created); err != nil {
 		return fmt.Errorf("scrape: upsert item %q: %w", it.Key, err)
@@ -547,7 +560,10 @@ func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
 			return err
 		}
 	}
-	rows, err := tx.Query(`SELECT key FROM items WHERE library_id = ?`, libraryID)
+	// Split rows are not part of the scan; keep them so a manual split
+	// survives the next complete rescan.
+	rows, err := tx.Query(`SELECT key FROM items WHERE library_id = ? AND id NOT IN
+		(SELECT item_id FROM path_overrides WHERE library_id = ?)`, libraryID, libraryID)
 	if err != nil {
 		return err
 	}
@@ -695,14 +711,18 @@ func personNeedle(name string) string {
 	return string(b[1 : len(b)-1]) // `"name":"Tom Hanks"`
 }
 
-func (s *Store) ListItems(q Query) ([]Item, int, error) {
+// queryWhere builds the WHERE clause shared by listings, counts and the
+// random picker.
+func queryWhere(q Query) (string, []any) {
 	where := []string{"1=1"}
 	args := []any{}
 	if q.LibraryID > 0 {
 		where = append(where, "library_id = ?")
 		args = append(args, q.LibraryID)
 	}
-	if q.Kind != "" {
+	if q.Kind == KindAny {
+		where = append(where, "kind IN ('movie','series')")
+	} else if q.Kind != "" {
 		where = append(where, "kind = ?")
 		args = append(args, string(q.Kind))
 	}
@@ -734,24 +754,106 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	if q.Favorite {
 		where = append(where, "favorite = 1")
 	}
-	cond := strings.Join(where, " AND ")
+	if q.YearFrom > 0 {
+		where = append(where, "year >= ?")
+		args = append(args, q.YearFrom)
+	}
+	if q.YearTo > 0 {
+		where = append(where, "year <= ?")
+		args = append(args, q.YearTo)
+	}
+	if q.RatingMin > 0 {
+		where = append(where, "rating >= ?")
+		args = append(args, q.RatingMin)
+	}
+	if q.RuntimeMax > 0 {
+		where = append(where, "runtime <= ?")
+		args = append(args, q.RuntimeMax)
+	}
+	if q.Certification != "" {
+		where = append(where, "certification = ?")
+		args = append(args, q.Certification)
+	}
+	// Series have no progress row of their own: their state is derived from
+	// the episodes that share the series key.
+	const (
+		ownStarted = `EXISTS (SELECT 1 FROM play_history ph
+			WHERE ph.item_id = items.id AND ph.position > 0)`
+		ownProgress = `EXISTS (SELECT 1 FROM play_history ph
+			WHERE ph.item_id = items.id AND ph.position > 0
+			AND (ph.duration <= 0 OR ph.position < ph.duration * 0.95))`
+		ownPlayed = `EXISTS (SELECT 1 FROM play_history ph
+			WHERE ph.item_id = items.id AND ph.duration > 0
+			AND ph.position >= ph.duration * 0.95)`
+		epStarted = `EXISTS (SELECT 1 FROM items e
+			JOIN play_history ph ON ph.item_id = e.id
+			WHERE e.kind = 'episode' AND e.series_key = items.series_key
+			AND ph.position > 0)`
+		epUnfinished = `EXISTS (SELECT 1 FROM items e
+			LEFT JOIN play_history ph ON ph.item_id = e.id
+			WHERE e.kind = 'episode' AND e.series_key = items.series_key
+			AND (ph.item_id IS NULL OR NOT (ph.duration > 0 AND ph.position >= ph.duration * 0.95)))`
+		epExists = `EXISTS (SELECT 1 FROM items e
+			WHERE e.kind = 'episode' AND e.series_key = items.series_key)`
+	)
+	switch q.PlayStatus {
+	case "unplayed":
+		where = append(where, `((items.kind <> 'series' AND NOT `+ownStarted+`)
+			OR (items.kind = 'series' AND NOT `+epStarted+`))`)
+	case "progress":
+		where = append(where, `((items.kind <> 'series' AND `+ownProgress+`)
+			OR (items.kind = 'series' AND `+epStarted+` AND `+epUnfinished+`))`)
+	case "played":
+		where = append(where, `((items.kind <> 'series' AND `+ownPlayed+`)
+			OR (items.kind = 'series' AND `+epExists+` AND NOT `+epUnfinished+`))`)
+	}
+	if len(q.Exclude) > 0 {
+		placeholders := make([]string, len(q.Exclude))
+		for i, id := range q.Exclude {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		where = append(where, "id NOT IN ("+strings.Join(placeholders, ",")+")")
+	}
+	return strings.Join(where, " AND "), args
+}
+
+func (s *Store) ListItems(q Query) ([]Item, int, error) {
+	cond, args := queryWhere(q)
 	var total int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM items WHERE `+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
-	order := "title COLLATE NOCASE"
+	dir := func(def string) string {
+		switch q.Dir {
+		case "asc":
+			return "ASC"
+		case "desc":
+			return "DESC"
+		}
+		return def
+	}
+	order := "title COLLATE NOCASE " + dir("ASC")
 	switch q.Sort {
 	case SortYear:
-		order = "year DESC, title COLLATE NOCASE"
+		order = "year " + dir("DESC") + ", title COLLATE NOCASE"
 	case SortRating:
-		order = "rating DESC, title COLLATE NOCASE"
+		order = "rating " + dir("DESC") + ", title COLLATE NOCASE"
 	case SortUpdated:
 		// created_at keeps "recently added" meaningful across rescans (an
 		// upsert refreshes updated_at for every row at once).
-		order = "CASE WHEN created_at > 0 THEN created_at ELSE updated_at END DESC"
+		order = "CASE WHEN created_at > 0 THEN created_at ELSE items.updated_at END " + dir("DESC")
 	case SortSeasonEp:
-		order = "season, episode"
+		order = "season " + dir("ASC") + ", episode " + dir("ASC")
+	case SortRuntime:
+		order = "runtime " + dir("DESC") + ", title COLLATE NOCASE"
+	case SortLastPlayed:
+		order = "ph.updated_at IS NULL, ph.updated_at " + dir("DESC") + ", title COLLATE NOCASE"
+	}
+	from := "items"
+	if q.Sort == SortLastPlayed {
+		from = "items LEFT JOIN play_history ph ON ph.item_id = items.id"
 	}
 	limit := q.Limit
 	if limit <= 0 {
@@ -762,9 +864,9 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	}
 	args = append(args, limit, max(q.Start, 0))
 	rows, err := s.db.Query(`SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
-		paths, tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
-		collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite, created_at
-		FROM items WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
+		paths, tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
+		collection_checked, rating, runtime, genres, people, match_state, match_score, items.updated_at, favorite, created_at
+		FROM `+from+` WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -780,6 +882,50 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	return out, total, rows.Err()
 }
 
+// RandomItem picks one item matching q at random; nil when nothing matches.
+func (s *Store) RandomItem(q Query) (*Item, error) {
+	cond, args := queryWhere(q)
+	var id int64
+	err := s.db.QueryRow(`SELECT id FROM items WHERE `+cond+` ORDER BY RANDOM() LIMIT 1`, args...).Scan(&id)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.GetItem(id)
+}
+
+// Certifications lists the distinct non-empty certifications in the index,
+// sorted for the filter dropdown.
+func (s *Store) Certifications(libraryID int64, kind Kind) ([]string, error) {
+	q := `SELECT DISTINCT certification FROM items WHERE certification != ''`
+	args := []any{}
+	if libraryID > 0 {
+		q += ` AND library_id = ?`
+		args = append(args, libraryID)
+	}
+	if kind != "" {
+		q += ` AND kind = ?`
+		args = append(args, string(kind))
+	}
+	q += ` ORDER BY certification COLLATE NOCASE`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var cert string
+		if err := rows.Scan(&cert); err != nil {
+			return nil, err
+		}
+		out = append(out, cert)
+	}
+	return out, rows.Err()
+}
+
 // GetItem loads one item by id.
 func (s *Store) GetItem(id int64) (*Item, error) {
 	row := s.db.QueryRow(itemColumns+` WHERE id = ?`, id)
@@ -793,8 +939,482 @@ func (s *Store) GetItem(id int64) (*Item, error) {
 	return &it, nil
 }
 
+// SplitItem detaches one file from a multi-version movie or episode and stores
+// it as its own unmatched item. The path override keeps the scanner from
+// merging it back on the next scan, so the user can identify it separately in
+// the scrape page.
+func (s *Store) SplitItem(itemID int64, path string) (*Item, error) {
+	it, err := s.GetItem(itemID)
+	if err != nil {
+		return nil, err
+	}
+	if it.Kind != KindMovie && it.Kind != KindEpisode {
+		return nil, fmt.Errorf("scrape: only movie or episode versions can be split")
+	}
+	index := -1
+	for i, p := range it.Paths {
+		if p == path {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return nil, fmt.Errorf("scrape: file is not a version of item %d", itemID)
+	}
+	if len(it.Paths) < 2 {
+		return nil, fmt.Errorf("scrape: cannot split the only file of an item")
+	}
+	remaining := append([]string(nil), it.Paths[:index]...)
+	remaining = append(remaining, it.Paths[index+1:]...)
+
+	sum := sha1.Sum([]byte(path))
+	key := "split:" + hex.EncodeToString(sum[:8])
+	title, year := it.Title, it.Year
+	if p := ParseName(filepath.Base(path)); p.Title != "" && !meaninglessTitle(p.Title) {
+		title, year = p.Title, p.Year
+	}
+	now := time.Now().Unix()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(
+		`UPDATE items SET paths = ?, updated_at = ? WHERE id = ?`,
+		jsonString(remaining), now, itemID,
+	); err != nil {
+		return nil, err
+	}
+	res, err := tx.Exec(`INSERT INTO items
+		(library_id, key, kind, title, year, season, episode, series_key, paths, match_state, updated_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		it.LibraryID, key, it.Kind, title, year, it.Season, it.Episode, it.SeriesKey,
+		jsonString([]string{path}), MatchUnmatched, now, now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	newID, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(
+		`INSERT OR REPLACE INTO path_overrides (path, item_id, library_id) VALUES (?, ?, ?)`,
+		path, newID, it.LibraryID,
+	); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &Item{
+		ID:        newID,
+		LibraryID: it.LibraryID,
+		Key:       key,
+		Kind:      it.Kind,
+		Title:     title,
+		Year:      year,
+		Season:    it.Season,
+		Episode:   it.Episode,
+		SeriesKey: it.SeriesKey,
+		Paths:     []string{path},
+		State:     MatchUnmatched,
+	}, nil
+}
+
+// CombineItems merges several movie or episode rows into one multi-version
+// item. Every path gets a path override so a later rescan keeps the combined
+// versions together instead of recreating the separate rows.
+func (s *Store) CombineItems(ids []int64) (*Item, error) {
+	if len(ids) < 2 {
+		return nil, fmt.Errorf("scrape: pick at least two items to combine")
+	}
+	items := make([]*Item, 0, len(ids))
+	for _, id := range ids {
+		it, err := s.GetItem(id)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, it)
+	}
+	kind := items[0].Kind
+	if kind != KindMovie && kind != KindEpisode && kind != KindSeries {
+		return nil, fmt.Errorf("scrape: only movie, series or episode versions can be combined")
+	}
+	for _, it := range items {
+		if it.Kind != kind {
+			return nil, fmt.Errorf("scrape: items must share one kind")
+		}
+		if kind == KindEpisode &&
+			(it.SeriesKey != items[0].SeriesKey || it.Season != items[0].Season || it.Episode != items[0].Episode) {
+			return nil, fmt.Errorf("scrape: episodes do not describe the same episode")
+		}
+	}
+	// Prefer a row that already carries matched metadata so combining an
+	// unmatched duplicate keeps the artwork.
+	target := items[0]
+	for _, it := range items[1:] {
+		if target.TMDBID == 0 && it.TMDBID != 0 {
+			target = it
+		}
+	}
+	paths := make([]string, 0, 4)
+	seen := map[string]struct{}{}
+	// A merged file may come from a different library root (the same movie
+	// scanned twice). Its override must live under the library that owns the
+	// path so that library's scan sees it and does not recreate the row.
+	pathLibrary := map[string]int64{}
+	for _, it := range items {
+		for _, p := range it.Paths {
+			if p == "" {
+				continue
+			}
+			pathLibrary[p] = it.LibraryID
+			if _, ok := seen[p]; ok {
+				continue
+			}
+			seen[p] = struct{}{}
+			paths = append(paths, p)
+		}
+	}
+	now := time.Now().Unix()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(
+		`UPDATE items SET paths = ?, updated_at = ? WHERE id = ?`,
+		jsonString(paths), now, target.ID,
+	); err != nil {
+		return nil, err
+	}
+	for _, it := range items {
+		if it.ID == target.ID {
+			continue
+		}
+		if _, err := tx.Exec(`DELETE FROM items WHERE id = ?`, it.ID); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range paths {
+		owner := pathLibrary[p]
+		if owner == 0 {
+			owner = target.LibraryID
+		}
+		if _, err := tx.Exec(
+			`INSERT OR REPLACE INTO path_overrides (path, item_id, library_id) VALUES (?, ?, ?)`,
+			p, target.ID, owner,
+		); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	target.Paths = paths
+	return target, nil
+}
+
+type duplicateRow struct {
+	id      int64
+	library int64
+	key     string
+	kind    Kind
+	tmdb    int64
+	paths   []string
+}
+
+type duplicateEpisode struct {
+	id      int64
+	library int64
+	season  int64
+	episode int64
+	paths   []string
+}
+
+// MergeDuplicates joins rows the per-root scanner split across libraries: the
+// same film under differently parsed keys (shared TMDB id), the same movie or
+// episode on two disks (shared key), and a show whose seasons live in two
+// roots. Series copies keep their episode rows; those are re-keyed onto the
+// surviving series so the detail page lists every season, and path overrides
+// keep later rescans from recreating the copies. It returns how many groups
+// were merged.
+func (s *Store) MergeDuplicates() (int, error) {
+	merged := 0
+	rows, err := s.loadDuplicateRows()
+	if err != nil {
+		return 0, err
+	}
+	// 1. Same TMDB entry: keys differ when one root's folder parses a Chinese
+	// title and the other an English one.
+	for _, group := range groupsByTMDB(rows) {
+		if len(group) < 2 {
+			continue
+		}
+		if err := s.mergeDuplicateGroup(group); err != nil {
+			return merged, err
+		}
+		merged++
+	}
+	// 2. Reload (the series pass rewrote keys) and join remaining identical
+	// keys: episodes and unmatched copies.
+	rows, err = s.loadDuplicateRows()
+	if err != nil {
+		return merged, err
+	}
+	for _, group := range groupsByKey(rows) {
+		if len(group) < 2 {
+			continue
+		}
+		if err := s.mergeDuplicateGroup(group); err != nil {
+			return merged, err
+		}
+		merged++
+	}
+	return merged, nil
+}
+
+func (s *Store) loadDuplicateRows() ([]duplicateRow, error) {
+	rows, err := s.db.Query(`SELECT id, library_id, key, kind, tmdb_id, paths FROM items`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]duplicateRow, 0)
+	for rows.Next() {
+		var r duplicateRow
+		var kind, paths string
+		if err := rows.Scan(&r.id, &r.library, &r.key, &kind, &r.tmdb, &paths); err != nil {
+			return nil, err
+		}
+		r.kind = Kind(kind)
+		_ = json.Unmarshal([]byte(paths), &r.paths)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func groupsByTMDB(rows []duplicateRow) [][]duplicateRow {
+	groups := map[string][]duplicateRow{}
+	order := make([]string, 0)
+	for _, r := range rows {
+		if r.tmdb <= 0 {
+			continue
+		}
+		key := string(r.kind) + ":" + strconv.FormatInt(r.tmdb, 10)
+		if _, ok := groups[key]; !ok {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], r)
+	}
+	out := make([][]duplicateRow, 0, len(order))
+	for _, key := range order {
+		out = append(out, groups[key])
+	}
+	return out
+}
+
+func groupsByKey(rows []duplicateRow) [][]duplicateRow {
+	groups := map[string][]duplicateRow{}
+	order := make([]string, 0)
+	for _, r := range rows {
+		if _, ok := groups[r.key]; !ok {
+			order = append(order, r.key)
+		}
+		groups[r.key] = append(groups[r.key], r)
+	}
+	out := make([][]duplicateRow, 0, len(order))
+	for _, key := range order {
+		out = append(out, groups[key])
+	}
+	return out
+}
+
+func (s *Store) mergeDuplicateGroup(group []duplicateRow) error {
+	if group[0].kind == KindSeries {
+		return s.mergeSeriesGroup(group)
+	}
+	ids := make([]int64, 0, len(group))
+	for _, r := range group {
+		ids = append(ids, r.id)
+	}
+	_, err := s.CombineItems(ids)
+	return err
+}
+
+// mergeSeriesGroup folds duplicate series rows into one. Episodes of the
+// dropped copies are re-keyed onto the surviving series (with per-library
+// path overrides) so the detail page shows every season and a rescan does not
+// recreate the copies.
+func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
+	target := group[0]
+	for _, r := range group {
+		if r.tmdb != 0 {
+			target = r
+			break
+		}
+	}
+	paths := make([]string, 0)
+	seen := map[string]struct{}{}
+	owners := map[string]int64{}
+	for _, r := range group {
+		for _, p := range r.paths {
+			if p == "" {
+				continue
+			}
+			owners[p] = r.library
+			if _, ok := seen[p]; ok {
+				continue
+			}
+			seen[p] = struct{}{}
+			paths = append(paths, p)
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := time.Now().Unix()
+	if _, err := tx.Exec(
+		`UPDATE items SET paths=?, updated_at=? WHERE id=?`,
+		jsonString(paths), now, target.id,
+	); err != nil {
+		return err
+	}
+	for p, lib := range owners {
+		if err := addPathOverride(tx, p, target.id, lib); err != nil {
+			return err
+		}
+	}
+	for _, dup := range group {
+		if dup.id == target.id {
+			continue
+		}
+		episodes, err := s.episodesBySeries(tx, dup.key)
+		if err != nil {
+			return err
+		}
+		for _, ep := range episodes {
+			if err := s.rekeyEpisode(tx, ep, target); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM items WHERE id=?`, dup.id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) episodesBySeries(tx *sql.Tx, seriesKey string) ([]duplicateEpisode, error) {
+	rows, err := tx.Query(
+		`SELECT id, library_id, season, episode, paths FROM items WHERE series_key=?`,
+		seriesKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []duplicateEpisode
+	for rows.Next() {
+		var ep duplicateEpisode
+		var paths string
+		if err := rows.Scan(&ep.id, &ep.library, &ep.season, &ep.episode, &paths); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(paths), &ep.paths)
+		out = append(out, ep)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) rekeyEpisode(tx *sql.Tx, ep duplicateEpisode, target duplicateRow) error {
+	newKey := "e:" + target.key + ":" + strconv.FormatInt(ep.season, 10) + ":" +
+		strconv.FormatInt(ep.episode, 10)
+	itemID := ep.id
+	var existingID int64
+	var existingPaths string
+	err := tx.QueryRow(
+		`SELECT id, paths FROM items WHERE library_id=? AND key=? AND id<>?`,
+		ep.library, newKey, ep.id,
+	).Scan(&existingID, &existingPaths)
+	switch {
+	case err == sql.ErrNoRows:
+		if _, err := tx.Exec(
+			`UPDATE items SET key=?, series_key=? WHERE id=?`,
+			newKey, target.key, ep.id,
+		); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	default:
+		// The surviving series already has this episode in the same library;
+		// fold the copy's files in and drop the extra row.
+		var paths []string
+		_ = json.Unmarshal([]byte(existingPaths), &paths)
+		seen := map[string]struct{}{}
+		for _, p := range paths {
+			seen[p] = struct{}{}
+		}
+		for _, p := range ep.paths {
+			if _, ok := seen[p]; !ok {
+				paths = append(paths, p)
+			}
+		}
+		if _, err := tx.Exec(
+			`UPDATE items SET paths=?, updated_at=? WHERE id=?`,
+			jsonString(paths), time.Now().Unix(), existingID,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM items WHERE id=?`, ep.id); err != nil {
+			return err
+		}
+		itemID = existingID
+	}
+	for _, p := range ep.paths {
+		if err := addPathOverride(tx, p, itemID, ep.library); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func addPathOverride(tx *sql.Tx, path string, itemID, libraryID int64) error {
+	_, err := tx.Exec(
+		`INSERT OR REPLACE INTO path_overrides (path, item_id, library_id) VALUES (?, ?, ?)`,
+		path, itemID, libraryID,
+	)
+	return err
+}
+
+// OverriddenPaths returns the files that were manually split into their own
+// items. A scan removes them from its result so the versions are not merged
+// back; the split rows are kept by ReplaceItems.
+func (s *Store) OverriddenPaths(libraryID int64) (map[string]struct{}, error) {
+	rows, err := s.db.Query(`SELECT path FROM path_overrides WHERE library_id = ?`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]struct{}{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		out[path] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
 const itemColumns = `SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
-	paths, tmdb_id, overview, poster, backdrop, logo, collection_id, collection_name, collection_poster, collection_backdrop,
+	paths, tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
 	collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite, created_at FROM items`
 
 type rowScanner interface{ Scan(...any) error }
@@ -805,7 +1425,7 @@ func scanItem(r rowScanner) (Item, error) {
 	var updated, created int64
 	var collectionChecked, favorite int
 	err := r.Scan(&it.ID, &it.LibraryID, &it.Key, &kind, &it.Title, &it.Year, &it.EndYear, &it.Status, &it.Season, &it.Episode,
-		&it.SeriesKey, &paths, &it.TMDBID, &it.Overview, &it.Poster, &it.Backdrop, &it.Logo,
+		&it.SeriesKey, &paths, &it.TMDBID, &it.Overview, &it.Poster, &it.Backdrop, &it.Logo, &it.Certification,
 		&it.CollectionID, &it.CollectionName, &it.CollectionPoster, &it.CollectionBackdrop, &collectionChecked,
 		&it.Rating, &it.Runtime, &genres, &people, &state, &it.Score, &updated, &favorite, &created)
 	if err != nil {
@@ -890,7 +1510,16 @@ func (s *Store) FinishRun(r *Run) error {
 // ---- genres & playback progress ------------------------------------------------
 
 // Genres lists genres present in the library, most common first.
-func (s *Store) Genres(libraryID int64) ([]string, error) {
+// GenreCount is one genre and how many titles carry it. The count is the same
+// total the home shelves report, so the settings page and the home page never
+// disagree about a genre.
+type GenreCount struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// GenreCounts lists the genres with their title counts, most common first.
+func (s *Store) GenreCounts(libraryID int64) ([]GenreCount, error) {
 	q := `SELECT genres FROM items WHERE kind IN ('movie','series') AND genres != '[]'`
 	args := []any{}
 	if libraryID > 0 {
@@ -918,17 +1547,30 @@ func (s *Store) Genres(libraryID int64) ([]string, error) {
 			}
 		}
 	}
-	out := make([]string, 0, len(counts))
-	for g := range counts {
-		out = append(out, g)
+	out := make([]GenreCount, 0, len(counts))
+	for g, n := range counts {
+		out = append(out, GenreCount{Name: g, Count: n})
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if counts[out[i]] != counts[out[j]] {
-			return counts[out[i]] > counts[out[j]]
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
 		}
-		return out[i] < out[j]
+		return out[i].Name < out[j].Name
 	})
 	return out, rows.Err()
+}
+
+// Genres lists just the genre names, most common first.
+func (s *Store) Genres(libraryID int64) ([]string, error) {
+	counts, err := s.GenreCounts(libraryID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(counts))
+	for _, c := range counts {
+		out = append(out, c.Name)
+	}
+	return out, nil
 }
 
 // IndexSignature returns a cheap change marker for the whole index: the row
@@ -975,9 +1617,28 @@ func (s *Store) SetProgress(itemID int64, position, duration float64) error {
 
 // Continue lists episodes with unfinished local playback, newest first.
 func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
+	items, _, err := s.ContinuePage(libraryID, 0, limit)
+	return items, err
+}
+
+// ContinuePage is Continue with paging: it returns one page plus the total
+// number of unfinished episodes so the "继续观看 · 全部" page can paginate.
+func (s *Store) ContinuePage(libraryID int64, start, limit int) ([]ContinueItem, int, error) {
 	if limit <= 0 {
 		limit = 12
 	}
+	where := `WHERE h.position > 0 AND (h.duration <= 0 OR h.position < h.duration * 0.95)`
+	args := []any{}
+	if libraryID > 0 {
+		where += ` AND e.library_id = ?`
+		args = append(args, libraryID)
+	}
+
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM play_history h JOIN items e ON e.id = h.item_id `+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
 	q := `SELECT e.id, e.library_id, e.key, e.kind, e.title, e.year, e.end_year, e.status, e.season, e.episode, e.series_key,
 		e.paths, e.tmdb_id, e.overview, e.poster, e.backdrop, e.logo, e.collection_id, e.collection_name,
 		e.collection_poster, e.collection_backdrop, e.collection_checked, e.rating, e.runtime, e.genres,
@@ -987,18 +1648,12 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 		FROM play_history h
 		JOIN items e ON e.id = h.item_id
 		LEFT JOIN items s ON s.kind = 'series' AND s.key = e.series_key AND s.library_id = e.library_id
-		WHERE h.position > 0 AND (h.duration <= 0 OR h.position < h.duration * 0.95)`
-	args := []any{}
-	if libraryID > 0 {
-		q += ` AND e.library_id = ?`
-		args = append(args, libraryID)
-	}
-	q += ` ORDER BY h.updated_at DESC LIMIT ?`
-	args = append(args, limit)
+		` + where + ` ORDER BY h.updated_at DESC LIMIT ? OFFSET ?`
+	args = append(args, limit, max(start, 0))
 
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	var out []ContinueItem
@@ -1014,7 +1669,7 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 			&c.Position, &c.Duration,
 			&c.SeriesID, &c.SeriesTitle, &c.SeriesPoster, &c.SeriesBackdrop)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		c.Kind = Kind(kind)
 		c.State = MatchState(state)
@@ -1025,7 +1680,7 @@ func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 		c.UpdatedAt = time.Unix(updated, 0)
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // ResumeEpisode returns the most recently watched unfinished episode of a
@@ -1035,10 +1690,14 @@ func (s *Store) ResumeEpisode(libraryID int64, seriesKey string) (Item, float64,
 	if seriesKey == "" {
 		return Item{}, 0, 0, false, nil
 	}
-	row := s.db.QueryRow(itemColumns+` WHERE kind = 'episode' AND series_key = ? AND library_id = ?
+	// Prefer an episode in the same library, but do not require it: a series
+	// re-added under a new library id (or imported from another root) still
+	// needs to resume on the episode the viewer actually stopped in.
+	row := s.db.QueryRow(itemColumns+` WHERE kind = 'episode' AND series_key = ?
 		AND id IN (SELECT item_id FROM play_history
 			WHERE position > 0 AND (duration <= 0 OR position < duration * 0.95))
-		ORDER BY (SELECT updated_at FROM play_history WHERE item_id = items.id) DESC
+		ORDER BY (library_id = ?) DESC,
+			(SELECT updated_at FROM play_history WHERE item_id = items.id) DESC
 		LIMIT 1`, seriesKey, libraryID)
 	it, err := scanItem(row)
 	if err == sql.ErrNoRows {
@@ -1260,6 +1919,58 @@ func (s *Store) SetItemFavorite(id int64, favorite bool) error {
 	return err
 }
 
+// SetItemMetadata replaces the user-editable text fields of one item. The
+// match state is left alone: an edited title is a user preference, and the
+// next manual refresh can still overwrite it from TMDB.
+func (s *Store) SetItemMetadata(id int64, title string, year int, overview string) error {
+	_, err := s.db.Exec(
+		`UPDATE items SET title=?, year=?, overview=?, updated_at=? WHERE id=?`,
+		title, year, overview, time.Now().Unix(), id,
+	)
+	return err
+}
+
+// SetItemCertification writes the US film/TV certification of one item.
+func (s *Store) SetItemCertification(id int64, certification string) error {
+	_, err := s.db.Exec(
+		`UPDATE items SET certification=?, updated_at=? WHERE id=?`,
+		certification, time.Now().Unix(), id,
+	)
+	return err
+}
+
+// ItemsMissingCertifications lists matched movies/series whose certification
+// has not been fetched yet, so the backfill can fill older indexes.
+func (s *Store) ItemsMissingCertifications(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.Query(itemColumns+` WHERE tmdb_id > 0 AND certification = ''
+		AND kind IN ('movie','series') ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// SetItemImages replaces the poster/backdrop TMDB paths of one item.
+func (s *Store) SetItemImages(id int64, poster, backdrop string) error {
+	_, err := s.db.Exec(
+		`UPDATE items SET poster=?, backdrop=?, updated_at=? WHERE id=?`,
+		poster, backdrop, time.Now().Unix(), id,
+	)
+	return err
+}
+
 const collectionAggregate = `SELECT collection_id, MAX(collection_name), MAX(collection_poster),
 	MAX(collection_backdrop), COUNT(*), COALESCE(MIN(NULLIF(year, 0)), 0), COALESCE(MAX(year), 0)
 	FROM items WHERE kind = 'movie' AND collection_id > 0`
@@ -1413,6 +2124,7 @@ type MatchUpdate struct {
 	Poster             string
 	Backdrop           string
 	Logo               string
+	Certification      string
 	CollectionID       int64
 	CollectionName     string
 	CollectionPoster   string
@@ -1430,10 +2142,10 @@ type MatchUpdate struct {
 func (s *Store) UpdateMatch(id int64, u MatchUpdate) error {
 	genres := jsonString(sliceOrEmpty(u.Genres))
 	people := jsonString(sliceOrEmpty(u.People))
-	_, err := s.db.Exec(`UPDATE items SET title=?, year=?, end_year=?, status=?, overview=?, poster=?, backdrop=?, logo=?,
+	_, err := s.db.Exec(`UPDATE items SET title=?, year=?, end_year=?, status=?, overview=?, poster=?, backdrop=?, logo=?, certification=?,
 		collection_id=?, collection_name=?, collection_poster=?, collection_backdrop=?, collection_checked=1,
 		rating=?, runtime=?, genres=?, people=?, tmdb_id=?, match_state=?, match_score=?, updated_at=? WHERE id=?`,
-		u.Title, u.Year, u.EndYear, u.Status, u.Overview, u.Poster, u.Backdrop, u.Logo,
+		u.Title, u.Year, u.EndYear, u.Status, u.Overview, u.Poster, u.Backdrop, u.Logo, u.Certification,
 		u.CollectionID, u.CollectionName, u.CollectionPoster, u.CollectionBackdrop,
 		u.Rating, u.Runtime, genres, people,
 		u.TMDBID, string(u.State), u.Score, time.Now().Unix(), id)

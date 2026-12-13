@@ -152,9 +152,18 @@ log:
 ui:
   enabled: true
   listen: 127.0.0.1:18096      # loopback addresses only
-  theme: auto                  # auto (follow the system) | light | dark
+  theme: dark_gold             # dark_gold (default) | dark_warm | light_full | light_warm | oled
   language: auto               # auto (follow the system) | zh | en
+  image_cache: true            # cache posters/stills on disk between launches
+  image_cache_days: 30         # entry lifetime in days; renewed silently near expiry
 ```
+
+The desktop shell stores artwork in `<config dir>/cache/images` in a private
+container (`.mfc`), so other programs do not recognise it as an image. An entry
+that is read within the last 7 days of its lifetime is renewed automatically;
+entries that lapse while the app is closed are deleted on the next launch and
+downloaded again when first needed. Setting `image_cache: false` turns the disk
+cache off (the in-memory cache stays active).
 
 The settings page has two entry points:
 

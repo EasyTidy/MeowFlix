@@ -2,14 +2,15 @@ import 'dart:async';
 import 'dart:io' show exit;
 import 'dart:ui' show Color;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bootstrap/bootstrap.dart';
 import '../bootstrap/instance_record.dart';
+import 'agent_export.dart';
 import 'api/api_client.dart';
 import 'events/event_stream.dart';
 import 'i18n/i18n.dart';
+import 'models/agent_skill.dart';
 import 'models/config_doc.dart';
 import 'models/emby_server.dart';
 import 'models/media.dart';
@@ -38,16 +39,13 @@ final apiClientProvider = Provider<ApiClient>(
   dependencies: [sessionProvider],
 );
 
-final i18nProvider = Provider<I18n>(
-  (ref) {
-    final client = ref.watch(apiClientProvider);
-    // The `status` event carries the live ui.language; until the first event
-    // arrives, the value adopted during the handshake is authoritative.
-    final language = ref.watch(statusProvider)?.language ?? client.language;
-    return I18n(language);
-  },
-  dependencies: [apiClientProvider, sessionProvider],
-);
+final i18nProvider = Provider<I18n>((ref) {
+  final client = ref.watch(apiClientProvider);
+  // The `status` event carries the live ui.language; until the first event
+  // arrives, the value adopted during the handshake is authoritative.
+  final language = ref.watch(statusProvider)?.language ?? client.language;
+  return I18n(language);
+}, dependencies: [apiClientProvider, sessionProvider]);
 
 final windowShellProvider = Provider<WindowShell>(
   (ref) => WindowManagerShell.instance,
@@ -61,8 +59,9 @@ final statusProvider = NotifierProvider<StatusNotifier, DaemonStatus?>(
 /// Dominant colour of the artwork currently on stage, when `library.ambient`
 /// is `follow`. Pages publish it so the shell's top bar and the stage fades
 /// share the artwork's palette.
-final stageTintProvider =
-    NotifierProvider<StageTintNotifier, Color?>(StageTintNotifier.new);
+final stageTintProvider = NotifierProvider<StageTintNotifier, Color?>(
+  StageTintNotifier.new,
+);
 
 class StageTintNotifier extends Notifier<Color?> {
   @override
@@ -88,9 +87,7 @@ class NavHistory extends Notifier<List<String>> {
   void visit(String location) {
     if (state.isNotEmpty && state.last == location) return;
     final next = [...state, location];
-    state = next.length > _limit
-        ? next.sublist(next.length - _limit)
-        : next;
+    state = next.length > _limit ? next.sublist(next.length - _limit) : next;
   }
 
   /// Removes the current page and returns the one before it, if any.
@@ -100,6 +97,51 @@ class NavHistory extends Notifier<List<String>> {
     final target = next.removeLast();
     state = next;
     return target;
+  }
+}
+
+/// Cards selected in the grid's multi-select mode; null = inactive. Every
+/// MediaCard watches it so a tap toggles the card instead of opening it, and
+/// the shell floats the action bar while it is non-null.
+final multiSelectProvider = NotifierProvider<MultiSelectNotifier, Set<String>?>(
+  MultiSelectNotifier.new,
+);
+
+class MultiSelectNotifier extends Notifier<Set<String>?> {
+  @override
+  Set<String>? build() => null;
+
+  void start(String id) => state = {id};
+
+  void toggle(String id) {
+    final current = state;
+    if (current == null) return;
+    final next = {...current};
+    if (!next.remove(id)) next.add(id);
+    state = next;
+  }
+
+  void clear() => state = null;
+}
+
+/// Whether the side navigation rail is collapsed to icons only. The title bar
+/// toggles it; the rail and its search icon read it.
+final sideNavCollapsedProvider = NotifierProvider<SideNavCollapsed, bool>(
+  SideNavCollapsed.new,
+);
+
+class SideNavCollapsed extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void toggle() => state = !state;
+
+  void collapse() {
+    if (!state) state = true;
+  }
+
+  void expand() {
+    if (state) state = false;
   }
 }
 
@@ -192,9 +234,7 @@ class EventStreamController {
         // requests to the new API; the banner explains the mismatch.
         _client?.close();
         await _sub?.cancel();
-        _ref
-            .read(connectionProvider.notifier)
-            .set(StreamState.versionMismatch);
+        _ref.read(connectionProvider.notifier).set(StreamState.versionMismatch);
         return;
       }
 
@@ -229,7 +269,8 @@ class EventStreamController {
         // A finished playback is published as JSON null. The SSE parser wraps
         // non-object data as {'value': ...}; turn that back into "idle".
         final data = ev.data;
-        final idle = data.length == 1 &&
+        final idle =
+            data.length == 1 &&
             data.containsKey('value') &&
             data['value'] == null;
         _ref
@@ -303,8 +344,9 @@ class EventStreamController {
 }
 
 /// The current playback, or null.
-final nowPlayingProvider =
-    NotifierProvider<NowPlayingNotifier, NowPlaying?>(NowPlayingNotifier.new);
+final nowPlayingProvider = NotifierProvider<NowPlayingNotifier, NowPlaying?>(
+  NowPlayingNotifier.new,
+);
 
 class NowPlayingNotifier extends Notifier<NowPlaying?> {
   @override
@@ -315,8 +357,8 @@ class NowPlayingNotifier extends Notifier<NowPlaying?> {
 
 final scrapeStatusProvider =
     NotifierProvider<ScrapeStatusNotifier, ScrapeStatus?>(
-  ScrapeStatusNotifier.new,
-);
+      ScrapeStatusNotifier.new,
+    );
 
 class ScrapeStatusNotifier extends Notifier<ScrapeStatus?> {
   @override
@@ -326,8 +368,9 @@ class ScrapeStatusNotifier extends Notifier<ScrapeStatus?> {
 }
 
 /// Library/scraper settings (TMDB key presence, paths, NFO options).
-final scrapeSettingsProvider =
-    FutureProvider.autoDispose<ScrapeSettings>((ref) async {
+final scrapeSettingsProvider = FutureProvider.autoDispose<ScrapeSettings>((
+  ref,
+) async {
   final json = await ref
       .watch(apiClientProvider)
       .get<Map<String, dynamic>>('api/library/settings');
@@ -344,56 +387,77 @@ final logProvider = FutureProvider.autoDispose<String>((ref) async {
 
 /// Movies/series filtered by match state. An empty [state] means all states;
 /// otherwise it is one of `unmatched`, `auto`, `manual`, `failed`.
-final scrapeItemsProvider =
-    FutureProvider.autoDispose.family<List<UnmatchedItem>, String>((
+final scrapeItemsProvider = FutureProvider.autoDispose
+    .family<List<UnmatchedItem>, String>((ref, state) async {
+      final json = await ref
+          .watch(apiClientProvider)
+          .get<Map<String, dynamic>>(
+            'api/scrape/items',
+            query: {'state': state, 'limit': 100},
+          );
+      final raw = json['items'];
+      return raw is List
+          ? raw
+                .whereType<Map<String, dynamic>>()
+                .map(UnmatchedItem.fromJson)
+                .where((item) => item.id > 0)
+                .toList()
+          : const [];
+    }, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Assistants found on this machine and the skill state of each. The daemon
+/// lists nothing while `agent.skills.enabled` is off.
+final agentSkillsProvider = FutureProvider.autoDispose<AgentSkills>((
   ref,
-  state,
 ) async {
-  final json = await ref.watch(apiClientProvider).get<Map<String, dynamic>>(
-        'api/scrape/items',
-        query: {'state': state, 'limit': 100},
-      );
-  final raw = json['items'];
-  return raw is List
-      ? raw
-          .whereType<Map<String, dynamic>>()
-          .map(UnmatchedItem.fromJson)
-          .where((item) => item.id > 0)
-          .toList()
-      : const [];
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/agent/skills');
+  return AgentSkills.fromJson(json);
 }, dependencies: [apiClientProvider, sessionProvider]);
+
+/// The address another device should dial for the LAN endpoint. A provider so
+/// a test can pin it instead of reading the machine's real interfaces.
+final lanAddressProbeProvider = Provider<Future<String> Function()>(
+  (ref) => detectLanAddress,
+);
 
 /// TMDB search results for the manual match dialog.
 final scrapeSearchProvider = FutureProvider.autoDispose
     .family<List<ScrapeHit>, String>((ref, query) async {
-  final q = query.trim();
-  if (q.isEmpty) return const [];
-  final json = await ref.watch(apiClientProvider).get<Map<String, dynamic>>(
-    'api/scrape/search',
-    query: {'q': q},
-  );
-  final raw = json['items'];
-  return raw is List
-      ? raw.whereType<Map<String, dynamic>>().map(ScrapeHit.fromJson).toList()
-      : const [];
-}, dependencies: [apiClientProvider, sessionProvider]);
+      final q = query.trim();
+      if (q.isEmpty) return const [];
+      final json = await ref
+          .watch(apiClientProvider)
+          .get<Map<String, dynamic>>('api/scrape/search', query: {'q': q});
+      final raw = json['items'];
+      return raw is List
+          ? raw
+                .whereType<Map<String, dynamic>>()
+                .map(ScrapeHit.fromJson)
+                .toList()
+          : const [];
+    }, dependencies: [apiClientProvider, sessionProvider]);
 
 /// Folders indexed by the scraper.
-final librariesProvider =
-    FutureProvider.autoDispose<List<LibraryFolder>>((ref) async {
+final librariesProvider = FutureProvider.autoDispose<List<LibraryFolder>>((
+  ref,
+) async {
   final json = await ref
       .watch(apiClientProvider)
       .get<Map<String, dynamic>>('api/libraries');
   final raw = json['items'];
   return raw is List
-      ? raw.whereType<Map<String, dynamic>>().map(LibraryFolder.fromJson).toList()
+      ? raw
+            .whereType<Map<String, dynamic>>()
+            .map(LibraryFolder.fromJson)
+            .toList()
       : const [];
 }, dependencies: [apiClientProvider, sessionProvider]);
 
 /// Trakt authorization state, fed by `trakt` events. The daemon owns the
 /// device-code poll, so the shell only shows the pending code/URL and waits.
-final traktStatusProvider =
-    NotifierProvider<TraktStatusNotifier, TraktStatus?>(
+final traktStatusProvider = NotifierProvider<TraktStatusNotifier, TraktStatus?>(
   TraktStatusNotifier.new,
 );
 
@@ -405,8 +469,9 @@ class TraktStatusNotifier extends Notifier<TraktStatus?> {
 }
 
 /// Bumped by `library` events so list pages refresh in place.
-final libraryRevisionProvider =
-    NotifierProvider<LibraryRevisionNotifier, int>(LibraryRevisionNotifier.new);
+final libraryRevisionProvider = NotifierProvider<LibraryRevisionNotifier, int>(
+  LibraryRevisionNotifier.new,
+);
 
 class LibraryRevisionNotifier extends Notifier<int> {
   @override
@@ -418,8 +483,9 @@ class LibraryRevisionNotifier extends Notifier<int> {
 /// A config document pushed on the snapshot `config` event. When present the
 /// settings page uses it directly; a reload notice clears it so the next read
 /// fetches the file once.
-final configDocProvider =
-    NotifierProvider<ConfigDocNotifier, ConfigDocument?>(ConfigDocNotifier.new);
+final configDocProvider = NotifierProvider<ConfigDocNotifier, ConfigDocument?>(
+  ConfigDocNotifier.new,
+);
 
 class ConfigDocNotifier extends Notifier<ConfigDocument?> {
   @override
@@ -440,14 +506,58 @@ final configProvider = FutureProvider.autoDispose<ConfigDocument>((ref) async {
 /// The library backend the shell reads. `auto` prefers the scraped local
 /// library when it is available and falls back to the connected media server;
 /// a pinned choice wins regardless of what the daemon reports.
-final sourceModeProvider =
-    NotifierProvider<SourceModeNotifier, SourceMode>(SourceModeNotifier.new);
+final sourceModeProvider = NotifierProvider<SourceModeNotifier, SourceMode>(
+  SourceModeNotifier.new,
+);
 
 class SourceModeNotifier extends Notifier<SourceMode> {
   @override
   SourceMode build() => SourceMode.auto;
 
   void set(SourceMode value) => state = value;
+}
+
+/// The listing sort for the Movies/TV pages, persisted in the daemon's SQLite
+/// settings so it survives both the UI and daemon restarting.
+final browseSortProvider = AsyncNotifierProvider<BrowseSortNotifier, String>(
+  BrowseSortNotifier.new,
+  dependencies: [apiClientProvider, sessionProvider],
+);
+
+class BrowseSortNotifier extends AsyncNotifier<String> {
+  static const sorts = {
+    'title',
+    'updated',
+    'year',
+    'rating',
+    'runtime',
+    'lastplayed',
+  };
+
+  @override
+  Future<String> build() async {
+    try {
+      final json = await ref
+          .read(apiClientProvider)
+          .get<Map<String, dynamic>>('api/local/prefs');
+      final sort = json['sort'] as String? ?? 'title';
+      return sorts.contains(sort) ? sort : 'title';
+    } on Object {
+      return 'title';
+    }
+  }
+
+  Future<void> set(String sort) async {
+    if (!sorts.contains(sort)) return;
+    state = AsyncData(sort);
+    try {
+      await ref
+          .read(apiClientProvider)
+          .put<void>('api/local/prefs', body: {'sort': sort});
+    } on Object {
+      // Keep the in-memory choice; the next launch shows the stored one.
+    }
+  }
 }
 
 /// Whether the shell reads the media server instead of the local library.
@@ -469,29 +579,27 @@ final mediaSourceProvider = Provider<MediaSource>((ref) {
   return ref.watch(useLibSourceProvider)
       ? LibSource(client)
       : LocalSource(client);
-}, dependencies: [
-  apiClientProvider,
-  useLibSourceProvider,
-  sessionProvider,
-]);
+}, dependencies: [apiClientProvider, useLibSourceProvider, sessionProvider]);
 
 /// The source a search runs against. Unlike [mediaSourceProvider] this follows
 /// the search bar's own scope: the local index by default, the media server
 /// when that box is ticked, whatever the shell's global mode is.
-final searchSourceProvider =
-    Provider.family<MediaSource, bool>((ref, useServer) {
+final searchSourceProvider = Provider.family<MediaSource, bool>((
+  ref,
+  useServer,
+) {
   final client = ref.watch(apiClientProvider);
   return useServer ? LibSource(client) : LocalSource(client);
 }, dependencies: [apiClientProvider, sessionProvider]);
 
 /// Saved media servers and the current selection. Read by the source picker
 /// and refreshed after a runtime switch.
-final embyServersProvider =
-    FutureProvider.autoDispose<EmbyServers>((ref) async {
-  final json =
-      await ref.watch(apiClientProvider).get<Map<String, dynamic>>(
-            'api/emby/servers',
-          );
+final embyServersProvider = FutureProvider.autoDispose<EmbyServers>((
+  ref,
+) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/emby/servers');
   return EmbyServers.fromJson(json);
 }, dependencies: [apiClientProvider, sessionProvider]);
 
@@ -500,41 +608,111 @@ final homeFeedProvider = FutureProvider<HomeFeed>((ref) {
   return ref.watch(mediaSourceProvider).home();
 }, dependencies: [mediaSourceProvider, sessionProvider]);
 
+/// The library's unfiltered item count for one grid kind, used by the
+/// "filtered / total" counter.
+final browseTotalProvider = FutureProvider.family<int, String>((
+  ref,
+  kind,
+) async {
+  final page = await ref
+      .watch(mediaSourceProvider)
+      .items(ItemQuery(kind: kind, limit: 1));
+  return page.total ?? 0;
+}, dependencies: [mediaSourceProvider, sessionProvider]);
+
+/// Distinct certifications in the local index, for the filter dialog.
+final localCertificationsProvider = FutureProvider.autoDispose
+    .family<List<String>, String>((ref, kind) async {
+      final json = await ref
+          .watch(apiClientProvider)
+          .get<Map<String, dynamic>>(
+            'api/local/certifications',
+            query: {'kind': kind == 'tv' ? 'series' : 'movie'},
+          );
+      final list = json['certifications'];
+      return list is List ? list.whereType<String>().toList() : const [];
+    }, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Distinct genres in the local index, for the Movies/TV filter bar.
+final localGenresProvider = FutureProvider.autoDispose<List<String>>((
+  ref,
+) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/local/genres');
+  final list = json['genres'];
+  return list is List ? list.whereType<String>().toList() : const [];
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Genre names with the title totals the home shelves report. Order is the
+/// daemon's (most common first), so the nav picker lists promising genres
+/// before the tail.
+typedef GenreCount = ({String name, int count});
+
+final localGenreCountsProvider = FutureProvider.autoDispose<List<GenreCount>>((
+  ref,
+) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/local/genres');
+  final list = json['counts'];
+  if (list is! List) return const [];
+  return [
+    for (final e in list.whereType<Map<String, dynamic>>())
+      if ((e['name'] as String? ?? '').isNotEmpty)
+        (name: e['name'] as String, count: (e['count'] as num?)?.toInt() ?? 0),
+  ];
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Home-shelf counts for the shelf settings list: `kind` or `kind:genre` → N.
+final localShelvesProvider = FutureProvider.autoDispose<Map<String, int>>((
+  ref,
+) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/local/shelves');
+  final list = json['shelves'];
+  final out = <String, int>{};
+  if (list is List) {
+    for (final e in list.whereType<Map<String, dynamic>>()) {
+      final kind = e['kind'] as String? ?? '';
+      final genre = e['genre'] as String?;
+      final total = (e['total'] as num?)?.toInt() ?? 0;
+      out[genre != null ? '$kind:$genre' : kind] = total;
+    }
+  }
+  return out;
+}, dependencies: [apiClientProvider, sessionProvider]);
+
 /// Movie collections in the library.
-final collectionsProvider =
-    FutureProvider.autoDispose<List<MediaItem>>((ref) {
+final collectionsProvider = FutureProvider.autoDispose<List<MediaItem>>((ref) {
   return ref.watch(mediaSourceProvider).collections();
 }, dependencies: [mediaSourceProvider, sessionProvider]);
 
 /// One collection and its movies.
 final collectionProvider = FutureProvider.autoDispose
     .family<MediaCollection?, String>((ref, id) {
-  return ref.watch(mediaSourceProvider).collection(id);
-}, dependencies: [mediaSourceProvider, sessionProvider]);
+      return ref.watch(mediaSourceProvider).collection(id);
+    }, dependencies: [mediaSourceProvider, sessionProvider]);
 
 /// File versions, audio tracks and chapters for one item; the second tuple
 /// member selects a version to probe (null = the first version).
 final mediaInfoProvider = FutureProvider.autoDispose
     .family<MediaInfo, (String, String?)>((ref, key) {
-  return ref.watch(mediaSourceProvider).mediaInfo(key.$1, path: key.$2);
-}, dependencies: [mediaSourceProvider, sessionProvider]);
+      return ref.watch(mediaSourceProvider).mediaInfo(key.$1, path: key.$2);
+    }, dependencies: [mediaSourceProvider, sessionProvider]);
 
 /// Item plus episodes for one detail page.
-final detailProvider =
-    FutureProvider.family<MediaDetail?, String>((ref, id) {
+final detailProvider = FutureProvider.family<MediaDetail?, String>((ref, id) {
   return ref.watch(mediaSourceProvider).detail(id);
 }, dependencies: [mediaSourceProvider, sessionProvider]);
 
-/// Effective brightness: a page-level override, then the user's choice, then
-/// `ui.theme`, then the system. One computation point for the whole app.
-final effectiveThemeProvider = Provider<Brightness>((ref) {
+/// The fixed colour scheme from `ui.theme`. `MeowTheme.fromId` also maps the
+/// legacy auto/light/dark values, so an old config or an older daemon still
+/// lands on a valid scheme.
+final effectiveThemeProvider = Provider<MeowTheme>((ref) {
   final status = ref.watch(statusProvider);
-  final theme = status?.theme ?? 'auto';
-  return switch (theme) {
-    'light' => Brightness.light,
-    'dark' => Brightness.dark,
-    _ => PlatformDispatcher.instance.platformBrightness,
-  };
+  return MeowTheme.fromId(status?.theme);
 });
 
 /// The resolved app font from `ui.font`. Only Windows honours the setting;
@@ -550,23 +728,27 @@ final appFontProvider = Provider<({String? family, List<String> fallback})>((
 /// The window material state: (mica active, dark). Mica only counts when the
 /// config asks for it and the OS supports it, so every surface can fall back
 /// to solid paper on one condition.
-final windowBackdropProvider = Provider<(bool, bool)>((ref) {
+final windowBackdropProvider = Provider<(bool, bool, Color)>((ref) {
   final status = ref.watch(statusProvider);
   final mica = status?.backdrop == 'mica' && WindowBackdrop.isSupported;
-  final dark = ref.watch(effectiveThemeProvider) == Brightness.dark;
-  return (mica, dark);
+  final scheme = ref.watch(effectiveThemeProvider);
+  // The solid fallback / title-bar colour follows the selected scheme.
+  final canvas = MeowTokens.forScheme(scheme).bg;
+  return (mica, scheme.isDark, canvas);
 });
 
 /// Whether the shell should draw translucent surfaces over the system
 /// backdrop. False on Windows 10 and every other platform.
-final micaEnabledProvider =
-    Provider<bool>((ref) => ref.watch(windowBackdropProvider).$1);
+final micaEnabledProvider = Provider<bool>(
+  (ref) => ref.watch(windowBackdropProvider).$1,
+);
 
 /// True when a stage page (home/detail) is scrolled to the top, so the shell
 /// can let the artwork show through a transparent top bar. Pages own the
 /// scroll controller and update this; the shell only reads it.
-final stageOverlayProvider =
-    NotifierProvider<StageOverlayNotifier, bool>(StageOverlayNotifier.new);
+final stageOverlayProvider = NotifierProvider<StageOverlayNotifier, bool>(
+  StageOverlayNotifier.new,
+);
 
 class StageOverlayNotifier extends Notifier<bool> {
   @override
@@ -587,7 +769,7 @@ final pageChromeProvider = Provider.family<PageChrome, String>((ref, location) {
   return PageChrome(
     nav: status?.nav == 'side' ? NavPosition.side : NavPosition.top,
     page: pageKindFor(location),
-    brightness: ref.watch(effectiveThemeProvider),
+    brightness: ref.watch(effectiveThemeProvider).brightness,
   );
 });
 

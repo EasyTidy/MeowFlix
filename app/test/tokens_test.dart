@@ -15,8 +15,10 @@ void main() {
   });
 
   test('the theme carries the tokens and the type scale', () {
-    final theme = meowTheme(Brightness.dark);
-    expect(theme.extension<MeowTokens>(), MeowTokens.dark);
+    final theme = meowTheme(MeowTheme.darkWarm);
+    final tokens = theme.extension<MeowTokens>()!;
+    expect(tokens.bg, MeowTokens.dark.bg);
+    expect(tokens.accentText, MeowTokens.dark.accentText);
     expect(theme.textTheme.bodyLarge?.fontSize, MeowTokens.textBase);
     // Lumen：display = 32，chip label = 13（不再是旧的 40 / 11）。
     expect(theme.textTheme.displayLarge?.fontSize, MeowTokens.textXl);

@@ -6,27 +6,92 @@ import '../../core/providers.dart';
 /// What a grid page shows: the kind comes from the route, the genre name from
 /// `/genre/:name`. Kept as a value type so the family provider caches per page.
 class BrowseQuery {
-  const BrowseQuery({required this.kind, this.genre});
+  const BrowseQuery({
+    required this.kind,
+    this.genre,
+    this.sort,
+    this.dir,
+    this.yearFrom,
+    this.yearTo,
+    this.ratingMin,
+    this.favorite = false,
+    this.playStatus,
+    this.certification,
+  });
 
-  /// recent | movies | tv | genre | collections
+  /// recent | movies | tv | genre | collections | all | continue
   final String kind;
   final String? genre;
 
+  /// Listing sort (title | updated | year | rating); null = the daemon's
+  /// default. Persisted for the movies/TV pages.
+  final String? sort;
+
+  /// asc | desc, or null for the sort's default direction.
+  final String? dir;
+  final int? yearFrom;
+  final int? yearTo;
+  final double? ratingMin;
+  final bool favorite;
+  final String? playStatus;
+  final String? certification;
+
+  ItemQuery _filters({String? kind}) => ItemQuery(
+        kind: kind,
+        sort: sort,
+        dir: dir,
+        genre: genre,
+        yearFrom: yearFrom,
+        yearTo: yearTo,
+        ratingMin: ratingMin,
+        favorite: favorite,
+        playStatus: playStatus,
+        certification: certification,
+      );
+
   ItemQuery get itemQuery => switch (kind) {
-        'movies' => const ItemQuery(kind: 'movies'),
-        'tv' => const ItemQuery(kind: 'tv'),
+        'movies' => _filters(kind: 'movies'),
+        'tv' => _filters(kind: 'tv'),
         // The daemon has no "recent" route: recency is the updated sort.
         'recent' => const ItemQuery(sort: 'updated'),
-        'genre' => ItemQuery(genre: genre),
+        'genre' => ItemQuery(
+            kind: 'all',
+            genre: genre,
+            sort: sort ?? 'updated',
+            dir: dir,
+          ),
+        'all' => _filters(kind: 'all'),
+        'continue' => _filters(kind: 'continue'),
         _ => const ItemQuery(),
       };
 
   @override
   bool operator ==(Object other) =>
-      other is BrowseQuery && other.kind == kind && other.genre == genre;
+      other is BrowseQuery &&
+      other.kind == kind &&
+      other.genre == genre &&
+      other.sort == sort &&
+      other.dir == dir &&
+      other.yearFrom == yearFrom &&
+      other.yearTo == yearTo &&
+      other.ratingMin == ratingMin &&
+      other.favorite == favorite &&
+      other.playStatus == playStatus &&
+      other.certification == certification;
 
   @override
-  int get hashCode => Object.hash(kind, genre);
+  int get hashCode => Object.hash(
+        kind,
+        genre,
+        sort,
+        dir,
+        yearFrom,
+        yearTo,
+        ratingMin,
+        favorite,
+        playStatus,
+        certification,
+      );
 }
 
 class GridState {

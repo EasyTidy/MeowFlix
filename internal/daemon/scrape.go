@@ -173,6 +173,14 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		}
 	}
 	if ctx.Err() == nil && lastErr == nil {
+		// The scanner runs root by root; now that every root is in, join the
+		// same movie/episode and the same show's split seasons.
+		if n, err := st.MergeDuplicates(); err != nil {
+			d.log.Warn("duplicate merge failed", slog.String("err", err.Error()))
+		} else if n > 0 {
+			d.log.Info("merged duplicate library items", slog.Int("keys", n))
+			d.publishLibrary()
+		}
 		if n, err := scrape.BackfillLogos(ctx, st, matcher, 500); n > 0 {
 			d.log.Info("logo backfill finished", slog.Int("items", n))
 		} else if err != nil && ctx.Err() == nil {
@@ -182,6 +190,11 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 			d.log.Info("year backfill finished", slog.Int("items", n))
 		} else if err != nil && ctx.Err() == nil {
 			d.log.Warn("year backfill stopped", slog.String("err", err.Error()))
+		}
+		if n, err := scrape.BackfillCertifications(ctx, st, matcher, 500); n > 0 {
+			d.log.Info("certification backfill finished", slog.Int("items", n))
+		} else if err != nil && ctx.Err() == nil {
+			d.log.Warn("certification backfill stopped", slog.String("err", err.Error()))
 		}
 		if n, err := scrape.BackfillPeople(ctx, st, matcher, 500); n > 0 {
 			d.log.Info("people backfill finished", slog.Int("items", n))
@@ -256,6 +269,107 @@ func (d *Daemon) ScrapeSearch(ctx context.Context, query, kind string) ([]ui.Scr
 		})
 	}
 	return out, nil
+}
+
+// LocalItemImages lists the poster and backdrop paths TMDB offers for a
+// matched item, with the item's current choice first. The UI turns each path
+// into a proxied URL; saving writes one back through SetLocalItemImages.
+func (d *Daemon) LocalItemImages(ctx context.Context, itemID int64) (posters, backdrops []string, err error) {
+	st := d.local.Load()
+	if st == nil {
+		return nil, nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if it.TMDBID <= 0 {
+		return nil, nil, i18n.Errorf(i18n.KeyLibraryNotMatched)
+	}
+	m, err := d.newMatcher()
+	if err != nil {
+		return nil, nil, err
+	}
+	if m == nil {
+		return nil, nil, i18n.Errorf(i18n.KeyScrapeNoAPIKey)
+	}
+	tm, ok := m.(*scrape.TMDB)
+	if !ok {
+		return nil, nil, errors.New("unexpected matcher")
+	}
+	var images scrape.Images
+	if it.Kind == scrape.KindSeries || it.Kind == scrape.KindEpisode {
+		detail, derr := tm.TV(ctx, it.TMDBID)
+		if derr != nil {
+			return nil, nil, derr
+		}
+		images = detail.Images
+	} else {
+		detail, derr := tm.Movie(ctx, it.TMDBID)
+		if derr != nil {
+			return nil, nil, derr
+		}
+		images = detail.Images
+	}
+	return imagePaths(images.Posters, it.Poster), imagePaths(images.Backdrops, it.Backdrop), nil
+}
+
+// imagePaths flattens a TMDB image list, keeping the item's current choice
+// first even when the language filter dropped it.
+func imagePaths(list []scrape.Image, current string) []string {
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(list)+1)
+	if current != "" {
+		out = append(out, current)
+		seen[current] = struct{}{}
+	}
+	for _, img := range list {
+		if img.FilePath == "" {
+			continue
+		}
+		if _, ok := seen[img.FilePath]; ok {
+			continue
+		}
+		seen[img.FilePath] = struct{}{}
+		out = append(out, img.FilePath)
+		if len(out) >= 24 {
+			break
+		}
+	}
+	return out
+}
+
+// EditLocalItem saves the user-edited title, year and overview of a local
+// item and publishes the change so open grids and the detail page reload.
+func (d *Daemon) EditLocalItem(itemID int64, title string, year int, overview string) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if _, err := st.GetItem(itemID); err != nil {
+		return err
+	}
+	if err := st.SetItemMetadata(itemID, title, year, overview); err != nil {
+		return err
+	}
+	d.publishLibrary(itemID)
+	return nil
+}
+
+// SetLocalItemImages writes the chosen poster/backdrop paths of a local item.
+func (d *Daemon) SetLocalItemImages(itemID int64, poster, backdrop string) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if _, err := st.GetItem(itemID); err != nil {
+		return err
+	}
+	if err := st.SetItemImages(itemID, poster, backdrop); err != nil {
+		return err
+	}
+	d.publishLibrary(itemID)
+	return nil
 }
 
 // identifyTask is one queued manual identification.
@@ -346,7 +460,8 @@ func matchUpdateFromItem(it *scrape.Item) scrape.MatchUpdate {
 	return scrape.MatchUpdate{
 		Title: it.Title, Year: it.Year, EndYear: it.EndYear, Status: it.Status,
 		Overview: it.Overview, Poster: it.Poster, Backdrop: it.Backdrop, Logo: it.Logo,
-		CollectionID: it.CollectionID, CollectionName: it.CollectionName,
+		Certification: it.Certification,
+		CollectionID:  it.CollectionID, CollectionName: it.CollectionName,
 		CollectionPoster: it.CollectionPoster, CollectionBackdrop: it.CollectionBackdrop,
 		Rating: it.Rating, Runtime: it.Runtime, Genres: it.Genres, People: it.People,
 		TMDBID: it.TMDBID, State: it.State, Score: it.Score,
@@ -475,6 +590,7 @@ func metadataChanged(before, after *scrape.Item) bool {
 		before.Overview != after.Overview || before.Year != after.Year ||
 		before.EndYear != after.EndYear || before.Status != after.Status ||
 		before.Runtime != after.Runtime || before.Logo != after.Logo ||
+		before.Certification != after.Certification ||
 		before.CollectionID != after.CollectionID || before.CollectionName != after.CollectionName ||
 		before.CollectionChecked != after.CollectionChecked ||
 		!slices.Equal(before.Genres, after.Genres) || !slices.Equal(before.People, after.People)

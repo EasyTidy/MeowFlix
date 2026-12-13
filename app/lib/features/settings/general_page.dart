@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
+import '../../core/theme/theme_scheme.dart';
 import 'settings_draft.dart';
 import 'settings_tab.dart';
 import 'settings_widgets.dart';
@@ -23,13 +24,22 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
   List<Widget> buildFields(BuildContext context, SettingsDraft draft) {
     final i18n = ref.watch(i18nProvider);
 
-    List<(String, String)> options(List<String> values) =>
-        [for (final v in values) (v, i18n.t('option.$v'))];
+    List<(String, String)> options(List<String> values) => [
+      for (final v in values) (v, i18n.t('option.$v')),
+    ];
 
     final language = draft.get('ui', 'language', 'auto');
     final languages = ['auto', 'zh', 'en'];
     if (!languages.contains(language)) {
       languages.add(language);
+    }
+    // A hand-edited config may hold a lifetime that is not one of the presets;
+    // keep it selectable instead of silently showing a different value.
+    final cacheDays = draft.getInt('ui', 'image_cache_days', 30);
+    final cacheDayOptions = [7, 15, 30, 60, 90, 180, 365];
+    if (!cacheDayOptions.contains(cacheDays)) {
+      cacheDayOptions.add(cacheDays);
+      cacheDayOptions.sort();
     }
 
     return [
@@ -55,8 +65,12 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
           SettingsField(
             label: i18n.t('settings.theme'),
             child: SettingsSelect<String>(
-              value: draft.get('ui', 'theme', 'auto'),
-              options: options(['auto', 'light', 'dark']),
+              // Legacy auto/light/dark values display as their closest scheme.
+              value: MeowTheme.fromId(draft.get('ui', 'theme', 'dark_gold')).id,
+              options: [
+                for (final scheme in MeowTheme.all)
+                  (scheme.id, i18n.t('theme.${scheme.name}')),
+              ],
               onChanged: (v) => setState(() => draft.set('ui', 'theme', v)),
             ),
           ),
@@ -91,14 +105,6 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
             ),
           ),
           SettingsField(
-            label: i18n.t('settings.nav'),
-            child: SettingsSelect<String>(
-              value: draft.get('ui', 'nav', 'top'),
-              options: options(['top', 'side']),
-              onChanged: (v) => setState(() => draft.set('ui', 'nav', v)),
-            ),
-          ),
-          SettingsField(
             label: i18n.t('settings.shell'),
             helper: 'auto | flutter | web',
             child: SettingsSelect<String>(
@@ -119,6 +125,26 @@ class _GeneralState extends SettingsTabState<GeneralSettingsPage> {
               onChanged: (v) => setState(() => draft.set('ui', 'backdrop', v)),
             ),
           ),
+          SettingsToggle(
+            label: i18n.t('settings.imageCache'),
+            helper: i18n.t('settings.imageCacheHint'),
+            value: draft.get('ui', 'image_cache', true),
+            onChanged: (v) => setState(() => draft.set('ui', 'image_cache', v)),
+          ),
+          if (draft.get('ui', 'image_cache', true))
+            SettingsField(
+              label: i18n.t('settings.imageCacheDays'),
+              helper: i18n.t('settings.imageCacheDaysHint'),
+              child: SettingsSelect<int>(
+                value: cacheDays,
+                options: [
+                  for (final days in cacheDayOptions)
+                    (days, i18n.t('settings.days', {'n': days})),
+                ],
+                onChanged: (v) =>
+                    setState(() => draft.set('ui', 'image_cache_days', v)),
+              ),
+            ),
         ],
       ),
       SettingsSection(

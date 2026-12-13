@@ -41,6 +41,15 @@ class ImageRef {
   int get hashCode => Object.hash(path, width);
 }
 
+/// One TMDB image offered by the edit-images dialog. [path] is the TMDB path
+/// written back to the item; [image] is the proxied URL used for the preview.
+class MediaImageChoice {
+  const MediaImageChoice({required this.path, required this.image});
+
+  final String path;
+  final ImageRef image;
+}
+
 /// One cast or crew member. Only the detail endpoint returns these.
 class MediaPerson {
   const MediaPerson({required this.name, this.role, this.profile});
@@ -78,6 +87,7 @@ class MediaItem {
     this.paths = const [],
     this.played = false,
     this.favorite = false,
+    this.itemCount,
   });
 
   final String id;
@@ -109,6 +119,9 @@ class MediaItem {
   final List<String> paths;
   final bool played;
   final bool favorite;
+
+  /// Movie count for a collection card ("含 N 部"); null for normal items.
+  final int? itemCount;
 
   bool get isSeries => type == 'series';
   bool get isEpisode => type == 'episode';
@@ -258,6 +271,7 @@ class MediaChapter {
 /// ffprobe is unavailable or the item has no file.
 class MediaInfo {
   const MediaInfo({
+    this.itemId = 0,
     this.file,
     this.versions = const [],
     this.audio = const [],
@@ -265,6 +279,8 @@ class MediaInfo {
     this.probeOk = false,
   });
 
+  /// Row the versions belong to. For a series this is the resume episode.
+  final int itemId;
   final String? file;
   final List<MediaVersion> versions;
   final List<AudioTrack> audio;
@@ -282,12 +298,20 @@ class HomeShelf {
     required this.title,
     required this.items,
     this.genre,
+    this.rule,
+    this.total,
   });
 
   /// continue | favorites | collections | genre | recent | top
   final String kind;
   final String title;
   final String? genre;
+
+  /// One-line rule shown next to the title ("按加入时间倒序").
+  final String? rule;
+
+  /// De-duplicated count under this shelf's rule; can exceed items.length.
+  final int? total;
   final List<MediaItem> items;
 }
 
@@ -337,15 +361,39 @@ class ItemQuery {
     this.offset = 0,
     this.limit = 60,
     this.search,
+    this.yearFrom,
+    this.yearTo,
+    this.ratingMin,
+    this.favorite = false,
+    this.playStatus,
+    this.certification,
+    this.dir,
   });
 
-  final String? kind; // movies | tv
+  final String? kind; // movies | tv | all
   final String? genre;
   final String? library;
   final String? sort;
   final int offset;
   final int limit;
   final String? search;
+
+  /// Release-year bounds; null means unbounded on that side.
+  final int? yearFrom;
+  final int? yearTo;
+
+  /// Keep items rated at least this high.
+  final double? ratingMin;
+  final bool favorite;
+
+  /// unplayed | progress | played, or null for any.
+  final String? playStatus;
+
+  /// Exact certification (PG-13, TV-14, ...), or null for any.
+  final String? certification;
+
+  /// asc | desc, or null for the sort's default direction.
+  final String? dir;
 
   ItemQuery copyWith({
     String? kind,
@@ -355,6 +403,13 @@ class ItemQuery {
     int? offset,
     int? limit,
     String? search,
+    int? yearFrom,
+    int? yearTo,
+    double? ratingMin,
+    bool? favorite,
+    String? playStatus,
+    String? certification,
+    String? dir,
   }) =>
       ItemQuery(
         kind: kind ?? this.kind,
@@ -364,6 +419,13 @@ class ItemQuery {
         offset: offset ?? this.offset,
         limit: limit ?? this.limit,
         search: search ?? this.search,
+        yearFrom: yearFrom ?? this.yearFrom,
+        yearTo: yearTo ?? this.yearTo,
+        ratingMin: ratingMin ?? this.ratingMin,
+        favorite: favorite ?? this.favorite,
+        playStatus: playStatus ?? this.playStatus,
+        certification: certification ?? this.certification,
+        dir: dir ?? this.dir,
       );
 
   Map<String, dynamic> toQuery() => {
@@ -371,8 +433,15 @@ class ItemQuery {
         if (genre != null) 'genre': genre,
         if (library != null) 'library': library,
         if (sort != null) 'sort': sort,
+        if (dir != null) 'dir': dir,
         'offset': offset,
         'limit': limit,
         if (search != null) 'q': search,
+        if (yearFrom != null) 'year_from': yearFrom,
+        if (yearTo != null) 'year_to': yearTo,
+        if (ratingMin != null) 'rating_min': ratingMin,
+        if (favorite) 'favorite': 1,
+        if (playStatus != null) 'play': playStatus,
+        if (certification != null) 'certification': certification,
       };
 }

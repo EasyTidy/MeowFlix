@@ -2,8 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../features/local/edit_images_dialog.dart';
+import '../../features/local/edit_metadata_dialog.dart';
 import '../../features/settings/scrape_match_dialog.dart';
-import '../i18n/i18n.dart';
 import '../models/media.dart';
 import '../providers.dart';
 import '../theme/lumen.dart';
@@ -158,16 +159,59 @@ class _MediaCardState extends ConsumerState<MediaCard> {
     }
   }
 
-  /// The ⋯ menu, shown anchored to the button (Emby-style). Collections load
-  /// inside the menu via [collectionsProvider] so the menu opens instantly.
+  /// The menu's "add to collection" row: pick the collection in a dialog
+  /// instead of listing every collection inside the overflow menu.
+  Future<void> _pickCollection() async {
+    final i18n = ref.read(i18nProvider);
+    List<MediaItem> collections;
+    try {
+      collections = await ref.read(mediaSourceProvider).collections();
+    } on Object catch (error) {
+      _toast(i18n.t('card.collectionsFailed', {'msg': '$error'}));
+      return;
+    }
+    if (!mounted) return;
+    if (collections.isEmpty) {
+      _toast(i18n.t('card.noCollections'));
+      return;
+    }
+    final chosen = await showDialog<MediaItem>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(i18n.t('card.addToCollection')),
+        children: [
+          for (final collection in collections)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(collection),
+              child: Text(collection.title),
+            ),
+        ],
+      ),
+    );
+    if (chosen != null) await _addTo(chosen);
+  }
+
+  Future<void> _editMetadata() async {
+    await showEditMetadataDialog(context, widget.item);
+  }
+
+  Future<void> _editImages() async {
+    await showEditImagesDialog(context, widget.item);
+  }
+
+  /// The ⋯ menu, shown anchored to the button (Emby-style).
   Widget _menu(VoidCallback close) => _CardMenu(
         title: widget.item.title,
         close: close,
         canScrape: _localId != null,
         onOpenDetail: () => context.go('/item/${widget.item.id}'),
+        onMultiSelect: () =>
+            ref.read(multiSelectProvider.notifier).start(widget.item.id),
         onIdentify: _identify,
         onRefreshMetadata: _refreshMetadata,
-        onAddTo: _addTo,
+        onEditMetadata: _editMetadata,
+        onEditImages: _editImages,
+        onAddToCollection: _pickCollection,
       );
 
   void _onMenuOpenChanged(bool open) {
@@ -178,18 +222,33 @@ class _MediaCardState extends ConsumerState<MediaCard> {
   @override
   Widget build(BuildContext context) {
     final i18n = ref.watch(i18nProvider);
-    final subtitle = [
-      if (widget.item.year != null) '${widget.item.year}',
-      if (widget.item.season != null && widget.item.episode != null)
-        i18n.t('detail.seasonEpisode', {
-          's': widget.item.season,
-          'e': widget.item.episode,
-        }),
-    ].join(' · ');
+    final subtitle = widget.item.itemCount != null &&
+            widget.item.type == 'collection'
+        ? i18n.t('card.itemCount', {'n': widget.item.itemCount})
+        : [
+            if (widget.item.year != null) '${widget.item.year}',
+            if (widget.item.season != null && widget.item.episode != null)
+              i18n.t('detail.seasonEpisode', {
+                's': widget.item.season,
+                'e': widget.item.episode,
+              }),
+          ].join(' · ');
 
     final open = widget.onTap ?? () => context.go('/item/${widget.item.id}');
+    final selection = ref.watch(multiSelectProvider);
+    final selecting = selection != null;
+    final selected = selecting && selection.contains(widget.item.id);
+    final onTap = selecting
+        ? () => ref.read(multiSelectProvider.notifier).toggle(widget.item.id)
+        : open;
+    final onPlay = selecting ? null : widget.onPlay;
+    final onToggleWatched = selecting ? null : _toggleWatched;
+    final onToggleFavorite = selecting ? null : _toggleFavorite;
+    final onMenu = selecting ? null : _menu;
+
+    final Widget card;
     if (widget.wide) {
-      return LumenWideCard(
+      card = LumenWideCard(
         title: widget.item.title,
         subtitle: subtitle.isEmpty ? null : subtitle,
         ref: widget.item.still ?? widget.item.backdrop ?? widget.item.poster,
@@ -198,30 +257,77 @@ class _MediaCardState extends ConsumerState<MediaCard> {
         favorite: _favorite,
         imageWidth: widget.imageWidth,
         remaining: _remaining(widget.item),
-        onTap: open,
-        onPlay: widget.onPlay,
-        onToggleWatched: _toggleWatched,
-        onToggleFavorite: _toggleFavorite,
-        onMenu: _menu,
-        forceActionsVisible: _menuOpen,
+        onTap: onTap,
+        onPlay: onPlay,
+        onToggleWatched: onToggleWatched,
+        onToggleFavorite: onToggleFavorite,
+        onMenu: onMenu,
+        forceActionsVisible: selecting ? false : _menuOpen,
+        onMenuOpenChanged: _onMenuOpenChanged,
+      );
+    } else {
+      card = LumenPosterCard(
+        title: widget.item.title,
+        subtitle: subtitle.isEmpty ? null : subtitle,
+        ref: widget.item.poster ?? widget.item.still,
+        progress: widget.item.progress,
+        played: _played,
+        favorite: _favorite,
+        imageWidth: widget.imageWidth,
+        onTap: onTap,
+        onPlay: onPlay,
+        onToggleWatched: onToggleWatched,
+        onToggleFavorite: onToggleFavorite,
+        onMenu: onMenu,
+        forceActionsVisible: selecting ? false : _menuOpen,
         onMenuOpenChanged: _onMenuOpenChanged,
       );
     }
-    return LumenPosterCard(
-      title: widget.item.title,
-      subtitle: subtitle.isEmpty ? null : subtitle,
-      ref: widget.item.poster ?? widget.item.still,
-      progress: widget.item.progress,
-      played: _played,
-      favorite: _favorite,
-      imageWidth: widget.imageWidth,
-      onTap: open,
-      onPlay: widget.onPlay,
-      onToggleWatched: _toggleWatched,
-      onToggleFavorite: _toggleFavorite,
-      onMenu: _menu,
-      forceActionsVisible: _menuOpen,
-      onMenuOpenChanged: _onMenuOpenChanged,
+    if (!selecting) return card;
+    return _withSelection(context, card, selected);
+  }
+
+  /// Multi-select chrome: a rounded border and a tick in the poster corner.
+  Widget _withSelection(BuildContext context, Widget card, bool selected) {
+    final p = LumenPalette.of(context);
+    return Stack(
+      children: [
+        card,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: LumenRadius.rMd,
+                border: Border.all(
+                  color: selected ? p.accent : p.hairlineStrong,
+                  width: 2,
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 8,
+          left: 8,
+          child: IgnorePointer(
+            child: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color:
+                    selected ? p.accent : p.surface.withValues(alpha: 0.86),
+                border: Border.all(
+                  color: selected ? p.accent : p.hairlineStrong,
+                ),
+              ),
+              child: selected
+                  ? Icon(Icons.check, size: 15, color: p.onAccent)
+                  : null,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -244,26 +350,31 @@ class _MediaCardState extends ConsumerState<MediaCard> {
 }
 
 /// The card's overflow menu content, shown anchored to the ⋯ button
-/// (Emby-style). Collections load here via [collectionsProvider] so the menu
-/// opens without a pre-fetch; each action closes the menu before running.
+/// (Emby-style). Every action closes the menu before running.
 class _CardMenu extends ConsumerWidget {
   const _CardMenu({
     required this.title,
     required this.close,
     required this.canScrape,
     required this.onOpenDetail,
+    required this.onMultiSelect,
     required this.onIdentify,
     required this.onRefreshMetadata,
-    required this.onAddTo,
+    required this.onEditMetadata,
+    required this.onEditImages,
+    required this.onAddToCollection,
   });
 
   final String title;
   final VoidCallback close;
   final bool canScrape;
   final VoidCallback onOpenDetail;
+  final VoidCallback onMultiSelect;
   final VoidCallback onIdentify;
   final VoidCallback onRefreshMetadata;
-  final void Function(MediaItem collection) onAddTo;
+  final VoidCallback onEditMetadata;
+  final VoidCallback onEditImages;
+  final VoidCallback onAddToCollection;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -290,6 +401,15 @@ class _CardMenu extends ConsumerWidget {
               onOpenDetail();
             },
           ),
+          const SizedBox(height: LumenSpace.sm),
+          _MenuRow(
+            icon: Icons.checklist,
+            label: i18n.t('card.multiSelect'),
+            onTap: () {
+              close();
+              onMultiSelect();
+            },
+          ),
           if (canScrape) ...[
             const SizedBox(height: LumenSpace.sm),
             _MenuRow(
@@ -309,54 +429,38 @@ class _CardMenu extends ConsumerWidget {
                 onRefreshMetadata();
               },
             ),
+            const SizedBox(height: LumenSpace.sm),
+            _MenuRow(
+              icon: Icons.edit_outlined,
+              label: i18n.t('card.editMetadata'),
+              onTap: () {
+                close();
+                onEditMetadata();
+              },
+            ),
+            const SizedBox(height: LumenSpace.sm),
+            _MenuRow(
+              icon: Icons.image_outlined,
+              label: i18n.t('card.editImages'),
+              onTap: () {
+                close();
+                onEditImages();
+              },
+            ),
           ],
           const SizedBox(height: LumenSpace.lg),
-          Text(
-            i18n.t('card.addToCollection'),
-            style: LumenType.caption.copyWith(color: p.textTertiary),
+          _MenuRow(
+            icon: Icons.playlist_add,
+            label: i18n.t('card.addToCollection'),
+            onTap: () {
+              close();
+              onAddToCollection();
+            },
           ),
-          const SizedBox(height: LumenSpace.xs),
-          ref.watch(collectionsProvider).when(
-                loading: () => const Padding(
-                  padding: EdgeInsets.symmetric(vertical: LumenSpace.md),
-                  child: Center(
-                    child: SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                ),
-                error: (_, _) => _noCollections(i18n, p),
-                data: (collections) => collections.isEmpty
-                    ? _noCollections(i18n, p)
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final collection in collections)
-                            _MenuRow(
-                              icon: Icons.collections_bookmark_outlined,
-                              label: collection.title,
-                              onTap: () {
-                                close();
-                                onAddTo(collection);
-                              },
-                            ),
-                        ],
-                      ),
-              ),
         ],
       ),
     );
   }
-
-  Widget _noCollections(I18n i18n, LumenPalette p) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: LumenSpace.sm),
-        child: Text(
-          i18n.t('card.noCollections'),
-          style: LumenType.body.copyWith(color: p.textSecondary),
-        ),
-      );
 }
 
 class _MenuRow extends StatefulWidget {

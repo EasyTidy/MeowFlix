@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"sync"
@@ -289,4 +290,129 @@ func TestActiveClearsWhenQueueEnds(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// controlPlayer records every player.Control so seek commands can be asserted.
+type controlPlayer struct {
+	started  chan struct{}
+	controls chan player.Control
+	release  chan struct{}
+}
+
+func (p *controlPlayer) Name() string { return "control" }
+func (p *controlPlayer) Start(_ context.Context, req player.PlayRequest) (player.Handle, error) {
+	select {
+	case p.started <- struct{}{}:
+	default:
+	}
+	return &controlHandle{controls: p.controls, release: p.release}, nil
+}
+
+type controlHandle struct {
+	controls chan player.Control
+	release  chan struct{}
+}
+
+func (h *controlHandle) Progress() (float64, float64, bool) { return 10, 100, true }
+func (h *controlHandle) Paused() (bool, bool)               { return false, false }
+func (h *controlHandle) Control(c player.Control) error {
+	if h.controls != nil {
+		h.controls <- c
+	}
+	return nil
+}
+func (h *controlHandle) Wait() (float64, error) {
+	if h.release != nil {
+		<-h.release
+	}
+	return 10, nil
+}
+
+// TestPlaystateAtSeek: PlaystateAt forwards seek ticks to the active player.
+// mapPlaystate converts 120s of ticks into CtrlSeekAbsolute with SeekSec=120.
+func TestPlaystateAtSeek(t *testing.T) {
+	t.Parallel()
+	srv := &mockServer{}
+	release := make(chan struct{})
+	controls := make(chan player.Control, 4)
+	fp := &controlPlayer{started: make(chan struct{}, 2), controls: controls, release: release}
+	c := newTestController(srv, fp)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer close(release)
+	c.dispatch(ctx, remote.Command{Type: remote.CmdPlay, Play: &remote.PlayRequest{
+		ItemIDs: []string{"a"}, Command: remote.PlayNow,
+	}})
+	select {
+	case <-fp.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("player never started")
+	}
+	// The handle is attached just after Start() returns; wait for it so the
+	// seek control is not dropped for a nil handle.
+	deadline := time.Now().Add(2 * time.Second)
+	for c.NowPlaying() == nil || c.NowPlaying().Position == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("player handle never attached")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := c.PlaystateAt(remote.StateSeek, 120*ticksPerSec); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ctrl := <-controls:
+		if ctrl.Cmd != player.CtrlSeekAbsolute || ctrl.SeekSec != 120 {
+			t.Fatalf("control = %+v, want CtrlSeekAbsolute SeekSec=120", ctrl)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no control reached the player")
+	}
+}
+
+// failingPlayer refuses to start, like mpv that exits before its IPC channel
+// is up.
+type failingPlayer struct{ err error }
+
+func (f failingPlayer) Name() string { return "failing" }
+func (f failingPlayer) Start(context.Context, player.PlayRequest) (player.Handle, error) {
+	return nil, f.err
+}
+
+// TestPlayReportsStartFailure: the caller that asked for playback learns that
+// the player refused the media, instead of a session that dies a second later.
+func TestPlayReportsStartFailure(t *testing.T) {
+	t.Parallel()
+	want := errors.New("connect mpv ipc: mpv exited before its IPC server came up")
+	srv := &mockServer{}
+	c := newTestController(srv, failingPlayer{err: want})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go c.Consume(ctx, nil)
+	waitUntil(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.ctx != nil
+	}, "controller never adopted the consume context")
+
+	err := c.Play(&remote.PlayRequest{ItemIDs: []string{"a"}, Command: remote.PlayNow})
+	if !errors.Is(err, want) {
+		t.Fatalf("Play err = %v, want %v", err, want)
+	}
+	if len(srv.startedItems()) != 0 {
+		t.Fatalf("a refused start must not report anything started: %v", srv.startedItems())
+	}
+}
+
+// waitUntil polls cond until it holds or the deadline passes.
+func waitUntil(t *testing.T, cond func() bool, msg string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal(msg)
 }

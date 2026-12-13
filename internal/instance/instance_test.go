@@ -38,6 +38,25 @@ func TestRecordRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCurrentIsThisProcessesRecord(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "meowflix.yaml")
+	// The record our own daemon wrote: Running answers "another daemon is
+	// already running" and must skip it; Current is what the LAN MCP listener
+	// uses to reach its own settings API.
+	_ = Write(cfg, Record{PID: os.Getpid(), Key: "k", Config: cfg})
+	if Running(cfg) != nil {
+		t.Fatal("Running must ignore the record of the calling process")
+	}
+	if Current(cfg) == nil {
+		t.Fatal("Current must accept the record this process wrote")
+	}
+	// A record of another pid is not ours.
+	_ = Write(cfg, Record{PID: os.Getppid(), Key: "k", Config: cfg})
+	if Current(cfg) != nil {
+		t.Fatal("Current must ignore another process's record")
+	}
+}
+
 func TestOpenSettingsStaleRecord(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "meowflix.yaml")
 	if err := OpenSettings(context.Background(), cfg); !errors.Is(err, ErrNotRunning) {

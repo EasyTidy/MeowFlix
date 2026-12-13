@@ -61,6 +61,14 @@ func main() {
 		runScrape(os.Args[2:])
 		return
 	}
+	// lib and mcp talk to an already running daemon; neither starts one.
+	if len(os.Args) > 1 && os.Args[1] == "lib" {
+		setupConsole(true)
+		os.Exit(runLib(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		os.Exit(runMCP(os.Args[2:]))
+	}
 
 	cfgPath := flag.String("config", "meowflix.yaml", "path to config file")
 	svcAction := flag.String("service", "", "Windows service control: install|uninstall|start|stop|status|run (comma-separated runs several)")
@@ -233,6 +241,7 @@ func runConsole(cfgPath string, openSettings bool) error {
 	defer stop()
 	d := daemon.New(daemon.Options{
 		ConfigPath:   cfgPath,
+		Exe:          selfExe,
 		Mode:         daemon.ModeConsole,
 		Build:        buildInfo(),
 		OpenSettings: openSettings,
