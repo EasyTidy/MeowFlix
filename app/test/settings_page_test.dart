@@ -330,14 +330,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // The picker is the last field on the page. At this height the ListView
+    // has not built it yet, so scroll to the end before looking for it.
     final trigger = find.text('选择类型');
-    expect(trigger, findsOneWidget);
-    await tester.scrollUntilVisible(
-      trigger,
-      80,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -10000));
     await tester.pumpAndSettle();
+    expect(trigger, findsOneWidget);
     final triggerRect = tester.getRect(trigger);
 
     await tester.tap(trigger);
