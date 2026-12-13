@@ -66,6 +66,9 @@ func main() {
 		setupConsole(true)
 		os.Exit(runLib(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		os.Exit(runMCP(os.Args[2:]))
+	}
 
 	cfgPath := flag.String("config", "meowflix.yaml", "path to config file")
 	svcAction := flag.String("service", "", "Windows service control: install|uninstall|start|stop|status|run (comma-separated runs several)")

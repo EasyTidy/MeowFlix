@@ -35,9 +35,10 @@ func (e *Error) Error() string {
 
 // Client calls one daemon (local via instance record, or remote via token).
 type Client struct {
-	base  string
-	token string
-	hc    *http.Client
+	base    string
+	token   string
+	hc      *http.Client
+	offline error // non-nil for NewOffline: every Call fails with this error
 }
 
 // New connects to the daemon for configPath.
