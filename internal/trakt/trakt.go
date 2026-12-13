@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -374,4 +375,123 @@ func apiError(status int, data []byte) error {
 		msg = "HTTP " + strconv.Itoa(status)
 	}
 	return fmt.Errorf("trakt: HTTP %d: %s", status, msg)
+}
+
+// HistoryItem is one watched entry from /sync/history.
+type HistoryItem struct {
+	WatchedAt time.Time
+	Type      string // movie | episode | show
+	Title     string
+	Year      int
+	MovieTMDB int64
+	ShowTMDB  int64
+	Season    int
+	Episode   int
+}
+
+// RatingItem is one personal rating from /sync/ratings.
+type RatingItem struct {
+	RatedAt   time.Time
+	Rating    int // 1-10
+	Type      string
+	Title     string
+	Year      int
+	MovieTMDB int64
+	ShowTMDB  int64
+}
+
+// syncPage builds a paged /sync path. Trakt caps limit at 100.
+func syncPage(path string, page, limit int) string {
+	if page < 1 {
+		page = 1
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	q := url.Values{"page": {strconv.Itoa(page)}, "limit": {strconv.Itoa(limit)}}
+	return path + "?" + q.Encode()
+}
+
+type syncIDs struct {
+	TMDB int64 `json:"tmdb"`
+}
+
+type syncMedia struct {
+	Title string  `json:"title"`
+	Year  int     `json:"year"`
+	IDs   syncIDs `json:"ids"`
+}
+
+type syncEpisode struct {
+	Season int `json:"season"`
+	Number int `json:"number"`
+}
+
+// History returns one page of the user's watched history, newest first.
+func (c *Client) History(ctx context.Context, page, limit int) ([]HistoryItem, error) {
+	status, data, err := c.send(ctx, http.MethodGet, syncPage("/sync/history", page, limit), nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, apiError(status, data)
+	}
+	var raw []struct {
+		WatchedAt time.Time    `json:"watched_at"`
+		Type      string       `json:"type"`
+		Movie     *syncMedia   `json:"movie"`
+		Show      *syncMedia   `json:"show"`
+		Episode   *syncEpisode `json:"episode"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("trakt: decode history: %w", err)
+	}
+	out := make([]HistoryItem, 0, len(raw))
+	for _, e := range raw {
+		it := HistoryItem{WatchedAt: e.WatchedAt, Type: e.Type}
+		switch {
+		case e.Movie != nil:
+			it.Title, it.Year, it.MovieTMDB = e.Movie.Title, e.Movie.Year, e.Movie.IDs.TMDB
+		case e.Show != nil:
+			it.Title, it.Year, it.ShowTMDB = e.Show.Title, e.Show.Year, e.Show.IDs.TMDB
+		}
+		if e.Episode != nil {
+			it.Season, it.Episode = e.Episode.Season, e.Episode.Number
+		}
+		out = append(out, it)
+	}
+	return out, nil
+}
+
+// Ratings returns one page of the user's own ratings (1-10), newest first.
+func (c *Client) Ratings(ctx context.Context, page, limit int) ([]RatingItem, error) {
+	status, data, err := c.send(ctx, http.MethodGet, syncPage("/sync/ratings", page, limit), nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, apiError(status, data)
+	}
+	var raw []struct {
+		RatedAt time.Time  `json:"rated_at"`
+		Rating  int        `json:"rating"`
+		Type    string     `json:"type"`
+		Movie   *syncMedia `json:"movie"`
+		Show    *syncMedia `json:"show"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("trakt: decode ratings: %w", err)
+	}
+	out := make([]RatingItem, 0, len(raw))
+	for _, e := range raw {
+		it := RatingItem{RatedAt: e.RatedAt, Rating: e.Rating, Type: e.Type}
+		switch {
+		case e.Movie != nil:
+			it.Title, it.Year, it.MovieTMDB = e.Movie.Title, e.Movie.Year, e.Movie.IDs.TMDB
+		case e.Show != nil:
+			it.Title, it.Year, it.ShowTMDB = e.Show.Title, e.Show.Year, e.Show.IDs.TMDB
+		}
+		out = append(out, it)
+	}
+	return out, nil
 }
