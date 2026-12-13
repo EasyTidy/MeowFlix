@@ -170,7 +170,9 @@ jobs:
         run: |
           # Reuse the one build script so release builds carry the same flags
           # as local ones (notably -H=windowsgui for the console-less daemon).
-          scripts/build.sh
+          # Run it through bash as well: the exec bit is set in git, but this
+          # keeps a checkout that loses file modes from failing the release.
+          bash scripts/build.sh
           cp "dist/meowflix-${GOOS}-${GOARCH}${{ matrix.ext }}" "meowflix${{ matrix.ext }}"
 
       - name: Package
