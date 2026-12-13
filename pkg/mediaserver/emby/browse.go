@@ -260,6 +260,29 @@ func (c *Client) Items(ctx context.Context, iq mediaserver.ItemQuery) (*mediaser
 	if iq.PersonID != "" {
 		q.Set("PersonIds", iq.PersonID)
 	}
+	var filters []string
+	if iq.Played != nil {
+		if *iq.Played {
+			filters = append(filters, "IsPlayed")
+		} else {
+			filters = append(filters, "IsUnplayed")
+		}
+	}
+	if iq.Favorite != nil {
+		filters = append(filters, "IsFavorite")
+	}
+	if len(filters) > 0 {
+		q.Set("Filters", strings.Join(filters, ","))
+	}
+	if iq.YearFrom > 0 {
+		q.Set("MinPremiereDate", fmt.Sprintf("%04d-01-01", iq.YearFrom))
+	}
+	if iq.YearTo > 0 {
+		q.Set("MaxPremiereDate", fmt.Sprintf("%04d-12-31", iq.YearTo))
+	}
+	if iq.RatingMin > 0 {
+		q.Set("MinCommunityRating", strconv.FormatFloat(iq.RatingMin, 'f', -1, 64))
+	}
 	var res itemsResult
 	if err := c.doJSON(ctx, "GET", "/Users/"+u+"/Items?"+q.Encode(), nil, &res); err != nil {
 		return nil, fmt.Errorf("items: %w", err)

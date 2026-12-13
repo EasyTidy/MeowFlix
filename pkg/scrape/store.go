@@ -766,6 +766,10 @@ func queryWhere(q Query) (string, []any) {
 		where = append(where, "rating >= ?")
 		args = append(args, q.RatingMin)
 	}
+	if q.RuntimeMax > 0 {
+		where = append(where, "runtime <= ?")
+		args = append(args, q.RuntimeMax)
+	}
 	if q.Certification != "" {
 		where = append(where, "certification = ?")
 		args = append(args, q.Certification)

@@ -86,6 +86,15 @@ type ItemQuery struct {
 	// PersonID restricts the listing to one cast/crew member, which is how a
 	// person page is built.
 	PersonID string
+	// Played / Favorite narrow the listing by the signed-in user's own flags;
+	// nil means "no filter".
+	Played   *bool
+	Favorite *bool
+	// YearFrom / YearTo bound the production year (0 = no bound).
+	YearFrom int
+	YearTo   int
+	// RatingMin keeps items rated at least this high (0 = no bound).
+	RatingMin float64
 }
 
 // Image is an image response body; the caller closes it.

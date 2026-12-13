@@ -168,6 +168,8 @@ type Query struct {
 	YearTo   int
 	// RatingMin keeps items rated at least this high (0 = no bound).
 	RatingMin float64
+	// RuntimeMax keeps items no longer than this many minutes (0 = no bound).
+	RuntimeMax int
 	// PlayStatus filters by local watch state: unplayed | progress | played.
 	PlayStatus string
 	// Certification matches the US film/TV rating exactly (PG-13, TV-14...).
