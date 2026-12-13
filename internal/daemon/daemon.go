@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -172,6 +173,9 @@ type Daemon struct {
 	lastCheck  time.Time
 	uiSrv      *ui.Server
 	uiListen   string
+	lanSrv     *http.Server
+	lanListen  string
+	lanCaller  *lanToolCaller
 
 	// events fans state changes out to the desktop shell (ui.EventPublisher).
 	events *ui.EventHub
@@ -499,6 +503,9 @@ func coreEqual(a, b *config.Config) bool {
 		// chrome and is applied live too.
 		cp.Scrape, cp.Library = config.ScrapeConfig{}, config.LibraryConfig{}
 		cp.Nav = config.NavConfig{}
+		// Agent (playback switch + LAN listener) is applied live too, so
+		// toggling it must not restart the cast session.
+		cp.Agent = config.AgentConfig{}
 		return fmt.Sprintf("%+v", *cp)
 	}
 	return strip(a) == strip(b)
@@ -531,6 +538,9 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	d.relabelTray()
 	if old == nil || old.UI != cfg.UI {
 		d.configureUI(cfg.UI)
+	}
+	if old == nil || !reflect.DeepEqual(old.Agent.LAN, cfg.Agent.LAN) {
+		d.configureLAN(cfg.Agent.LAN)
 	}
 	if old == nil || old.Tray != cfg.Tray {
 		d.setStatus(func() { d.st.icon = cfg.Tray.IconStyle() })
@@ -769,6 +779,7 @@ func (d *Daemon) shutdown() {
 		d.uiSrv.Close()
 		d.setUIServer(nil)
 	}
+	d.stopLAN()
 	d.cancelScrape()
 	d.closeTray()
 	d.windowJobMu.Lock()

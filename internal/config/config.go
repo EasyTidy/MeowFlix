@@ -47,6 +47,7 @@ type Config struct {
 // playback is opt-in. LAN is off until explicitly configured.
 type AgentConfig struct {
 	Playback AgentPlaybackConfig `yaml:"playback" json:"playback"`
+	LAN      AgentLANConfig      `yaml:"lan" json:"lan"`
 }
 
 // AgentPlaybackConfig gates the agent's playback tools.
@@ -54,8 +55,39 @@ type AgentPlaybackConfig struct {
 	Enabled bool `yaml:"enabled" json:"enabled"`
 }
 
+// AgentLANConfig configures the optional LAN listener that exposes the same
+// agent handlers plus MCP over streamable HTTP. It is independent of the
+// loopback settings page and uses its own token and Origin allow-list.
+type AgentLANConfig struct {
+	Enabled        bool     `yaml:"enabled" json:"enabled"`
+	Listen         string   `yaml:"listen" json:"listen"`
+	Token          string   `yaml:"token" json:"token"`
+	TLSCert        string   `yaml:"tls_cert" json:"tls_cert"`
+	TLSKey         string   `yaml:"tls_key" json:"tls_key"`
+	AllowPlayback  bool     `yaml:"allow_playback" json:"allow_playback"`
+	AllowedOrigins []string `yaml:"allowed_origins" json:"allowed_origins"`
+}
+
+// Validate checks listen/token requirements and TLS pairing. Unlike the
+// settings page, listen may bind a non-loopback address.
+func (a AgentLANConfig) Validate() error {
+	if !a.Enabled {
+		return nil
+	}
+	if a.Listen == "" {
+		return fmt.Errorf("agent.lan.listen is required when LAN is enabled")
+	}
+	if a.Token == "" {
+		return fmt.Errorf("agent.lan.token is required when LAN is enabled")
+	}
+	if (a.TLSCert == "") != (a.TLSKey == "") {
+		return fmt.Errorf("agent.lan.tls_cert and tls_key must be set together")
+	}
+	return nil
+}
+
 // Validate checks the agent section on its own.
-func (a AgentConfig) Validate() error { return nil }
+func (a AgentConfig) Validate() error { return a.LAN.Validate() }
 
 // LibraryConfig controls how the local library homepage is laid out.
 type LibraryConfig struct {
