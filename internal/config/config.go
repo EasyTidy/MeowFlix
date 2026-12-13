@@ -40,7 +40,22 @@ type Config struct {
 	Update   UpdateConfig   `yaml:"update" json:"update"`
 	Scrape   ScrapeConfig   `yaml:"scrape" json:"scrape"`
 	Library  LibraryConfig  `yaml:"library" json:"library"`
+	Agent    AgentConfig    `yaml:"agent" json:"agent"`
 }
+
+// AgentConfig is the AI agent surface. Read-only endpoints are always on;
+// playback is opt-in. LAN is off until explicitly configured.
+type AgentConfig struct {
+	Playback AgentPlaybackConfig `yaml:"playback" json:"playback"`
+}
+
+// AgentPlaybackConfig gates the agent's playback tools.
+type AgentPlaybackConfig struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
+}
+
+// Validate checks the agent section on its own.
+func (a AgentConfig) Validate() error { return nil }
 
 // LibraryConfig controls how the local library homepage is laid out.
 type LibraryConfig struct {
@@ -523,6 +538,7 @@ func Default() *Config {
 		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "dark_gold", Language: "auto", Nav: "top", Backdrop: "off", ImageCache: true, ImageCacheDays: DefaultImageCacheDays},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
 		Library:  LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}, TopFade: true},
+		Agent:    AgentConfig{},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
 			APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
 		}},
@@ -625,6 +641,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Library.Validate(); err != nil {
+		return err
+	}
+	if err := c.Agent.Validate(); err != nil {
 		return err
 	}
 	return c.Update.Validate()

@@ -196,13 +196,17 @@ func TestPutConfig(t *testing.T) {
 	}
 
 	valid := `{"server":{"enabled":true,"type":"emby","address":"http://emby:8096","api_key":"k"},"players":{"default":"mpv"},
-		"ui":{"enabled":true,"listen":"127.0.0.1:18096"},"update":{"enabled":true,"interval_hours":24}}`
+		"ui":{"enabled":true,"listen":"127.0.0.1:18096"},"update":{"enabled":true,"interval_hours":24},
+		"agent":{"playback":{"enabled":true}}}`
 	if code, body = do(t, "PUT", s.URL()+"api/config", valid, hdr); code != 200 {
 		t.Fatalf("valid config: %d %s", code, body)
 	}
 	raw, err := os.ReadFile(b.path)
 	if err != nil || !strings.Contains(string(raw), "address: http://emby:8096") {
 		t.Fatalf("config not written: %v %s", err, raw)
+	}
+	if !strings.Contains(string(raw), "agent:") {
+		t.Fatalf("agent section not written: %s", raw)
 	}
 	// A save that changes ui.listen answers first and reloads asynchronously.
 	for deadline := time.Now().Add(2 * time.Second); b.reloads.Load() == 0 && time.Now().Before(deadline); {

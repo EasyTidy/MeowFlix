@@ -769,6 +769,8 @@ func (h *handler) putConfig(w http.ResponseWriter, r *http.Request) {
 			derr = json.Unmarshal(val, &base.Scrape)
 		case "library":
 			derr = json.Unmarshal(val, &base.Library)
+		case "agent":
+			derr = json.Unmarshal(val, &base.Agent)
 		default:
 			writeErr(w, r, http.StatusBadRequest, fmt.Errorf("unknown config section %q", key))
 			return
