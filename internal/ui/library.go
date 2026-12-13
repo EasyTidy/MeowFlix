@@ -23,6 +23,9 @@ import (
 type Player interface {
 	Play(itemIDs []string, startIndex int, startTicks int64) error
 	Playstate(cmd remote.PlaystateCommand) error
+	// PlaystateAt applies a transport command with an explicit seek position
+	// in 100ns ticks (used by the agent control endpoint).
+	PlaystateAt(cmd remote.PlaystateCommand, seekTicks int64) error
 	NowPlaying() *playback.NowPlaying
 }
 
@@ -367,8 +370,38 @@ func (h *handler) play(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadGateway, err)
 		return
 	}
+	ids, start, ticks, err := buildPlayQueue(ctx, lib, *item)
+	if errors.Is(err, errNoEpisodes) {
+		writeErr(w, r, http.StatusNotFound, errors.New(i18n.T(reqLang(r), i18n.KeyLibraryNoEpisodes)))
+		return
+	}
+	if err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	if req.FromStart {
+		ticks = 0
+	}
+	if err := h.b.Player().Play(ids, start, ticks); err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	h.log.Info("local play from library", "item", item.ID, "queue", len(ids), "start", start)
+	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
+}
+
+// errNoEpisodes signals a Series/Season item with no episodes; callers map it
+// to a localized 404 (or 400 not_playable on the agent endpoint).
+var errNoEpisodes = errors.New("no episodes")
+
+// buildPlayQueue turns a library item into a play queue shared by the local
+// /api/play handler and the agent play endpoint. An episode queues its season
+// and starts at itself; a series/season starts at the first unwatched episode;
+// other types play alone. Returns (ids, start index, resume ticks, error).
+func buildPlayQueue(ctx context.Context, lib mediaserver.Browser, item mediaserver.LibraryItem) ([]string, int, int64, error) {
 	ids, start, ticks := []string{item.ID}, 0, item.PositionTicks
 	var eps []mediaserver.LibraryItem
+	var err error
 	switch item.Type {
 	case "Episode":
 		eps, err = lib.Episodes(ctx, item.SeriesID, item.SeasonID)
@@ -378,8 +411,7 @@ func (h *handler) play(w http.ResponseWriter, r *http.Request) {
 		eps, err = lib.Episodes(ctx, item.ID, "")
 	}
 	if err != nil {
-		writeErr(w, r, http.StatusBadGateway, err)
-		return
+		return nil, 0, 0, err
 	}
 	if len(eps) > 0 {
 		ids = ids[:0]
@@ -395,18 +427,9 @@ func (h *handler) play(w http.ResponseWriter, r *http.Request) {
 			ticks = eps[start].PositionTicks
 		}
 	} else if item.Type == "Series" || item.Type == "Season" {
-		writeErr(w, r, http.StatusNotFound, errors.New(i18n.T(reqLang(r), i18n.KeyLibraryNoEpisodes)))
-		return
+		return nil, 0, 0, errNoEpisodes
 	}
-	if req.FromStart {
-		ticks = 0
-	}
-	if err := h.b.Player().Play(ids, start, ticks); err != nil {
-		writeErr(w, r, http.StatusServiceUnavailable, err)
-		return
-	}
-	h.log.Info("local play from library", "item", item.ID, "queue", len(ids), "start", start)
-	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
+	return ids, start, ticks, nil
 }
 
 func firstUnwatched(eps []mediaserver.LibraryItem) int {

@@ -1239,11 +1239,15 @@ func (p localPlayer) Play(ids []string, start int, ticks int64) error {
 }
 
 func (p localPlayer) Playstate(cmd remote.PlaystateCommand) error {
+	return p.PlaystateAt(cmd, 0)
+}
+
+func (p localPlayer) PlaystateAt(cmd remote.PlaystateCommand, seekTicks int64) error {
 	a := p.d.curApp.Load()
 	if a == nil {
 		return app.ErrNotConnected
 	}
-	return a.Playstate(cmd)
+	return a.PlaystateAt(cmd, seekTicks)
 }
 
 func (p localPlayer) NowPlaying() *playback.NowPlaying { return nowPlaying(p.d.curApp.Load()) }

@@ -29,9 +29,11 @@ func (f fakeLib) Episodes(context.Context, string, string) ([]mediaserver.Librar
 }
 
 type fakePlayer struct {
-	ids   []string
-	start int
-	ticks int64
+	ids    []string
+	start  int
+	ticks  int64
+	now    *playback.NowPlaying
+	lastAt int64
 }
 
 func (p *fakePlayer) Play(ids []string, start int, ticks int64) error {
@@ -39,7 +41,11 @@ func (p *fakePlayer) Play(ids []string, start int, ticks int64) error {
 	return nil
 }
 func (p *fakePlayer) Playstate(remote.PlaystateCommand) error { return nil }
-func (p *fakePlayer) NowPlaying() *playback.NowPlaying        { return nil }
+func (p *fakePlayer) PlaystateAt(_ remote.PlaystateCommand, seekTicks int64) error {
+	p.lastAt = seekTicks
+	return nil
+}
+func (p *fakePlayer) NowPlaying() *playback.NowPlaying { return p.now }
 
 type libBackend struct {
 	fakeBackend
@@ -97,5 +103,45 @@ func TestPlayBuildsSeasonQueue(t *testing.T) {
 	play(`{"item_id":"m","from_start":true}`)
 	if strings.Join(b.pl.ids, ",") != "m" || b.pl.ticks != 0 {
 		t.Fatalf("movie from start: %v ticks %d", b.pl.ids, b.pl.ticks)
+	}
+}
+
+// TestLocalNowPlayingForwarding: the fake player exposes a now-playing
+// snapshot through the Player interface so agent handlers can read it.
+func TestLocalNowPlayingForwarding(t *testing.T) {
+	want := &playback.NowPlaying{ItemID: "e1", Title: "Episode", QueueLen: 2}
+	pl := &fakePlayer{now: want}
+	var p Player = pl
+	if got := p.NowPlaying(); got != want {
+		t.Fatalf("NowPlaying = %+v, want %+v", got, want)
+	}
+}
+
+// TestBuildPlayQueueShared: buildPlayQueue produces the same queue the
+// /api/play handler uses, for an episode, a series and a movie.
+func TestBuildPlayQueueShared(t *testing.T) {
+	lib := fakeLib{items: map[string]mediaserver.LibraryItem{
+		"e3": {ID: "e3", Type: "Episode", SeriesID: "s", SeasonID: "ss"},
+		"s":  {ID: "s", Type: "Series"},
+		"m":  {ID: "m", Type: "Movie", PositionTicks: 900},
+	}}
+	eps := []mediaserver.LibraryItem{
+		{ID: "e1", Type: "Episode", Played: true},
+		{ID: "e2", Type: "Episode", PositionTicks: 500},
+		{ID: "e3", Type: "Episode"},
+	}
+	lib.eps = eps
+
+	ids, start, ticks, err := buildPlayQueue(context.Background(), lib, lib.items["e3"])
+	if err != nil || strings.Join(ids, ",") != "e1,e2,e3" || start != 2 || ticks != 0 {
+		t.Fatalf("episode queue: %v start %d ticks %d err %v", ids, start, ticks, err)
+	}
+	ids, start, ticks, err = buildPlayQueue(context.Background(), lib, lib.items["s"])
+	if err != nil || strings.Join(ids, ",") != "e1,e2,e3" || start != 1 || ticks != 500 {
+		t.Fatalf("series queue: %v start %d ticks %d err %v", ids, start, ticks, err)
+	}
+	ids, start, ticks, err = buildPlayQueue(context.Background(), lib, lib.items["m"])
+	if err != nil || strings.Join(ids, ",") != "m" || start != 0 || ticks != 900 {
+		t.Fatalf("movie queue: %v start %d ticks %d err %v", ids, start, ticks, err)
 	}
 }

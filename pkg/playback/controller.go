@@ -207,7 +207,14 @@ func (c *Controller) Play(req *remote.PlayRequest) error {
 
 // Playstate applies a transport command (pause, stop, next, ...) locally.
 func (c *Controller) Playstate(cmd remote.PlaystateCommand) {
-	c.handlePlaystate(&remote.PlaystateRequest{Command: cmd})
+	_ = c.PlaystateAt(cmd, 0)
+}
+
+// PlaystateAt applies a transport command with an explicit seek position in
+// 100ns ticks. Non-seek commands ignore seekTicks.
+func (c *Controller) PlaystateAt(cmd remote.PlaystateCommand, seekTicks int64) error {
+	c.handlePlaystate(&remote.PlaystateRequest{Command: cmd, SeekPositionTicks: seekTicks})
+	return nil
 }
 
 // NowPlaying describes the active session for the local UI.
