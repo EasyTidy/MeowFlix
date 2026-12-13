@@ -3,7 +3,67 @@ package agent
 import (
 	"math"
 	"sort"
+	"time"
+
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 )
+
+// TraktEntry is one show or movie in the user's history after collapsing
+// individual episodes into their series.
+type TraktEntry struct {
+	TMDBID    int64
+	Kind      string // movie | series | unknown
+	Title     string
+	Year      int
+	Count     int
+	WatchedAt time.Time
+	Season    int
+	Episode   int
+}
+
+// AggregateTraktHistory collapses episodes of the same show into one entry.
+// Entries without a TMDB id stay separate: there is no safe key to merge them.
+func AggregateTraktHistory(in []trakt.HistoryItem) []TraktEntry {
+	type key struct {
+		kind  string
+		tmdb  int64
+		index int
+	}
+	counts := make(map[key]int, len(in))
+	latest := make(map[key]TraktEntry, len(in))
+	order := make([]key, 0, len(in))
+	for i, h := range in {
+		kind := "unknown"
+		tmdb := h.MovieTMDB
+		if h.Type == "episode" || h.Type == "show" {
+			kind, tmdb = "series", h.ShowTMDB
+		} else if h.Type == "movie" {
+			kind = "movie"
+		}
+		k := key{kind: kind, tmdb: tmdb, index: i}
+		if tmdb != 0 {
+			k.index = 0
+		}
+		if _, seen := counts[k]; !seen {
+			order = append(order, k)
+		}
+		counts[k]++
+		entry := TraktEntry{
+			TMDBID: tmdb, Kind: kind, Title: h.Title, Year: h.Year,
+			WatchedAt: h.WatchedAt, Season: h.Season, Episode: h.Episode,
+		}
+		if old, ok := latest[k]; !ok || entry.WatchedAt.After(old.WatchedAt) {
+			latest[k] = entry
+		}
+	}
+	out := make([]TraktEntry, 0, len(order))
+	for _, k := range order {
+		e := latest[k]
+		e.Count = counts[k]
+		out = append(out, e)
+	}
+	return out
+}
 
 const (
 	MinWatchedForProfile = 5

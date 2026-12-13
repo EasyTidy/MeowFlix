@@ -3,6 +3,8 @@ package agent
 import (
 	"math"
 	"testing"
+
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 )
 
 func watchedSet() []Watched {
@@ -62,5 +64,17 @@ func TestBuildProfileGems(t *testing.T) {
 	}
 	if !p.Sampled || p.SampleLimit != 2000 {
 		t.Fatalf("sampled = %v/%d", p.Sampled, p.SampleLimit)
+	}
+}
+
+func TestAggregateTraktEpisodes(t *testing.T) {
+	in := []trakt.HistoryItem{
+		{Type: "episode", ShowTMDB: 95396, Title: "Severance", Season: 1, Episode: 1},
+		{Type: "episode", ShowTMDB: 95396, Title: "Severance", Season: 1, Episode: 2},
+		{Type: "movie", MovieTMDB: 27205, Title: "Inception"},
+	}
+	out := AggregateTraktHistory(in)
+	if len(out) != 2 || out[0].TMDBID != 95396 || out[0].Kind != "series" {
+		t.Fatalf("aggregated = %+v", out)
 	}
 }
