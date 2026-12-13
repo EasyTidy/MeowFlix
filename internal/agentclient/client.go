@@ -55,10 +55,11 @@ func newWithRecord(rec *instance.Record, configPath string) (*Client, error) {
 		return nil, &Error{Code: "daemon_not_running", Message: "instance record has no URL or key"}
 	}
 	c := &Client{base: strings.TrimRight(rec.URL, "/"), hc: &http.Client{Timeout: 15 * time.Second}}
-	req, err := http.NewRequest(http.MethodPost, c.base+"/api/session", nil)
+	req, err := http.NewRequest(http.MethodPost, c.base+"/api/session", strings.NewReader("{}"))
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(launchKeyHeader, rec.Key)
 	resp, err := c.hc.Do(req)
 	if err != nil {

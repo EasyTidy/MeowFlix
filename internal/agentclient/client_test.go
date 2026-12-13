@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,11 +15,14 @@ import (
 )
 
 func TestSessionExchangeAndGet(t *testing.T) {
-	var gotKey, gotAuth string
+	var gotKey, gotAuth, gotCT, gotBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/session":
 			gotKey = r.Header.Get("X-MeowFlix-Launch-Key")
+			gotCT = r.Header.Get("Content-Type")
+			raw, _ := io.ReadAll(r.Body)
+			gotBody = string(raw)
 			w.Write([]byte(`{"token":"tok","api_level":1}`))
 		case "/api/agent/overview":
 			gotAuth = r.Header.Get("Authorization")
@@ -35,6 +39,12 @@ func TestSessionExchangeAndGet(t *testing.T) {
 	}
 	if gotKey != "launch-key" {
 		t.Fatalf("launch key = %q", gotKey)
+	}
+	// The settings page guard rejects non-GET requests that are not JSON, so the
+	// session exchange must look like one (this is what failed against the real
+	// daemon before the body/header were sent).
+	if gotCT != "application/json" || strings.TrimSpace(gotBody) != "{}" {
+		t.Fatalf("session request content-type = %q, body = %q", gotCT, gotBody)
 	}
 	body, err := c.Get(context.Background(), "api/agent/overview", url.Values{})
 	if err != nil {
