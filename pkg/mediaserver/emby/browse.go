@@ -21,7 +21,7 @@ var _ mediaserver.Browser = (*Client)(nil)
 var ErrNoUser = errors.New("browsing the library needs username + password login (api_key has no user)")
 
 // listFields are requested for every listing.
-const listFields = "Overview,Genres,ProductionYear,PremiereDate,CommunityRating,OfficialRating,ChildCount,Status"
+const listFields = "Overview,Genres,ProductionYear,PremiereDate,CommunityRating,OfficialRating,ChildCount,Status,ProviderIds"
 
 // baseItem is the BaseItemDto subset we read.
 type baseItem struct {
@@ -44,6 +44,7 @@ type baseItem struct {
 	Studios         []struct {
 		Name string `json:"Name"`
 	} `json:"Studios"`
+	ProviderIds map[string]string `json:"ProviderIds"`
 	People []struct {
 		ID              string `json:"Id"`
 		Name            string `json:"Name"`
@@ -109,6 +110,12 @@ func (b *baseItem) toDomain() mediaserver.LibraryItem {
 	if b.Type == "Season" {
 		it.SeasonNumber = b.IndexNumber
 		it.EpisodeNumber = 0
+	}
+	if len(b.ProviderIds) > 0 {
+		it.ProviderIDs = make(map[string]string, len(b.ProviderIds))
+		for k, v := range b.ProviderIds {
+			it.ProviderIDs[strings.ToLower(k)] = v
+		}
 	}
 	for _, s := range b.Studios {
 		it.Studios = append(it.Studios, s.Name)

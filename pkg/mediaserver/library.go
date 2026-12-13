@@ -36,7 +36,10 @@ type LibraryItem struct {
 	RunTimeTicks   int64    `json:"runtime_ticks,omitempty"`
 	Genres         []string `json:"genres,omitempty"`
 	Studios        []string `json:"studios,omitempty"`
-	People         []Person `json:"people,omitempty"`
+	// ProviderIDs are external ids (tmdb, imdb, ...) with lower-cased keys,
+	// used to align Trakt history with library items.
+	ProviderIDs map[string]string `json:"provider_ids,omitempty"`
+	People      []Person          `json:"people,omitempty"`
 	Status         string   `json:"status,omitempty"` // series: Continuing | Ended
 	ChildCount     int      `json:"child_count,omitempty"`
 

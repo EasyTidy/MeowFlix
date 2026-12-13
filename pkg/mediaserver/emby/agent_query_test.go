@@ -33,3 +33,18 @@ func TestItemsMapsAgentFilters(t *testing.T) {
 		}
 	}
 }
+
+func TestItemsReadsProviderIds(t *testing.T) {
+	c := signedIn(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"Items":[{"Id":"1","Name":"Inception","Type":"Movie",
+			"ProviderIds":{"Tmdb":"27205","Imdb":"tt1375666"}}],"TotalRecordCount":1}`))
+	})
+	page, err := c.Items(context.Background(), mediaserver.ItemQuery{})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("items: %+v %v", page, err)
+	}
+	ids := page.Items[0].ProviderIDs
+	if ids["tmdb"] != "27205" || ids["imdb"] != "tt1375666" {
+		t.Fatalf("provider ids = %v", ids)
+	}
+}
