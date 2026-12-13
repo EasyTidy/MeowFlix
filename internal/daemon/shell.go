@@ -14,12 +14,18 @@ import (
 // uiShellExecutable resolves the shell for the running build, honouring
 // ui.shell. Empty means "use the embedded page" (web mode, a missing
 // directory, or a development build).
+//
+// A missing or unparsable config leaves cfgAtomic nil, but it must not also
+// hide the shell: "auto" is the default, and the shell's settings page is
+// where the user fills the config in. Falling back to the embedded page here
+// made a first run (no meowflix.yaml yet) open the browser even though the
+// release ships the native interface.
 func (d *Daemon) uiShellExecutable() string {
-	cfg := d.cfgAtomic.Load()
-	if cfg == nil {
-		return ""
+	shell := "auto"
+	if cfg := d.cfgAtomic.Load(); cfg != nil {
+		shell = cfg.UI.Shell
 	}
-	return instance.UIExecutable(d.executable(), cfg.UI.Shell, d.opts.Build.Version)
+	return instance.UIExecutable(d.executable(), shell, d.opts.Build.Version)
 }
 
 // cleanupShellDirs removes ui-*/ directories from other versions. The current
