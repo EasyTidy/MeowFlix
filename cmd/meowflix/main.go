@@ -241,6 +241,7 @@ func runConsole(cfgPath string, openSettings bool) error {
 	defer stop()
 	d := daemon.New(daemon.Options{
 		ConfigPath:   cfgPath,
+		Exe:          selfExe,
 		Mode:         daemon.ModeConsole,
 		Build:        buildInfo(),
 		OpenSettings: openSettings,

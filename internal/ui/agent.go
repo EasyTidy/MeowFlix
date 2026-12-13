@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/agent"
+	"github.com/EasyTidy/MeowFlix/internal/agentskills"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver/emby"
@@ -26,6 +28,9 @@ import (
 
 const agentSampleLimit = 2000
 
+// agentRoutes are also mounted on the LAN listener, so they must stay
+// free of anything that touches this machine's files: the agent-skills
+// endpoints are registered by routes() instead.
 func (h *handler) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/agent/overview", h.agentOverview)
 	mux.HandleFunc("GET /api/agent/search", h.agentSearch)
@@ -724,10 +729,16 @@ func (h *handler) agentPlay(w http.ResponseWriter, r *http.Request) {
 		}
 		it, err := st.GetItem(id)
 		if err != nil || it == nil || len(it.Paths) == 0 {
+			h.log.Warn("agent local play: item has no file",
+				slog.Int64("id", id), slog.Any("err", err))
 			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
 			return
 		}
 		if err := h.b.LocalPlay(id, LocalPlayOptions{FromStart: req.FromStart}); err != nil {
+			// The player is started synchronously here, so the error is the
+			// real reason (mpv refused the file, the player is missing, ...).
+			h.log.Error("agent local play failed",
+				slog.Int64("id", id), slog.String("title", it.Title), slog.String("err", err.Error()))
 			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
 			return
 		}
@@ -760,6 +771,8 @@ func (h *handler) agentPlay(w http.ResponseWriter, r *http.Request) {
 			ticks = 0
 		}
 		if err := player.Play(ids, 0, ticks); err != nil {
+			h.log.Error("agent play failed",
+				slog.String("id", req.ID), slog.Int("queue", len(ids)), slog.String("err", err.Error()))
 			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
 			return
 		}
@@ -831,4 +844,69 @@ func (h *handler) agentPlayback(w http.ResponseWriter, r *http.Request) {
 	body := agentPlayError("nothing_playing", "nothing is playing")
 	body["now_playing"] = h.agentNowPlayingSnapshot()
 	writeJSON(w, http.StatusConflict, body)
+}
+
+// ---- agent skills (opt-in) --------------------------------------------------
+
+// agentSkillStatus is one assistant as the settings page shows it. The install
+// directory stays on this side: the page only needs to know whether the
+// assistant was found and whether the skill is already in place.
+type agentSkillStatus struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Detected  bool   `json:"detected"`
+	Installed bool   `json:"installed"`
+}
+
+type agentSkillsOverview struct {
+	Enabled bool               `json:"enabled"`
+	Agents  []agentSkillStatus `json:"agents"`
+}
+
+func agentSkillView(st agentskills.Status) agentSkillStatus {
+	return agentSkillStatus{ID: st.ID, Name: st.Name, Detected: st.Detected, Installed: st.Installed}
+}
+
+// agentSkills lists the assistants found on this machine. Reading the list is
+// just a shallow directory check, so it answers even while the switch is off:
+// the page expands the list as soon as the user opens it. Writing a skill is
+// what needs the switch.
+func (h *handler) agentSkills(w http.ResponseWriter, r *http.Request) {
+	out := agentSkillsOverview{Enabled: h.b.AgentSkillsEnabled(), Agents: []agentSkillStatus{}}
+	for _, st := range h.b.AgentSkills() {
+		out.Agents = append(out.Agents, agentSkillView(st))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *handler) agentSkillsInstall(w http.ResponseWriter, r *http.Request) {
+	if !h.b.AgentSkillsEnabled() {
+		writeAgentErr(w, http.StatusForbidden, "skills_disabled", "agent skills are disabled")
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeAgentErr(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	req.ID = strings.TrimSpace(req.ID)
+	if req.ID == "" {
+		writeAgentErr(w, http.StatusBadRequest, "bad_request", "id is required")
+		return
+	}
+	st, err := h.b.InstallAgentSkill(req.ID)
+	switch {
+	case errors.Is(err, agentskills.ErrUnknownAgent):
+		writeAgentErr(w, http.StatusNotFound, "unknown_agent", "unknown agent")
+	case errors.Is(err, agentskills.ErrNotDetected):
+		writeAgentErr(w, http.StatusConflict, "not_detected", "agent is not installed on this machine")
+	case err != nil:
+		// The write error names a path; keep it in the log, not the response.
+		h.log.Error("install agent skill", "agent", req.ID, "err", err)
+		writeAgentErr(w, http.StatusInternalServerError, "install_failed", "could not write the skill file")
+	default:
+		writeJSON(w, http.StatusOK, agentSkillView(st))
+	}
 }

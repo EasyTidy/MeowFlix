@@ -125,3 +125,78 @@ func TestAgentControlNothingPlaying(t *testing.T) {
 		t.Fatalf("nothing playing: %d %s", code, body)
 	}
 }
+
+// TestAgentControlRoutesLocalSession: a session the cast façade does not report
+// belongs to the local player, so transport commands must reach LocalPlaystate
+// instead of disappearing into the cast controller.
+func TestAgentControlRoutesLocalSession(t *testing.T) {
+	s, b := agentPlayFixture(t)
+	b.localNow = &playback.NowPlaying{ItemID: "1", Title: "电影", Position: 30, Duration: 600}
+
+	code, body := do(t, "POST", s.URL()+"api/agent/playback", `{"command":"stop"}`, jsonHdr)
+	if code != 200 {
+		t.Fatalf("local stop: %d %s", code, body)
+	}
+	if b.localCmd != "Stop" {
+		t.Fatalf("local stop reached %q, want Stop", b.localCmd)
+	}
+	if b.pl.lastCmd != "" {
+		t.Fatalf("local stop also hit the cast controller: %q", b.pl.lastCmd)
+	}
+	if !strings.Contains(body, `"source":"local"`) {
+		t.Fatalf("stop snapshot: %s", body)
+	}
+
+	// seek carries seconds, not ticks.
+	code, body = do(t, "POST", s.URL()+"api/agent/playback", `{"command":"seek","position":95}`, jsonHdr)
+	if code != 200 || b.localCmd != "Seek" || b.localPos != 95 {
+		t.Fatalf("local seek: %d %s cmd=%q pos=%v", code, body, b.localCmd, b.localPos)
+	}
+	if b.pl.lastAt != 0 {
+		t.Fatalf("local seek also hit the cast controller: ticks=%d", b.pl.lastAt)
+	}
+}
+
+// TestAgentControlPrefersCast: when both exist the cast session keeps priority.
+func TestAgentControlPrefersCast(t *testing.T) {
+	s, b := agentPlayFixture(t)
+	b.localNow = &playback.NowPlaying{ItemID: "1", Title: "电影"}
+	b.pl.now = &playback.NowPlaying{ItemID: "cur", Title: "正在播放", Player: "mpv"}
+
+	code, body := do(t, "POST", s.URL()+"api/agent/playback", `{"command":"pause"}`, jsonHdr)
+	if code != 200 || b.pl.lastCmd != remote.StatePause {
+		t.Fatalf("cast pause: %d %s cmd=%q", code, body, b.pl.lastCmd)
+	}
+	if b.localCmd != "" {
+		t.Fatalf("cast pause also hit the local player: %q", b.localCmd)
+	}
+	if !strings.Contains(body, `"source":"emby"`) {
+		t.Fatalf("cast snapshot: %s", body)
+	}
+}
+
+// TestAgentNowPlayingSourceLabel: now_playing names the session it reports, so a
+// local item is never described as an emby one.
+func TestAgentNowPlayingSourceLabel(t *testing.T) {
+	s, b := agentPlayFixture(t)
+
+	b.localNow = &playback.NowPlaying{ItemID: "1", Title: "电影", Player: "mpv"}
+	code, body := do(t, "GET", s.URL()+"api/agent/now_playing", "", nil)
+	if code != 200 || !strings.Contains(body, `"source":"local"`) {
+		t.Fatalf("local now_playing: %d %s", code, body)
+	}
+
+	b.pl.now = &playback.NowPlaying{ItemID: "em1", Title: "Emby Movie"}
+	code, body = do(t, "GET", s.URL()+"api/agent/now_playing", "", nil)
+	if code != 200 || !strings.Contains(body, `"source":"emby"`) || !strings.Contains(body, `"id":"em1"`) {
+		t.Fatalf("cast now_playing: %d %s", code, body)
+	}
+
+	// Idle reports nothing playing, with no source at all.
+	b.pl.now = nil
+	b.localNow = nil
+	code, body = do(t, "GET", s.URL()+"api/agent/now_playing", "", nil)
+	if code != 200 || strings.Contains(body, `"source"`) || strings.Contains(body, `"playing":true`) {
+		t.Fatalf("idle now_playing: %d %s", code, body)
+	}
+}

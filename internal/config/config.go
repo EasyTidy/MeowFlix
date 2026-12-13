@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
 )
 
 // ServerType identifies the media server flavour.
@@ -48,6 +50,14 @@ type Config struct {
 type AgentConfig struct {
 	Playback AgentPlaybackConfig `yaml:"playback" json:"playback"`
 	LAN      AgentLANConfig      `yaml:"lan" json:"lan"`
+	Skills   AgentSkillsConfig   `yaml:"skills" json:"skills"`
+}
+
+// AgentSkillsConfig gates the Agent Skills installer. It is off by default:
+// until it is on, the settings page neither lists nor writes into the
+// assistants' home directories.
+type AgentSkillsConfig struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
 }
 
 // AgentPlaybackConfig gates the agent's playback tools.
@@ -75,13 +85,13 @@ func (a AgentLANConfig) Validate() error {
 		return nil
 	}
 	if a.Listen == "" {
-		return fmt.Errorf("agent.lan.listen is required when LAN is enabled")
+		return i18n.Errorf(i18n.KeyConfigAgentLANListen)
 	}
 	if a.Token == "" {
-		return fmt.Errorf("agent.lan.token is required when LAN is enabled")
+		return i18n.Errorf(i18n.KeyConfigAgentLANToken)
 	}
 	if (a.TLSCert == "") != (a.TLSKey == "") {
-		return fmt.Errorf("agent.lan.tls_cert and tls_key must be set together")
+		return i18n.Errorf(i18n.KeyConfigAgentLANTLSPair)
 	}
 	return nil
 }

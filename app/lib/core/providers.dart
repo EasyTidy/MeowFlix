@@ -6,9 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bootstrap/bootstrap.dart';
 import '../bootstrap/instance_record.dart';
+import 'agent_export.dart';
 import 'api/api_client.dart';
 import 'events/event_stream.dart';
 import 'i18n/i18n.dart';
+import 'models/agent_skill.dart';
 import 'models/config_doc.dart';
 import 'models/emby_server.dart';
 import 'models/media.dart';
@@ -403,6 +405,23 @@ final scrapeItemsProvider = FutureProvider.autoDispose
           : const [];
     }, dependencies: [apiClientProvider, sessionProvider]);
 
+/// Assistants found on this machine and the skill state of each. The daemon
+/// lists nothing while `agent.skills.enabled` is off.
+final agentSkillsProvider = FutureProvider.autoDispose<AgentSkills>((
+  ref,
+) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/agent/skills');
+  return AgentSkills.fromJson(json);
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// The address another device should dial for the LAN endpoint. A provider so
+/// a test can pin it instead of reading the machine's real interfaces.
+final lanAddressProbeProvider = Provider<Future<String> Function()>(
+  (ref) => detectLanAddress,
+);
+
 /// TMDB search results for the manual match dialog.
 final scrapeSearchProvider = FutureProvider.autoDispose
     .family<List<ScrapeHit>, String>((ref, query) async {
@@ -604,16 +623,20 @@ final browseTotalProvider = FutureProvider.family<int, String>((
 /// Distinct certifications in the local index, for the filter dialog.
 final localCertificationsProvider = FutureProvider.autoDispose
     .family<List<String>, String>((ref, kind) async {
-  final json = await ref.watch(apiClientProvider).get<Map<String, dynamic>>(
-    'api/local/certifications',
-    query: {'kind': kind == 'tv' ? 'series' : 'movie'},
-  );
-  final list = json['certifications'];
-  return list is List ? list.whereType<String>().toList() : const [];
-}, dependencies: [apiClientProvider, sessionProvider]);
+      final json = await ref
+          .watch(apiClientProvider)
+          .get<Map<String, dynamic>>(
+            'api/local/certifications',
+            query: {'kind': kind == 'tv' ? 'series' : 'movie'},
+          );
+      final list = json['certifications'];
+      return list is List ? list.whereType<String>().toList() : const [];
+    }, dependencies: [apiClientProvider, sessionProvider]);
 
 /// Distinct genres in the local index, for the Movies/TV filter bar.
-final localGenresProvider = FutureProvider.autoDispose<List<String>>((ref) async {
+final localGenresProvider = FutureProvider.autoDispose<List<String>>((
+  ref,
+) async {
   final json = await ref
       .watch(apiClientProvider)
       .get<Map<String, dynamic>>('api/local/genres');
@@ -626,8 +649,9 @@ final localGenresProvider = FutureProvider.autoDispose<List<String>>((ref) async
 /// before the tail.
 typedef GenreCount = ({String name, int count});
 
-final localGenreCountsProvider =
-    FutureProvider.autoDispose<List<GenreCount>>((ref) async {
+final localGenreCountsProvider = FutureProvider.autoDispose<List<GenreCount>>((
+  ref,
+) async {
   final json = await ref
       .watch(apiClientProvider)
       .get<Map<String, dynamic>>('api/local/genres');
@@ -641,8 +665,9 @@ final localGenreCountsProvider =
 }, dependencies: [apiClientProvider, sessionProvider]);
 
 /// Home-shelf counts for the shelf settings list: `kind` or `kind:genre` → N.
-final localShelvesProvider =
-    FutureProvider.autoDispose<Map<String, int>>((ref) async {
+final localShelvesProvider = FutureProvider.autoDispose<Map<String, int>>((
+  ref,
+) async {
   final json = await ref
       .watch(apiClientProvider)
       .get<Map<String, dynamic>>('api/local/shelves');

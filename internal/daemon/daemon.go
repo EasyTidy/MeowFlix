@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/agentclient"
 	"github.com/EasyTidy/MeowFlix/internal/app"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
@@ -57,8 +58,11 @@ type BuildInfo struct {
 // Options configures a Daemon.
 type Options struct {
 	ConfigPath string // absolute path of the config file
-	Mode       Mode
-	Build      BuildInfo
+	// Exe is the running binary, shown to the settings page so an MCP client
+	// config can name this exact file (the install directory is not fixed).
+	Exe   string
+	Mode  Mode
+	Build BuildInfo
 	// OpenSettings opens the settings page in the browser once it is up
 	// (meowflix.exe was double-clicked and no daemon was running yet).
 	OpenSettings bool
@@ -175,7 +179,7 @@ type Daemon struct {
 	uiListen   string
 	lanSrv     *http.Server
 	lanListen  string
-	lanCaller  *lanToolCaller
+	lanCaller  *agentclient.Caller
 
 	// events fans state changes out to the desktop shell (ui.EventPublisher).
 	events *ui.EventHub
@@ -915,12 +919,15 @@ func embyStatus(a *app.App) *ui.EmbyStatus {
 	return &ui.EmbyStatus{Enabled: enabled, State: state, Error: msg}
 }
 
+// nowPlaying merges both sessions for the shell's now-playing bar: a cast
+// session wins, and local-library playback (which the cast controller does not
+// track) fills in when nothing is cast. This merge must stay out of
+// ui.Player.NowPlaying: that façade drives transport commands, and reporting a
+// local session as cast sends them to the wrong controller.
 func nowPlaying(a *app.App) *playback.NowPlaying {
 	if a == nil {
 		return nil
 	}
-	// A cast session wins, but local-library playback is not tracked by the
-	// cast controller and needs its own snapshot for the now-playing bar.
 	if np := a.NowPlaying(); np != nil {
 		return np
 	}
@@ -1261,7 +1268,16 @@ func (p localPlayer) PlaystateAt(cmd remote.PlaystateCommand, seekTicks int64) e
 	return a.PlaystateAt(cmd, seekTicks)
 }
 
-func (p localPlayer) NowPlaying() *playback.NowPlaying { return nowPlaying(p.d.curApp.Load()) }
+// NowPlaying reports the cast session only: local-library playback has its own
+// accessor (LocalNowPlaying), and ui.Player is the cast façade the agent uses
+// to route transport commands.
+func (p localPlayer) NowPlaying() *playback.NowPlaying {
+	a := p.d.curApp.Load()
+	if a == nil {
+		return nil
+	}
+	return a.NowPlaying()
+}
 
 // iconStyle is the logo style of the applied config. Caller holds d.mu.
 func (d *Daemon) iconStyle() string {
@@ -1322,6 +1338,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 		Commit:         d.opts.Build.Commit,
 		BuildDate:      d.opts.Build.Date,
 		ConfigPath:     d.opts.ConfigPath,
+		Exe:            d.opts.Exe,
 		State:          d.st.state,
 		Error:          d.st.err.In(lang),
 		Language:       d.st.lang,

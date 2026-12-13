@@ -1,13 +1,11 @@
 package daemon
 
 import (
-	"context"
 	"crypto/tls"
 	"errors"
 	"log/slog"
 	"net"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/agentclient"
@@ -15,30 +13,6 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/mcp"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 )
-
-// lanToolCaller lazily connects to the loopback agent API. Lazy because the
-// instance record only exists once the settings server has started, and the
-// LAN listener may be configured before that.
-type lanToolCaller struct {
-	cfgPath string
-	mu      sync.Mutex
-	client  *agentclient.Client
-}
-
-func (l *lanToolCaller) Call(ctx context.Context, name string, args map[string]any) (string, error) {
-	l.mu.Lock()
-	if l.client == nil {
-		c, err := agentclient.New(l.cfgPath)
-		if err != nil {
-			l.mu.Unlock()
-			return "", err
-		}
-		l.client = c
-	}
-	c := l.client
-	l.mu.Unlock()
-	return c.Call(ctx, name, args)
-}
 
 // configureLAN starts, stops or restarts the LAN listener to match cfg. It
 // mirrors configureUI: any change to the section tears down and rebuilds.
@@ -53,7 +27,10 @@ func (d *Daemon) configureLAN(cfg config.AgentLANConfig) {
 		d.log.Warn("agent LAN listener not started: listen and token are required")
 		return
 	}
-	caller := &lanToolCaller{cfgPath: d.opts.ConfigPath}
+	// The listener lives inside this process, so its tool caller reads our own
+	// instance record; opening the session lazily also covers the window where
+	// the LAN listener is up before the settings server has written the record.
+	caller := agentclient.NewInProcessCaller(d.opts.ConfigPath)
 	core := mcp.NewCore(caller)
 	mcpHandler := mcp.HTTPHandler(core)
 	opts := ui.LANOptions{

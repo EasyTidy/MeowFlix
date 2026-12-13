@@ -13,6 +13,10 @@ var zhMessages = map[Key]string{
 	KeyDaemonUIStartFailed:    "设置页启动失败：%s",
 	KeyDaemonTrayAfterRestart: "托盘图标将在程序重启后显示。",
 
+	KeyConfigAgentLANListen:  "启用局域网监听需要填写监听地址，例如 0.0.0.0:18097",
+	KeyConfigAgentLANToken:   "启用局域网监听需要访问 token；点一次「重新生成 token」即可",
+	KeyConfigAgentLANTLSPair: "TLS 证书与私钥必须同时填写，或者都留空（走明文 HTTP）",
+
 	KeyTrayStateStarting:      "启动中",
 	KeyTrayStateRunning:       "运行中",
 	KeyTrayStateConnectFailed: "连接失败，稍后重试",

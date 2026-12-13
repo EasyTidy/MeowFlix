@@ -35,15 +35,25 @@ func (e *Error) Error() string {
 
 // Client calls one daemon (local via instance record, or remote via token).
 type Client struct {
-	base    string
-	token   string
-	hc      *http.Client
-	offline error // non-nil for NewOffline: every Call fails with this error
+	base  string
+	token string
+	hc    *http.Client
 }
 
 // New connects to the daemon for configPath.
 func New(configPath string) (*Client, error) {
 	rec := instance.Running(configPath)
+	if rec == nil {
+		return nil, &Error{Code: "daemon_not_running", Message: "daemon is not running"}
+	}
+	return newWithRecord(rec, configPath)
+}
+
+// NewInProcess connects to the daemon this process serves. The LAN MCP
+// listener lives inside the daemon, so the instance record carries our own
+// pid — which the "another daemon is running" test in [New] rejects.
+func NewInProcess(configPath string) (*Client, error) {
+	rec := instance.Current(configPath)
 	if rec == nil {
 		return nil, &Error{Code: "daemon_not_running", Message: "daemon is not running"}
 	}

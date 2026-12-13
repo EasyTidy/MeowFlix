@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/agentskills"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/install"
@@ -55,7 +56,8 @@ type Status struct {
 	Commit         string   `json:"commit"`
 	BuildDate      string   `json:"build_date"`
 	ConfigPath     string   `json:"config_path"`
-	State          string   `json:"state"` // starting | running | retrying | config_error | stopped
+	Exe            string   `json:"exe,omitempty"` // running binary, for MCP client configs
+	State          string   `json:"state"`         // starting | running | retrying | config_error | stopped
 	Error          string   `json:"error,omitempty"`
 	Playing        bool     `json:"playing"`
 	PendingReload  bool     `json:"pending_reload"`
@@ -219,6 +221,10 @@ type Backend interface {
 	TraktRatings(ctx context.Context, page, limit int, fresh bool) ([]trakt.RatingItem, error)
 	AgentPlaybackEnabled() bool
 	LocalNowPlaying() *playback.NowPlaying
+	// Agent skills installer (see internal/agentskills).
+	AgentSkillsEnabled() bool
+	AgentSkills() []agentskills.Status
+	InstallAgentSkill(id string) (agentskills.Status, error)
 	// Scraping management.
 	ScrapeStatus() ScrapeStatus
 	ScrapeStart(root string) error
@@ -401,6 +407,10 @@ func (h *handler) routes() http.Handler {
 	h.scrapeRoutes(mux)
 	h.traktRoutes(mux)
 	h.agentRoutes(mux)
+	// The agent-skills installer writes into the user's home directories, so
+	// it is served here (loopback settings page only), not on the LAN mux.
+	mux.HandleFunc("GET /api/agent/skills", h.agentSkills)
+	mux.HandleFunc("POST /api/agent/skills/install", h.agentSkillsInstall)
 	mux.HandleFunc("GET /api/events", h.events)
 	mux.HandleFunc("GET /login", h.login)
 	mux.HandleFunc("POST /api/launch", h.launch)

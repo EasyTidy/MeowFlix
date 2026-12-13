@@ -106,8 +106,10 @@ func TestLANRoutes(t *testing.T) {
 	cfg := LANOptions{Token: "secret"}
 	s := lanTestServer(t, cfg)
 	defer s.Close()
-	// Only /api/agent/* and /mcp exist; shell/config paths are 404.
-	for _, p := range []string{"/api/status", "/api/config", "/api/log", "/"} {
+	// Only /api/agent/* and /mcp exist; shell/config paths are 404. The
+	// agent-skills installer writes into this machine's home directories, so
+	// it stays on the loopback settings page.
+	for _, p := range []string{"/api/status", "/api/config", "/api/log", "/", "/api/agent/skills"} {
 		code, _, _ := lanDo(t, s.URL+p, "GET", "secret", "", nil)
 		if code != 404 {
 			t.Fatalf("%s: %d, want 404", p, code)

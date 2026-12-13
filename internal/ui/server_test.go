@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/agentskills"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
@@ -32,6 +33,12 @@ type fakeBackend struct {
 	traktErr    error
 	playbackOn  bool
 	localNow    *playback.NowPlaying
+	localCmd    string
+	localPos    float64
+	skillsOn    bool
+	skills      []agentskills.Status
+	skillErr    error
+	skillCalls  []string
 	reloads     atomic.Int32
 	hub         *EventHub
 	statusCalls atomic.Int32
@@ -83,10 +90,13 @@ func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 func (f *fakeBackend) NavSettings() config.NavConfig           { return config.NavConfig{} }
 func (f *fakeBackend) LocalPlay(int64, LocalPlayOptions) error { return nil }
 func (f *fakeBackend) LocalStop() error                        { return nil }
-func (f *fakeBackend) LocalPlaystate(string, float64) error    { return nil }
-func (f *fakeBackend) LogTail(int) (string, error)             { return "line1\nline2", nil }
-func (f *fakeBackend) LocalWatched(int64, bool) error          { return nil }
-func (f *fakeBackend) LocalFavorite(int64, bool) error         { return nil }
+func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
+	f.localCmd, f.localPos = command, position
+	return nil
+}
+func (f *fakeBackend) LogTail(int) (string, error)     { return "line1\nline2", nil }
+func (f *fakeBackend) LocalWatched(int64, bool) error  { return nil }
+func (f *fakeBackend) LocalFavorite(int64, bool) error { return nil }
 func (f *fakeBackend) LocalItemImages(context.Context, int64) ([]string, []string, error) {
 	return nil, nil, nil
 }
@@ -107,9 +117,18 @@ func (f *fakeBackend) TraktRatings(context.Context, int, int, bool) ([]trakt.Rat
 }
 func (f *fakeBackend) AgentPlaybackEnabled() bool            { return f.playbackOn }
 func (f *fakeBackend) LocalNowPlaying() *playback.NowPlaying { return f.localNow }
-func (f *fakeBackend) ScrapeStatus() ScrapeStatus            { return ScrapeStatus{} }
-func (f *fakeBackend) ScrapeStart(string) error              { return nil }
-func (f *fakeBackend) ScrapeCancel()                         {}
+func (f *fakeBackend) AgentSkillsEnabled() bool              { return f.skillsOn }
+func (f *fakeBackend) AgentSkills() []agentskills.Status     { return f.skills }
+func (f *fakeBackend) InstallAgentSkill(id string) (agentskills.Status, error) {
+	f.skillCalls = append(f.skillCalls, id)
+	if f.skillErr != nil {
+		return agentskills.Status{}, f.skillErr
+	}
+	return agentskills.Status{ID: id, Name: id, Detected: true, Installed: true}, nil
+}
+func (f *fakeBackend) ScrapeStatus() ScrapeStatus { return ScrapeStatus{} }
+func (f *fakeBackend) ScrapeStart(string) error   { return nil }
+func (f *fakeBackend) ScrapeCancel()              {}
 func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit, error) {
 	return nil, nil
 }

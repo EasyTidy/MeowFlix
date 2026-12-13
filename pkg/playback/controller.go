@@ -108,10 +108,10 @@ func (c *Controller) dispatch(ctx context.Context, cmd remote.Command) {
 }
 
 // startPlay cancels any current session and begins a new one for the queue.
-func (c *Controller) startPlay(ctx context.Context, req *remote.PlayRequest) {
+func (c *Controller) startPlay(ctx context.Context, req *remote.PlayRequest) *session {
 	if len(req.ItemIDs) == 0 {
 		c.log.Warn("play command with no items")
-		return
+		return nil
 	}
 	c.playMu.Lock()
 	defer c.playMu.Unlock()
@@ -119,12 +119,13 @@ func (c *Controller) startPlay(ctx context.Context, req *remote.PlayRequest) {
 
 	sctx, cancel := context.WithCancel(ctx)
 	s := &session{
-		ctrl:      c,
-		ctx:       sctx,
-		cancel:    cancel,
-		queue:     req.ItemIDs,
-		index:     req.StartIndex,
-		startTick: req.StartPositionTick,
+		ctrl:       c,
+		ctx:        sctx,
+		cancel:     cancel,
+		queue:      req.ItemIDs,
+		index:      req.StartIndex,
+		startTick:  req.StartPositionTick,
+		firstStart: make(chan error, 1),
 	}
 	if s.index < 0 || s.index >= len(s.queue) {
 		s.index = 0
@@ -137,6 +138,7 @@ func (c *Controller) startPlay(ctx context.Context, req *remote.PlayRequest) {
 		s.run()
 		c.clearIfCurrent(s)
 	}()
+	return s
 }
 
 // clearIfCurrent forgets s once its queue has finished on its own, so Active
@@ -189,8 +191,15 @@ func (c *Controller) handleGeneral(req *remote.GeneralRequest) {
 // ErrNotReady means Consume is not running (the cast session is down).
 var ErrNotReady = errors.New("playback: not connected to the media server")
 
+// startWait bounds how long Play waits for the player to come up. mpv's own
+// IPC handshake gives up after 10s, so this only covers a slow start.
+const startWait = 20 * time.Second
+
 // Play starts playing a queue locally, the same as a "Play On" cast from the
-// web client (used by the local library UI).
+// web client (used by the local library UI and the agent API).
+//
+// It waits for the first item to start, so the caller learns that the player
+// refused the media instead of reporting a session that dies a second later.
 func (c *Controller) Play(req *remote.PlayRequest) error {
 	c.mu.Lock()
 	ctx := c.ctx
@@ -201,8 +210,18 @@ func (c *Controller) Play(req *remote.PlayRequest) error {
 	if len(req.ItemIDs) == 0 {
 		return errors.New("playback: nothing to play")
 	}
-	c.startPlay(ctx, req)
-	return nil
+	s := c.startPlay(ctx, req)
+	if s == nil {
+		return errors.New("playback: nothing to play")
+	}
+	select {
+	case err := <-s.firstStart:
+		return err
+	case <-time.After(startWait):
+		return nil // still starting; NowPlaying reports it once it is up
+	case <-s.ctx.Done():
+		return nil // stopped while starting; the stop owns the state now
+	}
 }
 
 // Playstate applies a transport command (pause, stop, next, ...) locally.

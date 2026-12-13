@@ -14,6 +14,10 @@ var enMessages = map[Key]string{
 	KeyDaemonUIStartFailed:    "Settings page failed to start: %s",
 	KeyDaemonTrayAfterRestart: "The tray icon appears after MeowFlix restarts.",
 
+	KeyConfigAgentLANListen:  "The LAN listener needs an address, such as 0.0.0.0:18097",
+	KeyConfigAgentLANToken:   "The LAN listener needs an access token; press \"Regenerate token\" once",
+	KeyConfigAgentLANTLSPair: "The TLS certificate and key must be set together, or both left empty (plain HTTP)",
+
 	KeyTrayStateStarting:      "Starting",
 	KeyTrayStateRunning:       "Running",
 	KeyTrayStateConnectFailed: "Connection failed, retrying",

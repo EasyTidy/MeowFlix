@@ -19,13 +19,10 @@ func runMCP(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 5
 	}
-	client, err := agentclient.New(*configPath)
-	if err != nil {
-		// Still serve the protocol; tools/call will report the error so the
-		// client can initialize and show a useful message.
-		client = agentclient.NewOffline(err)
-	}
-	core := mcp.NewCore(client)
+	// The session is opened on the first tool call, so this server starts (and
+	// initializes) whether or not MeowFlix is up yet; a daemon that appears
+	// later is picked up without restarting the AI client.
+	core := mcp.NewCore(agentclient.NewCaller(*configPath))
 	if err := mcp.ServeStdio(context.Background(), os.Stdin, os.Stdout, os.Stderr, core); err != nil {
 		return 5
 	}

@@ -24,23 +24,10 @@ var toolRoutes = map[string]struct {
 	"playback_control": {"POST", "api/agent/playback"},
 }
 
-// NewOffline returns a Client whose calls always fail with err. It lets the
-// MCP stdio server start (and complete initialize) even when no daemon is
-// running, so tools/call can surface a stable error instead of exiting.
-func NewOffline(err error) *Client {
-	if err == nil {
-		err = &Error{Code: "daemon_not_running", Message: "daemon is not running"}
-	}
-	return &Client{offline: err}
-}
-
 // Call implements mcp.ToolCaller: it dispatches a tool name + arguments to the
 // matching agent endpoint and returns the raw JSON response as a string.
 // Errors keep their stable daemon code in the message for the model.
 func (c *Client) Call(ctx context.Context, name string, args map[string]any) (string, error) {
-	if c.offline != nil {
-		return "", c.offline
-	}
 	route, ok := toolRoutes[name]
 	if !ok {
 		return "", fmt.Errorf("bad_request: unknown tool %s", name)

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/agentskills"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
@@ -75,6 +76,22 @@ func (d *Daemon) LocalNowPlaying() *playback.NowPlaying {
 		return a.LocalNowPlaying()
 	}
 	return nil
+}
+
+// AgentSkillsEnabled implements ui.Backend.
+func (d *Daemon) AgentSkillsEnabled() bool {
+	cfg := d.config()
+	return cfg != nil && cfg.Agent.Skills.Enabled
+}
+
+// AgentSkills implements ui.Backend.
+func (d *Daemon) AgentSkills() []agentskills.Status {
+	return agentskills.List(agentskills.Home())
+}
+
+// InstallAgentSkill implements ui.Backend.
+func (d *Daemon) InstallAgentSkill(id string) (agentskills.Status, error) {
+	return agentskills.Install(agentskills.Home(), id, agentskills.Executable())
 }
 
 // TraktHistory implements ui.Backend.

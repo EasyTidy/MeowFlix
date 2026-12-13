@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLibraryAmbientValidate(t *testing.T) {
 	for _, v := range []string{"", "follow", "dark", "light"} {
@@ -133,5 +136,27 @@ func TestNavDefaults(t *testing.T) {
 	items[0].Path = "/tv"
 	if (NavConfig{}).NavItems()[0].Path != "/recent" {
 		t.Fatal("default items shared")
+	}
+}
+
+func TestAgentLANValidationIsReadable(t *testing.T) {
+	// The settings page shows these strings verbatim, so they must read like a
+	// sentence rather than name the config fields.
+	cases := []AgentLANConfig{
+		{Enabled: true},
+		{Enabled: true, Listen: "0.0.0.0:18097"},
+		{Enabled: true, Listen: "0.0.0.0:18097", Token: "MF_x", TLSCert: "cert.pem"},
+	}
+	for _, c := range cases {
+		err := c.Validate()
+		if err == nil {
+			t.Fatalf("config %+v accepted", c)
+		}
+		if strings.Contains(err.Error(), "agent.lan.") {
+			t.Fatalf("message leaks field names: %v", err)
+		}
+	}
+	if err := (AgentLANConfig{Enabled: true, Listen: "0.0.0.0:18097", Token: "MF_x"}).Validate(); err != nil {
+		t.Fatalf("complete config rejected: %v", err)
 	}
 }

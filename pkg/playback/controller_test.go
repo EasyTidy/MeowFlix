@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"sync"
@@ -367,4 +368,51 @@ func TestPlaystateAtSeek(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no control reached the player")
 	}
+}
+
+// failingPlayer refuses to start, like mpv that exits before its IPC channel
+// is up.
+type failingPlayer struct{ err error }
+
+func (f failingPlayer) Name() string { return "failing" }
+func (f failingPlayer) Start(context.Context, player.PlayRequest) (player.Handle, error) {
+	return nil, f.err
+}
+
+// TestPlayReportsStartFailure: the caller that asked for playback learns that
+// the player refused the media, instead of a session that dies a second later.
+func TestPlayReportsStartFailure(t *testing.T) {
+	t.Parallel()
+	want := errors.New("connect mpv ipc: mpv exited before its IPC server came up")
+	srv := &mockServer{}
+	c := newTestController(srv, failingPlayer{err: want})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go c.Consume(ctx, nil)
+	waitUntil(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.ctx != nil
+	}, "controller never adopted the consume context")
+
+	err := c.Play(&remote.PlayRequest{ItemIDs: []string{"a"}, Command: remote.PlayNow})
+	if !errors.Is(err, want) {
+		t.Fatalf("Play err = %v, want %v", err, want)
+	}
+	if len(srv.startedItems()) != 0 {
+		t.Fatalf("a refused start must not report anything started: %v", srv.startedItems())
+	}
+}
+
+// waitUntil polls cond until it holds or the deadline passes.
+func waitUntil(t *testing.T, cond func() bool, msg string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal(msg)
 }

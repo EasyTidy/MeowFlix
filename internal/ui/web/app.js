@@ -276,6 +276,13 @@ function collect() {
   // Start from the loaded document so fields the form doesn't show survive.
   const cfg = structuredClone(loaded);
   for (const r of readers) set(cfg, r.path, r.read());
+  // Turning the LAN listener on implies a working default: an address and a
+  // token, so the switch alone is enough and the config passes validation.
+  const lan = cfg.agent?.lan;
+  if (lan?.enabled) {
+    if (!String(lan.listen ?? "").trim()) lan.listen = "0.0.0.0:18097";
+    if (!String(lan.token ?? "").trim()) lan.token = newAgentToken();
+  }
   return cfg;
 }
 
@@ -734,10 +741,36 @@ async function copyText(text) {
 function regenerateAgentToken() {
   const input = aiField("token");
   if (!input) return;
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  input.value = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  input.value = newAgentToken();
   input.type = "text"; // the fresh value is meant to be copied right away
   say(t("已生成新的 token，点「保存并应用」后生效"));
+}
+
+// Same shape the desktop shell generates: MF_ plus 32 mixed-case
+// alphanumerics, at least one of each class, no look-alike glyphs (0/O, 1/l/I).
+function newAgentToken() {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const all = upper + lower + digits;
+  const pick = (set) => set[randomIndex(set.length)];
+  const chars = [pick(upper), pick(lower), pick(digits)];
+  while (chars.length < 32) chars.push(pick(all));
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = randomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return "MF_" + chars.join("");
+}
+
+// Uniform index in [0, n) without modulo bias.
+function randomIndex(n) {
+  const buf = new Uint8Array(1);
+  const max = 256 - (256 % n);
+  for (;;) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < max) return buf[0] % n;
+  }
 }
 
 
