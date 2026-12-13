@@ -288,6 +288,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.windowJob = newKillJob(instance.WindowJobName(d.opts.ConfigPath))
 	}
 	d.windowJobMu.Unlock()
+	// A first install has no config file yet. Write the defaults so the app
+	// starts in a normal state instead of config_error, and so the settings
+	// page has a file to save into. A read-only install directory falls back
+	// to the built-in defaults, which the native shell can still repair.
+	if err := config.EnsureFile(d.opts.ConfigPath); err != nil {
+		d.log.Warn("cannot write the default config", slog.String("err", err.Error()))
+	}
 	d.reload(true)
 	d.cleanupShellDirs()
 	d.maybeHealShell()

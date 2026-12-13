@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 首次运行生成默认配置
+
+#### Added
+- 首次运行（没有 `meowflix.yaml`）时自动生成一份默认配置：顶部导航（`nav.position: top`）、
+  顶部渐变开启（`library.top_fade: true`）、默认石墨色（`ui.theme: dark_gold`）；
+  Emby 投放默认关闭，其余项沿用内置默认值。已存在的配置文件不会被覆盖。
+
 ### 首次运行仍打开网页
 
 #### Fixed
