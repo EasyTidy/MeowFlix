@@ -276,6 +276,8 @@ scripts/build-shared.sh   # C shared library + header
 ```
 
 Version info is injected with `-ldflags`; `meowflix -version` prints it.
+Release tags use `v<major>.<minor>.<patch>.<YYYYMMDD>`: the first three
+parts are the version, the fourth is the build date.
 
 ### GitHub Actions Release
 

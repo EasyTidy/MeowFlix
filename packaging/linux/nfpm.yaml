@@ -3,8 +3,8 @@
 # copied to dist/nfpm/meowflix: nfpm expands env vars in arch/version but not
 # in content paths, hence the fixed staging path.
 #   PKG_VERSION  package version without the leading "v", "-" replaced by "~"
-#                (e.g. 1.0.2.0725 or 1.3.0~rc.1; "~" sorts before the release
-#                in both dpkg and rpm)
+#                (e.g. 1.7.0.20261213 or 1.3.0~rc.1; "~" sorts before the
+#                release in both dpkg and rpm)
 #   PKG_ARCH     amd64 | arm64 (nfpm maps it to x86_64 / aarch64 for rpm)
 #
 #   cp meowflix dist/nfpm/meowflix

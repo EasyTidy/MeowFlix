@@ -256,7 +256,8 @@ scripts/package.sh        # 本地能构建的安装包 → dist/installers/
 scripts/build-shared.sh   # C 共享库 + 头文件
 ```
 
-版本通过 `-ldflags` 注入，`meowflix -version` 查看。
+版本通过 `-ldflags` 注入，`meowflix -version` 查看。发布标签使用
+`v<major>.<minor>.<patch>.<YYYYMMDD>`：前三段是版本号，第四段是构建日期。
 
 ### GitHub Actions 自动发版
 

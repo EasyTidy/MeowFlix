@@ -37,6 +37,12 @@ func TestCompareVersions(t *testing.T) {
 		{"v1.0.2.0801", "v1.0.2.0725", 1},
 		{"v1.0.3", "v1.0.2.0725", 1},
 		{"v1.0.2.0725", "v1.0.2", 1},
+		// The fourth part is the build date (YYYYMMDD), so it orders across
+		// years instead of wrapping in January.
+		{"v1.7.0.20261213", "v1.7.0.20260101", 1},
+		{"v1.7.0.20260101", "v1.7.0.20251231", 1},
+		{"v1.7.0.20261213", "v1.7.0", 1},
+		{"v1.7.1.20260101", "v1.7.0.20261213", 1},
 	}
 	for _, c := range cases {
 		got, ok := compareVersions(c.a, c.b)
@@ -51,7 +57,8 @@ func TestCompareVersions(t *testing.T) {
 
 func TestIsReleaseVersion(t *testing.T) {
 	for v, want := range map[string]bool{
-		"v1.2.3": true, "v1.2.3-rc.1": true, "v1.0.2.0725": true, "dev": false, "abc1234": false,
+		"v1.2.3": true, "v1.2.3-rc.1": true, "v1.0.2.0725": true, "v1.7.0.20261213": true,
+		"dev": false, "abc1234": false,
 		"v1.2.3-4-gabc1234": false, "v1.2.3-4-gabc1234-dirty": false, "v1.2.3-dirty": false,
 	} {
 		if got := IsReleaseVersion(v); got != want {
