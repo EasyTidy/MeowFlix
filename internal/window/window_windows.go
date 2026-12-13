@@ -21,6 +21,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/EasyTidy/MeowFlix/internal/install"
 	webview "github.com/EasyTidy/MeowFlix/internal/webview2"
 	"github.com/jchv/go-webview2/webviewloader"
 	"golang.org/x/sys/windows"
@@ -175,7 +176,9 @@ func Run(opts Options) error {
 		return ErrUnavailable
 	}
 	if opts.DataDir == "" {
-		opts.DataDir = filepath.Join(os.Getenv("LOCALAPPDATA"), "MeowFlixEmby", "webview")
+		if dir, err := install.LocalDataDir(); err == nil {
+			opts.DataDir = filepath.Join(dir, "webview")
+		}
 	}
 	release, first := singleInstance(opts.DataDir)
 	defer release()

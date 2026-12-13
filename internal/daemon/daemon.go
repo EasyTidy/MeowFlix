@@ -28,6 +28,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/app"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/tray"
@@ -292,7 +293,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// starts in a normal state instead of config_error, and so the settings
 	// page has a file to save into. A read-only install directory falls back
 	// to the built-in defaults, which the native shell can still repair.
-	if err := config.EnsureFile(d.opts.ConfigPath); err != nil {
+	ensure := config.EnsureFile
+	if install.Dev() {
+		ensure = config.EnsureDevFile
+	}
+	if err := ensure(d.opts.ConfigPath); err != nil {
 		d.log.Warn("cannot write the default config", slog.String("err", err.Error()))
 	}
 	d.reload(true)
@@ -429,6 +434,9 @@ func (d *Daemon) reload(force bool) {
 		d.configError(err, nil)
 		return
 	}
+	if install.Dev() {
+		cfg.ApplyDevDefaults()
+	}
 	if err := cfg.Validate(); err != nil {
 		d.configError(fmt.Errorf("invalid config: %w", err), cfg)
 		return
@@ -448,6 +456,9 @@ func (d *Daemon) configError(err error, cfg *config.Config) {
 	d.log.Error("config not usable", slog.String("err", err.Error()))
 	if cfg == nil {
 		cfg = config.Default()
+		if install.Dev() {
+			cfg.ApplyDevDefaults()
+		}
 	}
 	d.applyShell(sanitizeShell(cfg))
 	d.setStatus(func() {
@@ -464,6 +475,9 @@ func (d *Daemon) configError(err error, cfg *config.Config) {
 func sanitizeShell(cfg *config.Config) *config.Config {
 	cp := cfg.Clone()
 	def := config.Default()
+	if install.Dev() {
+		def.ApplyDevDefaults()
+	}
 	if cp.UI.Validate() != nil {
 		cp.UI = def.UI
 	}

@@ -2,6 +2,34 @@
 
 package install
 
+import (
+	"os"
+	"path/filepath"
+)
+
+// LocalDataDir is the per-user folder for the downloaded ffprobe. Windows uses
+// %LOCALAPPDATA%; the other platforms follow the OS config directory.
+func LocalDataDir() (string, error) {
+	if base := os.Getenv("LOCALAPPDATA"); base != "" {
+		return filepath.Join(base, AppName), nil
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, AppName), nil
+}
+
+// MigrateLegacy moves the pre-rename data folder when it is safe to do so.
+func MigrateLegacy(string, string) error {
+	current, err := LocalDataDir()
+	if err != nil {
+		return err
+	}
+	base := filepath.Dir(current)
+	return migrateDir(filepath.Join(base, LegacyAppName), current)
+}
+
 // Get reports Supported=false outside Windows.
 func Get(o Options) Status { return Status{Exe: o.Exe, Config: o.Config} }
 

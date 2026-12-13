@@ -1,5 +1,12 @@
 "use strict";
 
+// Releases tag the build date as a fourth segment (v1.7.0.20261213). The page
+// shows the three-part version; the build date lives in the About section.
+function shortVersion(version) {
+  const m = /^((?:v)?\d+\.\d+\.\d+)\.\d{8}$/.exec(version || "");
+  return m ? m[1] : version;
+}
+
 // Field schema. type: text | password | number | bool | select | lines | maps | bypath | exe
 const SECTIONS = [
   { title: t("默认服务器（配置文件）"), tab: "emby", fields: [
@@ -315,7 +322,7 @@ function renderStatus(s) {
   }
   const ee = $("#emby-error");
   if (ee) { ee.hidden = !e.error; ee.textContent = e.error || ""; }
-  const ver = s.version + (s.commit && s.commit !== "none" ? ` (${s.commit})` : "");
+  const ver = shortVersion(s.version) + (s.commit && s.commit !== "none" ? ` (${s.commit})` : "");
   $("#version").textContent = ver;
   $("#cfg-path").textContent = s.config_path;
   if ($("#about-version")) $("#about-version").textContent = t("版本") + " " + ver;

@@ -15,10 +15,13 @@ import (
 // CREATE_NO_WINDOW keeps a console from flashing; the shell is a GUI process
 // and draws its own window. HideWindow must stay false for the same reason as
 // SpawnWindow: SW_HIDE would suppress the first ShowWindow.
-func SpawnUI(exe, cfgPath, route string) (int, error) {
+func SpawnUI(exe, cfgPath, route string, dev bool) (int, error) {
 	args := []string{"--config", cfgPath}
 	if route != "" {
 		args = append(args, "--route", route)
+	}
+	if dev {
+		args = append(args, "--dev")
 	}
 	cmd := exec.Command(exe, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP}

@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 /// The logo styles the daemon ships (`tray.icon`: classic | line | night |
-/// screen). The desktop shell mirrors the tray icon so the two never disagree.
-const brandLogoStyles = ['classic', 'line', 'night', 'screen'];
+/// screen | dev). The desktop shell mirrors the tray icon so the two never
+/// disagree; a development build reports "dev".
+const brandLogoStyles = ['classic', 'line', 'night', 'screen', 'dev'];
 
 /// The asset for [style], falling back to the default logo for anything the
 /// daemon reports that this build does not know about.

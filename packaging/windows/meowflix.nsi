@@ -14,8 +14,15 @@
 ; the *.bat shims and deploy/windows/ (the same
 ; layout as the release .zip, so the double-click .bat flow keeps working).
 ;
-; Installs to %LOCALAPPDATA%\Programs\MeowFlixEmby: the config lives next to
-; the exe and the settings page writes it, which Program Files would forbid.
+; Installs to %LOCALAPPDATA%\Programs\MeowFlix: the config lives next to the
+; exe and the settings page writes it, which Program Files would forbid.
+;
+; This release renamed the product from MeowFlixEmby to MeowFlix. An existing
+; per-user install is moved into the new folder (config/database included) and
+; its shortcuts/registry entries are replaced. A custom install path is moved
+; to the sibling MeowFlix folder when possible. The old Windows service cannot
+; be replaced without elevation, so the installer points the user to the
+; settings page; the new binary still recognizes the old service name.
 
 Unicode true
 ManifestDPIAware true
@@ -44,11 +51,16 @@ SetCompressor /SOLID lzma
 ; ${__FILEDIR__}/... would be resolved twice (Linux CI failed to open it).
 !define NOTICES "THIRD_PARTY_NOTICES.txt"
 
-!define APPNAME     "MeowFlixEmby"
-!define PUBLISHER   "EasyTidy"
-!define UNINST_KEY  "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
-!define RUN_KEY     "Software\Microsoft\Windows\CurrentVersion\Run"
-!define SERVICE_KEY "SYSTEM\CurrentControlSet\Services\${APPNAME}"
+!define APPNAME        "MeowFlix"
+!define LEGACY_APPNAME "MeowFlixEmby"
+!define PUBLISHER      "EasyTidy"
+!define UNINST_KEY     "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
+!define LEGACY_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${LEGACY_APPNAME}"
+!define RUN_KEY        "Software\Microsoft\Windows\CurrentVersion\Run"
+!define SERVICE_KEY    "SYSTEM\CurrentControlSet\Services\${APPNAME}"
+!define LEGACY_SERVICE_KEY "SYSTEM\CurrentControlSet\Services\${LEGACY_APPNAME}"
+
+Var LEGACY_INSTDIR
 
 Name "${APPNAME} ${VERSION}"
 OutFile "${OUTFILE}"
@@ -127,6 +139,33 @@ FunctionEnd
 !insertmacro WaitUntilNotRunning "un."
 
 Function .onInit
+  StrCpy $LEGACY_INSTDIR ""
+
+  ; An install from before the rename: its registry key first, then the old
+  ; default location. Only migrate while the directory page still points at
+  ; the new default (a /D override is left alone).
+  ReadRegStr $0 HKCU "Software\${LEGACY_APPNAME}" "InstallDir"
+  StrCmp $0 "" 0 +2
+    StrCpy $0 "$LOCALAPPDATA\Programs\${LEGACY_APPNAME}"
+  IfFileExists "$0\meowflix.exe" 0 init_done
+  StrCmp $INSTDIR "$LOCALAPPDATA\Programs\${APPNAME}" 0 init_done
+
+  ; A custom old path keeps its parent: D:\Apps\MeowFlixEmby -> D:\Apps\MeowFlix.
+  StrCpy $1 "$0" "" -12
+  StrCmp $1 "${LEGACY_APPNAME}" 0 init_custom_leaf
+    StrCpy $2 "$0" -13
+    StrCpy $3 "$2\${APPNAME}"
+    Goto init_have_new_path
+  init_custom_leaf:
+    ; The leaf is not the product name (e.g. D:\Apps\Meow): move it into the
+    ; default new folder so the config still comes along.
+    StrCpy $3 "$INSTDIR"
+  init_have_new_path:
+  IfFileExists "$3\meowflix.exe" init_done ; both installs exist: leave them alone
+  StrCpy $LEGACY_INSTDIR "$0"
+  StrCpy $INSTDIR "$3"
+
+  init_done:
   ; nsExec children inherit the environment: pass the path without quoting it
   ; into the PowerShell command line.
   System::Call 'kernel32::SetEnvironmentVariable(t "MF_EXE", t "$INSTDIR\meowflix.exe")'
@@ -174,6 +213,55 @@ FunctionEnd
 ; ---------------------------------------------------------------------------
 Section "MeowFlix（必需）" SecMain
   SectionIn RO
+
+  ; Rename migration: stop the old install, move the whole folder (config and
+  ; database included), and drop the old shortcuts/registry/autostart entries.
+  ${If} $LEGACY_INSTDIR != ""
+    Push $INSTDIR
+    StrCpy $INSTDIR $LEGACY_INSTDIR
+    System::Call 'kernel32::SetEnvironmentVariable(t "MF_EXE", t "$INSTDIR\meowflix.exe")'
+    Call WaitUntilNotRunning
+
+    ; A settings window keeps meowflix_ui.exe open; close only the shell that
+    ; belongs to the old install directory.
+    System::Call 'kernel32::SetEnvironmentVariable(t "MF_OLD_DIR", t "$LEGACY_INSTDIR")'
+    nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "Get-Process -Name meowflix_ui -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like ($$env:MF_OLD_DIR + '\ui-*\meowflix_ui.exe') } | Stop-Process -Force"`
+    Pop $0
+    Pop $INSTDIR
+    System::Call 'kernel32::SetEnvironmentVariable(t "MF_EXE", t "$INSTDIR\meowflix.exe")'
+
+    RMDir "$INSTDIR" ; succeeds only when the new folder is empty
+    ClearErrors
+    Rename "$LEGACY_INSTDIR" "$INSTDIR"
+    IfErrors 0 migrate_moved
+      MessageBox MB_OK|MB_ICONSTOP "无法把旧安装目录移动到：$\r$\n$INSTDIR$\r$\n$\r$\n请先完全退出 MeowFlix（包括设置窗口），或手动把旧目录改名后重试。"
+      Abort
+    migrate_moved:
+
+    DeleteRegKey HKCU "Software\${LEGACY_APPNAME}"
+    DeleteRegKey HKCU "${LEGACY_UNINST_KEY}"
+    Delete "$DESKTOP\${LEGACY_APPNAME}.lnk"
+    Delete "$SMPROGRAMS\${LEGACY_APPNAME}\${LEGACY_APPNAME}.lnk"
+    Delete "$SMPROGRAMS\${LEGACY_APPNAME}\新手入门指南.lnk"
+    Delete "$SMPROGRAMS\${LEGACY_APPNAME}\卸载 ${LEGACY_APPNAME}.lnk"
+    RMDir "$SMPROGRAMS\${LEGACY_APPNAME}"
+    DeleteRegValue HKCU "${RUN_KEY}" "${LEGACY_APPNAME}"
+    Delete "$LOCALAPPDATA\${LEGACY_APPNAME}\meowflix-autostart.vbs"
+    Delete "$LOCALAPPDATA\${LEGACY_APPNAME}\meowflix.ico"
+
+    ; Move the per-user data folder too, when the new one is not in use yet.
+    IfFileExists "$LOCALAPPDATA\${APPNAME}\*.*" migrate_data_done
+      IfFileExists "$LOCALAPPDATA\${LEGACY_APPNAME}\*.*" 0 migrate_data_done
+        Rename "$LOCALAPPDATA\${LEGACY_APPNAME}" "$LOCALAPPDATA\${APPNAME}"
+    migrate_data_done:
+
+    ; Replacing a Windows service needs administrator rights.
+    ReadRegStr $0 HKLM "${LEGACY_SERVICE_KEY}" "ImagePath"
+    StrCmp $0 "" migrate_done
+      MessageBox MB_OK|MB_ICONINFORMATION "检测到旧版 Windows 服务「${LEGACY_APPNAME}」。$\r$\n安装完成后，请在设置页的「运行方式」里先卸载旧服务，再安装新服务（需要管理员权限）。"
+    migrate_done:
+  ${EndIf}
+
   Call WaitUntilNotRunning
 
   SetOutPath "$INSTDIR"
@@ -232,8 +320,13 @@ SectionEnd
 ; ---------------------------------------------------------------------------
 Section "Uninstall"
   ReadRegStr $1 HKLM "${SERVICE_KEY}" "ImagePath"
+  ReadRegStr $2 HKLM "${LEGACY_SERVICE_KEY}" "ImagePath"
   ${If} $1 != ""
     MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "检测到已安装 Windows 服务「${APPNAME}」，卸载程序无法移除它（需要管理员权限）。$\r$\n$\r$\n请先在设置页的「运行方式」中卸载服务，或以管理员身份运行：$\r$\n  meowflix.exe -service uninstall$\r$\n$\r$\n仍要继续卸载其余文件吗？" IDOK +2
+    Abort
+  ${EndIf}
+  ${If} $2 != ""
+    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "检测到旧版 Windows 服务「${LEGACY_APPNAME}」，卸载程序无法移除它（需要管理员权限）。$\r$\n$\r$\n请先在设置页的「运行方式」中卸载服务，或以管理员身份运行：$\r$\n  meowflix.exe -service uninstall$\r$\n$\r$\n仍要继续卸载其余文件吗？" IDOK +2
     Abort
   ${EndIf}
 
@@ -241,15 +334,24 @@ Section "Uninstall"
 
   ; Login autostart (setup-autostart.ps1 / settings page) and its launcher.
   DeleteRegValue HKCU "${RUN_KEY}" "${APPNAME}"
+  DeleteRegValue HKCU "${RUN_KEY}" "${LEGACY_APPNAME}"
   Delete "$LOCALAPPDATA\${APPNAME}\meowflix-autostart.vbs"
+  Delete "$LOCALAPPDATA\${LEGACY_APPNAME}\meowflix-autostart.vbs"
   Delete "$LOCALAPPDATA\${APPNAME}\meowflix.ico"
+  Delete "$LOCALAPPDATA\${LEGACY_APPNAME}\meowflix.ico"
   RMDir "$LOCALAPPDATA\${APPNAME}"
+  RMDir "$LOCALAPPDATA\${LEGACY_APPNAME}"
 
   Delete "$DESKTOP\${APPNAME}.lnk"
+  Delete "$DESKTOP\${LEGACY_APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\新手入门指南.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\卸载 ${APPNAME}.lnk"
+  Delete "$SMPROGRAMS\${LEGACY_APPNAME}\${LEGACY_APPNAME}.lnk"
+  Delete "$SMPROGRAMS\${LEGACY_APPNAME}\新手入门指南.lnk"
+  Delete "$SMPROGRAMS\${LEGACY_APPNAME}\卸载 ${LEGACY_APPNAME}.lnk"
   RMDir "$SMPROGRAMS\${APPNAME}"
+  RMDir "$SMPROGRAMS\${LEGACY_APPNAME}"
 
   Delete "$INSTDIR\meowflix.exe"
   Delete "$INSTDIR\meowflix.exe.old"
@@ -265,12 +367,15 @@ Section "Uninstall"
   Call un.RemoveShellDirs
   ; Downloaded ffprobe (optional, third-party) lives in the app data folder.
   RMDir /r "$LOCALAPPDATA\${APPNAME}\ffprobe"
+  RMDir /r "$LOCALAPPDATA\${LEGACY_APPNAME}\ffprobe"
   Delete "$INSTDIR\.meowflix-instance.json"
   RMDir /r "$INSTDIR\deploy"
   Delete "$INSTDIR\uninstall.exe"
 
   DeleteRegKey HKCU "${UNINST_KEY}"
+  DeleteRegKey HKCU "${LEGACY_UNINST_KEY}"
   DeleteRegKey HKCU "Software\${APPNAME}"
+  DeleteRegKey HKCU "Software\${LEGACY_APPNAME}"
 
   ; meowflix.yaml, logs and .meowflix-device-id are user data: keep them.
   RMDir "$INSTDIR"

@@ -22,7 +22,7 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final launch = LaunchArgs.parse(args);
   MaximizeButtonHover.bind();
-  await WindowManagerShell.initialize();
+  await WindowManagerShell.initialize(dev: launch.dev);
   // Registers the platform channel; the actual material is applied once the
   // daemon reports ui.backdrop.
   await WindowBackdrop.initialize();

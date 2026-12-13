@@ -24,6 +24,7 @@ import (
 
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
+	"github.com/EasyTidy/MeowFlix/internal/update"
 )
 
 // FileName is the record's name, in the config file's directory.
@@ -206,7 +207,7 @@ func OpenSettings(ctx context.Context, cfgPath string) error {
 	// Prefer the Flutter shell when this daemon build has one. ui.shell: web
 	// makes UIExecutable return "", so the embedded page path is unchanged.
 	if uiExe := UIExecutable(rec.Exe, rec.Shell, rec.Version); uiExe != "" {
-		if _, err := SpawnUI(uiExe, cfgPath, "/settings"); err == nil {
+		if _, err := SpawnUI(uiExe, cfgPath, "/settings", update.IsDevVersion(rec.Version)); err == nil {
 			return nil
 		}
 	}

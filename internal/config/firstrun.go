@@ -31,11 +31,42 @@ library:
   top_fade: true            # 顶部渐变（默认开启）
 `
 
+// devFirstRunConfig is the equivalent for an isolated development build: its
+// own settings port and logo, and no auto-update that could replace it with a
+// release.
+const devFirstRunConfig = `# MeowFlix 开发配置（首次运行自动生成）
+# 与正式安装隔离：独立端口、独立图标、不自动更新。
+server:
+  enabled: false
+
+ui:
+  theme: dark_gold
+  listen: 127.0.0.1:18197   # 开发实例专用端口
+  language: auto
+
+nav:
+  position: top
+
+library:
+  top_fade: true
+
+tray:
+  icon: dev                 # 开发版图标
+
+update:
+  enabled: false
+`
+
 // EnsureFile writes a first-run config to path when the file does not exist.
 // An existing file is never touched. Callers log and continue with the
 // built-in defaults when the write fails (for example a read-only install
 // directory); the settings page can still repair the app in that case.
-func EnsureFile(path string) error {
+func EnsureFile(path string) error { return ensure(path, firstRunConfig) }
+
+// EnsureDevFile is EnsureFile with the isolated development defaults.
+func EnsureDevFile(path string) error { return ensure(path, devFirstRunConfig) }
+
+func ensure(path, content string) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -46,5 +77,5 @@ func EnsureFile(path string) error {
 			return err
 		}
 	}
-	return writeFileAtomic(path, []byte(firstRunConfig))
+	return writeFileAtomic(path, []byte(content))
 }

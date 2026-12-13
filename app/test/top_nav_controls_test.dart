@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide Page;
 import 'package:meowflix_ui/core/i18n/i18n.dart';
+import 'package:meowflix_ui/core/models/status.dart';
 import 'package:meowflix_ui/core/providers.dart';
 import 'package:meowflix_ui/core/theme/tokens.dart';
 import 'package:meowflix_ui/core/window/window_shell.dart';
@@ -33,6 +34,15 @@ class _OwnControlsShell implements WindowShell {
 
   @override
   Future<void> show() async {}
+}
+
+class _FixedStatus extends StatusNotifier {
+  _FixedStatus(this.value);
+
+  final DaemonStatus value;
+
+  @override
+  DaemonStatus? build() => value;
 }
 
 void main() {
@@ -74,5 +84,47 @@ void main() {
     // being painted underneath it.
     expect(settings.right, lessThan(minimises.left));
     expect(library.right, lessThan(minimises.left));
+  });
+
+  testWidgets('shows the three-part version, without the build date',
+      (tester) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const status = DaemonStatus(
+      apiLevel: 1,
+      version: 'v1.2.3.20261213',
+      state: 'running',
+      language: 'zh',
+      theme: 'dark',
+      nav: 'top',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          windowShellProvider.overrideWithValue(_OwnControlsShell()),
+          statusProvider.overrideWith(() => _FixedStatus(status)),
+          i18nProvider.overrideWithValue(I18n('zh')),
+        ],
+        child: MaterialApp(
+          theme: meowTheme(MeowTheme.darkWarm),
+          home: const Scaffold(
+            body: TopNav(
+              items: [
+                NavItem(labelKey: 'nav.home', path: '/home', icon: Icons.home_outlined),
+              ],
+              location: '/home',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('v1.2.3'), findsOneWidget);
+    expect(find.text('v1.2.3.20261213'), findsNothing);
   });
 }

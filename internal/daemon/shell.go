@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 )
@@ -77,7 +78,7 @@ func (d *Daemon) openUIShell() bool {
 	if uiExe == "" {
 		return false
 	}
-	if _, err := instance.SpawnUI(uiExe, d.opts.ConfigPath, "/settings"); err != nil {
+	if _, err := instance.SpawnUI(uiExe, d.opts.ConfigPath, "/settings", install.Dev()); err != nil {
 		d.log.Warn("cannot start the Flutter interface; falling back to the browser",
 			slog.String("err", err.Error()))
 		return false

@@ -85,7 +85,7 @@ class TitleBar extends ConsumerWidget {
               if (status != null) ...[
                 const SizedBox(width: 8),
                 Text(
-                  status.version,
+                  status.displayVersion,
                   style: TextStyle(color: headerMuted, fontSize: 11),
                 ),
               ],

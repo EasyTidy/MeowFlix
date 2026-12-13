@@ -55,7 +55,7 @@ func serviceStep(step, cfgPath string) error {
 		if err := install.InstallService(exe, cfgPath); err != nil {
 			return err
 		}
-		fmt.Printf("installed service %q (exe=%s config=%s)\n", install.ServiceName, exe, cfgPath)
+		fmt.Printf("installed service %q (exe=%s config=%s)\n", install.ServiceNameForBuild(), exe, cfgPath)
 	case "uninstall", "remove":
 		if err := install.UninstallService(); err != nil {
 			return err
@@ -74,9 +74,9 @@ func serviceStep(step, cfgPath string) error {
 	case "status":
 		state, _, ok := install.ServiceState()
 		if !ok {
-			return fmt.Errorf("service %q not installed", install.ServiceName)
+			return fmt.Errorf("service %q not installed", install.ServiceNameForBuild())
 		}
-		fmt.Printf("service %q state: %s\n", install.ServiceName, state)
+		fmt.Printf("service %q state: %s\n", install.ServiceNameForBuild(), state)
 	default:
 		return fmt.Errorf("unknown -service action %q (install|uninstall|start|stop|status)", step)
 	}
@@ -129,7 +129,9 @@ func (m *meowflixService) Execute(_ []string, r <-chan svc.ChangeRequest, change
 	}
 }
 
-// runUnderSCM runs the service handler loop.
+// runUnderSCM runs the service handler loop. During an in-place update the SCM
+// may still start the binary under the pre-rename name, so resolve which
+// service actually exists instead of assuming the new name.
 func runUnderSCM(cfgPath string) error {
-	return svc.Run(install.ServiceName, &meowflixService{cfgPath: cfgPath})
+	return svc.Run(install.ServiceNameForRun(), &meowflixService{cfgPath: cfgPath})
 }
