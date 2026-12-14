@@ -35,7 +35,8 @@ update:
   enabled: false
 
 scrape:
-  enabled: false
+  # The local library also backs the settings page (TMDB key, libraries).
+  enabled: true
   db: ./meowflix.db
 
 library:

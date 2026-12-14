@@ -118,4 +118,7 @@ func TestShippedDevConfigValidates(t *testing.T) {
 	if cfg.Update.Enabled {
 		t.Error("dev template must not auto-update")
 	}
+	if !cfg.Scrape.Enabled {
+		t.Error("dev template must enable the local scrape library so settings can be saved")
+	}
 }
