@@ -28,7 +28,10 @@ OUT="dist/installers"
 mkdir -p "$OUT"
 
 build() { # goos goarch output
-  GOOS="$1" GOARCH="$2" CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o "$3" ./cmd/meowflix
+  local ldflags="$LDFLAGS"
+  # GUI subsystem: the Windows binary must never allocate a console.
+  if [ "$1" = "windows" ]; then ldflags="$LDFLAGS -H=windowsgui"; fi
+  GOOS="$1" GOARCH="$2" CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "$3" ./cmd/meowflix
 }
 
 nfpm_cmd() {

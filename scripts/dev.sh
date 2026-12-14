@@ -41,8 +41,13 @@ mkdir -p "$DEST"
 echo "==> daemon $VERSION"
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo local)"
 BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+LDFLAGS="-s -w -X main.version=$VERSION -X main.commit=$COMMIT -X main.buildDate=$BUILD_DATE"
+# GUI subsystem: shortcut/double-click starts must never open a console window.
+if [ "$(go env GOOS)" = "windows" ]; then
+  LDFLAGS="$LDFLAGS -H=windowsgui"
+fi
 (cd "$ROOT" && go build -trimpath \
-  -ldflags "-s -w -X main.version=$VERSION -X main.commit=$COMMIT -X main.buildDate=$BUILD_DATE" \
+  -ldflags "$LDFLAGS" \
   -o "$DEST/meowflix.exe" ./cmd/meowflix)
 
 build_ui=0
