@@ -18,22 +18,50 @@ import (
 )
 
 const (
-	runKey       = `Software\Microsoft\Windows\CurrentVersion\Run`
-	runValue     = "MeowFlixEmby"
-	launcherName = "meowflix-autostart.vbs"
-	shortcutName = "MeowFlixEmby.lnk"
-	iconName     = "meowflix.ico"
+	runKey             = `Software\Microsoft\Windows\CurrentVersion\Run`
+	launcherName       = "meowflix-autostart.vbs"
+	legacyRunValue     = LegacyAppName
+	legacyShortcutName = LegacyAppName + ".lnk"
+	iconName           = "meowflix.ico"
 )
+
+func runValue() string     { return currentName() }
+func shortcutName() string { return currentName() + ".lnk" }
+
+// LocalDataDir is the per-user folder for the autostart launcher, the WebView2
+// profile and the downloaded ffprobe. A dev build gets its own folder so it
+// cannot share the installed release's window/profile lock. MigrateLegacy
+// moves the pre-rename release folder on first start.
+func LocalDataDir() (string, error) {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		return "", errors.New("LOCALAPPDATA is not set")
+	}
+	return filepath.Join(base, currentName()), nil
+}
+
+func legacyLocalDataDir() (string, error) {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		return "", errors.New("LOCALAPPDATA is not set")
+	}
+	return filepath.Join(base, LegacyAppName), nil
+}
 
 // Get reports the state of every start method.
 func Get(o Options) Status {
 	var st Status
 	st.Supported = true
+	st.Dev = Dev()
 	st.Exe, st.Config = absPath(o.Exe), absPath(o.Config)
 	st.Elevated = windows.GetCurrentProcessToken().IsElevated()
 
 	if !o.AsService {
-		if cmd, err := readRunValue(); err == nil {
+		cmd, err := readRunValue()
+		if err != nil && !Dev() {
+			cmd, err = readLegacyRunValue() // pre-rename entry; report it so it can be removed
+		}
+		if err == nil {
 			st.Autostart.Installed = true
 			st.Autostart.Command = cmd
 			st.Autostart.PointsHere = autostartPointsHere(cmd, st.Exe, st.Config)
@@ -54,37 +82,58 @@ func Get(o Options) Status {
 // ---- autostart (HKCU Run + hidden-window .vbs, as setup-autostart.ps1) ----------
 
 func launcherPath() (string, error) {
-	dir := os.Getenv("LOCALAPPDATA")
-	if dir == "" {
-		return "", errors.New("LOCALAPPDATA is not set")
+	dir, err := LocalDataDir()
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(dir, "MeowFlixEmby", launcherName), nil
+	return filepath.Join(dir, launcherName), nil
 }
 
-func readRunValue() (string, error) {
+func legacyLauncherPath() (string, error) {
+	dir, err := legacyLocalDataDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, launcherName), nil
+}
+
+func readRunValueNamed(name string) (string, error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
 	if err != nil {
 		return "", err
 	}
 	defer k.Close()
-	v, _, err := k.GetStringValue(runValue)
+	v, _, err := k.GetStringValue(name)
 	return v, err
 }
+
+func readRunValue() (string, error)       { return readRunValueNamed(runValue()) }
+func readLegacyRunValue() (string, error) { return readRunValueNamed(legacyRunValue) }
 
 func autostartPointsHere(cmd, exe, cfg string) bool {
 	if containsFold(cmd, exe) {
 		return containsFold(cmd, cfg)
 	}
-	l, err := launcherPath()
-	if err != nil || !containsFold(cmd, l) {
-		return false
+	paths := []func() (string, error){launcherPath}
+	if !Dev() {
+		paths = append(paths, legacyLauncherPath)
 	}
-	body, err := readVBS(l)
-	return err == nil && containsFold(body, exe) && containsFold(body, cfg)
+	for _, path := range paths {
+		l, err := path()
+		if err != nil || !containsFold(cmd, l) {
+			continue
+		}
+		body, err := readVBS(l)
+		if err == nil && containsFold(body, exe) && containsFold(body, cfg) {
+			return true
+		}
+	}
+	return false
 }
 
 // InstallAutostart starts exe with cfg, console hidden, when the current
-// user logs in. Needs no administrator rights.
+// user logs in. Needs no administrator rights. A pre-rename entry is removed
+// first so the old and new launchers cannot both start at login.
 func InstallAutostart(o Options) error {
 	if o.AsService {
 		return errors.New("running as a service: the login autostart belongs to a user account; uninstall the service first")
@@ -93,6 +142,9 @@ func InstallAutostart(o Options) error {
 	l, err := launcherPath()
 	if err != nil {
 		return err
+	}
+	if !Dev() {
+		removeAutostartEntry(legacyRunValue, legacyLauncherPath)
 	}
 	if err := os.MkdirAll(filepath.Dir(l), 0o755); err != nil {
 		return err
@@ -109,26 +161,37 @@ func InstallAutostart(o Options) error {
 		return fmt.Errorf("open Run key: %w", err)
 	}
 	defer k.Close()
-	if err := k.SetStringValue(runValue, `wscript.exe "`+l+`"`); err != nil {
+	if err := k.SetStringValue(runValue(), `wscript.exe "`+l+`"`); err != nil {
 		return fmt.Errorf("set Run value: %w", err)
 	}
 	return nil
 }
 
-// UninstallAutostart removes the Run value and the launcher.
+// UninstallAutostart removes the Run value and the launcher, including any
+// pre-rename entries.
 func UninstallAutostart(o Options) error {
 	if o.AsService {
 		return errors.New("running as a service: remove the autostart from a normal (non-service) instance")
 	}
-	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
-	if err == nil {
-		derr := k.DeleteValue(runValue)
+	if err := removeAutostartEntry(runValue(), launcherPath); err != nil {
+		return err
+	}
+	if Dev() {
+		return nil
+	}
+	return removeAutostartEntry(legacyRunValue, legacyLauncherPath)
+}
+
+// removeAutostartEntry deletes one Run value and its launcher.
+func removeAutostartEntry(value string, launcher func() (string, error)) error {
+	if k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.SET_VALUE); err == nil {
+		derr := k.DeleteValue(value)
 		k.Close()
 		if derr != nil && !errors.Is(derr, registry.ErrNotExist) {
-			return fmt.Errorf("delete Run value: %w", derr)
+			return fmt.Errorf("delete Run value %q: %w", value, derr)
 		}
 	}
-	if l, lerr := launcherPath(); lerr == nil {
+	if l, err := launcher(); err == nil {
 		_ = os.Remove(l)
 	}
 	return nil
@@ -164,6 +227,14 @@ func readVBS(path string) (string, error) {
 // ---- desktop shortcut -----------------------------------------------------------
 
 func shortcutPath(public bool) (string, error) {
+	return shortcutPathNamed(public, shortcutName())
+}
+
+func legacyShortcutPath(public bool) (string, error) {
+	return shortcutPathNamed(public, legacyShortcutName)
+}
+
+func shortcutPathNamed(public bool, name string) (string, error) {
 	id := windows.FOLDERID_Desktop
 	if public {
 		id = windows.FOLDERID_PublicDesktop // a service runs as SYSTEM
@@ -172,14 +243,18 @@ func shortcutPath(public bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, shortcutName), nil
+	return filepath.Join(dir, name), nil
 }
 
 func iconDir(public bool) string {
+	base := os.Getenv("LOCALAPPDATA")
 	if public {
-		return filepath.Join(os.Getenv("ProgramData"), "MeowFlixEmby")
+		base = os.Getenv("ProgramData")
 	}
-	return filepath.Join(os.Getenv("LOCALAPPDATA"), "MeowFlixEmby")
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(base, currentName())
 }
 
 // CreateShortcut puts a desktop shortcut that opens the settings page (and
@@ -188,6 +263,9 @@ func CreateShortcut(o Options) error {
 	lnk, err := shortcutPath(o.AsService)
 	if err != nil {
 		return fmt.Errorf("locate desktop: %w", err)
+	}
+	if !Dev() {
+		removeLegacyShortcut(o.AsService)
 	}
 	exe, cfg := absPath(o.Exe), absPath(o.Config)
 	icon := exe
@@ -225,7 +303,7 @@ $s.Save()`
 	return nil
 }
 
-// RemoveShortcut deletes the desktop shortcut.
+// RemoveShortcut deletes the desktop shortcut, including a pre-rename one.
 func RemoveShortcut(o Options) error {
 	lnk, err := shortcutPath(o.AsService)
 	if err != nil {
@@ -234,7 +312,16 @@ func RemoveShortcut(o Options) error {
 	if err := os.Remove(lnk); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if !Dev() {
+		removeLegacyShortcut(o.AsService)
+	}
 	return nil
+}
+
+func removeLegacyShortcut(public bool) {
+	if old, err := legacyShortcutPath(public); err == nil {
+		_ = os.Remove(old)
+	}
 }
 
 // ---- elevation ----------------------------------------------------------------
@@ -328,4 +415,50 @@ func SpawnDetached(exe string, args ...string) error {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// ---- rename migration -----------------------------------------------------------
+
+// MigrateLegacy moves the pre-rename data folders and rewrites the login
+// autostart entry. It is best-effort and safe to run on every start: a folder
+// still in use is left alone, and the app falls back to the new path.
+//
+// The Windows service is deliberately not migrated here: replacing a service
+// needs administrator rights. ServiceState still recognizes the old name so
+// the settings page can uninstall it before installing the new one.
+func MigrateLegacy(exe, cfg string) error {
+	// A dev build has its own identity and must never touch the installed
+	// release's data folders, autostart entry or shortcuts.
+	if Dev() {
+		return nil
+	}
+	var errs []error
+	if old, err := legacyLocalDataDir(); err == nil {
+		if current, nerr := LocalDataDir(); nerr == nil {
+			if err := migrateDir(old, current); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	if base := os.Getenv("ProgramData"); base != "" {
+		if err := migrateDir(filepath.Join(base, LegacyAppName), filepath.Join(base, AppName)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	migrateAutostart(Options{Exe: exe, Config: cfg})
+	return errors.Join(errs...)
+}
+
+// migrateAutostart keeps login autostart working across the rename. It only
+// touches an entry whose command names this app, and only when the new Run
+// value is not configured yet.
+func migrateAutostart(o Options) {
+	if _, err := readRunValue(); err == nil {
+		return
+	}
+	cmd, err := readLegacyRunValue()
+	if err != nil || !containsFold(cmd, "meowflix") {
+		return
+	}
+	_ = InstallAutostart(o)
 }

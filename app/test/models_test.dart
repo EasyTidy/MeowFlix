@@ -47,6 +47,27 @@ void main() {
     });
   });
 
+  group('shortVersion', () {
+    test('drops the eight-digit build-date segment', () {
+      expect(shortVersion('v1.7.0.20261213'), 'v1.7.0');
+      expect(shortVersion('1.7.0.20261213'), '1.7.0');
+      expect(shortVersion('v10.20.30.20261213'), 'v10.20.30');
+    });
+
+    test('leaves other version strings untouched', () {
+      for (final version in [
+        'v1.7.0',
+        'dev',
+        'v1.7.0-4-gabc123',
+        'v1.7.0-beta.1',
+        'v1.7.0.4',
+        '',
+      ]) {
+        expect(shortVersion(version), version);
+      }
+    });
+  });
+
   group('MediaItem', () {
     test('progress is clamped and zero without a duration', () {
       const item = MediaItem(id: '1', title: 'x', positionSeconds: 30, durationSeconds: 120);

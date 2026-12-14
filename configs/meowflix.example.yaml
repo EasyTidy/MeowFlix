@@ -6,12 +6,15 @@
 
 # 这里的 server 是「默认服务器」；设置页 → Emby 插件 可再添加多个服务器
 # （保存在 SQLite 中），并选择当前使用的一个。
+#
+# 模板默认关闭投放：填好 address 和 username/password（或 api_key）之后，
+# 再把 enabled 改成 true。这样复制模板后可以直接启动，不会因为占位账号报配置错误。
 server:
-  enabled: true                           # Emby 串流插件开关；关闭后本地媒体库与本地播放照常使用
+  enabled: false                          # 填好下面的地址和账号后改成 true；关闭时本地媒体库与本地播放照常使用
   type: emby                              # emby | jellyfin | plex
-  address: https://emby.example.com       # 必填，含 http(s):// 前缀
-  username: alice                         # 用户名+密码 或 api_key 二选一
-  password: ""
+  address: ""                             # 必填，含 http(s):// 前缀，如 https://emby.example.com
+  username: ""                            # 用户名+密码 或 api_key 二选一，如 alice
+  password: ""                            # 与 username 成对填写；写在英文引号 "" 中间
   api_key: ""                             # 注意：纯 api_key 不能作为投放目标，需用户名密码
   device_name: "MeowFlix (Living Room PC)"
   skip_tls_verify: false                  # 自签名证书时才开

@@ -37,7 +37,7 @@ var zhMessages = map[Key]string{
 	KeyStartServiceBothInstalled:       "已安装 Windows 服务。开机自启和服务二选一，请先卸载服务",
 	KeyStartAutostartAdded:             "已添加开机自启：登录 Windows 后在后台自动运行（无控制台窗口）。",
 	KeyStartAutostartRemoved:           "已移除开机自启。",
-	KeyStartShortcutCreated:            "已在桌面创建快捷方式「MeowFlixEmby」：双击打开设置页（未运行时会先启动）。",
+	KeyStartShortcutCreated:            "已在桌面创建快捷方式：双击打开设置页（未运行时会先启动）。",
 	KeyStartShortcutDeleted:            "已删除桌面快捷方式。",
 	KeyStartServiceAlreadyRunning:      "当前已经以 Windows 服务运行",
 	KeyStartServiceAlreadyInstalled:    "Windows 服务已安装",

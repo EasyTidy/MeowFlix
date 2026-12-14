@@ -13,7 +13,7 @@ import (
 )
 
 // downloadFFprobePlatform downloads and verifies the pinned archive, extracts
-// it, and installs ffprobe.exe under %LOCALAPPDATA%\MeowFlixEmby\ffprobe.
+// it, and installs ffprobe.exe under %LOCALAPPDATA%\MeowFlix\ffprobe.
 func downloadFFprobePlatform(ctx context.Context) (string, error) {
 	dst := managedFFprobePath()
 	if dst == "" {

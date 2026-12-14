@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 )
@@ -14,12 +15,18 @@ import (
 // uiShellExecutable resolves the shell for the running build, honouring
 // ui.shell. Empty means "use the embedded page" (web mode, a missing
 // directory, or a development build).
+//
+// A missing or unparsable config leaves cfgAtomic nil, but it must not also
+// hide the shell: "auto" is the default, and the shell's settings page is
+// where the user fills the config in. Falling back to the embedded page here
+// made a first run (no meowflix.yaml yet) open the browser even though the
+// release ships the native interface.
 func (d *Daemon) uiShellExecutable() string {
-	cfg := d.cfgAtomic.Load()
-	if cfg == nil {
-		return ""
+	shell := "auto"
+	if cfg := d.cfgAtomic.Load(); cfg != nil {
+		shell = cfg.UI.Shell
 	}
-	return instance.UIExecutable(d.executable(), cfg.UI.Shell, d.opts.Build.Version)
+	return instance.UIExecutable(d.executable(), shell, d.opts.Build.Version)
 }
 
 // cleanupShellDirs removes ui-*/ directories from other versions. The current
@@ -71,7 +78,7 @@ func (d *Daemon) openUIShell() bool {
 	if uiExe == "" {
 		return false
 	}
-	if _, err := instance.SpawnUI(uiExe, d.opts.ConfigPath, "/settings"); err != nil {
+	if _, err := instance.SpawnUI(uiExe, d.opts.ConfigPath, "/settings", install.Dev()); err != nil {
 		d.log.Warn("cannot start the Flutter interface; falling back to the browser",
 			slog.String("err", err.Error()))
 		return false

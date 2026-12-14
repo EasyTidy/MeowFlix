@@ -10,6 +10,7 @@ var styles = []struct {
 	{"screen", screen()},
 	{"line", line()},
 	{"night", night()},
+	{"dev", dev()},
 }
 
 var white = hex("#FFFFFF")
@@ -51,6 +52,20 @@ func line() logo {
 		{shape: circle(v(256, 256), 250), paint: linear(v(0, 0), v(512, 512), hex("#2DD4BF"), hex("#0284C7"))},
 		{shape: stroke(head, 38), paint: solid(white)},
 		{shape: roundTriangle(v(226, 240), v(226, 348), v(320, 294), 16), paint: solid(white)},
+	}
+}
+
+// dev: the line cat on graphite with a green badge, so a local build is
+// recognizable at a glance and never mistaken for the installed release.
+func dev() logo {
+	earL := roundTriangle(v(116, 240), v(138, 100), v(234, 178), 22)
+	head := smoothUnion(30, ellipse(v(256, 294), 156, 128), earL, mirror(earL))
+	return logo{
+		{shape: squircle(), paint: solid(hex("#0F172A"))},
+		{shape: stroke(head, 34), paint: solid(hex("#22C55E"))},
+		{shape: roundTriangle(v(226, 240), v(226, 348), v(320, 294), 16), paint: solid(hex("#22C55E"))},
+		{shape: circle(v(420, 100), 46), paint: solid(hex("#0F172A"))},
+		{shape: circle(v(420, 100), 34), paint: solid(hex("#22C55E"))},
 	}
 }
 

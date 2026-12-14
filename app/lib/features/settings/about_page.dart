@@ -52,7 +52,7 @@ class AboutSettingsPage extends ConsumerWidget {
             ),
             SettingsRow(
               label: i18n.t('status.version'),
-              child: Text(status.version, style: SettingsText.body(context)),
+              child: Text(status.displayVersion, style: SettingsText.body(context)),
             ),
             SettingsRow(
               label: i18n.t('settings.apiLevel'),

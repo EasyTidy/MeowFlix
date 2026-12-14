@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:window_manager/legacy.dart' as legacy;
 import 'package:window_manager/window_manager.dart';
 
 import 'window_shell.dart';
@@ -25,8 +26,10 @@ class WindowManagerShell implements WindowShell {
   /// creates it visible).
   static Future<WindowManagerShell> initialize({
     String title = 'MeowFlix',
+    bool dev = false,
   }) async {
     final isWindows = Platform.isWindows;
+    if (dev) title = 'MeowFlix Dev';
     final window = WindowManager.instance.getCurrent();
     if (window != null) {
       window.title = title;
@@ -37,6 +40,16 @@ class WindowManagerShell implements WindowShell {
       window.titleBarStyle =
           isWindows ? TitleBarStyle.hidden : TitleBarStyle.normal;
       window.hide();
+    }
+    // Windows resolves this path under data/flutter_assets; the dev asset is
+    // bundled next to the logos. Other platforms keep the exe icon.
+    if (dev && isWindows) {
+      try {
+        // ignore: deprecated_member_use
+        await legacy.WindowManager.instance.setIcon('assets/icons/dev.ico');
+      } catch (_) {
+        // The window icon is cosmetic; never fail startup over it.
+      }
     }
     final shell = WindowManagerShell._(window);
     _instance = shell;

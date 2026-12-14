@@ -117,25 +117,32 @@ class Bootstrapper {
   }
 }
 
-/// Parses `--config <path>` and `--route <path>` from the command line.
+/// Parses `--config <path>`, `--route <path>` and `--dev` from the command
+/// line. `--dev` is set by a development daemon so the window can use the dev
+/// icon and title without touching an installed release.
 class LaunchArgs {
-  const LaunchArgs({required this.configPath, this.route});
+  const LaunchArgs({required this.configPath, this.route, this.dev = false});
 
   final String configPath;
   final String? route;
+  final bool dev;
 
   static LaunchArgs parse(List<String> args) {
     String? config;
     String? route;
+    var dev = false;
     for (var i = 0; i < args.length; i++) {
       switch (args[i]) {
         case '--config':
           if (i + 1 < args.length) config = args[++i];
         case '--route':
           if (i + 1 < args.length) route = args[++i];
+        case '--dev':
+          dev = true;
         case '--help':
         case '-h':
-          stdout.writeln('meowflix_ui --config <config path> [--route /settings]');
+          stdout.writeln(
+              'meowflix_ui --config <config path> [--route /settings] [--dev]');
           exit(0);
       }
     }
@@ -143,6 +150,6 @@ class LaunchArgs {
       stderr.writeln('meowflix_ui: --config <path> is required');
       exit(2);
     }
-    return LaunchArgs(configPath: config, route: route);
+    return LaunchArgs(configPath: config, route: route, dev: dev);
   }
 }

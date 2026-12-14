@@ -9,6 +9,8 @@
 # Local config & logs
 meowflix.yaml
 meowflix.*.yaml
+# The dev deployment template that scripts/dev.sh copies is part of the repo.
+!configs/meowflix.dev.yaml
 .meowflix-device-id
 .meowflix-instance.json
 *.log

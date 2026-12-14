@@ -1,0 +1,44 @@
+# MeowFlix 本地开发配置（scripts/dev.sh 使用）。
+# 与正式安装完全隔离：独立端口、独立数据目录、独立图标、不自动更新。
+server:
+  enabled: false
+
+playback:
+  path_check: false
+  one_instance: false
+
+players:
+  default: mpv
+  # 留空则从 PATH 找播放器；也可以填本机路径，例如
+  #   exe:
+  #     mpv: C:\Green\mpv\mpv.exe
+  exe: {}
+
+log:
+  level: debug
+  file: ./meowflix.log
+  mask_sensitive: true
+
+ui:
+  enabled: true
+  listen: 127.0.0.1:18197   # 正式安装默认 18096，避免冲突
+  theme: dark_gold
+  language: auto
+  nav: top
+  shell: auto
+
+tray:
+  enabled: false
+  icon: dev                 # 开发版图标
+
+update:
+  enabled: false
+
+scrape:
+  enabled: false
+  db: ./meowflix.db
+
+library:
+  genre_shelves: true
+  ambient: follow
+  top_fade: true

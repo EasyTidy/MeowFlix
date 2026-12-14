@@ -45,18 +45,19 @@ deploy\                 高级用法脚本
 
 它会做两件事：
 
-1. 帮你把 `meowflix.example.yaml` 复制成 `meowflix.yaml`（你的正式配置文件）。
+1. 帮你把 `meowflix.example.yaml` 复制成 `meowflix.yaml`（你的正式配置文件）。模板默认关闭 Emby 投放，复制出来就能正常启动，不会一上来就报配置错误。
 2. 自动用记事本打开这个配置文件，等你改完。
 
-### 配置文件至少要改这 3 处
+### 要用投放，至少改这 4 处
 
 打开的记事本里，找到最上面的 `server:` 段落：
 
 ```yaml
 server:
+  enabled: false                          # ← 填好地址和账号后改成 true
   type: emby                              # 用 Jellyfin 就把 emby 改成 jellyfin
-  address: https://emby.example.com       # ← 改成你的服务器地址
-  username: alice                         # ← 改成你的用户名
+  address: ""                             # ← 改成你的服务器地址
+  username: ""                            # ← 改成你的用户名
   password: ""                            # ← 引号中间填你的密码
 ```
 
@@ -64,11 +65,14 @@ server:
 
 ```yaml
 server:
+  enabled: true
   type: emby
   address: http://192.168.1.10:8096
   username: rick
   password: "我的密码"
 ```
+
+只想先用本地媒体库、不接 Emby 的话，`enabled: false` 保持不动即可。
 
 **填写注意事项：**
 

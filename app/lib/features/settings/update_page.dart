@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/models/status.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
@@ -119,9 +120,10 @@ class _UpdateState extends SettingsTabState<UpdateSettingsPage> {
       SettingsSection(
         title: i18n.t('settings.checkUpdate'),
         children: [
-          if (status != null) info(i18n.t('status.version'), status.version),
+          if (status != null)
+            info(i18n.t('status.version'), status.displayVersion),
           if (update['latest'] != null)
-            info(i18n.t('settings.latest'), '${update['latest']}'),
+            info(i18n.t('settings.latest'), shortVersion('${update['latest']}')),
           if (update['installable'] != null)
             info(
               i18n.t('settings.installable'),

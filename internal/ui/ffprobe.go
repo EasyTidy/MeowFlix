@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/EasyTidy/MeowFlix/internal/install"
 )
 
 // Pinned FFmpeg/ffprobe build (gyan.dev, essentials, GPLv3). The SHA-256 is
@@ -41,14 +43,11 @@ var (
 // managedFFprobeDir is where a downloaded ffprobe lives; kept out of the
 // install directory so an update or uninstall never touches it unexpectedly.
 func managedFFprobeDir() string {
-	base := os.Getenv("LOCALAPPDATA")
-	if base == "" {
-		base, _ = os.UserConfigDir()
-	}
-	if base == "" {
+	base, err := install.LocalDataDir()
+	if err != nil {
 		return ""
 	}
-	return filepath.Join(base, "MeowFlixEmby", "ffprobe")
+	return filepath.Join(base, "ffprobe")
 }
 
 func managedFFprobePath() string {

@@ -67,6 +67,23 @@ func TestIsReleaseVersion(t *testing.T) {
 	}
 }
 
+func TestIsDevVersion(t *testing.T) {
+	for _, v := range []string{
+		"", "dev", "abc1234",
+		"v1.2.3-4-gabc1234", "v1.2.3-4-gabc1234-dirty", "v1.2.3-dirty",
+		"v1.7.0-local", "v0.0.0-local", "v1.7.0-dev",
+	} {
+		if !IsDevVersion(v) {
+			t.Errorf("IsDevVersion(%q) = false, want true", v)
+		}
+	}
+	for _, v := range []string{"v1.2.3", "v1.2.3-rc.1", "v1.0.2.0725", "v1.7.0.20261213"} {
+		if IsDevVersion(v) {
+			t.Errorf("IsDevVersion(%q) = true, want false", v)
+		}
+	}
+}
+
 func TestMirrorURL(t *testing.T) {
 	u := "https://github.com/o/r/releases/download/v1/a.zip"
 	cases := map[string]string{

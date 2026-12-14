@@ -32,6 +32,18 @@ func IsReleaseVersion(v string) bool {
 	return true
 }
 
+// IsDevVersion reports whether v is a local development build. It uses the
+// same rules as IsReleaseVersion plus the explicit -dev/-local suffixes used by
+// local deployments, so a dev binary can isolate its data and never auto-update
+// over an installed release.
+func IsDevVersion(v string) bool {
+	if !IsReleaseVersion(v) {
+		return true
+	}
+	s := strings.ToLower(v)
+	return strings.Contains(s, "-dev") || strings.Contains(s, "-local")
+}
+
 func parseSemver(v string) (semver, bool) {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
 	if v == "" {

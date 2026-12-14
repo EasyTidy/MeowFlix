@@ -26,9 +26,11 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/daemon"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
 	"github.com/EasyTidy/MeowFlix/internal/tray"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
+	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/internal/window"
 )
 
@@ -55,6 +57,15 @@ func captureSelfExe() {
 
 func main() {
 	captureSelfExe()
+	// A build without a release tag (or with -dev/-local) runs as an isolated
+	// development instance: its own data folder, config, settings port, start
+	// methods and icon, so it cannot replace an installed release.
+	dev := update.IsDevVersion(version) || os.Getenv("MEOWFLIX_DEV") != ""
+	install.SetDev(dev)
+	cfgName := "meowflix.yaml"
+	if dev {
+		cfgName = "meowflix-dev.yaml"
+	}
 	// `meowflix scrape ...` indexes media folders without starting the daemon.
 	if len(os.Args) > 1 && os.Args[1] == "scrape" {
 		setupConsole(true)
@@ -70,7 +81,7 @@ func main() {
 		os.Exit(runMCP(os.Args[2:]))
 	}
 
-	cfgPath := flag.String("config", "meowflix.yaml", "path to config file")
+	cfgPath := flag.String("config", cfgName, "path to config file")
 	svcAction := flag.String("service", "", "Windows service control: install|uninstall|start|stop|status|run (comma-separated runs several)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	settings := flag.Bool("settings", false, "open the settings page (starts MeowFlix first if it is not running)")
@@ -80,7 +91,11 @@ func main() {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Printf("meowflix %s (commit %s, built %s)\n", version, commit, buildDate)
+		channel := ""
+		if dev {
+			channel = " [dev]"
+		}
+		fmt.Printf("meowflix %s (commit %s, built %s)%s\n", version, commit, buildDate, channel)
 		return
 	}
 
@@ -91,13 +106,20 @@ func main() {
 		absCfg = p
 	}
 	// No arguments at all means meowflix.exe was double-clicked (every
-	// scripted start passes -config): open the settings page for the
-	// meowflix.yaml next to the exe (a shortcut's "Start in" may differ).
+	// scripted start passes -config): open the settings page for the config
+	// next to the exe (a shortcut's "Start in" may differ). Dev builds use
+	// meowflix-dev.yaml so they never touch the release config.
 	if len(os.Args) == 1 {
 		*settings = true
 		if exe, err := os.Executable(); err == nil {
-			absCfg = filepath.Join(filepath.Dir(exe), "meowflix.yaml")
+			absCfg = filepath.Join(filepath.Dir(exe), cfgName)
 		}
+	}
+	// A dev build must never take over the installed release's config (which
+	// would also share its instance record/lock).
+	if dev && filepath.Base(absCfg) == "meowflix.yaml" {
+		fmt.Fprintln(os.Stderr, "development build: refusing the release config meowflix.yaml; use meowflix-dev.yaml")
+		os.Exit(2)
 	}
 
 	// Messages shown by this process (message boxes) follow ui.language.
@@ -114,6 +136,12 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+
+	// Move the pre-rename data folder and rewrite the login autostart entry.
+	// Best-effort: a locked folder just leaves the old copy for the next start.
+	if err := install.MigrateLegacy(selfExe, absCfg); err != nil {
+		slog.Warn("rename migration incomplete", slog.String("err", err.Error()))
 	}
 
 	if *windowMode {

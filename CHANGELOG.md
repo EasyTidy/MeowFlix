@@ -4,6 +4,63 @@
 
 ## [Unreleased]
 
+### 开发版实例隔离
+
+#### Added
+- 开发版（版本号不是发布 tag，或带 `-local` / `-dev`，或设置 `MEOWFLIX_DEV=1`）使用独立的
+  `MeowFlixDev` 身份：默认配置 `meowflix-dev.yaml`、设置页端口 18197、数据目录
+  `%LOCALAPPDATA%\MeowFlixDev`，服务/开机自启/快捷方式都以 `MeowFlixDev` 命名，并关闭自动更新。
+- 新增绿色开发图标样式 `dev`（托盘、窗口、设置页、Flutter 界面同步）；Flutter 窗口通过
+  `--dev` 参数切换标题和任务栏图标。
+- 新增 `scripts/dev.sh`：构建并运行隔离的开发部署；`--ui` 会用开发图标重建 Flutter 界面，
+  构建后自动恢复仓库里的正式图标。
+
+#### Changed
+- 从 Launcher 启动的 Flutter 界面会收到 `--dev`，标题显示 `MeowFlix Dev`，任务栏使用开发图标。
+
+### 安装目录与服务改名 MeowFlix
+
+#### Changed
+- Windows 的安装目录、开始菜单/桌面快捷方式、卸载项、开机自启项、`%LOCALAPPDATA%` 数据目录
+  和 Windows 服务名从 `MeowFlixEmby` 统一改为 `MeowFlix`。可执行文件、配置文件名和发布资源名不变。
+- 升级迁移：安装包检测旧版按用户安装，整体移动到新目录（`meowflix.yaml`、数据库和日志一并保留），
+  清理旧快捷方式、Run 值和卸载注册表项；首次启动把 `%LOCALAPPDATA%\MeowFlixEmby` 数据目录和
+  开机自启项迁到新名字。
+- Windows 服务无法由免管理员的安装包替换：旧服务 `MeowFlixEmby` 仍会被识别，在设置页先卸载再
+  安装新服务即可（需要管理员）。自动更新后若旧服务仍在，daemon 会按旧服务名继续运行，避免服务停掉。
+
+### 界面显示三段版本号
+
+#### Changed
+- 顶部栏、关于页和更新页的版本号只显示三段（如 `v1.7.0`），不再显示完整构建号
+  `v1.7.0.20261213`；构建日期仍在「设置 → 关于 → 构建时间」单独显示。内置网页界面同步。
+  磁盘上的 `ui-<完整版本号>/` 目录和更新判断仍使用完整版本号，不受影响。
+
+### 首次设置不再报配置错误
+
+#### Fixed
+- Windows「1-首次设置.bat」把 `meowflix.example.yaml` 原样复制成 `meowflix.yaml` 时，
+  模板里的 `server.enabled: true` 和占位账号（`emby.example.com` / `alice` / 空密码）
+  会让应用一启动就进入 `config_error`，顶部显示
+  “provide server.api_key, or both server.username and server.password”。
+  模板现在默认 `server.enabled: false`、地址和账号留空：复制后可以直接启动，
+  填好地址和账号再把 `enabled` 改成 `true`。同步更新了 Windows 引导、新手指南和 README。
+
+### 首次运行生成默认配置
+
+#### Added
+- 首次运行（没有 `meowflix.yaml`）时自动生成一份默认配置：顶部导航（`nav.position: top`）、
+  顶部渐变开启（`library.top_fade: true`）、默认石墨色（`ui.theme: dark_gold`）；
+  Emby 投放默认关闭，其余项沿用内置默认值。已存在的配置文件不会被覆盖。
+
+### 首次运行仍打开网页
+
+#### Fixed
+- 没有 `meowflix.yaml` 时（首次解压运行），守护进程进入 `config_error`，
+  但配置加载失败会让原生界面判断直接返回 false，于是仍然打开内置网页。
+  现在配置不可用按默认 `ui.shell: auto` 处理：桌面界面正常启动，用户可以在
+  设置页填写并保存配置；配置可读时 `ui.shell: web` 仍然优先。
+
 ## [1.7.0.20261213] - 2026-12-13
 
 ### 首个不依赖网页界面的版本

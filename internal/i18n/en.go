@@ -38,7 +38,7 @@ var enMessages = map[Key]string{
 	KeyStartServiceBothInstalled:       "The Windows service is installed. Use autostart or the service, not both; uninstall the service first",
 	KeyStartAutostartAdded:             "Autostart added: runs in the background after you sign in to Windows (no console window).",
 	KeyStartAutostartRemoved:           "Autostart removed.",
-	KeyStartShortcutCreated:            "Created the desktop shortcut \"MeowFlixEmby\": double-click it to open the settings page (starts the program first if needed).",
+	KeyStartShortcutCreated:            "Created the desktop shortcut: double-click it to open the settings page (starts the program first if needed).",
 	KeyStartShortcutDeleted:            "Desktop shortcut deleted.",
 	KeyStartServiceAlreadyRunning:      "Already running as a Windows service",
 	KeyStartServiceAlreadyInstalled:    "The Windows service is already installed",

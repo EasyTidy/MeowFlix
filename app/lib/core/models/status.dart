@@ -1,3 +1,13 @@
+/// Strips the build-date fourth segment from a release version.
+///
+/// Releases are tagged `v1.7.0.20261213` so rebuilding the same three-part
+/// version still gets its own shell directory. The UI shows the three-part
+/// form and displays the build date separately (Settings → About).
+String shortVersion(String version) {
+  final match = RegExp(r'^((?:v)?\d+\.\d+\.\d+)\.\d{8}$').firstMatch(version);
+  return match?.group(1) ?? version;
+}
+
 /// One side-rail entry: a path and whether the daemon wants it shown. Home
 /// and Settings are never listed (they are pinned to the ends) and the search
 /// entry follows [DaemonStatus.navSearch].
@@ -52,6 +62,10 @@ class DaemonStatus {
   /// value: the UI directory and the daemon are always shipped together.
   final int apiLevel;
   final String version;
+
+  /// [version] without the build-date segment: `v1.7.0.20261213` → `v1.7.0`.
+  /// The build date is shown separately (see [raw] `build_date`).
+  String get displayVersion => shortVersion(version);
 
   /// starting | running | retrying | config_error | stopped
   final String state;

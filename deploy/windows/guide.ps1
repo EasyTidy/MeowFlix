@@ -141,8 +141,9 @@ function Invoke-Setup {
     }
 
     Write-Host ''
-    Write-Host '  接下来记事本会打开这个文件，至少要改这几处：'
+    Write-Host '  模板默认关闭 Emby 投放，复制出来就能直接启动。要用投放，改这几处：'
     Write-Host ''
+    Write-Host '    server.enabled    填好地址和账号后改成 true'
     Write-Host '    server.address    服务器地址，必须带 http:// 或 https:// 开头'
     Write-Host '    server.username   你的用户名'
     Write-Host '    server.password   你的密码，写在英文引号 "" 中间'
