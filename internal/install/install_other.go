@@ -11,17 +11,21 @@ import (
 // %LOCALAPPDATA%; the other platforms follow the OS config directory.
 func LocalDataDir() (string, error) {
 	if base := os.Getenv("LOCALAPPDATA"); base != "" {
-		return filepath.Join(base, AppName), nil
+		return filepath.Join(base, currentName()), nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, AppName), nil
+	return filepath.Join(base, currentName()), nil
 }
 
 // MigrateLegacy moves the pre-rename data folder when it is safe to do so.
 func MigrateLegacy(string, string) error {
+	// A dev build has its own identity and must never touch the release data.
+	if Dev() {
+		return nil
+	}
 	current, err := LocalDataDir()
 	if err != nil {
 		return err
