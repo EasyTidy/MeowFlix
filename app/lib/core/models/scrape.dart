@@ -69,7 +69,9 @@ class ScrapeStatus {
     bool boolOf(String key) => json[key] as bool? ?? false;
     final rawRoots = json['roots'];
     return ScrapeStatus(
-      roots: rawRoots is List ? rawRoots.whereType<String>().toList() : const [],
+      roots: rawRoots is List
+          ? rawRoots.whereType<String>().toList()
+          : const [],
       counts: counts,
       running: boolOf('running'),
       phase: strOf('phase'),
@@ -103,6 +105,9 @@ class ScrapeSettings {
     this.tmdbApi = '',
     this.tmdbImage = '',
     this.tmdbLanguage = '',
+    this.proxyMode = 'system',
+    this.proxyUrl = '',
+    this.reuseNfo = true,
     this.writeNfo = false,
     this.downloadImages = false,
   });
@@ -111,26 +116,35 @@ class ScrapeSettings {
   final String tmdbApi;
   final String tmdbImage;
   final String tmdbLanguage;
+  final String proxyMode;
+  final String proxyUrl;
+  final bool reuseNfo;
   final bool writeNfo;
   final bool downloadImages;
 
   factory ScrapeSettings.fromJson(Map<String, dynamic> json) => ScrapeSettings(
-        keySet: json['key_set'] as bool? ?? false,
-        tmdbApi: json['tmdb_api'] as String? ?? '',
-        tmdbImage: json['tmdb_image'] as String? ?? '',
-        tmdbLanguage: json['tmdb_language'] as String? ?? '',
-        writeNfo: json['write_nfo'] as bool? ?? false,
-        downloadImages: json['download_images'] as bool? ?? false,
-      );
+    keySet: json['key_set'] as bool? ?? false,
+    tmdbApi: json['tmdb_api'] as String? ?? '',
+    tmdbImage: json['tmdb_image'] as String? ?? '',
+    tmdbLanguage: json['tmdb_language'] as String? ?? '',
+    proxyMode: json['proxy_mode'] as String? ?? 'system',
+    proxyUrl: json['proxy_url'] as String? ?? '',
+    reuseNfo: json['reuse_nfo'] as bool? ?? true,
+    writeNfo: json['write_nfo'] as bool? ?? false,
+    downloadImages: json['download_images'] as bool? ?? false,
+  );
 
   Map<String, dynamic> toJson({String tmdbKey = ''}) => {
-        if (tmdbKey.isNotEmpty) 'tmdb_key': tmdbKey,
-        'tmdb_api': tmdbApi,
-        'tmdb_image': tmdbImage,
-        'tmdb_language': tmdbLanguage,
-        'write_nfo': writeNfo,
-        'download_images': downloadImages,
-      };
+    if (tmdbKey.isNotEmpty) 'tmdb_key': tmdbKey,
+    'tmdb_api': tmdbApi,
+    'tmdb_image': tmdbImage,
+    'tmdb_language': tmdbLanguage,
+    'proxy_mode': proxyMode,
+    'proxy_url': proxyUrl,
+    'reuse_nfo': reuseNfo,
+    'write_nfo': writeNfo,
+    'download_images': downloadImages,
+  };
 }
 
 /// One movie/series that still needs a manual TMDB match
@@ -153,13 +167,13 @@ class UnmatchedItem {
   final String kind;
 
   factory UnmatchedItem.fromJson(Map<String, dynamic> json) => UnmatchedItem(
-        id: (json['id'] as num?)?.toInt() ?? 0,
-        title: json['name'] as String? ?? json['title'] as String? ?? '',
-        year: (json['year'] as num?)?.toInt(),
-        poster: json['primary_url'] as String?,
-        state: json['match_state'] as String? ?? 'unmatched',
-        kind: json['type'] as String? ?? '',
-      );
+    id: (json['id'] as num?)?.toInt() ?? 0,
+    title: json['name'] as String? ?? json['title'] as String? ?? '',
+    year: (json['year'] as num?)?.toInt(),
+    poster: json['primary_url'] as String?,
+    state: json['match_state'] as String? ?? 'unmatched',
+    kind: json['type'] as String? ?? '',
+  );
 }
 
 /// One TMDB search result for the manual match dialog.
@@ -179,12 +193,12 @@ class ScrapeHit {
   final String? poster;
 
   factory ScrapeHit.fromJson(Map<String, dynamic> json) => ScrapeHit(
-        id: (json['id'] as num?)?.toInt() ?? 0,
-        title: json['title'] as String? ?? '',
-        year: (json['year'] as num?)?.toInt() ?? 0,
-        overview: json['overview'] as String? ?? '',
-        poster: json['poster'] as String?,
-      );
+    id: (json['id'] as num?)?.toInt() ?? 0,
+    title: json['title'] as String? ?? '',
+    year: (json['year'] as num?)?.toInt() ?? 0,
+    overview: json['overview'] as String? ?? '',
+    poster: json['poster'] as String?,
+  );
 }
 
 /// One folder indexed by the scraper (`GET /api/libraries`).
@@ -204,10 +218,10 @@ class LibraryFolder {
   final bool enabled;
 
   factory LibraryFolder.fromJson(Map<String, dynamic> json) => LibraryFolder(
-        id: (json['id'] as num?)?.toInt() ?? 0,
-        name: json['name'] as String? ?? '',
-        root: json['root'] as String? ?? '',
-        kind: json['kind'] as String? ?? 'auto',
-        enabled: json['enabled'] as bool? ?? true,
-      );
+    id: (json['id'] as num?)?.toInt() ?? 0,
+    name: json['name'] as String? ?? '',
+    root: json['root'] as String? ?? '',
+    kind: json['kind'] as String? ?? 'auto',
+    enabled: json['enabled'] as bool? ?? true,
+  );
 }

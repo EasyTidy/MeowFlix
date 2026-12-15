@@ -29,6 +29,8 @@ type TMDBOptions struct {
 	// Delay between requests; empty/zero = 100ms (about 10 req/s). TMDB allows
 	// far more, but scans stay polite; 429/5xx are retried with backoff.
 	Delay time.Duration
+	// Proxy selects the outbound proxy; zero value follows the system proxy.
+	Proxy ProxyConfig
 }
 
 // TMDB is a small TMDB v3 client (search, details, seasons, images).
@@ -54,7 +56,11 @@ func NewTMDB(o TMDBOptions) (*TMDB, error) {
 		delay:    o.Delay,
 	}
 	if t.hc == nil {
-		t.hc = &http.Client{Timeout: 20 * time.Second}
+		pf, err := NewProxyFunc(o.Proxy)
+		if err != nil {
+			return nil, err
+		}
+		t.hc = newHTTPClient(12*time.Second, pf)
 	}
 	if t.delay <= 0 {
 		t.delay = 100 * time.Millisecond
@@ -419,6 +425,7 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 	}
 
 	var lastErr error
+	netFails := 0
 	for attempt := 1; attempt <= 3; attempt++ {
 		if err := t.wait(ctx); err != nil {
 			return err
@@ -437,6 +444,12 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 			lastErr = t.safeErr(err, path)
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			// Network failures (unreachable TMDB, bad proxy) repeat for every
+			// request; try once more then surface the error quickly.
+			netFails++
+			if netFails >= 2 {
+				break
 			}
 			continue
 		}

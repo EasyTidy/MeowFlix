@@ -103,6 +103,9 @@ var zhMessages = map[Key]string{
 	KeyScrapeCancelled:        "扫描已取消",
 	KeyScrapeNoAPIKey:         "未配置 TMDB API Key",
 	KeyScrapeUnsupportedMatch: "该条目类型不支持手动匹配",
+	KeyScrapeInvalidProxyMode: "无效的代理模式",
+	KeyScrapeProxyURLRequired: "请填写代理地址",
+	KeyScrapeProxyURLInvalid:  "代理地址格式不正确：%s",
 
 	KeyTraktMissingCredentials: "请填写 Trakt Client ID 和 Client Secret",
 	KeyTraktSaveCredentials:    "请先填写并保存 Trakt Client ID 和 Client Secret",

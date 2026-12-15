@@ -332,6 +332,10 @@ scrape:
     language: zh-CN
   write_nfo: true           # write Emby/Jellyfin/Kodi compatible .nfo files
   download_images: true     # download poster / fanart / episode stills
+  reuse_nfo: true           # reuse metadata from existing local .nfo files (default on)
+  proxy:
+    mode: system            # system | none | http | socks5
+    url: ""                 # proxy address for http / socks5, e.g. 127.0.0.1:7890
   roots:
     - path: Z:\Movies       # local disk or a mounted cloud-drive path
       kind: auto             # auto | movies | tv
@@ -344,6 +348,14 @@ matching uses title similarity plus year; low-confidence hits are marked
 `failed` instead of writing wrong data. Results live in SQLite (`libraries`,
 `items`, `scrape_runs`) and a rescan replaces the library atomically.
 
+The scan publishes locally parsed titles to SQLite before TMDB matching starts,
+so the library is usable while matching runs or when the network is unavailable.
+Existing NFO files (movie `<file>.nfo`/`movie.nfo`, series `tvshow.nfo`, episode
+`<episode>.nfo`) are reused by default (`reuse_nfo: true`) and skip TMDB lookups.
+`proxy.mode` supports `system` (Windows system proxy, macOS system proxy, else
+`HTTP_PROXY`/`HTTPS_PROXY`), `none` (direct), `http` and `socks5`. After
+repeated network failures TMDB matching stops early and keeps the local index.
+
 Command line for now (the settings page entry and the shared DLL follow):
 
 ```bash
@@ -353,6 +365,8 @@ meowflix scrape -config meowflix.yaml -library 2           # one library by id
 meowflix scrape -config meowflix.yaml -root "Z:\Movies" -json
 meowflix scrape -config meowflix.yaml -no-match            # index only
 meowflix scrape -config meowflix.yaml -tmdb-key KEY -tmdb-api URL -tmdb-image URL
+meowflix scrape -config meowflix.yaml -proxy-mode http -proxy-url 127.0.0.1:7890
+meowflix scrape -config meowflix.yaml -no-nfo-reuse     # ignore local .nfo files
                                                           # override TMDB for this run
 ```
 

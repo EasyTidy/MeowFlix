@@ -104,6 +104,9 @@ var enMessages = map[Key]string{
 	KeyScrapeCancelled:        "scan cancelled",
 	KeyScrapeNoAPIKey:         "TMDB API key is not configured",
 	KeyScrapeUnsupportedMatch: "this item type cannot be matched manually",
+	KeyScrapeInvalidProxyMode: "invalid proxy mode",
+	KeyScrapeProxyURLRequired: "proxy address is required",
+	KeyScrapeProxyURLInvalid:  "invalid proxy address: %s",
 
 	KeyTraktMissingCredentials: "fill in the Trakt Client ID and Client Secret",
 	KeyTraktSaveCredentials:    "fill in and save the Trakt Client ID and Client Secret first",

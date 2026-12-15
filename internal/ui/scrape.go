@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -64,6 +65,9 @@ type ScrapeSettings struct {
 	TMDBLanguage   string `json:"tmdb_language"`
 	WriteNFO       bool   `json:"write_nfo"`
 	DownloadImages bool   `json:"download_images"`
+	ProxyMode      string `json:"proxy_mode"`
+	ProxyURL       string `json:"proxy_url"`
+	ReuseNFO       bool   `json:"reuse_nfo"`
 }
 
 // DirEntry is one folder in the library folder picker.
@@ -300,10 +304,29 @@ func (h *handler) getScrapeSettings(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *handler) putScrapeSettings(w http.ResponseWriter, r *http.Request) {
-	var s ScrapeSettings
-	if err := json.NewDecoder(r.Body).Decode(&s); err != nil {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
 		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
 		return
+	}
+	var s ScrapeSettings
+	if err := json.Unmarshal(body, &s); err != nil {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	// Older clients (e.g. the Flutter settings page) do not send the newer
+	// proxy / NFO-reuse fields; keep the stored values instead of resetting.
+	var present map[string]json.RawMessage
+	_ = json.Unmarshal(body, &present)
+	cur := h.b.ScrapeSettings()
+	if _, ok := present["proxy_mode"]; !ok {
+		s.ProxyMode = cur.ProxyMode
+	}
+	if _, ok := present["proxy_url"]; !ok {
+		s.ProxyURL = cur.ProxyURL
+	}
+	if _, ok := present["reuse_nfo"]; !ok {
+		s.ReuseNFO = cur.ReuseNFO
 	}
 	if err := h.b.SaveScrapeSettings(s); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)

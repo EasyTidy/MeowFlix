@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
@@ -1465,8 +1466,32 @@ func (h *handler) localStop(w http.ResponseWriter, r *http.Request) {
 var (
 	localImageSize = regexp.MustCompile(`^(original|w[0-9]{2,4}|h[0-9]{2,4})$`)
 	localImagePath = regexp.MustCompile(`^/[A-Za-z0-9._/-]+\.(jpg|jpeg|png|webp)$`)
-	localImageHTTP = &http.Client{Timeout: 20 * time.Second}
+
+	localImageMu      sync.Mutex
+	localImageClients = map[string]*http.Client{}
 )
+
+// localImageClient returns an HTTP client following the scraper proxy
+// settings, cached per mode/address so image thumbnails work without direct
+// access to TMDB's image host.
+func (h *handler) localImageClient() *http.Client {
+	s := h.b.ScrapeSettings()
+	key := s.ProxyMode + "|" + s.ProxyURL
+	localImageMu.Lock()
+	defer localImageMu.Unlock()
+	if c, ok := localImageClients[key]; ok {
+		return c
+	}
+	fn, err := scrape.NewProxyFunc(scrape.ProxyConfig{Mode: s.ProxyMode, URL: s.ProxyURL})
+	if err != nil {
+		fn = http.ProxyFromEnvironment
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = fn
+	c := &http.Client{Timeout: 20 * time.Second, Transport: tr}
+	localImageClients[key] = c
+	return c
+}
 
 // localImage proxies a TMDB image through the configured image base (works
 // with the same mirror/proxy as the scraper).
@@ -1484,7 +1509,7 @@ func (h *handler) localImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("User-Agent", "MeowFlix")
-	resp, err := localImageHTTP.Do(req)
+	resp, err := h.localImageClient().Do(req)
 	if err != nil {
 		writeErr(w, r, http.StatusBadGateway, err)
 		return

@@ -71,3 +71,10 @@ scripts/build-shared.sh      # FFI 共享库 + 头文件
 ## 密钥与敏感信息
 
 - 配置里可能包含 Emby/Jellyfin 密码、TMDB API key、Trakt token 等，均只写在本地未跟踪的 `meowflix.yaml` / 数据库里；文档与提交**不写密钥值**。如需提及，只写字段名（如 `server.password`、`agent.lan.token`）。
+
+## 刮削代理与 NFO 复用（2026-12-15）
+
+- 代理设置：SQLite `proxy.mode` / `proxy.url`（配置 `scrape.proxy.mode/url` 作首次 seed）；Web 设置页「媒体库 → 刮削设置」和 Flutter「设置 → 刮削」均可选 `跟随系统代理 / 不使用代理 / HTTP(S) 代理 / SOCKS5 代理`。CLI 可用 `-proxy-mode`、`-proxy-url` 覆盖。
+- Windows 系统代理读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable`/`ProxyServer`；不解析 PAC；macOS 读取 `scutil --proxy`；其他平台回退 `HTTP_PROXY`/`HTTPS_PROXY`。
+- NFO 复用：默认 `scrape.reuse_nfo: true`，CLI 可用 `-no-nfo-reuse` 临时关闭；NFO 命中状态 `nfo`，手工匹配 `manual` 不会被覆盖；旧版 Flutter/Web 客户端 PUT `/api/library/settings` 不带新字段时后端保留原值。
+- UI 静态文件在 `internal/ui/web`（需 `go build` 重新嵌入），Flutter 在 `app/`；改动后分别跑 `node --check internal/ui/web/app.js internal/ui/web/i18n.js` 与 `cd app && flutter analyze && flutter test`。

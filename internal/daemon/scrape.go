@@ -34,6 +34,7 @@ func (d *Daemon) newMatcher() (scrape.Matcher, error) {
 		APIBase:   c.TMDB.APIBase,
 		ImageBase: c.TMDB.ImageBase,
 		Language:  c.TMDB.Language,
+		Proxy:     scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
 	})
 }
 
@@ -116,6 +117,7 @@ func (d *Daemon) ScrapeStart(root string) error {
 	if c.WriteNFO || c.DownloadImages {
 		exporter = scrape.NewExporter(scrape.ExportOptions{
 			NFO: c.WriteNFO, Images: c.DownloadImages, ImageBase: c.TMDB.ImageBase,
+			Proxy: scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
 		})
 	}
 	d.safeGo("scrape", func() { d.runScrape(ctx, st, roots, matcher, exporter) })
@@ -125,6 +127,7 @@ func (d *Daemon) ScrapeStart(root string) error {
 func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string, matcher scrape.Matcher, exporter *scrape.Exporter) {
 	engine := &scrape.Engine{Store: st}
 	var lastErr error
+	var warning string
 	// The grid follows a scan through library events. Publishing on every
 	// progress tick would make the shell refetch constantly, so throttle it.
 	var lastLibraryPublish time.Time
@@ -142,8 +145,9 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 				}
 			}
 		}
-		_, err := engine.Run(ctx, scrape.RunOptions{
+		res, err := engine.Run(ctx, scrape.RunOptions{
 			Root: root, Kind: kind, Matcher: matcher, Exporter: exporter,
+			NoNFOReuse: !d.scrapeConfig().ReuseNFO,
 			Progress: func(p scrape.Progress) {
 				d.scrapeMu.Lock()
 				d.scrapePhase, d.scrapeTotal, d.scrapeDone = p.Phase, p.Total, p.Done
@@ -168,6 +172,10 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 			lastErr = err
 			break
 		}
+		if res != nil && res.Warning != "" {
+			warning = res.Warning
+			d.log.Warn("scrape partial", slog.String("warning", warning))
+		}
 		if ctx.Err() != nil {
 			break
 		}
@@ -181,30 +189,35 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 			d.log.Info("merged duplicate library items", slog.Int("keys", n))
 			d.publishLibrary()
 		}
-		if n, err := scrape.BackfillLogos(ctx, st, matcher, 500); n > 0 {
+		if warning != "" {
+			// TMDB was unreachable; skip remote backfills so the user sees
+			// the result right away instead of waiting through more timeouts.
+		} else if n, err := scrape.BackfillLogos(ctx, st, matcher, 500); n > 0 {
 			d.log.Info("logo backfill finished", slog.Int("items", n))
 		} else if err != nil && ctx.Err() == nil {
 			d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
 		}
-		if n, err := scrape.BackfillYears(ctx, st, matcher, 500); n > 0 {
-			d.log.Info("year backfill finished", slog.Int("items", n))
-		} else if err != nil && ctx.Err() == nil {
-			d.log.Warn("year backfill stopped", slog.String("err", err.Error()))
-		}
-		if n, err := scrape.BackfillCertifications(ctx, st, matcher, 500); n > 0 {
-			d.log.Info("certification backfill finished", slog.Int("items", n))
-		} else if err != nil && ctx.Err() == nil {
-			d.log.Warn("certification backfill stopped", slog.String("err", err.Error()))
-		}
-		if n, err := scrape.BackfillPeople(ctx, st, matcher, 500); n > 0 {
-			d.log.Info("people backfill finished", slog.Int("items", n))
-		} else if err != nil && ctx.Err() == nil {
-			d.log.Warn("people backfill stopped", slog.String("err", err.Error()))
-		}
-		if n, err := scrape.BackfillCollections(ctx, st, matcher, 500); n > 0 {
-			d.log.Info("collection backfill finished", slog.Int("items", n))
-		} else if err != nil && ctx.Err() == nil {
-			d.log.Warn("collection backfill stopped", slog.String("err", err.Error()))
+		if warning == "" {
+			if n, err := scrape.BackfillYears(ctx, st, matcher, 500); n > 0 {
+				d.log.Info("year backfill finished", slog.Int("items", n))
+			} else if err != nil && ctx.Err() == nil {
+				d.log.Warn("year backfill stopped", slog.String("err", err.Error()))
+			}
+			if n, err := scrape.BackfillCertifications(ctx, st, matcher, 500); n > 0 {
+				d.log.Info("certification backfill finished", slog.Int("items", n))
+			} else if err != nil && ctx.Err() == nil {
+				d.log.Warn("certification backfill stopped", slog.String("err", err.Error()))
+			}
+			if n, err := scrape.BackfillPeople(ctx, st, matcher, 500); n > 0 {
+				d.log.Info("people backfill finished", slog.Int("items", n))
+			} else if err != nil && ctx.Err() == nil {
+				d.log.Warn("people backfill stopped", slog.String("err", err.Error()))
+			}
+			if n, err := scrape.BackfillCollections(ctx, st, matcher, 500); n > 0 {
+				d.log.Info("collection backfill finished", slog.Int("items", n))
+			} else if err != nil && ctx.Err() == nil {
+				d.log.Warn("collection backfill stopped", slog.String("err", err.Error()))
+			}
 		}
 	}
 	d.scrapeMu.Lock()
@@ -216,6 +229,8 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 	} else if lastErr != nil {
 		d.scrapeErr = lastErr.Error()
 		d.log.Error("scrape failed", slog.String("err", lastErr.Error()))
+	} else if warning != "" {
+		d.scrapeErr = warning
 	}
 	if cancel := d.scrapeCancel; cancel != nil {
 		cancel()
@@ -667,6 +682,7 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 		exporter = scrape.NewExporter(scrape.ExportOptions{
 			NFO: c.WriteNFO, Images: c.DownloadImages, ImageBase: c.TMDB.ImageBase,
 			Overwrite: true, // a new match must replace the old artwork
+			Proxy:     scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
 		})
 	}
 	switch it.Kind {

@@ -49,6 +49,9 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   String _tmdbApi = '';
   String _tmdbImage = '';
   String _tmdbLanguage = '';
+  String _proxyMode = 'system';
+  String _proxyUrl = '';
+  bool _reuseNfo = true;
   bool _writeNfo = false;
   bool _downloadImages = false;
 
@@ -62,6 +65,9 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     _tmdbApi = settings.tmdbApi;
     _tmdbImage = settings.tmdbImage;
     _tmdbLanguage = settings.tmdbLanguage;
+    _proxyMode = settings.proxyMode.isEmpty ? 'system' : settings.proxyMode;
+    _proxyUrl = settings.proxyUrl;
+    _reuseNfo = settings.reuseNfo;
     _writeNfo = settings.writeNfo;
     _downloadImages = settings.downloadImages;
   }
@@ -79,6 +85,11 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   }
 
   Future<void> _saveSettings(ScrapeSettings base) async {
+    final manualProxy = _proxyMode == 'http' || _proxyMode == 'socks5';
+    if (manualProxy && _proxyUrl.trim().isEmpty) {
+      _toast(ref.read(i18nProvider).t('settings.proxyUrlRequired'));
+      return;
+    }
     setState(() => _saving = true);
     try {
       final settings = ScrapeSettings(
@@ -86,10 +97,15 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
         tmdbApi: _tmdbApi.trim(),
         tmdbImage: _tmdbImage.trim(),
         tmdbLanguage: _tmdbLanguage.trim(),
+        proxyMode: _proxyMode,
+        proxyUrl: _proxyUrl.trim(),
+        reuseNfo: _reuseNfo,
         writeNfo: _writeNfo,
         downloadImages: _downloadImages,
       );
-      await ref.read(apiClientProvider).put<void>(
+      await ref
+          .read(apiClientProvider)
+          .put<void>(
             'api/library/settings',
             body: settings.toJson(tmdbKey: _tmdbKey.trim()),
           );
@@ -106,10 +122,9 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
 
   Future<void> _post(String path, [Map<String, dynamic>? body]) async {
     try {
-      await ref.read(apiClientProvider).post<void>(
-            path,
-            body: body ?? const <String, dynamic>{},
-          );
+      await ref
+          .read(apiClientProvider)
+          .post<void>(path, body: body ?? const <String, dynamic>{});
     } on Object catch (error) {
       _toast('$error');
     }
@@ -119,7 +134,9 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     final path = _libPath.text.trim();
     if (path.isEmpty) return;
     try {
-      await ref.read(apiClientProvider).post<void>(
+      await ref
+          .read(apiClientProvider)
+          .post<void>(
             'api/libraries',
             body: {
               'name': _libName.text.trim(),
@@ -157,7 +174,9 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
 
   Future<void> _setLibraryEnabled(LibraryFolder library, bool enabled) async {
     try {
-      await ref.read(apiClientProvider).put<void>(
+      await ref
+          .read(apiClientProvider)
+          .put<void>(
             'api/libraries/${library.id}',
             body: {
               'name': library.name,
@@ -201,7 +220,9 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     );
     if (ok != true) return;
     try {
-      await ref.read(apiClientProvider).delete<void>('api/libraries/${library.id}');
+      await ref
+          .read(apiClientProvider)
+          .delete<void>('api/libraries/${library.id}');
       ref.invalidate(librariesProvider);
     } on Object catch (error) {
       _toast('$error');
@@ -209,11 +230,11 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   }
 
   String _phaseLabel(I18n i18n, String phase) => switch (phase) {
-        'scan' => i18n.t('settings.phase.scan'),
-        'match' => i18n.t('settings.phase.match'),
-        'write' => i18n.t('settings.phase.write'),
-        _ => phase,
-      };
+    'scan' => i18n.t('settings.phase.scan'),
+    'match' => i18n.t('settings.phase.match'),
+    'write' => i18n.t('settings.phase.write'),
+    _ => phase,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -269,7 +290,9 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     final tmdbId = await showScrapeMatchDialog(context, title: item.title);
     if (tmdbId == null) return;
     try {
-      await ref.read(apiClientProvider).post<void>(
+      await ref
+          .read(apiClientProvider)
+          .post<void>(
             'api/scrape/match',
             body: {'id': item.id, 'tmdb_id': tmdbId},
           );
@@ -281,11 +304,12 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   }
 
   String _stateLabel(I18n i18n, String state) => switch (state) {
-        'failed' => i18n.t('settings.stateFailed'),
-        'auto' => i18n.t('settings.stateAuto'),
-        'manual' => i18n.t('settings.stateManual'),
-        _ => i18n.t('settings.stateUnmatched'),
-      };
+    'failed' => i18n.t('settings.stateFailed'),
+    'auto' => i18n.t('settings.stateAuto'),
+    'manual' => i18n.t('settings.stateManual'),
+    'nfo' => i18n.t('settings.stateNfo'),
+    _ => i18n.t('settings.stateUnmatched'),
+  };
 
   /// 36×48 的海报缩略：行高 64 里放得下，也不喧宾夺主。
   Widget _thumb(ImageRef? ref, {required IconData fallback}) {
@@ -312,6 +336,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
               ('unmatched', i18n.t('settings.stateUnmatched')),
               ('auto', i18n.t('settings.stateAuto')),
               ('manual', i18n.t('settings.stateManual')),
+              ('nfo', i18n.t('settings.stateNfo')),
               ('failed', i18n.t('settings.stateFailed')),
               ('', i18n.t('settings.stateAll')),
             ],
@@ -399,8 +424,8 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
             value: _tmdbLanguage.isEmpty
                 ? 'zh-CN'
                 : (_tmdbLanguages.any((o) => o.$1 == _tmdbLanguage)
-                    ? _tmdbLanguage
-                    : _tmdbLanguage),
+                      ? _tmdbLanguage
+                      : _tmdbLanguage),
             options: [
               ..._tmdbLanguages,
               if (_tmdbLanguage.isNotEmpty &&
@@ -409,6 +434,36 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
             ],
             onChanged: (v) => setState(() => _tmdbLanguage = v),
           ),
+        ),
+        SettingsField(
+          label: i18n.t('settings.proxyMode'),
+          child: SettingsSelect<String>(
+            value: _proxyMode,
+            options: [
+              ('system', i18n.t('option.proxySystem')),
+              ('none', i18n.t('option.proxyNone')),
+              ('http', i18n.t('option.proxyHttp')),
+              ('socks5', i18n.t('option.proxySocks5')),
+            ],
+            onChanged: (v) => setState(() => _proxyMode = v),
+          ),
+        ),
+        if (_proxyMode == 'http' || _proxyMode == 'socks5')
+          SettingsField(
+            label: i18n.t('settings.proxyUrl'),
+            helper: i18n.t('settings.proxyUrlHint'),
+            child: SettingsTextField(
+              value: _proxyUrl,
+              hint: _proxyMode == 'socks5'
+                  ? 'socks5://127.0.0.1:7891'
+                  : 'http://127.0.0.1:7890',
+              onChanged: (v) => setState(() => _proxyUrl = v),
+            ),
+          ),
+        SettingsToggle(
+          label: i18n.t('settings.reuseNfo'),
+          value: _reuseNfo,
+          onChanged: (v) => setState(() => _reuseNfo = v),
         ),
         SettingsToggle(
           label: i18n.t('settings.writeNfo'),
@@ -435,15 +490,12 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   }
 
   String _kindLabel(I18n i18n, String kind) => switch (kind) {
-        'movies' => i18n.t('settings.kindMovies'),
-        'tv' => i18n.t('settings.kindTv'),
-        _ => i18n.t('settings.kindAuto'),
-      };
+    'movies' => i18n.t('settings.kindMovies'),
+    'tv' => i18n.t('settings.kindTv'),
+    _ => i18n.t('settings.kindAuto'),
+  };
 
-  Widget _librariesSection(
-    I18n i18n,
-    List<LibraryFolder> libraries,
-  ) {
+  Widget _librariesSection(I18n i18n, List<LibraryFolder> libraries) {
     final p = LumenPalette.of(context);
     final status = ref.watch(scrapeStatusProvider);
     return SettingsSection(
@@ -466,7 +518,9 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
                   tooltip: i18n.t('settings.scanLibrary'),
                   onTap: status?.running == true
                       ? null
-                      : () => _post('api/scrape/scan', {'library_id': library.id}),
+                      : () => _post('api/scrape/scan', {
+                          'library_id': library.id,
+                        }),
                 ),
                 LumenSwitch(
                   value: library.enabled,
@@ -541,16 +595,16 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     final running = status?.running == true;
     final busy = status?.active == true;
     Widget line(String text, {Color? color}) => Padding(
-          padding: const EdgeInsets.only(bottom: LumenSpace.xs),
-          child: Text(
-            text,
-            style: SettingsText.body(context).copyWith(color: color),
-          ),
-        );
+      padding: const EdgeInsets.only(bottom: LumenSpace.xs),
+      child: Text(
+        text,
+        style: SettingsText.body(context).copyWith(color: color),
+      ),
+    );
     Widget note(String text, {Color? color}) => Text(
-          text,
-          style: SettingsText.secondary(context).copyWith(color: color),
-        );
+      text,
+      style: SettingsText.secondary(context).copyWith(color: color),
+    );
 
     return SettingsSection(
       title: i18n.t('settings.scan'),
@@ -632,4 +686,3 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     );
   }
 }
-

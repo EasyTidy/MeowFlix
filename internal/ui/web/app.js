@@ -1342,7 +1342,7 @@ async function loadScrapeItems() {
   $("#scrape-list").replaceChildren(...page.items.map((it) => {
     const img = el("img", { src: it.primary_url || "", alt: "" });
     if (!it.primary_url) img.style.visibility = "hidden";
-    const stateText = { unmatched: t("未匹配"), auto: t("自动匹配"), manual: t("手动匹配"), failed: t("匹配失败") }[it.match_state] || it.match_state;
+    const stateText = { unmatched: t("未匹配"), auto: t("自动匹配"), manual: t("手动匹配"), nfo: t("本地 NFO"), failed: t("匹配失败") }[it.match_state] || it.match_state;
     return el("div", { class: "scrape-row" },
       img,
       el("div", { class: "main" },
@@ -1549,9 +1549,28 @@ async function loadLibSettings() {
     langSel.append(el("option", { value: lang }, lang));
   }
   langSel.value = lang;
+  $("#set-proxy-mode").value = s.proxy_mode || "system";
+  $("#set-proxy-url").value = s.proxy_url || "";
+  $("#set-reuse-nfo").checked = s.reuse_nfo !== false;
+  syncProxyFields();
   $("#set-nfo").checked = !!s.write_nfo;
   $("#set-images").checked = !!s.download_images;
   await loadLibAppearance();
+}
+
+function syncProxyFields() {
+  const sel = $("#set-proxy-mode");
+  if (!sel) return;
+  const mode = sel.value;
+  const manual = mode === "http" || mode === "socks5";
+  const input = $("#set-proxy-url");
+  if (!input) return;
+  input.disabled = !manual;
+  const field = input.closest(".field");
+  if (field) field.style.opacity = manual ? "1" : "0.55";
+  input.placeholder = mode === "socks5"
+    ? "socks5://127.0.0.1:7891 或 127.0.0.1:7891"
+    : "http://127.0.0.1:7890 或 127.0.0.1:7890";
 }
 
 // loadLibAppearance fills the local-home appearance controls from ui config.
@@ -1728,14 +1747,25 @@ $("#lib-appearance-save").addEventListener("click", async (ev) => {
   } finally { btn.disabled = false; }
 });
 
+$("#set-proxy-mode")?.addEventListener("change", syncProxyFields);
 $("#lib-settings-save").addEventListener("click", async (ev) => {
   const btn = ev.target;
   btn.disabled = true;
   try {
+    const proxyMode = $("#set-proxy-mode").value;
+    const proxyURL = $("#set-proxy-url").value.trim();
+    if ((proxyMode === "http" || proxyMode === "socks5") && !proxyURL) {
+      flash($("#lib-settings-msg"), t("请填写代理地址"), false);
+      btn.disabled = false;
+      return;
+    }
     const body = {
       tmdb_api: $("#set-api").value.trim(),
       tmdb_image: $("#set-img").value.trim(),
       tmdb_language: $("#set-lang").value.trim(),
+      proxy_mode: proxyMode,
+      proxy_url: proxyURL,
+      reuse_nfo: $("#set-reuse-nfo").checked,
       write_nfo: $("#set-nfo").checked,
       download_images: $("#set-images").checked,
     };

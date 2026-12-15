@@ -58,3 +58,9 @@ MeowFlix（喵影，原名 MeowFlixEmby）是一个跨平台的本地守护进�
 - `docs/Configuration.md`：配置项完整说明
 - `docs/superpowers/specs/2026-12-15-skip-intro-outro-design.md`：跳过片头/片尾设计（待实现）
 - `CHANGELOG.md`：版本变更
+
+## 刮削补充（2026-12-15）
+
+- 本地扫描解析后先写入 SQLite（`UpsertItems`），再并发匹配 TMDB（`matchWorkers=4`）；连续网络失败会提前中止匹配并保留本地索引。
+- 出站代理支持 `scrape.proxy.mode`: `system`（Windows 系统代理 / macOS 系统代理 / 环境变量回退）、`none`、`http`、`socks5`；作用于 TMDB、图片导出、设置页图片代理。
+- 本地已有 NFO 默认复用（`scrape.reuse_nfo: true`），识别电影 `movie.nfo`/`<file>.nfo`、剧集 `tvshow.nfo`、单集 `<episode>.nfo`，状态标记为 `nfo`，跳过 TMDB 匹配且不覆写 NFO。

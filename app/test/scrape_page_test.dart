@@ -116,8 +116,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('未识别影片'), findsOneWidget);
 
-    // TMDB language, library kind, then the match-state filter.
-    await tester.tap(find.byType(LumenSelect<String>).at(2));
+    // TMDB language, proxy mode, library kind, then the match-state filter.
+    await tester.tap(find.byType(LumenSelect<String>).at(3));
     await tester.pumpAndSettle();
     await tester.tap(find.text('自动匹配'));
     await tester.pumpAndSettle();

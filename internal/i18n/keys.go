@@ -135,6 +135,9 @@ const (
 	KeyScrapeCancelled        Key = "scrape.cancelled"
 	KeyScrapeNoAPIKey         Key = "scrape.noAPIKey"
 	KeyScrapeUnsupportedMatch Key = "scrape.unsupportedMatch"
+	KeyScrapeInvalidProxyMode Key = "scrape.invalidProxyMode"
+	KeyScrapeProxyURLRequired Key = "scrape.proxyURLRequired"
+	KeyScrapeProxyURLInvalid  Key = "scrape.proxyURLInvalid"
 )
 
 // Trakt device authorisation.

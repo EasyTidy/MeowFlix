@@ -98,11 +98,16 @@ func kvBool(kv map[string]string, key string, def bool) bool {
 }
 
 func buildTMDB(cfg *config.Config, kv map[string]string, ov tmdbOverride) (scrape.TMDBOptions, bool) {
+	proxyMode := kvGet(kv, "proxy.mode", cfg.Scrape.Proxy.Mode)
+	if proxyMode == "" {
+		proxyMode = "system"
+	}
 	o := scrape.TMDBOptions{
 		APIKey:    kvGet(kv, "tmdb.api_key", cfg.Scrape.TMDB.APIKey),
 		APIBase:   kvGet(kv, "tmdb.api_base", cfg.Scrape.TMDB.APIBase),
 		ImageBase: kvGet(kv, "tmdb.image_base", cfg.Scrape.TMDB.ImageBase),
 		Language:  kvGet(kv, "tmdb.language", cfg.Scrape.TMDB.Language),
+		Proxy:     scrape.ProxyConfig{Mode: proxyMode, URL: kvGet(kv, "proxy.url", cfg.Scrape.Proxy.URL)},
 	}
 	if ov.key != "" {
 		o.APIKey = ov.key
@@ -167,6 +172,7 @@ func scrapeStart(cfgArg string, ov tmdbOverride) C.int {
 	tmdb, hasKey := buildTMDB(cfg, kv, ov)
 	writeNFO := kvBool(kv, "scrape.write_nfo", cfg.Scrape.WriteNFO)
 	downloadImages := kvBool(kv, "scrape.download_images", cfg.Scrape.DownloadImages)
+	reuseNFO := kvBool(kv, "scrape.reuse_nfo", cfg.Scrape.ReuseNFO)
 
 	type target struct{ path, kind string }
 	var targets []target
@@ -209,7 +215,7 @@ func scrapeStart(cfgArg string, ov tmdbOverride) C.int {
 	var exporter *scrape.Exporter
 	if writeNFO || downloadImages {
 		exporter = scrape.NewExporter(scrape.ExportOptions{
-			NFO: writeNFO, Images: downloadImages, ImageBase: tmdb.ImageBase,
+			NFO: writeNFO, Images: downloadImages, ImageBase: tmdb.ImageBase, Proxy: tmdb.Proxy,
 		})
 	}
 
@@ -217,13 +223,14 @@ func scrapeStart(cfgArg string, ov tmdbOverride) C.int {
 		defer store.Close()
 		engine := &scrape.Engine{Store: store}
 		var lastErr error
+		var lastWarning string
 		for _, t := range targets {
 			kind := t.kind
 			if kind == "" {
 				kind = "auto"
 			}
-			if _, err := engine.Run(ctx, scrape.RunOptions{
-				Root: t.path, Kind: kind, Matcher: matcher, Exporter: exporter,
+			res, err := engine.Run(ctx, scrape.RunOptions{
+				Root: t.path, Kind: kind, Matcher: matcher, Exporter: exporter, NoNFOReuse: !reuseNFO,
 				Progress: func(p scrape.Progress) {
 					scrapeMu.Lock()
 					scrapeState.Phase = p.Phase
@@ -239,9 +246,13 @@ func scrapeStart(cfgArg string, ov tmdbOverride) C.int {
 					scrapeMu.Unlock()
 					emitScrape(false)
 				},
-			}); err != nil {
+			})
+			if err != nil {
 				lastErr = err
 				break
+			}
+			if res != nil && res.Warning != "" {
+				lastWarning = res.Warning
 			}
 			if ctx.Err() != nil {
 				break
@@ -255,6 +266,8 @@ func scrapeStart(cfgArg string, ov tmdbOverride) C.int {
 			scrapeState.Error = "cancelled"
 		} else if lastErr != nil {
 			scrapeState.Error = lastErr.Error()
+		} else if lastWarning != "" {
+			scrapeState.Error = lastWarning
 		}
 		if scrapeCancel != nil {
 			scrapeCancel()
@@ -334,7 +347,7 @@ func MeowflixScrapeStatus() *C.char {
 }
 
 // MeowflixScrapeList returns items from the local index as JSON:
-// {"items":[...],"total":n}. state is unmatched|auto|manual|failed|"",
+// {"items":[...],"total":n}. state is unmatched|auto|manual|nfo|failed|"",
 // kind is movie|series|"". Free with MeowflixFreeString.
 //
 //export MeowflixScrapeList
@@ -474,6 +487,7 @@ func MeowflixScrapeMatch(cfgPath *C.char, itemID C.longlong, tmdbID C.longlong) 
 		Images:    kvBool(kv, "scrape.download_images", cfg.Scrape.DownloadImages),
 		ImageBase: tmdb.ImageBase,
 		Overwrite: true, // a new match must replace the old artwork
+		Proxy:     tmdb.Proxy,
 	})
 	switch it.Kind {
 	case scrape.KindMovie:

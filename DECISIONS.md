@@ -2,6 +2,15 @@
 
 > 一决定就写，先于动手。新的放最上面。
 
+## 2026-12-15 · 扫描本地先行 + 快速失败 + 代理设置 + 默认复用本地 NFO
+
+- 决定：扫描流程在本地目录遍历后立即把解析条目写入 SQLite（上游已有 `UpsertItems` 先发布，保留并沿用），随后再并发匹配 TMDB；TMDB 连续 2 个条目请求失败则中止后续匹配并保留本地索引，网络错误最多 2 次尝试、单次 12s 超时；标题完美命中（score >= 0.999）提前结束其余变体搜索。
+- 决定：新增 `scrape.proxy.mode`：`system`（Windows 注册表 `Internet Settings` 系统代理 / macOS `scutil --proxy` / 环境变量回退）、`none`（直连，忽略环境变量）、`http`、`socks5`（手动地址支持 `host:port`）；设置存 SQLite（`proxy.mode`、`proxy.url`），作用于 TMDB API、NFO/图片导出、设置页图片代理和 CLI/FFI；旧客户端未提交这三个字段时保留原值。
+- 决定：新增 `scrape.reuse_nfo`，默认 `true`；识别电影 `<file>.nfo`/`movie.nfo`、剧集 `tvshow.nfo`、单集 `<episode>.nfo`，解析 title/year/plot/rating/runtime/genre/tmdb 信息并标记为新匹配状态 `nfo`，跳过 TMDB 匹配且导出时不覆写已有 NFO；手工匹配 `manual` 优先级更高，不被 NFO 覆盖。
+- 为什么：无代理直连 TMDB 常连续超时，旧逻辑界面像卡死；用户要求本地解析先入库、提供跟随系统代理等常见代理方式，并默认复用本地 NFO。合并 upstream/main 后保留上游的并发匹配、批写入和重复合并机制，把上述能力接入新架构。
+- 否决：只加 UI 提示不改善实际等待；只支持环境变量代理（设置页/Flutter 无法配置且 Go 不读 Windows 系统代理）；把 NFO 复用标为 `manual`（会被导出器覆写且界面无法区分来源）；缺省关闭复用（不符合“默认是使用”）。
+- 谁定的：用户 + claude-code
+
 ## 2026-12-15 · 外部片头库落地为 IntroDB（按 IMDb ID 查询）
 
 - 决定：`external` Provider v1 对接 IntroDB（`https://api.introdb.app`，公开只读无需 key，OpenAPI 在 `/openapi.json`）：`GET /segments?imdb_id=...`，剧集附 `season`/`episode`，电影附 `is_movie=true`；读取 `intro`/`outro` 的 `start_sec`/`end_sec`。外部库只支持 `imdb_id`（传 `tmdb_id` 返回 400）。

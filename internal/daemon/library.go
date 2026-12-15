@@ -29,6 +29,9 @@ const (
 	// Without it, deleting the last library made the next reload import the
 	// (still present) config root again as a new library with a new ID.
 	setRootsImported = "scrape.roots_imported"
+	setProxyMode     = "proxy.mode"
+	setProxyURL      = "proxy.url"
+	setReuseNFO      = "scrape.reuse_nfo"
 )
 
 // mergeScrapeSettings overlays the SQLite settings on the config (seeding the
@@ -58,6 +61,15 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 	if _, ok := kv[setImages]; !ok {
 		seed[setImages] = strconv.FormatBool(c.DownloadImages)
 	}
+	if _, ok := kv[setReuseNFO]; !ok {
+		seed[setReuseNFO] = strconv.FormatBool(c.ReuseNFO)
+	}
+	if _, ok := kv[setProxyMode]; !ok && c.Proxy.Mode != "" {
+		seed[setProxyMode] = c.Proxy.Mode
+	}
+	if _, ok := kv[setProxyURL]; !ok && c.Proxy.URL != "" {
+		seed[setProxyURL] = c.Proxy.URL
+	}
 	if len(seed) > 0 {
 		if err := st.SetSettings(seed); err != nil {
 			d.log.Warn("seed scrape settings", "err", err)
@@ -86,6 +98,18 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 	}
 	if v, ok := kv[setImages]; ok {
 		c.DownloadImages, _ = strconv.ParseBool(v)
+	}
+	if v, ok := kv[setReuseNFO]; ok {
+		c.ReuseNFO, _ = strconv.ParseBool(v)
+	}
+	if v, ok := kv[setProxyMode]; ok && v != "" {
+		c.Proxy.Mode = v
+	}
+	if c.Proxy.Mode == "" {
+		c.Proxy.Mode = "system"
+	}
+	if v, ok := kv[setProxyURL]; ok {
+		c.Proxy.URL = v
 	}
 
 	libs, err := st.Libraries()
@@ -204,6 +228,7 @@ func (d *Daemon) ScrapeSettings() ui.ScrapeSettings {
 	return ui.ScrapeSettings{
 		TMDBAPI: c.TMDB.APIBase, TMDBImage: c.TMDB.ImageBase, TMDBLanguage: c.TMDB.Language,
 		WriteNFO: c.WriteNFO, DownloadImages: c.DownloadImages,
+		ProxyMode: c.Proxy.Mode, ProxyURL: c.Proxy.URL, ReuseNFO: c.ReuseNFO,
 	}
 }
 
@@ -218,12 +243,27 @@ func (d *Daemon) SaveScrapeSettings(s ui.ScrapeSettings) error {
 	if st == nil {
 		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
+	mode := scrape.NormalizeProxyMode(s.ProxyMode)
+	switch mode {
+	case scrape.ProxyModeSystem, scrape.ProxyModeNone, scrape.ProxyModeHTTP, scrape.ProxyModeSOCKS5:
+	default:
+		return i18n.Errorf(i18n.KeyScrapeInvalidProxyMode)
+	}
+	if (mode == scrape.ProxyModeHTTP || mode == scrape.ProxyModeSOCKS5) && strings.TrimSpace(s.ProxyURL) == "" {
+		return i18n.Errorf(i18n.KeyScrapeProxyURLRequired)
+	}
+	if err := scrape.ValidateProxyConfig(scrape.ProxyConfig{Mode: mode, URL: s.ProxyURL}); err != nil {
+		return i18n.Errorf(i18n.KeyScrapeProxyURLInvalid, err)
+	}
 	kv := map[string]string{
 		setTMDBAPI:      s.TMDBAPI,
 		setTMDBImage:    s.TMDBImage,
 		setTMDBLanguage: s.TMDBLanguage,
 		setWriteNFO:     strconv.FormatBool(s.WriteNFO),
 		setImages:       strconv.FormatBool(s.DownloadImages),
+		setProxyMode:    mode,
+		setProxyURL:     strings.TrimSpace(s.ProxyURL),
+		setReuseNFO:     strconv.FormatBool(s.ReuseNFO),
 	}
 	if s.TMDBKey != "" {
 		kv[setTMDBKey] = s.TMDBKey

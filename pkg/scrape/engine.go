@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -37,6 +38,9 @@ type RunOptions struct {
 	Matcher  Matcher
 	Progress func(Progress)
 	Exporter *Exporter // optional NFO/artwork sidecar writer
+	// NoNFOReuse disables reusing metadata from existing local .nfo files.
+	// Zero value keeps the default: reuse local NFO when present.
+	NoNFOReuse bool
 }
 
 // Result is what a pass produced.
@@ -45,6 +49,7 @@ type Result struct {
 	Run     *Run
 	Scan    *ScanResult
 	Export  ExportStats
+	Warning string // non-fatal notice, e.g. TMDB stopped after repeated errors
 }
 
 // Run scans opts.Root, matches items when a Matcher is given, and stores the
@@ -122,6 +127,16 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		it.searchTitle, it.searchYear, it.searchSet = it.Title, it.Year, true
 	}
 	renames := applyPreviousMatches(all, prev)
+	// Reuse metadata from local NFO files unless disabled. Manual matches in
+	// the database are the user's explicit decision and are left untouched.
+	if !opts.NoNFOReuse {
+		for _, it := range all {
+			if it.State == MatchManual {
+				continue
+			}
+			applyNFO(it)
+		}
+	}
 	if complete && len(all) == 0 && hadItems {
 		return failRun(fmt.Errorf("scrape: scan found no media files; kept the existing library (delete it explicitly if the folder is really empty)"))
 	}
@@ -143,6 +158,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 
 	matched, failed := 0, 0
 	var messages []string
+	var warning string
 	if opts.Matcher != nil && ctx.Err() == nil {
 		// Publish matches in small batches while they happen. The final write
 		// below is authoritative; these upserts are best effort so a transient
@@ -183,7 +199,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 				}
 			}
 		}()
-		matched, failed, messages = matchAll(ctx, opts.Matcher, all, func(done, matched, failed int, current string, it *Item) {
+		matched, failed, messages, warning = matchAll(ctx, opts.Matcher, all, func(done, matched, failed int, current string, it *Item) {
 			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: done,
 				Matched: matched, Failed: failed, Current: current})
 			if ctx.Err() == nil {
@@ -208,6 +224,9 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			}
 		}
 		for _, ep := range scanRes.Episodes {
+			if ep.State == MatchNFO {
+				continue
+			}
 			s := byKey[ep.SeriesKey]
 			if s == nil {
 				continue
@@ -227,13 +246,15 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			return failRun(err)
 		}
 
-		enrichEpisodes(ctx, opts.Matcher, scanRes)
+		if warning == "" && ctx.Err() == nil {
+			enrichEpisodes(ctx, opts.Matcher, scanRes)
+		}
 		all = scanRes.All()
 		total = len(all)
 		matched, failed = 0, 0
 		for _, it := range all {
 			switch it.State {
-			case MatchAuto:
+			case MatchAuto, MatchNFO:
 				matched++
 			case MatchFailed:
 				failed++
@@ -249,10 +270,11 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	}
 
 	var exportStats ExportStats
-	if opts.Exporter != nil && ctx.Err() == nil {
-		progress(Progress{LibraryID: lib.ID, Phase: "write", Total: len(all)})
+	if opts.Exporter != nil && ctx.Err() == nil && warning == "" {
+		progress(Progress{LibraryID: lib.ID, Phase: "write", Total: len(all), Matched: matched, Failed: failed})
 		exportStats = opts.Exporter.Export(ctx, all, func(done, total int, current string) {
-			progress(Progress{LibraryID: lib.ID, Phase: "write", Total: total, Done: done, Current: current})
+			progress(Progress{LibraryID: lib.ID, Phase: "write", Total: total, Done: done,
+				Matched: matched, Failed: failed, Current: current})
 		})
 	}
 	if ctx.Err() != nil {
@@ -264,13 +286,16 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		}
 	}
 	run.Total, run.Matched, run.Failed = total, matched, failed
+	if warning != "" {
+		messages = append(messages, warning)
+	}
 	if len(messages) > 0 {
 		run.Message = strings.Join(messages, "; ")
 	}
 	if err := e.Store.FinishRun(run); err != nil {
 		return nil, err
 	}
-	return &Result{Library: lib, Run: run, Scan: scanRes, Export: exportStats}, nil
+	return &Result{Library: lib, Run: run, Scan: scanRes, Export: exportStats, Warning: warning}, nil
 }
 
 // stripOverriddenPaths removes manually split files from a scan result. Their
@@ -397,16 +422,20 @@ const matchWorkers = 4
 // matchAll matches movies and series concurrently and returns the counts.
 // progress is called after each item with the item itself so callers can
 // publish it before the whole pass finishes.
-func matchAll(ctx context.Context, m Matcher, items []*Item, progress func(done, matched, failed int, current string, it *Item)) (matched, failed int, messages []string) {
+func matchAll(ctx context.Context, m Matcher, items []*Item, progress func(done, matched, failed int, current string, it *Item)) (matched, failed int, messages []string, warning string) {
 	if len(items) == 0 {
-		return 0, 0, nil
+		return 0, 0, nil, ""
 	}
+	const maxConsecutiveErrors = 2
 	workers := matchWorkers
 	if len(items) < workers {
 		workers = len(items)
 	}
+	matchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var mu sync.Mutex
-	done := 0
+	var aborted int32
+	done, errStreak := 0, 0
 	jobs := make(chan *Item)
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
@@ -414,19 +443,25 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, progress func(done,
 		go func() {
 			defer wg.Done()
 			for it := range jobs {
-				if ctx.Err() != nil {
+				if matchCtx.Err() != nil || atomic.LoadInt32(&aborted) != 0 {
 					return
 				}
-				// A manual match is the user's decision; never replace it.
-				if it.State == MatchManual {
+				// A manual match or a local NFO match is authoritative; never replace it.
+				if it.State == MatchManual || it.State == MatchNFO {
 					mu.Lock()
 					done++
+					if it.State == MatchNFO {
+						matched++
+					}
 					d, ma, fa := done, matched, failed
 					mu.Unlock()
 					progress(d, ma, fa, it.Title, it)
 					continue
 				}
-				err := MatchItem(ctx, m, it)
+				err := MatchItem(matchCtx, m, it)
+				if atomic.LoadInt32(&aborted) != 0 {
+					return
+				}
 				mu.Lock()
 				done++
 				if err != nil {
@@ -434,26 +469,41 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, progress func(done,
 					if len(messages) < 5 {
 						messages = append(messages, fmt.Sprintf("%s: %v", it.Title, err))
 					}
-				} else if it.State == MatchAuto {
-					matched++
+					errStreak++
+					if errStreak >= maxConsecutiveErrors && warning == "" {
+						warning = fmt.Sprintf("TMDB 连续请求失败，已跳过后续匹配并保留本地索引（请检查网络或代理设置）：%v", err)
+						atomic.StoreInt32(&aborted, 1)
+						cancel()
+					}
+				} else {
+					errStreak = 0
+					if it.State == MatchAuto {
+						matched++
+					}
 				}
 				d, ma, fa := done, matched, failed
 				mu.Unlock()
 				progress(d, ma, fa, it.Title, it)
+				if atomic.LoadInt32(&aborted) != 0 {
+					return
+				}
 			}
 		}()
 	}
 send:
 	for _, it := range items {
+		if atomic.LoadInt32(&aborted) != 0 {
+			break
+		}
 		select {
 		case jobs <- it:
-		case <-ctx.Done():
+		case <-matchCtx.Done():
 			break send
 		}
 	}
 	close(jobs)
 	wg.Wait()
-	return matched, failed, messages
+	return matched, failed, messages, warning
 }
 
 // alternativeTitles returns extra TMDB queries from the release name when the
@@ -982,17 +1032,19 @@ func searchBest(ctx context.Context, search func(context.Context, string, int) (
 	var best *SearchResult
 	bestScore := 0.0
 	var firstErr error
-	pass := func(y int) {
+	pass := func(y int) bool {
 		for _, q := range TitleVariants(title) {
 			if ctx.Err() != nil {
-				return
+				return false
 			}
 			hits, err := search(ctx, q, y)
 			if err != nil {
 				if firstErr == nil {
 					firstErr = err
 				}
-				continue
+				// Network/proxy errors repeat for every variant and alternative
+				// query; stop here instead of multiplying timeouts.
+				return false
 			}
 			// Always score against the parsed year, even when the request drops
 			// the server-side year filter. A mirror that ignores the filter must
@@ -1007,10 +1059,15 @@ func searchBest(ctx context.Context, search func(context.Context, string, int) (
 				(score == bestScore && score > 0 && best != nil && titleCoverage(title, cand) > titleCoverage(title, best))) {
 				best, bestScore = cand, score
 			}
+			// A perfect title+year hit needs no further variants.
+			if bestScore >= 0.999 {
+				return true
+			}
 		}
+		return true
 	}
-	pass(year)
-	if bestScore < MatchThreshold && year > 0 {
+	ok := pass(year)
+	if ok && bestScore < MatchThreshold && year > 0 && firstErr == nil {
 		// The year may have filtered out the right title (season-pack year,
 		// localized release year); retry without the server-side filter.
 		pass(0)

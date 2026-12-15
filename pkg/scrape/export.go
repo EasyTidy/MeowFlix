@@ -29,6 +29,7 @@ type ExportOptions struct {
 	ImageBase string // TMDB image base (e.g. https://image.tmdb.org/t/p or a mirror)
 	Overwrite bool   // re-download images that already exist
 	Client    *http.Client
+	Proxy     ProxyConfig
 }
 
 // ExportStats summarises one export pass.
@@ -47,7 +48,7 @@ type Exporter struct {
 // NewExporter builds an exporter.
 func NewExporter(o ExportOptions) *Exporter {
 	if o.Client == nil {
-		o.Client = &http.Client{Timeout: 30 * time.Second}
+		o.Client = newHTTPClient(30*time.Second, proxyFuncFor(o.Proxy))
 	}
 	return &Exporter{opts: o}
 }

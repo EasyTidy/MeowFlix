@@ -1,8 +1,8 @@
 # MeowFlix · 当前状态（STATE）
 
 - 最后更新：2026-12-15 · claude-code
-- 当前分支：`feat/skip-intro-outro` · 最新 commit：`86fa439` feat(ui): add skip controls, settings toggles and marker editor
-- 这一棒想达成：按设计文档实现「跳过片头 / 片尾」全链路（存储、Provider 链、两条播放路径、HTTP API、Flutter/Web 界面）。
+- 当前分支：`cindy/inspiring-torvalds` · 最新 commit：`22f763e`（分支已推送到 fork `forkold` 的 `feat/scrape-ux-proxy-nfo`，PR：https://github.com/EasyTidy/MeowFlix/pull/34；合并了 `upstream/main` `5a0ff15`，包含功能提交 `c55488b` 的整合）
+- 这一棒想达成：完成「扫描体验优化 + 代理设置 + 本地 NFO 复用」并同步上游最新代码。
 
 ## 进度
 
@@ -46,3 +46,17 @@
 - 仓库里 `pkg/mediaserver/emby/browse.go`、`pkg/mediaserver/library.go`、`pkg/scrape/engine_test.go`、`pkg/scrape/store_test.go` 在当前 gofmt 下本就有格式差异，提交前只格式化自己改的文件，避免无关 churn。
 - WebView 设置页 bool 字段用 `!!val`，所以新增 `*bool` 配置必须在 `Config.Default()` 里填成 true 指针，否则首次保存会被写成 false。
 - 接力文档 `STATE.md` 里的「本机无 gh CLI / WSL」已过时：本机现在有 `gh` CLI（SaboZhang 账号）与可用 Flutter 3.50.2 / Node。
+
+## 2026-12-15 本轮：扫描体验 / 代理 / NFO 复用（已合并 upstream/main 5a0ff15）
+
+- [x] 扫描本地先行：沿用上游 `UpsertItems` 立即发布本地解析结果；匹配阶段保持上游 4 worker 并发与批写入
+- [x] 无代理快速失败：TMDB 网络错误最多 2 次尝试、12s 超时；连续 2 个条目错误中止后续匹配并保留本地索引；命中完美分提前结束标题变体搜索；中止时跳过导出与远程回填
+- [x] 代理设置：新增 `pkg/scrape/proxy.go` 与平台系统代理实现（Windows 注册表 / macOS scutil / 其他回退环境变量）；模式 `system|none|http|socks5`；接入 TMDB、导出、UI 图片代理、CLI `-proxy-mode/-proxy-url`、FFI、Web 设置页、Flutter 设置页（`ScrapeSettings.proxy_mode/proxy_url`）
+- [x] 本地 NFO 复用：新增 `pkg/scrape/nfo.go`、`MatchNFO="nfo"` 状态、`scrape.reuse_nfo` 默认 true；NFO 命中跳过 TMDB/导出覆写，手工匹配优先；Web/Flutter 增加筛选与开关；旧客户端 PUT 省略新字段时 UI 层保留原值
+- [x] 合并 upstream/main 并解决冲突（engine/model/scan/tmdb/config/daemon/i18n/ffi/cli/app.js 及上游新增 relay 文档），保留上游的跳过片头片尾、并发扫描匹配、重复合并、upsert 等全部能力
+- 测试证据：
+  - `go build ./...` 通过
+  - `go test -count=1 ./...` 全部通过（含 `pkg/scrape` 新增 NFO/代理/快速失败用例）
+  - `cd app && flutter analyze`：`No issues found!`
+  - `cd app && flutter test`：189 项全部通过
+  - `node --check internal/ui/web/app.js internal/ui/web/i18n.js` 通过
