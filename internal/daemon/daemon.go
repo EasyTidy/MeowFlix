@@ -38,6 +38,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/remote"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/skip"
 )
 
 // Mode is how the process was launched.
@@ -531,9 +532,18 @@ func coreEqual(a, b *config.Config) bool {
 		// Agent (playback switch + LAN listener) is applied live too, so
 		// toggling it must not restart the cast session.
 		cp.Agent = config.AgentConfig{}
+		// Skip settings hold *bool pointers; compared separately below.
+		cp.Playback.Skip = config.SkipConfig{}
 		return fmt.Sprintf("%+v", *cp)
 	}
-	return strip(a) == strip(b)
+	if strip(a) != strip(b) {
+		return false
+	}
+	sa, sb := a.Playback.Skip, b.Playback.Skip
+	return sa.AutoIntroOn() == sb.AutoIntroOn() &&
+		sa.AutoOutroOn() == sb.AutoOutroOn() &&
+		sa.ExternalLookupOn() == sb.ExternalLookupOn() &&
+		sa.ExternalURL == sb.ExternalURL
 }
 
 func (d *Daemon) applyShell(cfg *config.Config) {
@@ -704,6 +714,7 @@ func (d *Daemon) startApp() {
 		}
 	}
 	a := app.New(&cfg, d.log, filepath.Dir(d.opts.ConfigPath))
+	a.SetSkipResolver(daemonSkipResolver{d})
 	ctx, cancel := context.WithCancel(d.ctx)
 	r := &appRun{app: a, cancel: cancel, done: make(chan error, 1), started: time.Now()}
 	go func() {
@@ -1134,8 +1145,20 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	}
 	scr := d.startTraktScrobble(st, target, start)
 	d.setScrobble(scr)
+	// Resolve skip markers before playback starts so the intro can be skipped
+	// from the first tick. Failures only disable skipping for this playback.
+	skipCfg := config.SkipConfig{}
+	if cfg := d.config(); cfg != nil {
+		skipCfg = cfg.Playback.Skip
+	}
+	playOpts := app.PlayOptions{}
+	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if markers, rerr := d.buildSkipResolver(st).Resolve(rctx, localSkipTarget(target)); rerr == nil && markers.HasAny() {
+		playOpts.Tracker = skip.NewTracker(markers, skipCfg.AutoIntroOn(), skipCfg.AutoOutroOn())
+	}
+	rcancel()
 	last := time.Now()
-	err = a.PlayLocal(fmt.Sprint(target.ID), paths, title, start, opts.Audio, func(pos, dur float64) {
+	err = a.PlayLocalWithOptions(fmt.Sprint(target.ID), paths, title, start, opts.Audio, playOpts, func(pos, dur float64) {
 		if scr != nil {
 			scr.progress(pos, dur)
 		}

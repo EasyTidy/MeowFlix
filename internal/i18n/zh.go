@@ -105,4 +105,11 @@ var zhMessages = map[Key]string{
 
 	KeyTraktMissingCredentials: "请填写 Trakt Client ID 和 Client Secret",
 	KeyTraktSaveCredentials:    "请先填写并保存 Trakt Client ID 和 Client Secret",
+
+	KeySkipSection:        "跳过片头片尾",
+	KeySkipIntro:          "跳过片头",
+	KeySkipOutro:          "跳过片尾",
+	KeySkipAutoIntro:      "自动跳过片头",
+	KeySkipAutoOutro:      "自动跳过片尾",
+	KeySkipExternalLookup: "使用在线片头库",
 }

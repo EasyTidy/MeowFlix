@@ -45,4 +45,9 @@ type MediaItem struct {
 	PlaySessionID string
 	RunTimeTicks  int64
 	Sources       []MediaSource
+	// ProviderIDs are external ids (tmdb, imdb, ...) with lower-cased keys,
+	// used to resolve skip markers for cast playback.
+	ProviderIDs   map[string]string
+	SeasonNumber  int
+	EpisodeNumber int
 }

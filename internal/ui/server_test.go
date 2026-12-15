@@ -24,24 +24,31 @@ import (
 )
 
 type fakeBackend struct {
-	path        string
-	imageBase   string
-	local       LocalLibrary // nil keeps /api/local/* answering 503
-	lib         mediaserver.Browser
-	traktHist   []trakt.HistoryItem
-	traktRates  []trakt.RatingItem
-	traktErr    error
-	playbackOn  bool
-	localNow    *playback.NowPlaying
-	localCmd    string
-	localPos    float64
-	skillsOn    bool
-	skills      []agentskills.Status
-	skillErr    error
-	skillCalls  []string
-	reloads     atomic.Int32
-	hub         *EventHub
-	statusCalls atomic.Int32
+	path         string
+	imageBase    string
+	local        LocalLibrary // nil keeps /api/local/* answering 503
+	lib          mediaserver.Browser
+	traktHist    []trakt.HistoryItem
+	traktRates   []trakt.RatingItem
+	traktErr     error
+	playbackOn   bool
+	localNow     *playback.NowPlaying
+	localCmd     string
+	localPos     float64
+	skillsOn     bool
+	skills       []agentskills.Status
+	skillErr     error
+	skillCalls   []string
+	reloads      atomic.Int32
+	hub          *EventHub
+	statusCalls  atomic.Int32
+	skipView     SkipMarkers
+	skipErr      error
+	savedSkip    SkipMarkerInput
+	savedItemID  int64
+	savedTarget  string
+	localSkipV   string
+	localSkipErr error
 }
 
 func (f *fakeBackend) Status(string) Status {
@@ -151,6 +158,17 @@ func (f *fakeBackend) DeleteEmbyServer(int64) error                            {
 func (f *fakeBackend) ActivateEmbyServer(int64) error                          { return nil }
 func (f *fakeBackend) SetCurrentEmbyServer(int64) error                        { return nil }
 func (f *fakeBackend) EmbyServerImage(int64) ([]byte, string, error)           { return nil, "", nil }
+func (f *fakeBackend) SkipMarkers(context.Context, int64, string) (SkipMarkers, error) {
+	return f.skipView, f.skipErr
+}
+func (f *fakeBackend) SaveSkipMarkers(_ context.Context, itemID int64, target string, in SkipMarkerInput) error {
+	f.savedItemID, f.savedTarget, f.savedSkip = itemID, target, in
+	return f.skipErr
+}
+func (f *fakeBackend) LocalSkip(kind string) error {
+	f.localSkipV = kind
+	return f.localSkipErr
+}
 
 var client *http.Client
 

@@ -448,11 +448,40 @@ type PathMap struct {
 
 // PlaybackConfig controls how a media source is turned into a playable target.
 type PlaybackConfig struct {
-	PathMaps          []PathMap `yaml:"path_maps" json:"path_maps"`
-	ForceDiskPrefixes []string  `yaml:"force_disk_prefixes" json:"force_disk_prefixes"`
-	DirectURLHosts    []string  `yaml:"direct_url_hosts" json:"direct_url_hosts"`
-	PathCheck         bool      `yaml:"path_check" json:"path_check"`
-	OneInstance       bool      `yaml:"one_instance" json:"one_instance"`
+	PathMaps          []PathMap  `yaml:"path_maps" json:"path_maps"`
+	ForceDiskPrefixes []string   `yaml:"force_disk_prefixes" json:"force_disk_prefixes"`
+	DirectURLHosts    []string   `yaml:"direct_url_hosts" json:"direct_url_hosts"`
+	PathCheck         bool       `yaml:"path_check" json:"path_check"`
+	OneInstance       bool       `yaml:"one_instance" json:"one_instance"`
+	Skip              SkipConfig `yaml:"skip" json:"skip"`
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// SkipConfig controls automatic intro/outro skipping. Boolean fields are
+// pointers so a missing key means "on": only an explicit false disables it.
+type SkipConfig struct {
+	AutoIntro      *bool  `yaml:"auto_intro,omitempty" json:"auto_intro,omitempty"`
+	AutoOutro      *bool  `yaml:"auto_outro,omitempty" json:"auto_outro,omitempty"`
+	ExternalLookup *bool  `yaml:"external_lookup,omitempty" json:"external_lookup,omitempty"`
+	ExternalURL    string `yaml:"external_url,omitempty" json:"external_url,omitempty"`
+}
+
+// AutoIntroOn reports whether the intro is skipped automatically.
+func (s SkipConfig) AutoIntroOn() bool { return s.AutoIntro == nil || *s.AutoIntro }
+
+// AutoOutroOn reports whether the outro is skipped automatically.
+func (s SkipConfig) AutoOutroOn() bool { return s.AutoOutro == nil || *s.AutoOutro }
+
+// ExternalLookupOn reports whether the external intro database is queried.
+func (s SkipConfig) ExternalLookupOn() bool { return s.ExternalLookup == nil || *s.ExternalLookup }
+
+// Validate checks playback.skip on its own.
+func (s SkipConfig) Validate() error {
+	if s.ExternalURL != "" && !strings.HasPrefix(s.ExternalURL, "http://") && !strings.HasPrefix(s.ExternalURL, "https://") {
+		return fmt.Errorf("playback.skip.external_url must start with http:// or https://")
+	}
+	return nil
 }
 
 // PlayerByPath selects a specific player when the media path matches keywords.
@@ -582,13 +611,15 @@ func Default() *Config {
 			Type:       ServerEmby,
 			DeviceName: "MeowFlix (" + host + ")",
 		},
-		Playback: PlaybackConfig{PathCheck: false, OneInstance: false},
-		Players:  PlayersConfig{Default: "mpv", Exe: map[string]string{}},
-		Log:      LogConfig{Level: "info", MaskSensitive: true},
-		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "dark_gold", Language: "auto", Nav: "top", Backdrop: "off", ImageCache: true, ImageCacheDays: DefaultImageCacheDays},
-		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
-		Library:  LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}, TopFade: true},
-		Agent:    AgentConfig{},
+		Playback: PlaybackConfig{PathCheck: false, OneInstance: false, Skip: SkipConfig{
+			AutoIntro: boolPtr(true), AutoOutro: boolPtr(true), ExternalLookup: boolPtr(true),
+		}},
+		Players: PlayersConfig{Default: "mpv", Exe: map[string]string{}},
+		Log:     LogConfig{Level: "info", MaskSensitive: true},
+		UI:      UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "dark_gold", Language: "auto", Nav: "top", Backdrop: "off", ImageCache: true, ImageCacheDays: DefaultImageCacheDays},
+		Tray:    TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
+		Library: LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}, TopFade: true},
+		Agent:   AgentConfig{},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
 			APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
 		}},
@@ -707,6 +738,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Agent.Validate(); err != nil {
+		return err
+	}
+	if err := c.Playback.Skip.Validate(); err != nil {
 		return err
 	}
 	return c.Update.Validate()

@@ -106,4 +106,11 @@ var enMessages = map[Key]string{
 
 	KeyTraktMissingCredentials: "fill in the Trakt Client ID and Client Secret",
 	KeyTraktSaveCredentials:    "fill in and save the Trakt Client ID and Client Secret first",
+
+	KeySkipSection:        "Skip intro & outro",
+	KeySkipIntro:          "Skip intro",
+	KeySkipOutro:          "Skip outro",
+	KeySkipAutoIntro:      "Auto-skip intro",
+	KeySkipAutoOutro:      "Auto-skip outro",
+	KeySkipExternalLookup: "Use online intro database",
 }

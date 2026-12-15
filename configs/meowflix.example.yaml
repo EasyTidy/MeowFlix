@@ -32,6 +32,12 @@ playback:
   direct_url_hosts: []
   path_check: false                       # 路径转换后校验文件存在 + NFC/NFD
   one_instance: false                     # 是否限制播放器单实例
+  # 片头 / 片尾自动跳过（缺省开启；关闭后仍可在播放条手动跳过）
+  skip:
+    auto_intro: true                      # 自动跳过片头
+    auto_outro: true                      # 自动跳过片尾
+    external_lookup: true                 # 查询在线片头库（IntroDB），失败静默回退
+    external_url: ""                      # 留空用默认 https://api.introdb.app
 
 # openlist（兼容 AList）网盘直连。留空 host 即关闭。
 # 策略优先级：本地挂载磁盘（校验文件存在）→ openlist 直连 → 服务器 HTTP 串流。

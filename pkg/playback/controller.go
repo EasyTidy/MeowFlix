@@ -11,6 +11,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/player"
 	"github.com/EasyTidy/MeowFlix/pkg/remote"
 	"github.com/EasyTidy/MeowFlix/pkg/resolver"
+	"github.com/EasyTidy/MeowFlix/pkg/skip"
 )
 
 // PlayerSelector picks a player for a given media path. *player.MapRegistry
@@ -35,7 +36,20 @@ type Options struct {
 	DeviceID      string
 	Logger        *slog.Logger
 	ProgressEvery time.Duration // progress report interval; default 5s
+	// SkipResolver resolves skip markers for the item about to play. Optional:
+	// nil disables automatic and manual skipping on the cast path.
+	SkipResolver  SkipResolver
+	SkipAutoIntro bool
+	SkipAutoOutro bool
 }
+
+// SkipResolver resolves the merged skip markers for a playback target.
+type SkipResolver interface {
+	Resolve(ctx context.Context, target skip.Target) (skip.Markers, error)
+}
+
+// ErrNoSkip means the current playback has no marker for the requested kind.
+var ErrNoSkip = errors.New("playback: no skip marker for the current playback")
 
 // Controller consumes remote commands and orchestrates local playback.
 type Controller struct {
@@ -238,14 +252,24 @@ func (c *Controller) PlaystateAt(cmd remote.PlaystateCommand, seekTicks int64) e
 
 // NowPlaying describes the active session for the local UI.
 type NowPlaying struct {
-	ItemID     string  `json:"item_id"`
-	Title      string  `json:"title"`
-	Player     string  `json:"player"`
-	Position   float64 `json:"position"` // seconds
-	Duration   float64 `json:"duration"` // seconds
-	Paused     bool    `json:"paused,omitempty"`
-	QueueIndex int     `json:"queue_index"`
-	QueueLen   int     `json:"queue_len"`
+	ItemID     string       `json:"item_id"`
+	Title      string       `json:"title"`
+	Player     string       `json:"player"`
+	Position   float64      `json:"position"` // seconds
+	Duration   float64      `json:"duration"` // seconds
+	Paused     bool         `json:"paused,omitempty"`
+	QueueIndex int          `json:"queue_index"`
+	QueueLen   int          `json:"queue_len"`
+	Skip       *skip.Status `json:"skip,omitempty"`
+}
+
+// Skip performs a manual skip on the cast session currently playing.
+func (c *Controller) Skip(kind skip.Kind) error {
+	s := c.currentSession()
+	if s == nil {
+		return ErrNoSkip
+	}
+	return s.manualSkip(kind)
 }
 
 // NowPlaying returns the active session, or nil when idle.

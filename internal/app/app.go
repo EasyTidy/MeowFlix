@@ -25,6 +25,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/player/vlc"
 	"github.com/EasyTidy/MeowFlix/pkg/remote"
 	"github.com/EasyTidy/MeowFlix/pkg/resolver"
+	"github.com/EasyTidy/MeowFlix/pkg/skip"
 )
 
 // App holds the assembled application dependencies.
@@ -39,6 +40,12 @@ type App struct {
 
 	localMu   sync.Mutex
 	localSess *localSession
+
+	// localPoll overrides the local progress poll interval (tests only).
+	localPoll time.Duration
+
+	// skipResolver is injected by the daemon to resolve cast skip markers.
+	skipResolver playback.SkipResolver
 }
 
 // pluginStatus is the state of the optional Emby casting plugin, shown in
@@ -57,10 +64,16 @@ type localSession struct {
 	title  string
 	player string
 
-	mu     sync.Mutex
-	pos    float64
-	dur    float64
-	paused bool
+	mu      sync.Mutex
+	pos     float64
+	dur     float64
+	paused  bool
+	tracker *skip.Tracker
+}
+
+// PlayOptions carries optional per-playback features such as skip markers.
+type PlayOptions struct {
+	Tracker *skip.Tracker
 }
 
 // PlayLocal plays a file from the local scraped library on this machine's
@@ -68,6 +81,12 @@ type localSession struct {
 // the end); the caller stores it.
 func (a *App) PlayLocal(itemID string, paths []string, title string, startSec float64, audioTrack int,
 	onProgress func(pos, dur float64), onDone func(pos, dur float64)) error {
+	return a.PlayLocalWithOptions(itemID, paths, title, startSec, audioTrack, PlayOptions{}, onProgress, onDone)
+}
+
+// PlayLocalWithOptions is PlayLocal with optional skip-marker support.
+func (a *App) PlayLocalWithOptions(itemID string, paths []string, title string, startSec float64, audioTrack int,
+	opts PlayOptions, onProgress func(pos, dur float64), onDone func(pos, dur float64)) error {
 	if len(paths) == 0 {
 		return errors.New("no file to play")
 	}
@@ -88,7 +107,7 @@ func (a *App) PlayLocal(itemID string, paths []string, title string, startSec fl
 		cancel()
 		return err
 	}
-	sess := &localSession{cancel: cancel, handle: h, itemID: itemID, title: title, player: pl.Name(), pos: startSec}
+	sess := &localSession{cancel: cancel, handle: h, itemID: itemID, title: title, player: pl.Name(), pos: startSec, tracker: opts.Tracker}
 	a.localMu.Lock()
 	a.localSess = sess
 	a.localMu.Unlock()
@@ -116,7 +135,8 @@ func (a *App) PlayLocal(itemID string, paths []string, title string, startSec fl
 				onDone(lastPos, lastDur)
 			}
 		}
-		ticker := time.NewTicker(5 * time.Second)
+		interval := a.localPollEvery()
+		ticker := time.NewTimer(interval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -132,6 +152,22 @@ func (a *App) PlayLocal(itemID string, paths []string, title string, startSec fl
 				return
 			case <-ticker.C:
 				report()
+				interval = a.localPollEvery()
+				if opts.Tracker != nil {
+					sess.mu.Lock()
+					pos, dur := sess.pos, sess.dur
+					sess.mu.Unlock()
+					if d := opts.Tracker.Observe(pos, dur); d.Kind != "" {
+						applyLocalSkip(sess, d)
+					}
+					if opts.Tracker.FastPoll(pos) {
+						fast := time.Second
+						if interval > fast {
+							interval = fast
+						}
+					}
+				}
+				ticker.Reset(interval)
 			}
 		}
 	})
@@ -157,7 +193,7 @@ func (a *App) LocalNowPlaying() *playback.NowPlaying {
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	return &playback.NowPlaying{
+	np := &playback.NowPlaying{
 		ItemID:   sess.itemID,
 		Title:    sess.title,
 		Player:   sess.player,
@@ -165,6 +201,56 @@ func (a *App) LocalNowPlaying() *playback.NowPlaying {
 		Duration: sess.dur,
 		Paused:   paused,
 	}
+	if sess.tracker != nil && sess.tracker.Markers().HasAny() {
+		st := sess.tracker.Markers().Status(sess.tracker.Active(sess.pos))
+		np.Skip = &st
+	}
+	return np
+}
+
+// localPollEvery is the local progress poll interval (5s by default).
+func (a *App) localPollEvery() time.Duration {
+	if a.localPoll > 0 {
+		return a.localPoll
+	}
+	return 5 * time.Second
+}
+
+// applyLocalSkip seeks the local player and shows the skip notice.
+func applyLocalSkip(sess *localSession, d skip.Decision) {
+	_ = sess.handle.Control(player.Control{Cmd: player.CtrlSeekAbsolute, SeekSec: d.SeekTo})
+	if d.Notify != "" {
+		_ = sess.handle.Control(player.Control{Cmd: player.CtrlDisplayMsg, Text: d.Notify, TimeoutMs: 2000})
+	}
+	sess.mu.Lock()
+	sess.pos = d.SeekTo
+	sess.mu.Unlock()
+}
+
+// LocalSkip performs a manual skip on local-library playback. It returns an
+// error when nothing is playing locally or the marker is missing.
+func (a *App) LocalSkip(kind skip.Kind) error {
+	a.localMu.Lock()
+	sess := a.localSess
+	a.localMu.Unlock()
+	if sess == nil {
+		return errors.New("nothing is playing locally")
+	}
+	if sess.tracker == nil {
+		return errors.New("no skip markers for the current playback")
+	}
+	_, dur, ok := sess.handle.Progress()
+	if !ok {
+		sess.mu.Lock()
+		dur = sess.dur
+		sess.mu.Unlock()
+	}
+	d, ok := sess.tracker.Manual(kind, dur)
+	if !ok {
+		return fmt.Errorf("no %s marker for the current playback", kind)
+	}
+	applyLocalSkip(sess, d)
+	return nil
 }
 
 // LocalPlaystate applies a transport command to local-library playback.
@@ -330,6 +416,22 @@ func (a *App) Playing() bool {
 	return a.localSess != nil
 }
 
+// SetSkipResolver installs the skip-marker resolver for cast playback. Call
+// before Run.
+func (a *App) SetSkipResolver(r playback.SkipResolver) { a.skipResolver = r }
+
+// SkipActive performs a manual skip on whichever playback is active (local
+// library playback first, then cast).
+func (a *App) SkipActive(kind skip.Kind) error {
+	if a.LocalNowPlaying() != nil {
+		return a.LocalSkip(kind)
+	}
+	if c := a.ctrl.Load(); c != nil {
+		return c.Skip(kind)
+	}
+	return errors.New("nothing is playing")
+}
+
 // New assembles an App from validated configuration. stateDir is where small
 // persistent state (e.g. the device id) is stored; pass the config file's dir.
 func New(cfg *config.Config, log *slog.Logger, stateDir string) *App {
@@ -475,13 +577,16 @@ func (a *App) runRemote(ctx context.Context) error {
 		return errors.New("player registry unavailable")
 	}
 	controller := playback.New(playback.Options{
-		Server:      client,
-		Resolver:    resolver.New(),
-		Players:     players,
-		Openlist:    a.buildOpenlist(),
-		ResolverCfg: a.resolverConfig(),
-		DeviceID:    deviceID,
-		Logger:      a.log,
+		Server:        client,
+		Resolver:      resolver.New(),
+		Players:       players,
+		Openlist:      a.buildOpenlist(),
+		ResolverCfg:   a.resolverConfig(),
+		DeviceID:      deviceID,
+		Logger:        a.log,
+		SkipResolver:  a.skipResolver,
+		SkipAutoIntro: a.cfg.Playback.Skip.AutoIntroOn(),
+		SkipAutoOutro: a.cfg.Playback.Skip.AutoOutroOn(),
 	})
 	a.ctrl.Store(controller)
 	defer a.ctrl.Store(nil)

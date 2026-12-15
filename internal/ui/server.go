@@ -251,6 +251,10 @@ type Backend interface {
 	ActivateEmbyServer(id int64) error
 	SetCurrentEmbyServer(id int64) error
 	EmbyServerImage(id int64) ([]byte, string, error)
+	// Skip markers (intro/outro) and manual skip for the active playback.
+	SkipMarkers(ctx context.Context, itemID int64, target string) (SkipMarkers, error)
+	SaveSkipMarkers(ctx context.Context, itemID int64, target string, in SkipMarkerInput) error
+	LocalSkip(kind string) error
 }
 
 // EventPublisher is implemented by backends that push state changes to the
@@ -405,6 +409,7 @@ func (h *handler) routes() http.Handler {
 	h.libraryRoutes(mux)
 	h.localRoutes(mux)
 	h.scrapeRoutes(mux)
+	h.skipRoutes(mux)
 	h.traktRoutes(mux)
 	h.agentRoutes(mux)
 	// The agent-skills installer writes into the user's home directories, so

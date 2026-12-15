@@ -141,3 +141,13 @@ const (
 	KeyTraktMissingCredentials Key = "trakt.missingCredentials"
 	KeyTraktSaveCredentials    Key = "trakt.saveCredentials"
 )
+
+// Skip intro/outro.
+const (
+	KeySkipSection        Key = "skip.section"
+	KeySkipIntro          Key = "skip.intro"
+	KeySkipOutro          Key = "skip.outro"
+	KeySkipAutoIntro      Key = "skip.autoIntro"
+	KeySkipAutoOutro      Key = "skip.autoOutro"
+	KeySkipExternalLookup Key = "skip.externalLookup"
+)
