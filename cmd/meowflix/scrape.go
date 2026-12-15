@@ -43,6 +43,9 @@ func runScrape(args []string) {
 	tmdbAPI := fs.String("tmdb-api", "", "override the TMDB API base URL for this run")
 	tmdbImage := fs.String("tmdb-image", "", "override the TMDB image base URL for this run")
 	tmdbLang := fs.String("tmdb-lang", "", "override the TMDB language for this run")
+	proxyMode := fs.String("proxy-mode", "", "override proxy mode for this run: system|none|http|socks5")
+	proxyURL := fs.String("proxy-url", "", "override proxy URL for http/socks5 modes")
+	noNFOReuse := fs.Bool("no-nfo-reuse", false, "ignore existing local .nfo files and always query TMDB")
 	var roots multiFlag
 	fs.Var(&roots, "root", "media folder to index (repeatable; folders may also be passed as arguments)")
 	_ = fs.Parse(args)
@@ -109,6 +112,25 @@ func runScrape(args []string) {
 	if v, ok := kv["scrape.download_images"]; ok {
 		downloadImages, _ = strconv.ParseBool(v)
 	}
+	proxyModeVal := setting("proxy.mode", cfg.Scrape.Proxy.Mode)
+	if proxyModeVal == "" {
+		proxyModeVal = "system"
+	}
+	proxyURLVal := setting("proxy.url", cfg.Scrape.Proxy.URL)
+	if *proxyMode != "" {
+		proxyModeVal = *proxyMode
+	}
+	if *proxyURL != "" {
+		proxyURLVal = *proxyURL
+	}
+	proxyCfg := scrape.ProxyConfig{Mode: proxyModeVal, URL: proxyURLVal}
+	reuseNFO := cfg.Scrape.ReuseNFO
+	if v, ok := kv["scrape.reuse_nfo"]; ok {
+		reuseNFO, _ = strconv.ParseBool(v)
+	}
+	if *noNFOReuse {
+		reuseNFO = false
+	}
 
 	kindFor := func(path string) string {
 		clean := filepath.Clean(path)
@@ -160,6 +182,7 @@ func runScrape(args []string) {
 		} else {
 			t, err := scrape.NewTMDB(scrape.TMDBOptions{
 				APIKey: tmdbKeyVal, APIBase: tmdbAPIVal, ImageBase: tmdbImageVal, Language: tmdbLangVal,
+				Proxy: proxyCfg,
 			})
 			if err != nil {
 				fail(err)
@@ -172,7 +195,7 @@ func runScrape(args []string) {
 	var exporter *scrape.Exporter
 	if writeNFO || downloadImages {
 		exporter = scrape.NewExporter(scrape.ExportOptions{
-			NFO: writeNFO, Images: downloadImages, ImageBase: tmdbImageVal,
+			NFO: writeNFO, Images: downloadImages, ImageBase: tmdbImageVal, Proxy: proxyCfg,
 		})
 	}
 	type rootResult struct {
@@ -183,18 +206,23 @@ func runScrape(args []string) {
 		Episodes int         `json:"episodes"`
 		NFO      int         `json:"nfo"`
 		Images   int         `json:"images"`
+		Warning  string      `json:"warning,omitempty"`
 	}
 	var results []rootResult
 	var firstErr error
 	for _, t := range targets {
 		var last time.Time
 		res, err := engine.Run(context.Background(), scrape.RunOptions{
-			Root: t.path, Kind: t.kind, Matcher: matcher, Exporter: exporter,
+			Root: t.path, Kind: t.kind, Matcher: matcher, Exporter: exporter, NoNFOReuse: !reuseNFO,
 			Progress: func(p scrape.Progress) {
 				if *jsonOut || !last.IsZero() && time.Since(last) < 300*time.Millisecond {
 					return
 				}
 				last = time.Now()
+				if p.Phase == "scan" {
+					fmt.Fprintf(os.Stderr, "\r%-8s 已发现 %d 个视频  %-40s", p.Phase, p.Done, truncate(p.Current, 40))
+					return
+				}
 				fmt.Fprintf(os.Stderr, "\r%-8s %d/%d  matched=%d failed=%d  %-40s",
 					p.Phase, p.Done, p.Total, p.Matched, p.Failed, truncate(p.Current, 40))
 			},
@@ -212,8 +240,11 @@ func runScrape(args []string) {
 		results = append(results, rootResult{
 			Root: t.path, Run: res.Run,
 			Movies: len(res.Scan.Movies), Series: len(res.Scan.Series), Episodes: len(res.Scan.Episodes),
-			NFO: res.Export.NFO, Images: res.Export.Images,
+			NFO: res.Export.NFO, Images: res.Export.Images, Warning: res.Warning,
 		})
+		if res.Warning != "" {
+			fmt.Fprintln(os.Stderr, "warning:", res.Warning)
+		}
 	}
 
 	if *jsonOut {

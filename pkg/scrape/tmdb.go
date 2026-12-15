@@ -29,6 +29,8 @@ type TMDBOptions struct {
 	// Delay between requests; empty/zero = 250ms. TMDB tolerates more, but
 	// scans are background work and should stay polite.
 	Delay time.Duration
+	// Proxy selects the outbound proxy; zero value follows the system proxy.
+	Proxy ProxyConfig
 }
 
 // TMDB is a small TMDB v3 client (search, details, seasons, images).
@@ -54,7 +56,7 @@ func NewTMDB(o TMDBOptions) (*TMDB, error) {
 		delay:    o.Delay,
 	}
 	if t.hc == nil {
-		t.hc = &http.Client{Timeout: 20 * time.Second}
+		t.hc = newHTTPClient(12*time.Second, proxyFuncFor(o.Proxy))
 	}
 	if t.delay <= 0 {
 		t.delay = 250 * time.Millisecond
@@ -241,6 +243,7 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 	}
 
 	var lastErr error
+	netFails := 0
 	for attempt := 1; attempt <= 3; attempt++ {
 		if err := t.wait(ctx); err != nil {
 			return err
@@ -260,6 +263,13 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			// Network failures (unreachable TMDB, bad proxy) tend to repeat;
+			// try once more and then surface the error quickly instead of
+			// making every scan hang for a minute per request.
+			netFails++
+			if netFails >= 2 {
+				break
+			}
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -272,6 +282,9 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 			return nil
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 			lastErr = fmt.Errorf("scrape: TMDB %s: %s", path, resp.Status)
+			if attempt >= 3 {
+				break
+			}
 			wait := time.Duration(attempt) * time.Second
 			if ra := resp.Header.Get("Retry-After"); ra != "" {
 				if secs, err := strconv.Atoi(ra); err == nil {

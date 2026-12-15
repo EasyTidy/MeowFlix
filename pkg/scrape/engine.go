@@ -32,6 +32,9 @@ type RunOptions struct {
 	Matcher  Matcher
 	Progress func(Progress)
 	Exporter *Exporter // optional NFO/artwork sidecar writer
+	// NoNFOReuse disables reusing metadata from existing local .nfo files.
+	// Zero value keeps the default: reuse local NFO when present.
+	NoNFOReuse bool
 }
 
 // Result is what a pass produced.
@@ -40,12 +43,20 @@ type Result struct {
 	Run     *Run
 	Scan    *ScanResult
 	Export  ExportStats
+	Warning string // non-fatal notice, e.g. TMDB stopped after repeated errors
 }
 
 // Run scans opts.Root, matches items when a Matcher is given, and stores the
 // result. Items that cannot be matched keep their parsed names so the local
 // library is still usable without TMDB.
+//
+// The scan is split into phases: the directory is walked locally, parsed
+// titles (and any reusable NFO metadata) are written to SQLite immediately so
+// the library is usable right away, and only then TMDB matching starts.
 func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if e.Store == nil {
 		return nil, fmt.Errorf("scrape: engine has no store")
 	}
@@ -62,44 +73,94 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		progress = func(Progress) {}
 	}
 
-	scanRes, err := Scan(opts.Root)
+	// Phase 1: local directory walk (cancellable, reports discovered count).
+	scanRes, err := ScanContext(ctx, opts.Root, func(sp ScanProgress) {
+		progress(Progress{LibraryID: lib.ID, Phase: "scan", Done: sp.Videos, Current: sp.Current})
+	})
 	if err != nil {
-		run.Status, run.Message = "failed", err.Error()
+		if ctx.Err() != nil {
+			run.Status, run.Message = "cancelled", "scan cancelled"
+		} else {
+			run.Status, run.Message = "failed", err.Error()
+		}
 		_ = e.Store.FinishRun(run)
 		return nil, err
 	}
 	all := scanRes.All()
-	total := len(all)
-	progress(Progress{LibraryID: lib.ID, Phase: "scan", Total: total})
 
-	matched, failed := 0, 0
+	// Reuse metadata from local NFO files before any network call.
+	if !opts.NoNFOReuse {
+		for _, it := range all {
+			applyNFO(it)
+		}
+	}
+	matched, failed := countStates(all)
+
+	// Phase 2: store the locally parsed items right away, so titles show up
+	// in the library while TMDB matching is still running or unavailable.
+	total := len(all)
+	progress(Progress{LibraryID: lib.ID, Phase: "index", Total: total})
+	if err := e.Store.ReplaceItems(lib.ID, all); err != nil {
+		run.Status, run.Message = "failed", err.Error()
+		_ = e.Store.FinishRun(run)
+		return nil, err
+	}
+	progress(Progress{LibraryID: lib.ID, Phase: "index", Total: total, Done: total, Matched: matched, Failed: failed})
+
 	var messages []string
+	var warning string
 	if opts.Matcher != nil {
+		const maxConsecutiveErrors = 2
+		errStreak := 0
 		for i, it := range all {
-			if err := ctx.Err(); err != nil {
+			if ctx.Err() != nil {
 				run.Status = "cancelled"
 				break
 			}
-			var err error
+			// Episodes follow their series; NFO-matched items are already done.
+			if it.Kind == KindEpisode || it.State == MatchNFO {
+				progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: i + 1,
+					Matched: matched, Failed: failed, Current: it.Title})
+				continue
+			}
+			var merr error
 			switch it.Kind {
 			case KindMovie:
-				err = matchMovie(ctx, opts.Matcher, it)
+				merr = matchMovie(ctx, opts.Matcher, it)
 			case KindSeries:
-				err = matchSeries(ctx, opts.Matcher, it)
+				merr = matchSeries(ctx, opts.Matcher, it)
 			}
-			if err != nil {
-				failed++
-				if len(messages) < 5 {
-					messages = append(messages, fmt.Sprintf("%s: %v", it.Title, err))
+			if merr != nil {
+				if ctx.Err() != nil {
+					run.Status = "cancelled"
+				} else {
+					failed++
+					if len(messages) < 5 {
+						messages = append(messages, fmt.Sprintf("%s: %v", it.Title, merr))
+					}
+					errStreak++
+					if errStreak >= maxConsecutiveErrors {
+						warning = fmt.Sprintf("TMDB 连续请求失败，已跳过后续匹配并保留本地索引（请检查网络或代理设置）：%v", merr)
+					}
 				}
-			} else if it.State == MatchAuto {
-				matched++
+			} else {
+				errStreak = 0
+				switch it.State {
+				case MatchAuto:
+					matched++
+				case MatchFailed:
+					failed++
+				}
 			}
 			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: i + 1,
 				Matched: matched, Failed: failed, Current: it.Title})
+			if warning != "" || run.Status == "cancelled" {
+				break
+			}
 		}
+
 		dedupeByTMDB(scanRes)
-		// Episodes follow their series.
+		// Episodes follow their series unless they have their own NFO.
 		byKey := map[string]*Item{}
 		for _, it := range all {
 			if it.Kind == KindSeries {
@@ -107,6 +168,9 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			}
 		}
 		for _, ep := range scanRes.Episodes {
+			if ep.State == MatchNFO {
+				continue
+			}
 			s := byKey[ep.SeriesKey]
 			if s == nil {
 				continue
@@ -115,25 +179,25 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			ep.Score = s.Score
 			ep.Genres = s.Genres
 		}
-		enrichEpisodes(ctx, opts.Matcher, scanRes)
 		all = scanRes.All()
 		total = len(all)
-		matched, failed = 0, 0
-		for _, it := range all {
-			switch it.State {
-			case MatchAuto:
-				matched++
-			case MatchFailed:
-				failed++
-			}
+		matched, failed = countStates(all)
+		if warning == "" && ctx.Err() == nil {
+			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: total,
+				Matched: matched, Failed: failed})
+			enrichEpisodes(ctx, opts.Matcher, scanRes, func(title string) {
+				progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: total,
+					Matched: matched, Failed: failed, Current: title})
+			})
 		}
 	}
 
 	var exportStats ExportStats
-	if opts.Exporter != nil && ctx.Err() == nil {
-		progress(Progress{LibraryID: lib.ID, Phase: "write", Total: len(all)})
+	if opts.Exporter != nil && ctx.Err() == nil && warning == "" {
+		progress(Progress{LibraryID: lib.ID, Phase: "write", Total: len(all), Matched: matched, Failed: failed})
 		exportStats = opts.Exporter.Export(ctx, all, func(done, total int, current string) {
-			progress(Progress{LibraryID: lib.ID, Phase: "write", Total: total, Done: done, Current: current})
+			progress(Progress{LibraryID: lib.ID, Phase: "write", Total: total, Done: done,
+				Matched: matched, Failed: failed, Current: current})
 		})
 	}
 	if err := e.Store.ReplaceItems(lib.ID, all); err != nil {
@@ -145,13 +209,28 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		run.Status = "done"
 	}
 	run.Total, run.Matched, run.Failed = total, matched, failed
+	if warning != "" {
+		messages = append(messages, warning)
+	}
 	if len(messages) > 0 {
 		run.Message = strings.Join(messages, "; ")
 	}
 	if err := e.Store.FinishRun(run); err != nil {
 		return nil, err
 	}
-	return &Result{Library: lib, Run: run, Scan: scanRes, Export: exportStats}, nil
+	return &Result{Library: lib, Run: run, Scan: scanRes, Export: exportStats, Warning: warning}, nil
+}
+
+func countStates(items []*Item) (matched, failed int) {
+	for _, it := range items {
+		switch it.State {
+		case MatchAuto, MatchManual, MatchNFO:
+			matched++
+		case MatchFailed:
+			failed++
+		}
+	}
+	return matched, failed
 }
 
 func matchMovie(ctx context.Context, m Matcher, it *Item) error {
@@ -199,7 +278,11 @@ func matchSeries(ctx context.Context, m Matcher, it *Item) error {
 }
 
 // enrichEpisodes fills episode titles/overviews/stills from TMDB seasons.
-func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
+// progress (if set) is called with the series title before each season fetch.
+func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult, progress func(string)) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	bySeries := map[string][]*Item{}
 	for _, ep := range r.Episodes {
 		bySeries[ep.SeriesKey] = append(bySeries[ep.SeriesKey], ep)
@@ -209,6 +292,9 @@ func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
 		seriesByKey[s.Key] = s
 	}
 	for key, eps := range bySeries {
+		if ctx.Err() != nil {
+			return
+		}
 		s := seriesByKey[key]
 		if s == nil || s.State != MatchAuto || s.TMDBID == 0 {
 			continue
@@ -218,6 +304,12 @@ func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
 			seasons[ep.Season] = true
 		}
 		for season := range seasons {
+			if ctx.Err() != nil {
+				return
+			}
+			if progress != nil {
+				progress(s.Title)
+			}
 			info, err := m.Season(ctx, s.TMDBID, season)
 			if err != nil {
 				continue
@@ -227,7 +319,7 @@ func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
 				byNum[e.Number] = e
 			}
 			for _, ep := range eps {
-				if ep.Season != season {
+				if ep.Season != season || ep.State == MatchNFO {
 					continue
 				}
 				e, ok := byNum[ep.Episode]
@@ -272,25 +364,32 @@ func searchBest(ctx context.Context, search func(context.Context, string, int) (
 	var best *SearchResult
 	bestScore := 0.0
 	var firstErr error
-	pass := func(y int) {
+	pass := func(y int) bool {
 		for _, q := range TitleVariants(title) {
 			if ctx.Err() != nil {
-				return
+				return false
 			}
 			hits, err := search(ctx, q, y)
 			if err != nil {
 				if firstErr == nil {
 					firstErr = err
 				}
-				continue
+				// Network/proxy errors repeat for every variant; stop here
+				// instead of multiplying timeouts.
+				return false
 			}
 			if cand, score := bestMatch(q, y, hits, lenientYear); cand != nil && score > bestScore {
 				best, bestScore = cand, score
 			}
+			// A confident match needs no further variants.
+			if bestScore >= 0.9 {
+				return true
+			}
 		}
+		return true
 	}
-	pass(year)
-	if bestScore < MatchThreshold && year > 0 {
+	ok := pass(year)
+	if ok && ctx.Err() == nil && bestScore < MatchThreshold && year > 0 && firstErr == nil {
 		// The year may have filtered out the right title (season-pack year,
 		// localized release year); retry without it.
 		pass(0)

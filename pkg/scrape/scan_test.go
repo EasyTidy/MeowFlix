@@ -1,6 +1,8 @@
 package scrape
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -100,5 +102,15 @@ func TestScanEpisodeFoldersAndBareNumbers(t *testing.T) {
 				t.Errorf("bare-number episode = %+v", ep)
 			}
 		}
+	}
+}
+
+func TestScanContextCancel(t *testing.T) {
+	root := t.TempDir()
+	touch(t, filepath.Join(root, "Inception (2010)", "Inception.2010.mkv"))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ScanContext(ctx, root, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }

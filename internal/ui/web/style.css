@@ -219,6 +219,13 @@ pre { white-space: pre-wrap; margin: 6px 0 0; font-size: 12px; }
   height: 6px; border-radius: 99px; background: var(--border); margin: 12px 0 6px; overflow: hidden;
 }
 .scrape-progress > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent2), var(--accent)); transition: width .3s; }
+.scrape-progress.indeterminate > div {
+  width: 35%; animation: scrape-indeterminate 1.2s ease-in-out infinite;
+}
+@keyframes scrape-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
 .scrape-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-height: 460px; overflow: auto; }
 .scrape-row {
   display: flex; align-items: center; gap: 12px; padding: 8px 10px;
@@ -230,6 +237,7 @@ pre { white-space: pre-wrap; margin: 6px 0 0; font-size: 12px; }
 .scrape-state { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--border); }
 .scrape-state.auto { color: var(--ok); }
 .scrape-state.manual { color: var(--accent); }
+.scrape-state.nfo { color: var(--ok); }
 .scrape-state.failed { color: var(--err); }
 .scrape-state.unmatched { color: var(--muted); }
 .modal { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.55); display: grid; place-items: center; padding: 24px; }

@@ -514,7 +514,17 @@ async function loadYAML() {
 // ---- scraper page -------------------------------------------------------------
 
 let scrapePoll = null;
+let scrapeLastKey = "";
 let matchCtx = null;
+
+function scrapePhaseLabel(phase) {
+  return {
+    scan: t("扫描目录"),
+    index: t("本地入库"),
+    match: t("匹配 TMDB"),
+    write: t("写入 NFO / 图片"),
+  }[phase] || phase || "";
+}
 
 async function loadScrape() {
   try {
@@ -535,18 +545,44 @@ function renderScrapeStatus(s) {
   ].filter(Boolean).join("    ");
   $("#scrape-start").disabled = !!s.running;
   $("#scrape-cancel").hidden = !s.running;
-  const pct = s.total ? Math.min(100, Math.round((s.done / s.total) * 100)) : 0;
-  $("#scrape-fill").style.width = (s.running ? pct : 0) + "%";
-  let text = s.running
-    ? t("正在扫描：{0} {1}/{2}，匹配 {3}，失败 {4}", s.phase || "", s.done, s.total, s.matched, s.failed) +
-      (s.current ? "  " + s.current : "")
-    : t("空闲");
-  if (!s.running && s.done > 0) {
+  const fill = $("#scrape-fill");
+  const bar = fill.parentElement;
+  const detecting = !!s.running && s.phase === "scan";
+  bar.classList.toggle("indeterminate", detecting);
+  if (detecting) {
+    fill.style.width = "";
+  } else {
+    const pct = s.total ? Math.min(100, Math.round((s.done / s.total) * 100)) : 0;
+    fill.style.width = (s.running ? pct : 0) + "%";
+  }
+  let text = t("空闲");
+  if (s.running) {
+    const cur = s.current ? "  " + s.current : "";
+    if (s.phase === "scan") {
+      text = t("正在扫描目录：已发现 {0} 个视频", s.done) + cur;
+    } else if (s.phase === "index") {
+      text = t("正在本地入库：{0}/{1}", s.done, s.total) + cur;
+    } else {
+      text = t("正在扫描：{0} {1}/{2}，匹配 {3}，失败 {4}",
+        scrapePhaseLabel(s.phase), s.done, s.total, s.matched, s.failed) + cur;
+    }
+  } else if (s.done > 0) {
     text = t("上次扫描：共 {0}，匹配 {1}，失败 {2}", s.total, s.matched, s.failed);
   }
   $("#scrape-progress-text").textContent = text;
   $("#scrape-msg").textContent = s.error || "";
   $("#scrape-msg").className = s.error ? "err" : "";
+  // Refresh the item list as soon as local items hit the index and when the
+  // scan finishes, so parsed titles are visible before TMDB matching ends.
+  const key = s.running
+    ? (s.phase === "index" ? (s.done >= s.total ? "index:done" : "index:start") : (s.phase || ""))
+    : "";
+  if (key !== scrapeLastKey) {
+    if (key === "index:done" || key === "match" || key === "write" || (key === "" && scrapeLastKey !== "")) {
+      loadScrapeItems();
+    }
+    scrapeLastKey = key;
+  }
   clearTimeout(scrapePoll);
   if (s.running) scrapePoll = setTimeout(async () => {
     try { renderScrapeStatus(await api("GET", "api/scrape/status")); } catch { /* ignore */ }
@@ -569,7 +605,7 @@ async function loadScrapeItems() {
   $("#scrape-list").replaceChildren(...page.items.map((it) => {
     const img = el("img", { src: it.primary_url || "", alt: "" });
     if (!it.primary_url) img.style.visibility = "hidden";
-    const stateText = { unmatched: t("未匹配"), auto: t("自动匹配"), manual: t("手动匹配"), failed: t("匹配失败") }[it.match_state] || it.match_state;
+    const stateText = { unmatched: t("未匹配"), auto: t("自动匹配"), manual: t("手动匹配"), nfo: t("本地 NFO"), failed: t("匹配失败") }[it.match_state] || it.match_state;
     return el("div", { class: "scrape-row" },
       img,
       el("div", { class: "main" },
@@ -683,8 +719,24 @@ async function loadLibSettings() {
     langSel.append(el("option", { value: lang }, lang));
   }
   langSel.value = lang;
+  $("#set-proxy-mode").value = s.proxy_mode || "system";
+  $("#set-proxy-url").value = s.proxy_url || "";
+  $("#set-reuse-nfo").checked = s.reuse_nfo !== false;
+  syncProxyFields();
   $("#set-nfo").checked = !!s.write_nfo;
   $("#set-images").checked = !!s.download_images;
+}
+
+function syncProxyFields() {
+  const mode = $("#set-proxy-mode").value;
+  const manual = mode === "http" || mode === "socks5";
+  const input = $("#set-proxy-url");
+  input.disabled = !manual;
+  const field = input.closest(".field");
+  if (field) field.style.opacity = manual ? "1" : "0.55";
+  input.placeholder = mode === "socks5"
+    ? "socks5://127.0.0.1:7891 或 127.0.0.1:7891"
+    : "http://127.0.0.1:7890 或 127.0.0.1:7890";
 }
 
 function openLibrary(lib) {
@@ -750,6 +802,7 @@ async function browseDir(path) {
     el("button", { type: "button", class: "dir-item", onclick: () => browseDir(d.path) }, "📁 " + d.name)));
 }
 
+$("#set-proxy-mode").addEventListener("change", syncProxyFields);
 $("#lib-add").addEventListener("click", () => openLibrary(null));
 $("#lib-cancel").addEventListener("click", () => { $("#lib-modal").hidden = true; });
 $("#lib-save").addEventListener("click", saveLibrary);
@@ -773,10 +826,19 @@ $("#lib-settings-save").addEventListener("click", async (ev) => {
   const btn = ev.target;
   btn.disabled = true;
   try {
+    const proxyMode = $("#set-proxy-mode").value;
+    const proxyURL = $("#set-proxy-url").value.trim();
+    if ((proxyMode === "http" || proxyMode === "socks5") && !proxyURL) {
+      flash($("#lib-settings-msg"), t("请填写代理地址"), false);
+      return;
+    }
     const body = {
       tmdb_api: $("#set-api").value.trim(),
       tmdb_image: $("#set-img").value.trim(),
       tmdb_language: $("#set-lang").value.trim(),
+      proxy_mode: proxyMode,
+      proxy_url: proxyURL,
+      reuse_nfo: $("#set-reuse-nfo").checked,
       write_nfo: $("#set-nfo").checked,
       download_images: $("#set-images").checked,
     };

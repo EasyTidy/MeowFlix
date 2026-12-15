@@ -288,6 +288,10 @@ scrape:
     language: zh-CN
   write_nfo: true            # 写 Emby/Jellyfin/Kodi 兼容的 .nfo
   download_images: true      # 下载 poster / fanart / 剧照
+  reuse_nfo: true            # 本地已有 .nfo 时直接复用其中的信息（默认开启）
+  proxy:
+    mode: system             # system 跟随系统代理 | none 直连 | http 手动 HTTP 代理 | socks5 手动 SOCKS5 代理
+    url: ""                  # http / socks5 模式下的代理地址，如 127.0.0.1:7890
   roots:
     - path: Z:\电影         # 本地磁盘或已挂载的网盘路径
       kind: auto             # auto | movies | tv
@@ -297,6 +301,12 @@ scrape:
   `第01集`、`1x02`，多版本（2160p/1080p）合并为同一部，跳过 sample/花絮/回收站。
 - 匹配用 TMDB：片名相似度 + 年份打分，低于阈值标记为 `failed`，不会写入错误信息。
 - 结果写入 SQLite（`libraries`、`items`、`scrape_runs` 三张表），可重复扫描（整库替换）。
+- 扫描会先在本地解析片名并立即写入索引（界面可马上看到条目），再按设置访问 TMDB 补全元数据；
+  本地已有 NFO（电影 `<影片>.nfo`/`movie.nfo`、剧集 `tvshow.nfo`、单集 `<单集>.nfo`）且
+  `reuse_nfo` 开启时直接复用 NFO 信息并跳过 TMDB 请求。
+- TMDB 连续请求失败时会停止后续匹配并保留已建立的本地索引，避免无代理/网络不可达时长时间等待。
+- `proxy.mode` 可选 `system`（Windows 读取系统代理，macOS 读取系统网络代理，其他平台或未配置时回退到
+  `HTTP_PROXY`/`HTTPS_PROXY` 环境变量）、`none`（直连，忽略系统/环境代理）、`http`、`socks5`。
 - 命令行先行（设置页入口和共享 DLL 随后提供）：
 
 ```bash
@@ -310,6 +320,7 @@ meowflix scrape -config meowflix.yaml -tmdb-key KEY -tmdb-api URL -tmdb-image UR
 ```
 
 TMDB 参数也可以临时覆盖：`-tmdb-key`、`-tmdb-api`、`-tmdb-image`、`-tmdb-lang`；
+代理可用 `-proxy-mode`、`-proxy-url` 覆盖，NFO 复用可用 `-no-nfo-reuse` 临时关闭；
 覆盖只对本次运行生效，不修改 SQLite 中的设置。
 
 命令行会优先使用 SQLite 里的刮削设置（TMDB Key/镜像/语言、NFO/图片开关），

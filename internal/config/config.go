@@ -66,6 +66,18 @@ type ScrapeConfig struct {
 	// media files after matching.
 	WriteNFO       bool `yaml:"write_nfo" json:"write_nfo"`
 	DownloadImages bool `yaml:"download_images" json:"download_images"`
+	// ReuseNFO reads metadata from existing local .nfo files instead of asking
+	// TMDB. Defaults to true.
+	ReuseNFO bool `yaml:"reuse_nfo" json:"reuse_nfo"`
+	// Proxy controls how scraper requests reach TMDB. Mode is system | none |
+	// http | socks5. For http/socks5, URL holds host:port or a full URL.
+	Proxy ProxyConfig `yaml:"proxy" json:"proxy"`
+}
+
+// ProxyConfig selects the outbound proxy for scraper requests.
+type ProxyConfig struct {
+	Mode string `yaml:"mode" json:"mode"` // system | none | http | socks5
+	URL  string `yaml:"url" json:"url"`
 }
 
 // TMDBConfig points the scraper at TMDB or a compatible mirror.
@@ -107,6 +119,14 @@ func (c ScrapeConfig) Validate() error {
 		if v != "" && !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
 			return fmt.Errorf("%s must start with http:// or https://", name)
 		}
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Proxy.Mode)) {
+	case "", "system", "none", "http", "socks5":
+	default:
+		return fmt.Errorf("scrape.proxy.mode must be system|none|http|socks5, got %q", c.Proxy.Mode)
+	}
+	if m := strings.ToLower(strings.TrimSpace(c.Proxy.Mode)); (m == "http" || m == "socks5") && strings.TrimSpace(c.Proxy.URL) == "" {
+		return fmt.Errorf("scrape.proxy.url is required when scrape.proxy.mode is %s", m)
 	}
 	return nil
 }
@@ -317,9 +337,10 @@ func Default() *Config {
 		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto"},
 		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
 		Library:  LibraryConfig{GenreShelves: true},
-		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true, TMDB: TMDBConfig{
-			APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
-		}},
+		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true,
+			ReuseNFO: true, Proxy: ProxyConfig{Mode: "system"}, TMDB: TMDBConfig{
+				APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
+			}},
 		Update: UpdateConfig{
 			Enabled:       true,
 			IntervalHours: 24,

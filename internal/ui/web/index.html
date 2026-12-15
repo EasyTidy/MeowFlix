@@ -118,6 +118,19 @@
           <option value="ru-RU">Русский (ru-RU)</option>
           <option value="pt-BR">Português (pt-BR)</option>
         </select></div>
+      <div class="field"><label for="set-proxy-mode">代理</label>
+        <select id="set-proxy-mode">
+          <option value="system">跟随系统代理</option>
+          <option value="none">不使用代理（直连）</option>
+          <option value="http">HTTP / HTTPS 代理</option>
+          <option value="socks5">SOCKS5 代理</option>
+        </select>
+        <div class="hint">跟随系统/环境变量代理；也可手动填写 HTTP 或 SOCKS5</div></div>
+      <div class="field"><label for="set-proxy-url">代理地址</label>
+        <input id="set-proxy-url" type="text" placeholder="http://127.0.0.1:7890 或 127.0.0.1:7891">
+        <div class="hint">HTTP/SOCKS5 手动代理时填写，支持 host:port</div></div>
+      <div class="field"><label for="set-reuse-nfo">复用已有 NFO</label><input id="set-reuse-nfo" type="checkbox">
+        <div class="hint">本地已有 .nfo 时直接使用其中信息，不再请求 TMDB；默认开启</div></div>
       <div class="field"><label for="set-nfo">写入 NFO</label><input id="set-nfo" type="checkbox"></div>
       <div class="field"><label for="set-images">下载图片</label><input id="set-images" type="checkbox"></div>
       <div class="row-actions" style="justify-content:flex-end">
@@ -176,6 +189,7 @@
           <option value="unmatched">未匹配</option>
           <option value="auto">自动匹配</option>
           <option value="manual">手动匹配</option>
+          <option value="nfo">本地 NFO</option>
           <option value="failed">匹配失败</option>
           <option value="">全部</option>
         </select>

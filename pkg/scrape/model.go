@@ -24,6 +24,7 @@ const (
 	MatchUnmatched MatchState = "unmatched" // never tried
 	MatchAuto      MatchState = "auto"      // matched automatically
 	MatchManual    MatchState = "manual"    // matched by hand
+	MatchNFO       MatchState = "nfo"       // reused local NFO metadata
 	MatchFailed    MatchState = "failed"    // no confident match
 )
 
@@ -110,10 +111,10 @@ type Run struct {
 	Message    string    `json:"message,omitempty"`
 }
 
-// Progress is reported while matching.
+// Progress is reported while scanning and matching.
 type Progress struct {
 	LibraryID int64  `json:"library_id"`
-	Phase     string `json:"phase"` // scan | match
+	Phase     string `json:"phase"` // scan | index | match | write
 	Total     int    `json:"total"`
 	Done      int    `json:"done"`
 	Matched   int    `json:"matched"`

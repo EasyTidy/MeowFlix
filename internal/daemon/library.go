@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
@@ -25,6 +26,9 @@ const (
 	setTMDBLanguage = "tmdb.language"
 	setWriteNFO     = "scrape.write_nfo"
 	setImages       = "scrape.download_images"
+	setProxyMode    = "proxy.mode"
+	setProxyURL     = "proxy.url"
+	setReuseNFO     = "scrape.reuse_nfo"
 )
 
 // mergeScrapeSettings overlays the SQLite settings on the config (seeding the
@@ -54,6 +58,15 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 	if _, ok := kv[setImages]; !ok {
 		seed[setImages] = strconv.FormatBool(c.DownloadImages)
 	}
+	if _, ok := kv[setReuseNFO]; !ok {
+		seed[setReuseNFO] = strconv.FormatBool(c.ReuseNFO)
+	}
+	if _, ok := kv[setProxyMode]; !ok && c.Proxy.Mode != "" {
+		seed[setProxyMode] = c.Proxy.Mode
+	}
+	if _, ok := kv[setProxyURL]; !ok && c.Proxy.URL != "" {
+		seed[setProxyURL] = c.Proxy.URL
+	}
 	if len(seed) > 0 {
 		if err := st.SetSettings(seed); err != nil {
 			d.log.Warn("seed scrape settings", "err", err)
@@ -80,6 +93,18 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 	}
 	if v, ok := kv[setImages]; ok {
 		c.DownloadImages, _ = strconv.ParseBool(v)
+	}
+	if v, ok := kv[setReuseNFO]; ok {
+		c.ReuseNFO, _ = strconv.ParseBool(v)
+	}
+	if v, ok := kv[setProxyMode]; ok && v != "" {
+		c.Proxy.Mode = v
+	}
+	if c.Proxy.Mode == "" {
+		c.Proxy.Mode = "system"
+	}
+	if v, ok := kv[setProxyURL]; ok {
+		c.Proxy.URL = v
 	}
 
 	libs, err := st.Libraries()
@@ -184,6 +209,7 @@ func (d *Daemon) ScrapeSettings() ui.ScrapeSettings {
 	return ui.ScrapeSettings{
 		TMDBAPI: c.TMDB.APIBase, TMDBImage: c.TMDB.ImageBase, TMDBLanguage: c.TMDB.Language,
 		WriteNFO: c.WriteNFO, DownloadImages: c.DownloadImages,
+		ProxyMode: c.Proxy.Mode, ProxyURL: c.Proxy.URL, ReuseNFO: c.ReuseNFO,
 	}
 }
 
@@ -198,12 +224,27 @@ func (d *Daemon) SaveScrapeSettings(s ui.ScrapeSettings) error {
 	if st == nil {
 		return fmt.Errorf("本地刮削库未启用或不可用")
 	}
+	mode := scrape.NormalizeProxyMode(s.ProxyMode)
+	switch mode {
+	case scrape.ProxyModeSystem, scrape.ProxyModeNone, scrape.ProxyModeHTTP, scrape.ProxyModeSOCKS5:
+	default:
+		return i18n.Errorf("无效的代理模式")
+	}
+	if (mode == scrape.ProxyModeHTTP || mode == scrape.ProxyModeSOCKS5) && strings.TrimSpace(s.ProxyURL) == "" {
+		return i18n.Errorf("请填写代理地址")
+	}
+	if err := scrape.ValidateProxyConfig(scrape.ProxyConfig{Mode: mode, URL: s.ProxyURL}); err != nil {
+		return i18n.Errorf("代理地址格式不正确：%s", err)
+	}
 	kv := map[string]string{
 		setTMDBAPI:      s.TMDBAPI,
 		setTMDBImage:    s.TMDBImage,
 		setTMDBLanguage: s.TMDBLanguage,
 		setWriteNFO:     strconv.FormatBool(s.WriteNFO),
 		setImages:       strconv.FormatBool(s.DownloadImages),
+		setProxyMode:    mode,
+		setProxyURL:     strings.TrimSpace(s.ProxyURL),
+		setReuseNFO:     strconv.FormatBool(s.ReuseNFO),
 	}
 	if s.TMDBKey != "" {
 		kv[setTMDBKey] = s.TMDBKey

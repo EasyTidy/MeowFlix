@@ -1,10 +1,12 @@
 package scrape
 
 import (
+	"context"
 	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // ScanResult is one scan of a library root.
@@ -24,16 +26,49 @@ func (r *ScanResult) All() []*Item {
 	return out
 }
 
+// ScanProgress reports directory-walk progress: the number of video files
+// discovered so far and the path currently being visited.
+type ScanProgress struct {
+	Videos  int
+	Entries int
+	Current string
+}
+
 // Scan walks root and groups video files into movies, series and episodes.
 // Hidden folders, samples, extras and recycle bins are skipped.
 func Scan(root string) (*ScanResult, error) {
+	return ScanContext(context.Background(), root, nil)
+}
+
+// ScanContext is Scan with cancellation and throttled progress reporting.
+func ScanContext(ctx context.Context, root string, progress func(ScanProgress)) (*ScanResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	root = filepath.Clean(root)
 	res := &ScanResult{}
 	movies := map[string]*Item{}
 	series := map[string]*Item{}
 	episodes := map[string]*Item{}
+	var sp ScanProgress
+	var lastReport time.Time
+	report := func(path string) {
+		sp.Current = path
+		if progress == nil {
+			return
+		}
+		if !lastReport.IsZero() && time.Since(lastReport) < 100*time.Millisecond {
+			return
+		}
+		lastReport = time.Now()
+		progress(sp)
+	}
 
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		sp.Entries++
 		if err != nil {
 			res.Skipped++ // unreadable folder: keep going
 			if d != nil && d.IsDir() {
@@ -52,6 +87,7 @@ func Scan(root string) (*ScanResult, error) {
 			res.Skipped++
 			return nil
 		}
+		sp.Videos++
 
 		p := ParseName(path)
 		if !p.HasEpisode {
@@ -59,9 +95,11 @@ func Scan(root string) (*ScanResult, error) {
 		}
 		if p.HasEpisode {
 			addEpisode(episodes, series, path, p)
+			report(path)
 			return nil
 		}
 		addMovie(movies, path, p)
+		report(path)
 		return nil
 	})
 	if err != nil {
@@ -85,6 +123,10 @@ func Scan(root string) (*ScanResult, error) {
 		sort.Slice(it.Paths, func(i, j int) bool {
 			return qualityRank(it.Paths[i]) > qualityRank(it.Paths[j])
 		})
+	}
+	if progress != nil {
+		sp.Current = ""
+		progress(sp)
 	}
 	return res, nil
 }

@@ -41,6 +41,9 @@ type ScrapeSettings struct {
 	TMDBLanguage   string `json:"tmdb_language"`
 	WriteNFO       bool   `json:"write_nfo"`
 	DownloadImages bool   `json:"download_images"`
+	ProxyMode      string `json:"proxy_mode"`
+	ProxyURL       string `json:"proxy_url"`
+	ReuseNFO       bool   `json:"reuse_nfo"`
 }
 
 // DirEntry is one folder in the library folder picker.

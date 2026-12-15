@@ -32,6 +32,7 @@ func (d *Daemon) newMatcher() (scrape.Matcher, error) {
 		APIBase:   c.TMDB.APIBase,
 		ImageBase: c.TMDB.ImageBase,
 		Language:  c.TMDB.Language,
+		Proxy:     scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
 	})
 }
 
@@ -100,6 +101,7 @@ func (d *Daemon) ScrapeStart(root string) error {
 	if c.WriteNFO || c.DownloadImages {
 		exporter = scrape.NewExporter(scrape.ExportOptions{
 			NFO: c.WriteNFO, Images: c.DownloadImages, ImageBase: c.TMDB.ImageBase,
+			Proxy: scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
 		})
 	}
 	go d.runScrape(ctx, st, roots, matcher, exporter)
@@ -108,7 +110,7 @@ func (d *Daemon) ScrapeStart(root string) error {
 
 func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string, matcher scrape.Matcher, exporter *scrape.Exporter) {
 	engine := &scrape.Engine{Store: st}
-	var lastErr error
+	var lastErr, warning error
 	for _, root := range roots {
 		kind := "auto"
 		for _, r := range d.scrapeConfig().Roots {
@@ -116,8 +118,9 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 				kind = r.Kind
 			}
 		}
-		_, err := engine.Run(ctx, scrape.RunOptions{
+		res, err := engine.Run(ctx, scrape.RunOptions{
 			Root: root, Kind: kind, Matcher: matcher, Exporter: exporter,
+			NoNFOReuse: !d.scrapeConfig().ReuseNFO,
 			Progress: func(p scrape.Progress) {
 				d.scrapeMu.Lock()
 				d.scrapePhase, d.scrapeTotal, d.scrapeDone = p.Phase, p.Total, p.Done
@@ -128,6 +131,10 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		if err != nil {
 			lastErr = err
 			break
+		}
+		if res != nil && res.Warning != "" {
+			warning = i18n.Errorf("%s", res.Warning)
+			d.log.Warn("scrape partial", slog.String("warning", res.Warning))
 		}
 		if ctx.Err() != nil {
 			break
@@ -142,6 +149,8 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 	} else if lastErr != nil {
 		d.scrapeErr = lastErr.Error()
 		d.log.Error("scrape failed", slog.String("err", lastErr.Error()))
+	} else if warning != nil {
+		d.scrapeErr = warning.Error()
 	}
 	if cancel := d.scrapeCancel; cancel != nil {
 		cancel()
@@ -219,6 +228,7 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 	c := d.scrapeConfig()
 	exporter := scrape.NewExporter(scrape.ExportOptions{
 		NFO: c.WriteNFO, Images: c.DownloadImages, ImageBase: c.TMDB.ImageBase,
+		Proxy: scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
 	})
 	switch it.Kind {
 	case scrape.KindMovie:
