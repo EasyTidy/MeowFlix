@@ -1,7 +1,7 @@
 # MeowFlix · 当前状态（STATE）
 
 - 最后更新：2026-12-15 · claude-code
-- 当前分支：`cindy/inspiring-torvalds` · 已合并 `upstream/main`（`5a0ff15`），本次功能提交 `c55488b` 之上解决合并并整合
+- 当前分支：`cindy/inspiring-torvalds` · 最新 commit：`c22de40`（合并 `upstream/main` `5a0ff15`，包含功能提交 `c55488b` 的整合）
 - 这一棒想达成：完成「扫描体验优化 + 代理设置 + 本地 NFO 复用」并同步上游最新代码。
 
 ## 进度
