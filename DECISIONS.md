@@ -2,6 +2,15 @@
 
 > 一决定就写，先于动手。新的放最上面。
 
+## 2026-12-15 · 外部片头库落地为 IntroDB（按 IMDb ID 查询）
+
+- 决定：`external` Provider v1 对接 IntroDB（`https://api.introdb.app`，公开只读无需 key，OpenAPI 在 `/openapi.json`）：`GET /segments?imdb_id=...`，剧集附 `season`/`episode`，电影附 `is_movie=true`；读取 `intro`/`outro` 的 `start_sec`/`end_sec`。外部库只支持 `imdb_id`（传 `tmdb_id` 返回 400）。
+- 决定：`skip.Target` 增加 `ImdbID` 与 `Kind`（movie/episode）。本地条目没有 IMDb ID 时由 `Target.ImdbResolver` 通过 TMDB `/movie/{id}/external_ids`、`/tv/{id}/external_ids` 现查并缓存进目标（投屏条目直接用 Emby ProviderIds 的 `imdb`）；查不到就跳过 external，不影响 manual/chapters。
+- 决定：`ExternalClient` 接口保留，失败（超时/非 2xx/解析失败）不写负缓存并静默回退；成功但字段全空写 `external` 负缓存行，TTL 7 天。`external_url` 留空用内置默认，可配置镜像；`external_lookup: false` 关闭该来源。
+- 为什么：避免为 `items` 表加列和大规模改 scanners；IntroDB 是实际可用的公开库；TMDB 客户端已在 `pkg/scrape` 内。
+- 否决：给 `items` 表加 `imdb_id` 列（改动面大，v1 用按需解析更省）；仅支持投屏来源（本地库也需要外部补充）。
+- 谁定的：claude-code（实现阶段验证 API 后确定）
+
 ## 2026-12-15 · 跳过片头片尾方案
 
 - 决定：新增 `skip_markers` 表（schema v13），按「目标 + 来源」存储、按字段合并；来源采用 **手动 + ffprobe 章节 + 外部片头库** 三者结合，优先级 `manual > chapters > external`，v1 不做音频指纹。

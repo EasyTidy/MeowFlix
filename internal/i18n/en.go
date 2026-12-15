@@ -86,6 +86,7 @@ var enMessages = map[Key]string{
 	KeyLibraryInvalidServerID:    "invalid server id",
 	KeyLibraryServerNotFound:     "server not found",
 	KeyLibrarySeriesNoEpisodes:   "this series has no episodes",
+	KeyPlayerNotFound:            "Player \"%s\" was not found; set its executable path in Settings → Playback",
 	KeyLibraryDBDisabled:         "local database is disabled; cannot save the server",
 	KeyLibraryBadServerType:      "server type must be emby or jellyfin",
 	KeyLibraryBadServerURL:       "server address must start with http:// or https://",
@@ -106,4 +107,11 @@ var enMessages = map[Key]string{
 
 	KeyTraktMissingCredentials: "fill in the Trakt Client ID and Client Secret",
 	KeyTraktSaveCredentials:    "fill in and save the Trakt Client ID and Client Secret first",
+
+	KeySkipSection:        "Skip intro & outro",
+	KeySkipIntro:          "Skip intro",
+	KeySkipOutro:          "Skip outro",
+	KeySkipAutoIntro:      "Auto-skip intro",
+	KeySkipAutoOutro:      "Auto-skip outro",
+	KeySkipExternalLookup: "Use online intro database",
 }

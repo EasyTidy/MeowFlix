@@ -33,6 +33,14 @@ const SECTIONS = [
     { path: "playback.direct_url_hosts", label: t("直连 URL 域名"), type: "lines", hint: t("strm/http 源命中这些关键字时，播放器直连该 URL。每行一个") },
     { path: "playback.one_instance", label: t("播放器单实例"), type: "bool" },
   ]},
+  { title: t("跳过片头片尾"), tab: "playback", fields: [
+    { path: "playback.skip.auto_intro", label: t("自动跳过片头"), type: "bool", hint: t("关闭后仍可在播放条手动跳过") },
+    { path: "playback.skip.auto_outro", label: t("自动跳过片尾"), type: "bool", hint: t("关闭后仍可在播放条手动跳过") },
+    { path: "playback.skip.external_lookup", label: t("使用在线片头库"), type: "bool",
+      hint: t("IntroDB；失败时静默回退，不影响本地章节与手动标记") },
+    { path: "playback.skip.external_url", label: t("在线片头库地址"), type: "text",
+      hint: t("留空使用默认 https://api.introdb.app") },
+  ]},
   { title: t("openlist 网盘直连"), tab: "emby", fields: [
     { path: "openlist.host", label: t("openlist 地址"), type: "text", hint: t("留空关闭。例：http://192.168.31.10:5255") },
     { path: "openlist.token", label: "Token", type: "password" },

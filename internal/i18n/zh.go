@@ -85,6 +85,7 @@ var zhMessages = map[Key]string{
 	KeyLibraryInvalidServerID:    "无效的服务器 ID",
 	KeyLibraryServerNotFound:     "服务器不存在",
 	KeyLibrarySeriesNoEpisodes:   "该剧集没有可用剧集",
+	KeyPlayerNotFound:            "未找到播放器「%s」，请在 设置 → 播放 中配置可执行文件路径",
 	KeyLibraryDBDisabled:         "本地数据库未启用，无法保存服务器",
 	KeyLibraryBadServerType:      "服务器类型必须是 emby 或 jellyfin",
 	KeyLibraryBadServerURL:       "服务器地址必须以 http:// 或 https:// 开头",
@@ -105,4 +106,11 @@ var zhMessages = map[Key]string{
 
 	KeyTraktMissingCredentials: "请填写 Trakt Client ID 和 Client Secret",
 	KeyTraktSaveCredentials:    "请先填写并保存 Trakt Client ID 和 Client Secret",
+
+	KeySkipSection:        "跳过片头片尾",
+	KeySkipIntro:          "跳过片头",
+	KeySkipOutro:          "跳过片尾",
+	KeySkipAutoIntro:      "自动跳过片头",
+	KeySkipAutoOutro:      "自动跳过片尾",
+	KeySkipExternalLookup: "使用在线片头库",
 }

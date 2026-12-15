@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/i18n/i18n.dart';
 import '../../core/image/image_cache.dart';
 import '../../core/media_actions.dart';
+import '../../core/models/api_error.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/ambient.dart';
@@ -152,7 +153,7 @@ class _HomeViewState extends ConsumerState<_HomeView> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
+            .showSnackBar(SnackBar(content: Text(friendlyError(error))));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -181,6 +182,8 @@ class _HomeViewState extends ConsumerState<_HomeView> {
     // Shelves fade into exactly what the page paints behind them: the tint,
     // and the same 62% alpha when mica lets the window backdrop through.
     final shelfFade = mica ? pageColor.withValues(alpha: 0.62) : pageColor;
+    final navTop = (ref.watch(statusProvider)?.nav ?? 'top') != 'side';
+    final topInset = homeTopInset(hasFeatured: featured.isNotEmpty, navTop: navTop);
     _publishTint(tint);
 
     return LayoutBuilder(
@@ -219,6 +222,8 @@ class _HomeViewState extends ConsumerState<_HomeView> {
             CustomScrollView(
               controller: _scroll,
               slivers: [
+                if (topInset > 0)
+                  SliverToBoxAdapter(child: SizedBox(height: topInset)),
                 if (featured.isNotEmpty)
                   SliverToBoxAdapter(
                     child: SizedBox(
@@ -392,6 +397,11 @@ String _formatClock(int seconds) {
   }
   return '$minutes:$ss';
 }
+
+/// Space reserved under the overlaying top bar when the home page has no
+/// billboard: the first shelf header must not slide under the brand bar.
+double homeTopInset({required bool hasFeatured, required bool navTop}) =>
+    !hasFeatured && navTop ? MeowTokens.barH : 0;
 
 /// One billboard slide: the title block over the shared page backdrop.
 class _Slide extends StatelessWidget {

@@ -82,6 +82,10 @@ func (c *Client) ResolveItem(ctx context.Context, itemID string) (*mediaserver.M
 	if li, err := c.Item(ctx, itemID); err == nil && li != nil {
 		item.Name = strings.TrimSpace(li.Name)
 		item.SeriesName = strings.TrimSpace(li.SeriesName)
+		item.Type = li.Type
+		item.ProviderIDs = li.ProviderIDs
+		item.SeasonNumber = li.SeasonNumber
+		item.EpisodeNumber = li.EpisodeNumber
 	}
 	return item, nil
 }

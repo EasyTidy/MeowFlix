@@ -48,7 +48,7 @@ func (p *Player) Name() string { return p.name }
 // Start launches the executable on the media path.
 func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Handle, error) {
 	if p.exePath == "" {
-		return nil, fmt.Errorf("%s: no executable configured", p.name)
+		return nil, player.MissingExecutable(p.name)
 	}
 	var args []string
 	if p.argTemplate != nil {
@@ -59,7 +59,7 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 	}
 	cmd := exec.CommandContext(ctx, p.exePath, args...)
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("launch %s: %w", p.name, err)
+		return nil, player.WrapLaunchError(p.name, err)
 	}
 	h := &handle{name: p.name, cmd: cmd, done: make(chan struct{})}
 	go h.watch()

@@ -160,3 +160,43 @@ func TestAgentLANValidationIsReadable(t *testing.T) {
 		t.Fatalf("complete config rejected: %v", err)
 	}
 }
+
+func TestSkipConfigDefaultsOn(t *testing.T) {
+	var s SkipConfig
+	if !s.AutoIntroOn() || !s.AutoOutroOn() || !s.ExternalLookupOn() {
+		t.Fatalf("nil fields must default to true: %+v", s)
+	}
+	if !Default().Playback.Skip.AutoIntroOn() || !Default().Playback.Skip.AutoOutroOn() || !Default().Playback.Skip.ExternalLookupOn() {
+		t.Fatal("Default() skip config must default to true")
+	}
+}
+
+func TestSkipConfigExplicitOff(t *testing.T) {
+	off := false
+	s := SkipConfig{AutoIntro: &off, AutoOutro: &off, ExternalLookup: &off}
+	if s.AutoIntroOn() || s.AutoOutroOn() || s.ExternalLookupOn() {
+		t.Fatalf("explicit false ignored: %+v", s)
+	}
+	on := true
+	s = SkipConfig{AutoIntro: &on, AutoOutro: &on, ExternalLookup: &on}
+	if !s.AutoIntroOn() || !s.AutoOutroOn() || !s.ExternalLookupOn() {
+		t.Fatalf("explicit true ignored: %+v", s)
+	}
+}
+
+func TestSkipConfigInvalidExternalURL(t *testing.T) {
+	if err := (SkipConfig{}).Validate(); err != nil {
+		t.Fatalf("empty url should validate: %v", err)
+	}
+	if err := (SkipConfig{ExternalURL: "https://api.introdb.app"}).Validate(); err != nil {
+		t.Fatalf("https url should validate: %v", err)
+	}
+	if err := (SkipConfig{ExternalURL: "ftp://example.com"}).Validate(); err == nil {
+		t.Fatal("invalid external url accepted")
+	}
+	c := Default()
+	c.Playback.Skip.ExternalURL = "not-a-url"
+	if err := c.Validate(); err == nil {
+		t.Fatal("Config.Validate must validate playback.skip.external_url")
+	}
+}

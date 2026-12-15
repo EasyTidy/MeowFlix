@@ -168,6 +168,39 @@ class MediaDetail {
       episodes.where((e) => e.season == season).toList();
 }
 
+/// Skip markers of the current playback (`now_playing.skip`).
+class SkipStatus {
+  const SkipStatus({
+    this.introStart,
+    this.introEnd,
+    this.outroStart,
+    this.outroEnd,
+    this.active = '',
+  });
+
+  final double? introStart;
+  final double? introEnd;
+  final double? outroStart;
+  final double? outroEnd;
+
+  /// '' | 'intro' | 'outro'
+  final String active;
+
+  bool get hasMarkers =>
+      introStart != null ||
+      introEnd != null ||
+      outroStart != null ||
+      outroEnd != null;
+
+  factory SkipStatus.fromJson(Map<String, dynamic> json) => SkipStatus(
+        introStart: (json['intro_start'] as num?)?.toDouble(),
+        introEnd: (json['intro_end'] as num?)?.toDouble(),
+        outroStart: (json['outro_start'] as num?)?.toDouble(),
+        outroEnd: (json['outro_end'] as num?)?.toDouble(),
+        active: json['active'] as String? ?? '',
+      );
+}
+
 /// The daemon's current playback, from the `now_playing` event.
 class NowPlaying {
   const NowPlaying({
@@ -177,6 +210,7 @@ class NowPlaying {
     this.position = 0,
     this.duration = 0,
     this.paused = false,
+    this.skip,
   });
 
   final String itemId;
@@ -185,6 +219,7 @@ class NowPlaying {
   final double position; // seconds
   final double duration; // seconds
   final bool paused;
+  final SkipStatus? skip;
 
   double get progress =>
       duration > 0 ? (position / duration).clamp(0.0, 1.0) : 0.0;
@@ -196,6 +231,11 @@ class NowPlaying {
         position: (json['position'] as num?)?.toDouble() ?? 0,
         duration: (json['duration'] as num?)?.toDouble() ?? 0,
         paused: json['paused'] as bool? ?? false,
+        skip: json['skip'] is Map
+            ? SkipStatus.fromJson(
+                Map<String, dynamic>.from(json['skip'] as Map),
+              )
+            : null,
       );
 }
 

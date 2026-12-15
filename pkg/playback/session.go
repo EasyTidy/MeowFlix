@@ -4,12 +4,15 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/player"
 	"github.com/EasyTidy/MeowFlix/pkg/resolver"
+	"github.com/EasyTidy/MeowFlix/pkg/skip"
 )
 
 // autoNextThreshold is the fraction of runtime past which a natural player exit
@@ -40,6 +43,7 @@ type session struct {
 	userStopped bool
 	paused      bool
 	stepDelta   int // set by advance(): +1 next, -1 prev, 0 natural
+	tracker     *skip.Tracker
 }
 
 // run plays queue items until the queue is exhausted, stopped, or ctx is done.
@@ -105,6 +109,8 @@ func (s *session) playItem(itemID string, startTick int64) int {
 		return 0
 	}
 
+	tracker := s.resolveSkipTracker(item)
+
 	req := player.PlayRequest{
 		MediaPath: dec.MediaPath,
 		MountDisk: dec.MountDisk,
@@ -125,6 +131,7 @@ func (s *session) playItem(itemID string, startTick int64) int {
 	s.mu.Lock()
 	s.itemID, s.title, s.playerName, s.curIndex = itemID, req.Title, pl.Name(), s.index
 	s.paused = false
+	s.tracker = tracker
 	s.mu.Unlock()
 	s.setHandle(handle)
 	s.signalStart(nil)
@@ -187,7 +194,11 @@ func (s *session) reportUntilExit(item *mediaserver.MediaItem, dec resolver.Deci
 
 	_ = srv.ReportStart(s.ctx, base)
 
-	ticker := time.NewTicker(s.ctrl.opts.ProgressEvery)
+	s.mu.Lock()
+	tracker := s.tracker
+	s.mu.Unlock()
+	interval := s.ctrl.opts.ProgressEvery
+	ticker := time.NewTimer(interval)
 	defer ticker.Stop()
 	done := make(chan float64, 1)
 	go func() { pos, _ := h.Wait(); done <- pos }()
@@ -217,7 +228,22 @@ func (s *session) reportUntilExit(item *mediaserver.MediaItem, dec resolver.Deci
 				st.PositionTicks = secToTicks(pos)
 				st.IsPaused = s.isPaused()
 				_ = srv.ReportProgress(s.ctx, st)
+				if tracker != nil {
+					if d := tracker.Observe(pos, dur); d.Kind != "" {
+						applySkipDecision(h, d)
+						s.ctrl.log.Info("skipped segment", slog.String("kind", string(d.Kind)), slog.Float64("seek_to", d.SeekTo))
+					}
+				}
+				interval = s.ctrl.opts.ProgressEvery
+				if tracker != nil && tracker.FastPoll(pos) {
+					fast := time.Second
+					if interval < fast {
+						fast = interval
+					}
+					interval = fast
+				}
 			}
+			ticker.Reset(interval)
 		case pos := <-done:
 			// Take a final reading so short items (no ticker tick yet) still get
 			// an accurate position/duration for the auto-next decision.
@@ -304,6 +330,7 @@ func (s *session) nowPlaying() *NowPlaying {
 	s.mu.Lock()
 	np := &NowPlaying{ItemID: s.itemID, Title: s.title, Player: s.playerName, QueueIndex: s.curIndex, QueueLen: len(s.queue)}
 	h := s.handle
+	tr := s.tracker
 	s.mu.Unlock()
 	if h != nil {
 		if pos, dur, ok := h.Progress(); ok {
@@ -311,7 +338,87 @@ func (s *session) nowPlaying() *NowPlaying {
 		}
 	}
 	np.Paused = s.isPaused()
+	if tr != nil && tr.Markers().HasAny() {
+		st := tr.Markers().Status(tr.Active(np.Position))
+		np.Skip = &st
+	}
 	return np
+}
+
+// resolveSkipTracker resolves markers for the item and builds a fresh
+// tracker. Any failure is logged and disables skipping for this item only.
+func (s *session) resolveSkipTracker(item *mediaserver.MediaItem) *skip.Tracker {
+	res := s.ctrl.opts.SkipResolver
+	if res == nil {
+		return nil
+	}
+	target := SkipTargetFor(item)
+	if target.Key == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer cancel()
+	m, err := res.Resolve(ctx, target)
+	if err != nil {
+		s.ctrl.log.Warn("resolve skip markers failed", slog.String("err", err.Error()))
+		return nil
+	}
+	if !m.HasAny() {
+		return nil
+	}
+	return skip.NewTracker(m, s.ctrl.opts.SkipAutoIntro, s.ctrl.opts.SkipAutoOutro)
+}
+
+// SkipTargetFor builds the marker target of a cast item from its provider ids
+// and season/episode numbers.
+func SkipTargetFor(item *mediaserver.MediaItem) skip.Target {
+	t := skip.Target{}
+	if item == nil {
+		return t
+	}
+	for k, v := range item.ProviderIDs {
+		switch strings.ToLower(k) {
+		case "tmdb":
+			if id, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && id > 0 {
+				t.TMDBID = id
+			}
+		case "imdb":
+			t.ImdbID = strings.TrimSpace(v)
+		}
+	}
+	if item.Type == "Episode" || item.SeasonNumber > 0 || item.EpisodeNumber > 0 {
+		t.Season, t.Episode = item.SeasonNumber, item.EpisodeNumber
+	}
+	if item.RunTimeTicks > 0 {
+		t.Runtime = ticksToSec(item.RunTimeTicks)
+	}
+	t.Key = skip.TargetKey(t)
+	return t
+}
+
+// applySkipDecision seeks the player and shows the player's own message.
+func applySkipDecision(h player.Handle, d skip.Decision) {
+	_ = h.Control(player.Control{Cmd: player.CtrlSeekAbsolute, SeekSec: d.SeekTo})
+	if d.Notify != "" {
+		_ = h.Control(player.Control{Cmd: player.CtrlDisplayMsg, Text: d.Notify, TimeoutMs: 2000})
+	}
+}
+
+// manualSkip jumps to the end of kind's interval for the current item.
+func (s *session) manualSkip(kind skip.Kind) error {
+	s.mu.Lock()
+	tr, h := s.tracker, s.handle
+	s.mu.Unlock()
+	if tr == nil || h == nil {
+		return ErrNoSkip
+	}
+	_, dur, _ := h.Progress()
+	d, ok := tr.Manual(kind, dur)
+	if !ok {
+		return ErrNoSkip
+	}
+	applySkipDecision(h, d)
+	return nil
 }
 
 func (s *session) setHandle(h player.Handle) {

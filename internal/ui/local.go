@@ -1425,7 +1425,9 @@ func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.b.LocalPlay(req.ID, LocalPlayOptions{FromStart: req.FromStart, Path: req.Path, Audio: req.Audio}); err != nil {
-		writeErr(w, r, http.StatusServiceUnavailable, err)
+		// Playback failures are actionable (player not configured, no file,
+		// ...), not server errors; answer 422 so the shell shows the message.
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "playing"})

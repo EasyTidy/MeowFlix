@@ -35,6 +35,21 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
     draft.set('players', 'exe', {..._exe(draft), name: value});
   }
 
+  bool _skipOpt(SettingsDraft draft, String key) {
+    final raw = draft.section('playback')['skip'];
+    if (raw is Map && raw[key] is bool) return raw[key] as bool;
+    return true; // missing pointer bound means on
+  }
+
+  void _setSkipOpt(SettingsDraft draft, String key, bool value) {
+    final raw = draft.section('playback')['skip'];
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : <String, dynamic>{};
+    map[key] = value;
+    draft.set('playback', 'skip', map);
+  }
+
   @override
   List<Widget> buildFields(BuildContext context, SettingsDraft draft) {
     final i18n = ref.watch(i18nProvider);
@@ -94,6 +109,29 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
             value: draft.get('playback', 'one_instance', false),
             onChanged: (v) =>
                 setState(() => draft.set('playback', 'one_instance', v)),
+          ),
+        ],
+      ),
+      SettingsSection(
+        title: i18n.t('skip.section'),
+        children: [
+          SettingsToggle(
+            label: i18n.t('skip.autoIntro'),
+            value: _skipOpt(draft, 'auto_intro'),
+            onChanged: (v) =>
+                setState(() => _setSkipOpt(draft, 'auto_intro', v)),
+          ),
+          SettingsToggle(
+            label: i18n.t('skip.autoOutro'),
+            value: _skipOpt(draft, 'auto_outro'),
+            onChanged: (v) =>
+                setState(() => _setSkipOpt(draft, 'auto_outro', v)),
+          ),
+          SettingsToggle(
+            label: i18n.t('skip.externalLookup'),
+            value: _skipOpt(draft, 'external_lookup'),
+            onChanged: (v) =>
+                setState(() => _setSkipOpt(draft, 'external_lookup', v)),
           ),
         ],
       ),
