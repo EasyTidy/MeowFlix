@@ -18,7 +18,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 12
+const schemaVersion = 13
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -115,6 +115,18 @@ CREATE TABLE IF NOT EXISTS scrape_runs (
 	matched     INTEGER NOT NULL DEFAULT 0,
 	failed      INTEGER NOT NULL DEFAULT 0,
 	message     TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS skip_markers (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	target_key  TEXT NOT NULL,
+	source      TEXT NOT NULL,
+	intro_start REAL,
+	intro_end   REAL,
+	outro_start REAL,
+	outro_end   REAL,
+	confidence  REAL NOT NULL DEFAULT 0,
+	fetched_at  INTEGER NOT NULL,
+	UNIQUE (target_key, source)
 );
 `
 

@@ -174,3 +174,37 @@ func TestTMDBCertificationUS(t *testing.T) {
 		t.Fatalf("tv certification = %q err=%v", tv.Certification, err)
 	}
 }
+
+func TestTMDBExternalIMDB(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/movie/27205/external_ids":
+			w.Write([]byte(`{"id":27205,"imdb_id":"tt1375666"}`))
+		case "/tv/1396/external_ids":
+			w.Write([]byte(`{"id":1396,"imdb_id":"tt0903747"}`))
+		case "/tv/9/external_ids":
+			w.Write([]byte(`{"id":9,"imdb_id":null}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c, err := NewTMDB(TMDBOptions{APIKey: "k", APIBase: srv.URL, Delay: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.ExternalIMDB(context.Background(), "movie", 27205); err != nil || got != "tt1375666" {
+		t.Fatalf("movie imdb = %q %v", got, err)
+	}
+	if got, err := c.ExternalIMDB(context.Background(), "tv", 1396); err != nil || got != "tt0903747" {
+		t.Fatalf("tv imdb = %q %v", got, err)
+	}
+	if got, err := c.ExternalIMDB(context.Background(), "tv", 9); err != nil || got != "" {
+		t.Fatalf("missing imdb = %q %v", got, err)
+	}
+	if len(paths) != 3 || paths[0] != "/movie/27205/external_ids" || paths[1] != "/tv/1396/external_ids" {
+		t.Fatalf("paths = %v", paths)
+	}
+}

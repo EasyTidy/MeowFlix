@@ -533,3 +533,22 @@ func orDefault(s, def string) string {
 	}
 	return s
 }
+
+// ExternalIMDB resolves the IMDb id of a TMDB movie or series through
+// /external_ids. mediaType is "movie" or "tv"; an empty result means TMDB has
+// no IMDb id for the item.
+func (t *TMDB) ExternalIMDB(ctx context.Context, mediaType string, tmdbID int64) (string, error) {
+	if tmdbID <= 0 {
+		return "", nil
+	}
+	if mediaType != "movie" {
+		mediaType = "tv"
+	}
+	var doc struct {
+		ImdbID string `json:"imdb_id"`
+	}
+	if err := t.get(ctx, fmt.Sprintf("/%s/%d/external_ids", mediaType, tmdbID), nil, &doc); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(doc.ImdbID), nil
+}
