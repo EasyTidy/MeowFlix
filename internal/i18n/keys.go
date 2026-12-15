@@ -114,6 +114,7 @@ const (
 	KeyLibraryInvalidServerID    Key = "library.invalidServerID"
 	KeyLibraryServerNotFound     Key = "library.serverNotFound"
 	KeyLibrarySeriesNoEpisodes   Key = "library.seriesNoEpisodes"
+	KeyPlayerNotFound            Key = "player.notFound"
 	KeyLibraryDBDisabled         Key = "library.dbDisabled"
 	KeyLibraryBadServerType      Key = "library.badServerType"
 	KeyLibraryBadServerURL       Key = "library.badServerURL"

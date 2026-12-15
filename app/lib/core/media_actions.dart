@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'models/api_error.dart';
 import 'models/media.dart';
 import 'providers.dart';
 
@@ -21,6 +22,6 @@ Future<void> playMedia(
   } on Object catch (error) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('$error')));
+        .showSnackBar(SnackBar(content: Text(friendlyError(error))));
   }
 }

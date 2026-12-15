@@ -71,7 +71,7 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 	cmd.Stdout = &output
 	cmd.Stderr = &output
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("launch mpv: %w", err)
+		return nil, player.WrapLaunchError("mpv", err)
 	}
 
 	h := &handle{cmd: cmd, canSeek: true, done: make(chan struct{})}

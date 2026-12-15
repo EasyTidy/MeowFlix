@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/models/api_error.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
@@ -30,7 +31,7 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
     } on Object catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('$error')));
+          .showSnackBar(SnackBar(content: Text(friendlyError(error))));
     }
   }
 
@@ -44,7 +45,7 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
       // player does not support the command); do not swallow it.
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('$error')));
+          .showSnackBar(SnackBar(content: Text(friendlyError(error))));
     }
   }
 

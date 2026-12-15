@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
 import '../../core/image/image_cache.dart';
+import '../../core/models/api_error.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/ambient.dart';
@@ -228,7 +229,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
+            .showSnackBar(SnackBar(content: Text(friendlyError(error))));
       }
     } finally {
       if (mounted) setState(() => _busy = false);

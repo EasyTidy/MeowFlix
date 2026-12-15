@@ -32,3 +32,9 @@ class TransportException implements Exception {
   @override
   String toString() => 'TransportException: $message';
 }
+
+/// The message to show to the user for any thrown request error: an
+/// ApiException already carries the daemon's localized explanation, so the
+/// "ApiException(422 invalid):" wrapper stays out of the UI.
+String friendlyError(Object error) =>
+    error is ApiException ? error.message : '$error';

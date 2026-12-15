@@ -1177,6 +1177,7 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	})
 	if err != nil {
 		d.stopScrobble()
+		err = localPlayError(err)
 	} else {
 		d.publishNowPlaying()
 	}
