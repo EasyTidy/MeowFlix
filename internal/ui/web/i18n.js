@@ -380,4 +380,16 @@ Object.assign(window.meowLang.EN, {
   "允许的 Origin": "Allowed origins",
   "每行一个；留空则拒绝一切带 Origin 的浏览器请求。非浏览器客户端通常不带 Origin":
     "One per line; empty rejects every browser request carrying an Origin. Non-browser clients usually send none",
+
+  "跳过片头片尾": "Skip intro & outro", "跳过片头": "Skip intro", "跳过片尾": "Skip outro",
+  "自动跳过片头": "Auto-skip intro", "自动跳过片尾": "Auto-skip outro",
+  "使用在线片头库": "Use online intro database",
+  "关闭后仍可在播放条手动跳过": "Manual skip in the now-playing bar still works when off",
+  "IntroDB；失败时静默回退，不影响本地章节与手动标记": "IntroDB; failures fall back silently to chapters and manual markers",
+  "在线片头库地址": "Online intro database URL",
+  "留空使用默认 https://api.introdb.app": "Empty uses https://api.introdb.app",
+  "编辑片头片尾": "Edit intro/outro", "片头开始": "Intro start", "片头结束": "Intro end",
+  "片尾开始": "Outro start", "片尾结束": "Outro end", "手动": "Manual", "章节": "Chapters", "在线": "Online",
+  "留空表示清除手动值（恢复自动来源）；支持秒数或 mm:ss": "Empty clears the manual value (falls back to automatic sources); seconds or mm:ss",
+  "片头": "Intro", "片尾": "Outro",
 });

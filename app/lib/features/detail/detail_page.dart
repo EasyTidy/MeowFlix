@@ -14,6 +14,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/widgets/lumen.dart';
 import '../../core/widgets/message_view.dart';
 import '../../core/widgets/stage_backdrop.dart';
+import 'skip_markers_dialog.dart';
 
 /// One detail page for both sources. Seasons, episodes and cast come from the
 /// same `/api/local/item/{id}` call the old page used; nothing here branches on
@@ -307,6 +308,14 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                         onMediaChoice: _onMediaChoice,
                         onToggleWatched: () => _toggleWatched(item),
                         onToggleFavorite: () => _toggleFavorite(item),
+                        onEditSkip: item.type == mediaKindEpisode
+                            ? null
+                            : () => showSkipMarkersDialog(
+                                context,
+                                ref,
+                                item.id,
+                                title: item.title,
+                              ),
                       ),
                     ),
                   ],
@@ -417,6 +426,7 @@ class _Info extends StatelessWidget {
     required this.onMediaChoice,
     required this.onToggleWatched,
     required this.onToggleFavorite,
+    this.onEditSkip,
   });
 
   final MediaItem item;
@@ -429,6 +439,7 @@ class _Info extends StatelessWidget {
   final void Function(String? path, int audio) onMediaChoice;
   final VoidCallback onToggleWatched;
   final VoidCallback onToggleFavorite;
+  final VoidCallback? onEditSkip;
 
   @override
   Widget build(BuildContext context) {
@@ -510,6 +521,13 @@ class _Info extends StatelessWidget {
               loading: flagBusy,
               onPressed: onToggleFavorite,
             ),
+            if (onEditSkip != null)
+              LumenButton(
+                label: i18n.t('skip.edit'),
+                icon: Icons.content_cut,
+                variant: LumenButtonVariant.secondary,
+                onPressed: onEditSkip,
+              ),
           ],
         ),
         _MediaOptions(
@@ -1167,6 +1185,16 @@ class _EpisodeTile extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: MeowTokens.spaceSm),
+            LumenIconButton(
+              icon: Icons.content_cut,
+              tooltip: i18n.t('skip.edit'),
+              onTap: () => showSkipMarkersDialog(
+                context,
+                ref,
+                episode.id,
+                title: episode.title,
+              ),
+            ),
             Icon(
               Icons.play_circle_outline,
               size: 22,

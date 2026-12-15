@@ -22,6 +22,18 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
   /// last event value so the thumb does not jump back under the finger.
   double? _dragging;
 
+  Future<void> _skip(String kind) async {
+    try {
+      await ref
+          .read(apiClientProvider)
+          .post<void>('api/local/skip', body: {'kind': kind});
+    } on Object catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
   Future<void> _control(String command, {double position = 0}) async {
     try {
       await ref
@@ -47,6 +59,7 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
     final position = playing.position;
     final duration = playing.duration;
     final paused = playing.paused;
+    final skipActive = playing.skip?.active ?? '';
     final shown = _dragging ?? position;
     final progress = duration > 0 ? (shown / duration).clamp(0.0, 1.0) : 0.0;
 
@@ -116,6 +129,15 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
                   ),
                 ),
                 Text(_clock(duration), style: clockStyle),
+                if (skipActive == 'intro' || skipActive == 'outro') ...[
+                  const SizedBox(width: MeowTokens.spaceXs),
+                  TextButton(
+                    onPressed: () => _skip(skipActive),
+                    child: Text(
+                      i18n.t(skipActive == 'intro' ? 'skip.intro' : 'skip.outro'),
+                    ),
+                  ),
+                ],
                 LumenIconButton(
                   icon: Icons.stop,
                   tooltip: i18n.t('shell.stop'),

@@ -3,6 +3,8 @@
 
 // ---- now playing --------------------------------------------------------------
 
+let lastSkipActive = "";
+
 function renderNow(np) {
   const bar = $("#nowbar");
   bar.hidden = !np;
@@ -11,7 +13,23 @@ function renderNow(np) {
   const queue = np.queue_len > 1 ? t("第 {0}/{1} 项 · ", np.queue_index + 1, np.queue_len) : "";
   $("#now-time").textContent = queue + (np.duration ? `${fmtClock(np.position)} / ${fmtClock(np.duration)}` : (np.player || ""));
   $("#now-fill").style.width = np.duration ? Math.min(100, np.position / np.duration * 100) + "%" : "0";
+  const skipBtn = $("#now-skip");
+  const active = np.skip?.active || "";
+  lastSkipActive = active;
+  if (skipBtn) {
+    skipBtn.hidden = !active;
+    if (active) skipBtn.textContent = t(active === "intro" ? "跳过片头" : "跳过片尾");
+  }
 }
+
+$("#now-skip")?.addEventListener("click", async () => {
+  if (!lastSkipActive) return;
+  try {
+    await api("POST", "api/local/skip", { kind: lastSkipActive });
+  } catch (e) {
+    toast(e.message, true);
+  }
+});
 
 for (const b of document.querySelectorAll("#nowbar [data-cmd]")) {
   b.addEventListener("click", async () => {
