@@ -76,3 +76,9 @@ func TestParseWindowsProxyServer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNewTMDBRejectsInvalidProxy(t *testing.T) {
+	if _, err := NewTMDB(TMDBOptions{APIKey: "k", Proxy: ProxyConfig{Mode: ProxyModeHTTP, URL: "socks5://127.0.0.1:1080"}}); err == nil {
+		t.Fatal("NewTMDB must reject an invalid proxy address")
+	}
+}

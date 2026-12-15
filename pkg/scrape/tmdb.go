@@ -56,7 +56,11 @@ func NewTMDB(o TMDBOptions) (*TMDB, error) {
 		delay:    o.Delay,
 	}
 	if t.hc == nil {
-		t.hc = newHTTPClient(12*time.Second, proxyFuncFor(o.Proxy))
+		pf, err := NewProxyFunc(o.Proxy)
+		if err != nil {
+			return nil, err
+		}
+		t.hc = newHTTPClient(12*time.Second, pf)
 	}
 	if t.delay <= 0 {
 		t.delay = 100 * time.Millisecond
