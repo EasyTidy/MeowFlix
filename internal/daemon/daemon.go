@@ -11,19 +11,26 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/agentclient"
 	"github.com/EasyTidy/MeowFlix/internal/app"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/tray"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/internal/update"
@@ -31,6 +38,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/remote"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/skip"
 )
 
 // Mode is how the process was launched.
@@ -52,8 +60,11 @@ type BuildInfo struct {
 // Options configures a Daemon.
 type Options struct {
 	ConfigPath string // absolute path of the config file
-	Mode       Mode
-	Build      BuildInfo
+	// Exe is the running binary, shown to the settings page so an MCP client
+	// config can name this exact file (the install directory is not fixed).
+	Exe   string
+	Mode  Mode
+	Build BuildInfo
 	// OpenSettings opens the settings page in the browser once it is up
 	// (meowflix.exe was double-clicked and no daemon was running yet).
 	OpenSettings bool
@@ -101,10 +112,16 @@ type Daemon struct {
 	quitOnce  sync.Once
 	installMu sync.Mutex
 	curApp    atomic.Pointer[app.App]
-	local     atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
-	imageBase atomic.Value                 // string: TMDB image base for the image proxy
-	libCfg    atomic.Value                 // config.LibraryConfig for the UI
-	scrapeCfg atomic.Value                 // config.ScrapeConfig for the scraper UI
+	restartCh chan struct{}
+	// currentServer is a runtime-only Emby server choice (side nav switch);
+	// 0 means the config file's server. It resets when the daemon restarts.
+	currentServer   atomic.Int64
+	local           atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
+	agentTraktCache *agentTraktCache             // 5-minute single-flight cache for agent reads
+	scrapeDBPath    string                       // database currently open in local
+	imageBase       atomic.Value                 // string: TMDB image base for the image proxy
+	libCfg          atomic.Value                 // config.LibraryConfig for the UI
+	scrapeCfg       atomic.Value                 // config.ScrapeConfig for the scraper UI
 
 	scrapeMu      sync.Mutex
 	scrapeRunning bool
@@ -115,11 +132,43 @@ type Daemon struct {
 	scrapeFailed  int
 	scrapeCurrent string
 	scrapeErr     string
+	scrapeDirs    int
+	scrapeEmpty   int
 	scrapeCancel  context.CancelFunc
+	logoOnce      sync.Once
+
+	// Background manual identification (see enqueueIdentify).
+	identifyMu       sync.Mutex
+	identifyQueue    chan identifyTask
+	identifyRunning  bool
+	identifyCurrent  string
+	identifyDone     int
+	identifyTotal    int
+	identifyErr      string
+	identifyFinished int
+
+	// Background "repair missing metadata" pass.
+	repairMu       sync.Mutex
+	repairRunning  bool
+	repairCurrent  string
+	repairDone     int
+	repairTotal    int
+	repairFixed    int
+	repairErr      string
+	repairFinished int
+
+	// Trakt integration state.
+	traktMu      sync.Mutex
+	traktErr     string
+	traktCurrent *traktScrobble
+	traktDevice  *trakt.DeviceCode // pending OAuth device challenge
 
 	// Owned by the Run goroutine.
-	cfg        *config.Config // last valid config (env applied)
-	shell      *config.Config // last config whose log/ui/tray/update parts were applied
+	cfg        *config.Config                // last valid config (env applied)
+	cfgAtomic  atomic.Pointer[config.Config] // same value, readable from HTTP handlers
+	shell      *config.Config                // last config whose log/ui/tray/update parts were applied
+	exeOnce    sync.Once
+	exePath    string // executable path resolved once, before any in-place update
 	run        *appRun
 	stamp      fileStamp
 	seen       fileStamp
@@ -130,10 +179,21 @@ type Daemon struct {
 	lastCheck  time.Time
 	uiSrv      *ui.Server
 	uiListen   string
+	lanSrv     *http.Server
+	lanListen  string
+	lanCaller  *agentclient.Caller
 
-	mu    sync.Mutex // guards trayT and st
-	trayT tray.Tray
-	st    struct {
+	// events fans state changes out to the desktop shell (ui.EventPublisher).
+	events *ui.EventHub
+
+	mu           sync.Mutex // guards trayT, trayStarting, st and libraryRev
+	trayT        tray.Tray
+	trayStarting bool  // a background tray.Start is in flight
+	libraryRev   int64 // bumped on library changes; part of the event snapshot
+
+	windowJobMu sync.Mutex
+	windowJob   *killJob
+	st          struct {
 		state          string
 		err            i18n.Msg
 		pendingReload  bool
@@ -147,6 +207,17 @@ type Daemon struct {
 		icon           string
 		theme          string
 		lang           string // ui.language as configured
+		nav            string // nav.position: top | side
+		navStart       string // nav.start: expanded | collapsed
+		navSearch      bool   // nav.search: rail keeps its search field
+		navGenres      []string
+		navItems       []config.NavItemConfig
+		topFade        bool   // library.top_fade: header melts into the artwork
+		ambient        string // library.ambient: follow | theme
+		backdrop       string // ui.backdrop: off | mica
+		font           string // ui.font: "" (bundled) | system family
+		imageCache     bool   // ui.image_cache
+		imageCacheDays int    // ui.image_cache_days
 		updateCfg      config.UpdateConfig
 	}
 }
@@ -154,13 +225,15 @@ type Daemon struct {
 // New creates a daemon. Logging goes to stderr until the config names a file.
 func New(opts Options) *Daemon {
 	d := &Daemon{
-		opts:     opts,
-		level:    new(slog.LevelVar),
-		sink:     newLogSink(),
-		auth:     ui.NewAuth(),
-		started:  time.Now(),
-		reloadCh: make(chan chan struct{}),
-		quitCh:   make(chan struct{}),
+		opts:            opts,
+		level:           new(slog.LevelVar),
+		sink:            newLogSink(),
+		auth:            ui.NewAuth(),
+		events:          ui.NewEventHub(),
+		started:         time.Now(),
+		agentTraktCache: newAgentTraktCache(),
+		reloadCh:        make(chan chan struct{}),
+		quitCh:          make(chan struct{}),
 	}
 	d.log = slog.New(slog.NewTextHandler(d.sink, &slog.HandlerOptions{Level: d.level}))
 	d.st.state = "starting"
@@ -177,16 +250,60 @@ func (d *Daemon) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.ctx = ctx
+	d.restartCh = make(chan struct{}, 1)
 	defer d.sink.close()
 
 	update.CleanupOld()
 	d.log.Info("MeowFlix supervisor starting",
 		slog.String("version", d.opts.Build.Version), slog.String("config", d.opts.ConfigPath))
+	// The instance lock is the atomic half of the single-instance check: two
+	// starts racing through the PID record (autostart and a shortcut) would
+	// both pass it and run two daemons with the same device id.
+	release, locked := instance.Lock(d.opts.ConfigPath)
+	if !locked {
+		if d.opts.Mode == ModeConsole {
+			d.log.Error("already running; double-click meowflix.exe to open its settings")
+			return ErrAlreadyRunning
+		}
+		d.log.Info("waiting for the running instance to exit")
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for !locked {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-t.C:
+			}
+			release, locked = instance.Lock(d.opts.ConfigPath)
+		}
+	}
+	defer release()
 	if err := d.awaitSingleInstance(ctx); err != nil {
 		return err
 	}
 	defer instance.Remove(d.opts.ConfigPath, os.Getpid())
+	// Create the named kill-on-close job before any settings window is
+	// spawned, so both the daemon and the -settings process can put the
+	// window into the same job.
+	d.windowJobMu.Lock()
+	if d.windowJob == nil {
+		d.windowJob = newKillJob(instance.WindowJobName(d.opts.ConfigPath))
+	}
+	d.windowJobMu.Unlock()
+	// A first install has no config file yet. Write the defaults so the app
+	// starts in a normal state instead of config_error, and so the settings
+	// page has a file to save into. A read-only install directory falls back
+	// to the built-in defaults, which the native shell can still repair.
+	ensure := config.EnsureFile
+	if install.Dev() {
+		ensure = config.EnsureDevFile
+	}
+	if err := ensure(d.opts.ConfigPath); err != nil {
+		d.log.Warn("cannot write the default config", slog.String("err", err.Error()))
+	}
 	d.reload(true)
+	d.cleanupShellDirs()
+	d.maybeHealShell()
 	if d.opts.OpenSettings {
 		d.openSettings()
 	}
@@ -204,6 +321,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case ack := <-d.reloadCh:
 			d.reload(true)
 			close(ack)
+		case <-d.restartCh:
+			d.restartApp()
 		case <-poll.C:
 			d.pollConfig()
 			if d.applyPending() {
@@ -300,7 +419,7 @@ func (d *Daemon) reload(force bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			err = i18n.Errorf("配置文件不存在：%s。请在设置页填写，或复制 meowflix.example.yaml", path)
+			err = i18n.Errorf(i18n.KeyDaemonConfigMissing, path)
 		}
 		d.configError(err, nil)
 		return
@@ -316,6 +435,9 @@ func (d *Daemon) reload(force bool) {
 		d.configError(err, nil)
 		return
 	}
+	if install.Dev() {
+		cfg.ApplyDevDefaults()
+	}
 	if err := cfg.Validate(); err != nil {
 		d.configError(fmt.Errorf("invalid config: %w", err), cfg)
 		return
@@ -329,12 +451,15 @@ func (d *Daemon) reload(force bool) {
 func (d *Daemon) configError(err error, cfg *config.Config) {
 	if d.cfg != nil {
 		d.log.Error("config reload failed; keeping the previous config", slog.String("err", err.Error()))
-		d.setStatus(func() { d.st.err = i18n.M("新配置无效，仍在使用之前的配置：%s", err) })
+		d.setStatus(func() { d.st.err = i18n.M(i18n.KeyDaemonConfigInvalid, err) })
 		return
 	}
 	d.log.Error("config not usable", slog.String("err", err.Error()))
 	if cfg == nil {
 		cfg = config.Default()
+		if install.Dev() {
+			cfg.ApplyDevDefaults()
+		}
 	}
 	d.applyShell(sanitizeShell(cfg))
 	d.setStatus(func() {
@@ -351,6 +476,9 @@ func (d *Daemon) configError(err error, cfg *config.Config) {
 func sanitizeShell(cfg *config.Config) *config.Config {
 	cp := cfg.Clone()
 	def := config.Default()
+	if install.Dev() {
+		def.ApplyDevDefaults()
+	}
 	if cp.UI.Validate() != nil {
 		cp.UI = def.UI
 	}
@@ -366,7 +494,9 @@ func sanitizeShell(cfg *config.Config) *config.Config {
 func (d *Daemon) apply(cfg *config.Config) {
 	old := d.cfg
 	d.cfg = cfg
+	d.cfgAtomic.Store(cfg)
 	d.applyShell(cfg)
+	d.publishConfig()
 	d.setStatus(func() { d.st.err = i18n.Msg{} })
 
 	switch {
@@ -393,9 +523,27 @@ func coreEqual(a, b *config.Config) bool {
 	strip := func(c *config.Config) string {
 		cp := c.Clone()
 		cp.Log, cp.UI, cp.Tray, cp.Update = config.LogConfig{}, config.UIConfig{}, config.TrayConfig{}, config.UpdateConfig{}
+		// Scrape and library settings are applied live (configureScrape /
+		// libCfg), not by the app instance, so changing them must not restart
+		// the cast session or kill local playback. The nav section is shell
+		// chrome and is applied live too.
+		cp.Scrape, cp.Library = config.ScrapeConfig{}, config.LibraryConfig{}
+		cp.Nav = config.NavConfig{}
+		// Agent (playback switch + LAN listener) is applied live too, so
+		// toggling it must not restart the cast session.
+		cp.Agent = config.AgentConfig{}
+		// Skip settings hold *bool pointers; compared separately below.
+		cp.Playback.Skip = config.SkipConfig{}
 		return fmt.Sprintf("%+v", *cp)
 	}
-	return strip(a) == strip(b)
+	if strip(a) != strip(b) {
+		return false
+	}
+	sa, sb := a.Playback.Skip, b.Playback.Skip
+	return sa.AutoIntroOn() == sb.AutoIntroOn() &&
+		sa.AutoOutroOn() == sb.AutoOutroOn() &&
+		sa.ExternalLookupOn() == sb.ExternalLookupOn() &&
+		sa.ExternalURL == sb.ExternalURL
 }
 
 func (d *Daemon) applyShell(cfg *config.Config) {
@@ -403,10 +551,31 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	d.shell = cfg
 	d.configureLog(cfg.Log)
 	i18n.SetDefault(cfg.UI.Language)
-	d.setStatus(func() { d.st.theme, d.st.lang = cfg.UI.Theme, cfg.UI.Language })
+	d.setStatus(func() {
+		d.st.theme, d.st.lang = cfg.UI.Theme, cfg.UI.Language
+		d.st.nav = cfg.NavPosition()
+		d.st.navStart = cfg.Nav.Start
+		if d.st.navStart == "" {
+			d.st.navStart = "expanded"
+		}
+		d.st.navSearch = cfg.Nav.SearchShown()
+		d.st.navGenres = cfg.Nav.Genres
+		d.st.navItems = cfg.Nav.NavItems()
+		d.st.topFade, d.st.ambient = cfg.Library.TopFade, cfg.Library.Ambient
+		d.st.backdrop = cfg.UI.Backdrop
+		d.st.font = cfg.UI.Font
+		d.st.imageCache = cfg.UI.ImageCache
+		d.st.imageCacheDays = cfg.UI.ImageCacheDays
+		if d.st.imageCacheDays <= 0 {
+			d.st.imageCacheDays = config.DefaultImageCacheDays
+		}
+	})
 	d.relabelTray()
 	if old == nil || old.UI != cfg.UI {
 		d.configureUI(cfg.UI)
+	}
+	if old == nil || !reflect.DeepEqual(old.Agent.LAN, cfg.Agent.LAN) {
+		d.configureLAN(cfg.Agent.LAN)
 	}
 	if old == nil || old.Tray != cfg.Tray {
 		d.setStatus(func() { d.st.icon = cfg.Tray.IconStyle() })
@@ -425,6 +594,7 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 
 func (d *Daemon) configureLog(c config.LogConfig) {
 	d.level.Set(ParseLevel(c.Level))
+	d.sink.setMask(c.MaskSensitive)
 	file := c.File
 	if file != "" {
 		// Relative to the config file, not the working directory: the
@@ -444,13 +614,118 @@ func (d *Daemon) configureLog(c config.LogConfig) {
 	d.setStatus(func() { d.st.logFile = file })
 }
 
+// safeGo runs fn in a goroutine with a recover, so a panic in a background
+// task (scan, backfill, update check) logs instead of killing the daemon.
+func (d *Daemon) safeGo(task string, fn func()) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				d.log.Error("background task panicked", slog.String("task", task),
+					slog.Any("panic", r), slog.String("stack", string(debug.Stack())))
+			}
+		}()
+		fn()
+	}()
+}
+
+// executable returns the path of this binary, resolved once at startup.
+// After an in-place update os.Executable can resolve to the renamed/deleted
+// ".old" file on Linux.
+func (d *Daemon) executable() string {
+	d.exeOnce.Do(func() {
+		if p, err := os.Executable(); err == nil {
+			if resolved, err := filepath.EvalSymlinks(p); err == nil {
+				p = resolved
+			}
+			d.exePath = p
+		}
+	})
+	return d.exePath
+}
+
+// config returns the current config for goroutines outside the supervisor
+// loop (HTTP handlers), or nil before the first valid config was loaded.
+func (d *Daemon) config() *config.Config { return d.cfgAtomic.Load() }
+
+// LogTail implements ui.Backend: the last lines of the log file, reading at
+// most the trailing 256 KiB so a rotated-away giant file cannot be loaded
+// into the shell.
+func (d *Daemon) LogTail(lines int) (string, error) {
+	d.mu.Lock()
+	file := d.st.logFile
+	d.mu.Unlock()
+	if file == "" {
+		return "", errors.New("no log file configured (set log.file)")
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	const maxBytes = 256 << 10
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	start := fi.Size() - maxBytes
+	if start < 0 {
+		start = 0
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return "", err
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return "", err
+	}
+	text := string(data)
+	if start > 0 {
+		// The window may begin mid-line; drop the partial first line.
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = text[i+1:]
+		}
+	}
+	all := strings.Split(strings.TrimRight(text, "\r\n"), "\n")
+	if lines > 0 && len(all) > lines {
+		all = all[len(all)-lines:]
+	}
+	return strings.Join(all, "\n"), nil
+}
+
 // ---- app lifecycle ------------------------------------------------------------
 
 func (d *Daemon) startApp() {
-	a := app.New(d.cfg, d.log, filepath.Dir(d.opts.ConfigPath))
+	// A runtime switch from the side navigation overrides the config for this
+	// app instance only; the config file is never rewritten by it.
+	cfg := *d.cfg
+	if id := d.currentServer.Load(); id > 0 {
+		if st := d.local.Load(); st != nil {
+			if srv, err := st.EmbyServerByID(id); err == nil && srv != nil {
+				cfg.Server.Type = config.ServerType(srv.Type)
+				cfg.Server.Address = srv.Address
+				cfg.Server.Username = srv.Username
+				cfg.Server.Password = srv.Password
+				cfg.Server.APIKey = srv.APIKey
+				if srv.DeviceName != "" {
+					cfg.Server.DeviceName = srv.DeviceName
+				}
+				cfg.Server.SkipTLSVerify = srv.SkipTLSVerify
+			}
+		}
+	}
+	a := app.New(&cfg, d.log, filepath.Dir(d.opts.ConfigPath))
+	a.SetSkipResolver(daemonSkipResolver{d})
 	ctx, cancel := context.WithCancel(d.ctx)
 	r := &appRun{app: a, cancel: cancel, done: make(chan error, 1), started: time.Now()}
-	go func() { r.done <- a.Run(ctx) }()
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				d.log.Error("app panicked", slog.Any("panic", rec), slog.String("stack", string(debug.Stack())))
+				r.done <- fmt.Errorf("app panic: %v", rec)
+			}
+		}()
+		r.done <- a.Run(ctx)
+	}()
 	d.run = r
 	d.curApp.Store(a)
 	d.setStatus(func() {
@@ -497,7 +772,7 @@ func (d *Daemon) onAppExit(err error) {
 	d.retry = time.NewTimer(d.retryDelay)
 	d.setStatus(func() {
 		d.st.state = "retrying"
-		d.st.err = i18n.M("%s（%s 后重试）", err, d.retryDelay)
+		d.st.err = i18n.M(i18n.KeyDaemonRetryIn, err, d.retryDelay)
 	})
 	d.refreshTray()
 }
@@ -540,8 +815,15 @@ func (d *Daemon) shutdown() {
 		d.uiSrv.Close()
 		d.setUIServer(nil)
 	}
+	d.stopLAN()
 	d.cancelScrape()
 	d.closeTray()
+	d.windowJobMu.Lock()
+	if d.windowJob != nil {
+		d.windowJob.close()
+		d.windowJob = nil
+	}
+	d.windowJobMu.Unlock()
 	if st := d.local.Swap(nil); st != nil {
 		_ = st.Close()
 	}
@@ -560,6 +842,88 @@ func (d *Daemon) setStatus(fn func()) {
 	d.mu.Lock()
 	fn()
 	d.mu.Unlock()
+	d.publishStatus()
+}
+
+// publishStatus pushes a full status snapshot to the desktop shell. It runs
+// after the lock is released, so Status can take it again.
+func (d *Daemon) publishStatus() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	st := d.Status(d.st.lang)
+	d.events.Publish(ui.EventStatus, st)
+	d.events.Publish(ui.EventNowPlaying, st.NowPlaying)
+}
+
+// publishScrape pushes the scrape progress. The scrape engine calls it from
+// its progress callback, so it must stay cheap.
+func (d *Daemon) publishScrape() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	d.events.Publish(ui.EventScrape, d.ScrapeStatus())
+}
+
+// publishTrakt pushes the Trakt authorization state.
+func (d *Daemon) publishTrakt() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	d.events.Publish(ui.EventTrakt, d.TraktStatus())
+}
+
+// publishNowPlaying pushes the current local/cast playback state. Local
+// progress ticks call it a few times a second at most, so the bar follows the
+// player without polling.
+func (d *Daemon) publishNowPlaying() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	d.events.Publish(ui.EventNowPlaying, nowPlaying(d.curApp.Load()))
+}
+
+// publishLibrary tells the shell that the local library changed. ids lists the
+// affected items; an empty list means "reload everything" (a scan, a repair
+// pass, or a library being added/removed).
+func (d *Daemon) publishLibrary(ids ...int64) {
+	// The revision advances even with no subscribers, so the reconnect
+	// snapshot is always newer than anything a client saw before.
+	d.mu.Lock()
+	d.libraryRev++
+	rev := d.libraryRev
+	d.mu.Unlock()
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	if ids == nil {
+		ids = []int64{}
+	}
+	d.events.Publish(ui.EventLibrary, ui.LibrarySnapshot{Revision: rev, IDs: ids})
+}
+
+// LibraryRevision implements ui.LibraryRevisioner for the reconnect snapshot.
+func (d *Daemon) LibraryRevision() int64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.libraryRev
+}
+
+// publishConfig tells the shell that the config file was reloaded. The shell
+// refetches GET /api/config; the event carries no data.
+func (d *Daemon) publishConfig() {
+	if d.events == nil || d.events.Len() == 0 {
+		return
+	}
+	d.events.Publish(ui.EventConfig, map[string]any{})
+}
+
+// SubscribeEvents implements ui.EventPublisher.
+func (d *Daemon) SubscribeEvents(fn func(ui.Event)) (cancel func()) {
+	if d.events == nil {
+		return func() {}
+	}
+	return d.events.SubscribeFunc(fn)
 }
 
 func (d *Daemon) setNote(key string, msg i18n.Msg) {
@@ -578,20 +942,38 @@ func (d *Daemon) setUIServer(srv *ui.Server) {
 	d.setStatus(func() { d.st.ui = srv })
 }
 
+// embyStatus returns the optional casting plugin state for the settings page.
+func embyStatus(a *app.App) *ui.EmbyStatus {
+	if a == nil {
+		return &ui.EmbyStatus{Enabled: true, State: "starting"}
+	}
+	enabled, state, msg := a.PluginStatus()
+	return &ui.EmbyStatus{Enabled: enabled, State: state, Error: msg}
+}
+
+// nowPlaying merges both sessions for the shell's now-playing bar: a cast
+// session wins, and local-library playback (which the cast controller does not
+// track) fills in when nothing is cast. This merge must stay out of
+// ui.Player.NowPlaying: that façade drives transport commands, and reporting a
+// local session as cast sends them to the wrong controller.
 func nowPlaying(a *app.App) *playback.NowPlaying {
 	if a == nil {
 		return nil
 	}
-	return a.NowPlaying()
+	if np := a.NowPlaying(); np != nil {
+		return np
+	}
+	return a.LocalNowPlaying()
 }
 
 // configureScrape opens (or closes) the local scraped-library database.
 func (d *Daemon) configureScrape(c config.ScrapeConfig) {
-	if old := d.local.Swap(nil); old != nil {
-		_ = old.Close()
-	}
 	d.setNote("scrape", i18n.Msg{})
 	if !c.Enabled {
+		if old := d.local.Swap(nil); old != nil {
+			_ = old.Close()
+		}
+		d.scrapeDBPath = ""
 		if c.TMDB.ImageBase == "" {
 			c.TMDB.ImageBase = config.DefaultTMDBImages
 		}
@@ -606,17 +988,87 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 	if !filepath.IsAbs(db) {
 		db = filepath.Join(filepath.Dir(d.opts.ConfigPath), db)
 	}
+	// Same database already open: this is a settings-only change. Closing and
+	// reopening it made a running scan (and the page's own reads) use a closed
+	// handle, and restarted the cast session for no reason.
+	if st := d.local.Load(); st != nil && db == d.scrapeDBPath {
+		c = d.mergeScrapeSettings(st, c)
+		d.imageBase.Store(orDefaultStr(c.TMDB.ImageBase, config.DefaultTMDBImages))
+		d.scrapeCfg.Store(c)
+		return
+	}
+	if old := d.local.Swap(nil); old != nil {
+		_ = old.Close()
+	}
 	st, err := scrape.Open(db)
 	if err != nil {
 		d.log.Error("local library unavailable", slog.String("path", db), slog.String("err", err.Error()))
-		d.setNote("scrape", i18n.M("本地刮削库不可用：%s", err))
+		d.setNote("scrape", i18n.M(i18n.KeyLibraryUnavailable, err))
 		return
 	}
+	d.scrapeDBPath = db
 	d.local.Store(st)
 	c = d.mergeScrapeSettings(st, c)
 	d.imageBase.Store(orDefaultStr(c.TMDB.ImageBase, config.DefaultTMDBImages))
 	d.scrapeCfg.Store(c)
+	// Join rows that the per-root scanner split across libraries (the same
+	// movie on two disks, a show whose seasons live in two roots).
+	d.safeGo("emby server name", func() { _ = d.EmbyServerName(0) })
+	d.safeGo("merge duplicate items", func() {
+		if n, err := st.MergeDuplicates(); err != nil {
+			d.log.Warn("duplicate merge failed", slog.String("err", err.Error()))
+		} else if n > 0 {
+			d.log.Info("merged duplicate library items", slog.Int("keys", n))
+			d.publishLibrary()
+		}
+	})
 	d.log.Info("local library ready", slog.String("db", db))
+	if c.TMDB.APIKey != "" {
+		d.logoOnce.Do(func() { d.safeGo("logo backfill", func() { d.backfillLogos(st) }) })
+	}
+}
+
+// backfillLogos fills title logos for items indexed before logos were stored.
+func (d *Daemon) backfillLogos(st *scrape.Store) {
+	m, err := d.newMatcher()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	n, err := scrape.BackfillLogos(ctx, st, m, 400)
+	if n > 0 {
+		d.log.Info("logo backfill finished", slog.Int("items", n))
+	}
+	if err != nil && ctx.Err() == nil {
+		d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
+	}
+	if nc, cerr := scrape.BackfillCertifications(ctx, st, m, 400); nc > 0 {
+		d.log.Info("certification backfill finished", slog.Int("items", nc))
+	} else if cerr != nil && ctx.Err() == nil {
+		d.log.Warn("certification backfill stopped", slog.String("err", cerr.Error()))
+	}
+	ny, yerr := scrape.BackfillYears(ctx, st, m, 400)
+	if ny > 0 {
+		d.log.Info("year backfill finished", slog.Int("items", ny))
+	}
+	if yerr != nil && ctx.Err() == nil {
+		d.log.Warn("year backfill stopped", slog.String("err", yerr.Error()))
+	}
+	np, perr := scrape.BackfillPeople(ctx, st, m, 400)
+	if np > 0 {
+		d.log.Info("people backfill finished", slog.Int("items", np))
+	}
+	if perr != nil && ctx.Err() == nil {
+		d.log.Warn("people backfill stopped", slog.String("err", perr.Error()))
+	}
+	nc, cerr := scrape.BackfillCollections(ctx, st, m, 400)
+	if nc > 0 {
+		d.log.Info("collection backfill finished", slog.Int("items", nc))
+	}
+	if cerr != nil && ctx.Err() == nil {
+		d.log.Warn("collection backfill stopped", slog.String("err", cerr.Error()))
+	}
 }
 
 func orDefaultStr(v, def string) string {
@@ -636,41 +1088,162 @@ func (d *Daemon) LocalLibrary() ui.LocalLibrary {
 
 // LocalPlay implements ui.Backend: play a local-library item on this PC and
 // record its progress in SQLite.
-func (d *Daemon) LocalPlay(itemID int64) error {
+func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	it, err := st.GetItem(itemID)
 	if err != nil {
 		return err
 	}
-	paths := scrape.SortedPaths(it.Paths)
+	// A series row points at the folder (and often its cover image). Playing
+	// it must resolve to a concrete episode file, otherwise the player opens
+	// the artwork instead of the video.
+	target := it
+	title := it.Title
+	if it.Kind == scrape.KindSeries {
+		eps, _, err := st.ListItems(scrape.Query{
+			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 5000,
+		})
+		if err != nil {
+			return err
+		}
+		if len(eps) == 0 {
+			return i18n.Errorf(i18n.KeyLibrarySeriesNoEpisodes)
+		}
+		target = &eps[0]
+		if ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
+			target = &ep
+		}
+		if target.Title != "" {
+			title = it.Title + " · " + target.Title
+		}
+	}
+	paths := scrape.SortedPaths(target.Paths)
 	if len(paths) == 0 {
-		return i18n.Errorf("该条目没有可用文件")
+		return i18n.Errorf(i18n.KeyLibraryNoFile)
+	}
+	// A version picked on the detail page must be one of this item's files.
+	if opts.Path != "" {
+		for _, p := range target.Paths {
+			if p == opts.Path {
+				paths = []string{opts.Path}
+				break
+			}
+		}
 	}
 	a := d.curApp.Load()
 	if a == nil {
 		return app.ErrNotConnected
 	}
 	start := 0.0
-	if pos, dur, ok := st.Progress(itemID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
-		start = pos
-	}
-	last := time.Now()
-	return a.PlayLocal(paths, it.Title, start, func(pos, dur float64) {
-		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
-			_ = st.SetProgress(itemID, pos, dur)
-			last = time.Now()
+	if !opts.FromStart {
+		if pos, dur, ok := st.Progress(target.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+			start = pos
 		}
+	}
+	scr := d.startTraktScrobble(st, target, start)
+	d.setScrobble(scr)
+	// Resolve skip markers before playback starts so the intro can be skipped
+	// from the first tick. Failures only disable skipping for this playback.
+	skipCfg := config.SkipConfig{}
+	if cfg := d.config(); cfg != nil {
+		skipCfg = cfg.Playback.Skip
+	}
+	playOpts := app.PlayOptions{}
+	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if markers, rerr := d.buildSkipResolver(st).Resolve(rctx, localSkipTarget(target)); rerr == nil && markers.HasAny() {
+		playOpts.Tracker = skip.NewTracker(markers, skipCfg.AutoIntroOn(), skipCfg.AutoOutroOn())
+	}
+	rcancel()
+	last := time.Now()
+	err = a.PlayLocalWithOptions(fmt.Sprint(target.ID), paths, title, start, opts.Audio, playOpts, func(pos, dur float64) {
+		if scr != nil {
+			scr.progress(pos, dur)
+		}
+		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
+			_ = st.SetProgress(target.ID, pos, dur)
+			last = time.Now()
+			d.publishNowPlaying()
+		}
+	}, func(pos, dur float64) {
+		if scr != nil {
+			scr.progress(pos, dur)
+			scr.finish()
+		}
+		// The session is already cleared, so this tells the bar to hide.
+		d.publishNowPlaying()
 	})
+	if err != nil {
+		d.stopScrobble()
+		err = localPlayError(err)
+	} else {
+		d.publishNowPlaying()
+	}
+	return err
+}
+
+// LocalPlaystate implements ui.Backend: transport controls for local playback
+// (PlayPause | Pause | Resume | Stop | Seek).
+func (d *Daemon) LocalPlaystate(command string, position float64) error {
+	a := d.curApp.Load()
+	if a == nil {
+		return app.ErrNotConnected
+	}
+	err := a.LocalPlaystate(command, position)
+	d.publishNowPlaying()
+	return err
+}
+
+// LocalWatched implements ui.Backend: mark a movie/episode watched (100%
+// progress) or clear its progress; a series marks all its episodes.
+func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return err
+	}
+	if it.Kind == scrape.KindSeries {
+		err = st.SetSeriesWatched(it.LibraryID, it.Key, watched)
+	} else {
+		err = st.SetItemWatched(itemID, watched)
+	}
+	if err == nil {
+		d.traktPushWatched(st, it, watched)
+		if it.Kind == scrape.KindSeries {
+			d.publishLibrary() // all episodes changed
+		} else {
+			d.publishLibrary(itemID)
+		}
+	}
+	return err
+}
+
+// LocalFavorite implements ui.Backend: persist the flag and tell connected
+// shells, so the detail page and the lists settle on the server value.
+func (d *Daemon) LocalFavorite(itemID int64, favorite bool) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if err := st.SetItemFavorite(itemID, favorite); err != nil {
+		return err
+	}
+	d.publishLibrary(itemID)
+	return nil
 }
 
 // LocalStop implements ui.Backend.
 func (d *Daemon) LocalStop() error {
+	d.stopScrobble()
 	if a := d.curApp.Load(); a != nil {
 		a.StopLocal()
 	}
+	d.publishNowPlaying()
 	return nil
 }
 
@@ -680,6 +1253,14 @@ func (d *Daemon) LocalSettings() config.LibraryConfig {
 		return v
 	}
 	return config.LibraryConfig{GenreShelves: true}
+}
+
+// NavSettings implements ui.Backend.
+func (d *Daemon) NavSettings() config.NavConfig {
+	if cfg := d.config(); cfg != nil {
+		return cfg.Nav
+	}
+	return config.NavConfig{}
 }
 
 // LocalImageBase implements ui.Backend.
@@ -694,6 +1275,14 @@ func (d *Daemon) LocalImageBase() string {
 func (d *Daemon) Library() mediaserver.Browser {
 	if a := d.curApp.Load(); a != nil {
 		return a.Library()
+	}
+	return nil
+}
+
+// UserState implements ui.Backend.
+func (d *Daemon) UserState() mediaserver.UserState {
+	if a := d.curApp.Load(); a != nil {
+		return a.UserState()
 	}
 	return nil
 }
@@ -713,14 +1302,27 @@ func (p localPlayer) Play(ids []string, start int, ticks int64) error {
 }
 
 func (p localPlayer) Playstate(cmd remote.PlaystateCommand) error {
+	return p.PlaystateAt(cmd, 0)
+}
+
+func (p localPlayer) PlaystateAt(cmd remote.PlaystateCommand, seekTicks int64) error {
 	a := p.d.curApp.Load()
 	if a == nil {
 		return app.ErrNotConnected
 	}
-	return a.Playstate(cmd)
+	return a.PlaystateAt(cmd, seekTicks)
 }
 
-func (p localPlayer) NowPlaying() *playback.NowPlaying { return nowPlaying(p.d.curApp.Load()) }
+// NowPlaying reports the cast session only: local-library playback has its own
+// accessor (LocalNowPlaying), and ui.Player is the cast façade the agent uses
+// to route transport commands.
+func (p localPlayer) NowPlaying() *playback.NowPlaying {
+	a := p.d.curApp.Load()
+	if a == nil {
+		return nil
+	}
+	return a.NowPlaying()
+}
 
 // iconStyle is the logo style of the applied config. Caller holds d.mu.
 func (d *Daemon) iconStyle() string {
@@ -770,11 +1372,18 @@ func (d *Daemon) Status(lang string) ui.Status {
 	for _, k := range keys {
 		notes = append(notes, d.st.notes[k].In(lang))
 	}
+	navSearch := d.st.navSearch
+	navItems := make([]ui.NavItemStatus, 0, len(d.st.navItems))
+	for _, it := range d.st.navItems {
+		navItems = append(navItems, ui.NavItemStatus{Path: it.Path, On: it.Visible()})
+	}
 	return ui.Status{
+		APIVersion:     ui.APIVersion,
 		Version:        d.opts.Build.Version,
 		Commit:         d.opts.Build.Commit,
 		BuildDate:      d.opts.Build.Date,
 		ConfigPath:     d.opts.ConfigPath,
+		Exe:            d.opts.Exe,
 		State:          d.st.state,
 		Error:          d.st.err.In(lang),
 		Language:       d.st.lang,
@@ -785,6 +1394,18 @@ func (d *Daemon) Status(lang string) ui.Status {
 		EnvOverrides:   config.EnvOverriddenKeys(),
 		Icon:           d.iconStyle(),
 		Theme:          d.st.theme,
+		Nav:            d.st.nav,
+		NavStart:       d.st.navStart,
+		NavSearch:      &navSearch,
+		NavGenres:      d.st.navGenres,
+		NavItems:       navItems,
+		TopFade:        d.st.topFade,
+		Ambient:        d.st.ambient,
+		Backdrop:       d.st.backdrop,
+		Font:           d.st.font,
+		ImageCache:     d.st.imageCache,
+		ImageCacheDays: d.st.imageCacheDays,
+		Emby:           embyStatus(d.curApp.Load()),
 		Connected:      a != nil && a.Library() != nil,
 		Local:          d.local.Load() != nil,
 		LocalItems:     localItems,

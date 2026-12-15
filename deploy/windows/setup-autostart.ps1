@@ -40,11 +40,16 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$RunKey    = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$ValueName = 'MeowFlixEmby'
+$RunKey          = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$ValueName       = 'MeowFlix'
+$LegacyValueName = 'MeowFlixEmby'
 $LauncherName = 'meowflix-autostart.vbs'
 
 function Get-LauncherPath {
+    Join-Path $env:LOCALAPPDATA "MeowFlix\$LauncherName"
+}
+
+function Get-LegacyLauncherPath {
     Join-Path $env:LOCALAPPDATA "MeowFlixEmby\$LauncherName"
 }
 
@@ -55,15 +60,23 @@ switch ($Action) {
             Write-Host "autostart: ENABLED"
             Write-Host "  command: $existing"
         } else {
-            Write-Host "autostart: not configured"
+            $legacy = (Get-ItemProperty -Path $RunKey -Name $LegacyValueName -ErrorAction SilentlyContinue).$LegacyValueName
+            if ($legacy) {
+                Write-Host "autostart: ENABLED (pre-rename entry)"
+                Write-Host "  command: $legacy"
+            } else {
+                Write-Host "autostart: not configured"
+            }
         }
         break
     }
 
     'uninstall' {
         Remove-ItemProperty -Path $RunKey -Name $ValueName -ErrorAction SilentlyContinue
-        $launcher = Get-LauncherPath
-        if (Test-Path $launcher) { Remove-Item $launcher -Force }
+        Remove-ItemProperty -Path $RunKey -Name $LegacyValueName -ErrorAction SilentlyContinue
+        foreach ($launcher in @((Get-LauncherPath), (Get-LegacyLauncherPath))) {
+            if (Test-Path $launcher) { Remove-Item $launcher -Force }
+        }
         Write-Host "autostart removed."
         break
     }
@@ -76,6 +89,11 @@ switch ($Action) {
         if (-not $Config) { $Config = Join-Path (Split-Path $Exe -Parent) 'meowflix.yaml' }
         if (-not (Test-Path $Config)) { Write-Warning "config not found at '$Config' — it must exist at login." }
         else { $Config = (Resolve-Path $Config).Path }
+
+        # Drop the pre-rename entry so both launchers cannot start at login.
+        Remove-ItemProperty -Path $RunKey -Name $LegacyValueName -ErrorAction SilentlyContinue
+        $legacyLauncher = Get-LegacyLauncherPath
+        if (Test-Path $legacyLauncher) { Remove-Item $legacyLauncher -Force }
 
         if ($ShowWindow) {
             # Run the exe directly; a console window will be visible.

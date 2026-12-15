@@ -3,8 +3,8 @@
 # copied to dist/nfpm/meowflix: nfpm expands env vars in arch/version but not
 # in content paths, hence the fixed staging path.
 #   PKG_VERSION  package version without the leading "v", "-" replaced by "~"
-#                (e.g. 1.0.2.0725 or 1.3.0~rc.1; "~" sorts before the release
-#                in both dpkg and rpm)
+#                (e.g. 1.7.0.20261213 or 1.3.0~rc.1; "~" sorts before the
+#                release in both dpkg and rpm)
 #   PKG_ARCH     amd64 | arm64 (nfpm maps it to x86_64 / aarch64 for rpm)
 #
 #   cp meowflix dist/nfpm/meowflix
@@ -27,9 +27,27 @@ description: |
   (mpv / VLC / MPC-HC / PotPlayer) and reports progress back to the server.
   No userscript and no server changes needed.
 
+# The Flutter shell needs GTK 3 at run time; without it the daemon silently
+# falls back to the embedded page. Package names differ between dpkg and rpm.
+depends:
+  - libgtk-3-0
+  - liblzma5
+overrides:
+  rpm:
+    depends:
+      - gtk3
+      - xz-libs
+
 contents:
   - src: dist/nfpm/meowflix
     dst: /usr/bin/meowflix
+    file_info:
+      mode: 0755
+  # Flutter shell: dist/nfpm/ui/ui-<tag>/ is laid down next to the binary's
+  # system install directory so the launcher finds it (migration plan 6.1).
+  - src: dist/nfpm/ui
+    dst: /usr/lib/meowflix
+    type: tree
     file_info:
       mode: 0755
   - src: packaging/linux/meowflix.service

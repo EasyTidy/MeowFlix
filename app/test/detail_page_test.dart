@@ -1,0 +1,249 @@
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meowflix_ui/core/api/api_client.dart';
+import 'package:meowflix_ui/core/i18n/i18n.dart';
+import 'package:meowflix_ui/core/image/image_cache.dart' as app;
+import 'package:meowflix_ui/core/models/media.dart';
+import 'package:meowflix_ui/core/providers.dart';
+import 'package:meowflix_ui/core/source/media_source.dart';
+import 'package:meowflix_ui/core/theme/tokens.dart';
+import 'package:meowflix_ui/features/detail/detail_page.dart';
+
+const _series = MediaDetail(
+  item: MediaItem(
+    id: '7',
+    title: '示例剧',
+    type: 'series',
+    year: 2020,
+    overview: '一句简介',
+    rating: 8.1,
+    runtimeMinutes: 45,
+    status: 'Continuing',
+    genres: ['剧情'],
+    people: [
+      MediaPerson(name: '张三', role: '导演'),
+    ],
+    paths: ['D:\\Shows\\Demo'],
+  ),
+  episodes: [
+    MediaItem(id: '11', title: '试播集', type: 'episode', season: 1, episode: 1),
+    MediaItem(
+      id: '12',
+      title: '第二集',
+      type: 'episode',
+      season: 1,
+      episode: 2,
+      played: true,
+    ),
+    MediaItem(
+      id: '21',
+      title: '第二季首集',
+      type: 'episode',
+      season: 2,
+      episode: 1,
+    ),
+  ],
+);
+
+class _DetailSource extends EmptyMediaSource {
+  _DetailSource(this.result);
+
+  final MediaDetail? result;
+  final List<String> played = [];
+  final List<String> choices = [];
+  final List<String> watched = [];
+  final List<String> favorites = [];
+
+  @override
+  Future<MediaDetail?> detail(String id) async => result;
+
+  @override
+  Future<void> play(
+    String id, {
+    bool fromStart = false,
+    String? path,
+    int audio = 0,
+  }) async {
+    played.add('$id/$fromStart');
+    choices.add('${path ?? ''}/$audio');
+  }
+
+  @override
+  Future<MediaInfo> mediaInfo(String id, {String? path}) async {
+    return const MediaInfo(
+      file: 'D:\\Shows\\Demo\\E01.mkv',
+      versions: [
+        MediaVersion(path: 'D:\\Shows\\Demo\\E01.mkv', name: 'E01'),
+        MediaVersion(path: 'D:\\Shows\\Demo\\E01.1080p.mkv', name: 'E01 1080p'),
+      ],
+      audio: [
+        AudioTrack(id: 1, index: 1, codec: 'aac', channels: 2, language: 'eng'),
+        AudioTrack(id: 2, index: 2, codec: 'eac3', channels: 6, language: 'chi', defaultTrack: true),
+      ],
+      chapters: [
+        MediaChapter(start: 0, title: '开场'),
+        MediaChapter(start: 600, title: '第二幕'),
+      ],
+      probeOk: true,
+    );
+  }
+
+  @override
+  Future<void> setWatched(String id, bool watched) async {
+    this.watched.add('$id/$watched');
+  }
+
+  @override
+  Future<void> setFavorite(String id, bool favorite) async {
+    favorites.add('$id/$favorite');
+  }
+
+  @override
+  Uri imageUrl(ImageRef ref, {int? width}) =>
+      Uri.parse('http://test/${ref.path}');
+}
+
+/// No bytes, so the page paints its placeholder tiles instead of dialling out.
+class _EmptyCache extends app.ImageCache {
+  _EmptyCache() : super(ApiClient(baseUrl: 'http://test/', language: 'zh'));
+
+  @override
+  Future<Uint8List?> load(Uri uri) async => null;
+}
+
+Future<_DetailSource> _pump(WidgetTester tester) async {
+  final source = _DetailSource(_series);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        mediaSourceProvider.overrideWithValue(source),
+        app.imageCacheProvider.overrideWithValue(_EmptyCache()),
+        i18nProvider.overrideWithValue(I18n('zh')),
+      ],
+      child: MaterialApp(
+        theme: meowTheme(MeowTheme.darkWarm),
+        // Scaffold supplies the Material ancestor the ink wells and the
+        // selectable file paths need.
+        home: const Scaffold(body: DetailPage(id: '7')),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return source;
+}
+
+void main() {
+  testWidgets('renders the item, the cast and the first unwatched season',
+      (tester) async {
+    await _pump(tester);
+
+    expect(find.text('示例剧'), findsOneWidget);
+    expect(find.text('2020'), findsOneWidget);
+    expect(find.text('45 分钟'), findsOneWidget);
+    expect(find.text('Continuing'), findsOneWidget);
+    expect(find.text('剧情'), findsOneWidget);
+    expect(find.text('一句简介'), findsOneWidget);
+    // Cast and files sections come from the detail endpoint.
+    expect(find.text('演职员'), findsOneWidget);
+    expect(find.text('张三'), findsOneWidget);
+    expect(find.text('文件'), findsOneWidget);
+    expect(find.text('D:\\Shows\\Demo'), findsOneWidget);
+    // Season 1 has the first unwatched episode, so it is the one shown.
+    expect(find.text('第 1 季'), findsOneWidget);
+    expect(find.text('第 2 季'), findsOneWidget);
+    expect(find.text('试播集'), findsOneWidget);
+    expect(find.text('第二集'), findsOneWidget);
+    expect(find.text('第二季首集'), findsNothing);
+  });
+
+  testWidgets('switching season swaps the episode list', (tester) async {
+    await _pump(tester);
+
+    // The media-options block above the seasons can push it out of the
+    // 600px test viewport.
+    await tester.ensureVisible(find.text('第 2 季'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第 2 季'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('第二季首集'), findsOneWidget);
+    expect(find.text('试播集'), findsNothing);
+  });
+
+  testWidgets('the play button asks the source to play the series',
+      (tester) async {
+    final source = await _pump(tester);
+
+    await tester.tap(find.text('播放'));
+    await tester.pumpAndSettle();
+
+    expect(source.played, ['7/true']);
+  });
+
+  testWidgets('shows file versions, audio tracks and chapters',
+      (tester) async {
+    await _pump(tester);
+
+    expect(find.text('版本'), findsOneWidget);
+    // The version control is a dropdown; the first version is selected.
+    expect(find.text('E01'), findsOneWidget);
+    await tester.tap(find.text('E01'));
+    await tester.pumpAndSettle();
+    expect(find.text('E01 1080p'), findsOneWidget);
+    expect(find.text('音频'), findsOneWidget);
+    expect(find.text('章节'), findsOneWidget);
+    expect(find.text('开场'), findsOneWidget);
+  });
+
+  testWidgets('the chosen file version is sent with the hero play',
+      (tester) async {
+    final source = await _pump(tester);
+
+    await tester.tap(find.text('E01'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('E01 1080p'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('播放'));
+    await tester.pumpAndSettle();
+
+    expect(source.choices.last, 'D:\\Shows\\Demo\\E01.1080p.mkv/0');
+  });
+
+  testWidgets('watched and favorite buttons update optimistically',
+      (tester) async {
+    final source = await _pump(tester);
+
+    await tester.tap(find.text('标记已看'));
+    await tester.pumpAndSettle();
+    expect(source.watched, ['7/true']);
+    expect(find.text('标记未看'), findsOneWidget);
+
+    await tester.tap(find.text('收藏'));
+    await tester.pumpAndSettle();
+    expect(source.favorites, ['7/true']);
+    expect(find.text('取消收藏'), findsOneWidget);
+  });
+
+  testWidgets('a missing item shows the not-found message', (tester) async {
+    final source = _DetailSource(null);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          mediaSourceProvider.overrideWithValue(source),
+          app.imageCacheProvider.overrideWithValue(_EmptyCache()),
+          i18nProvider.overrideWithValue(I18n('zh')),
+        ],
+        child: MaterialApp(
+          theme: meowTheme(MeowTheme.darkWarm),
+          home: const Scaffold(body: DetailPage(id: '404')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('这个条目已经不存在'), findsOneWidget);
+  });
+}

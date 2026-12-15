@@ -5,19 +5,21 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
-type countingMatcher struct {
+type nfoTestMatcher struct {
 	fakeMatcher
-	searchCalls int
+	searchCalls atomic.Int32
 	movieErr    error
 	tvErr       error
 	onSearch    func()
 }
 
-func (c *countingMatcher) SearchMovie(ctx context.Context, q string, year int) ([]SearchResult, error) {
-	c.searchCalls++
+func (c *nfoTestMatcher) SearchMovie(ctx context.Context, q string, year int) ([]SearchResult, error) {
+	c.searchCalls.Add(1)
 	if c.onSearch != nil {
 		c.onSearch()
 	}
@@ -27,8 +29,8 @@ func (c *countingMatcher) SearchMovie(ctx context.Context, q string, year int) (
 	return c.fakeMatcher.SearchMovie(ctx, q, year)
 }
 
-func (c *countingMatcher) SearchTV(ctx context.Context, q string, year int) ([]SearchResult, error) {
-	c.searchCalls++
+func (c *nfoTestMatcher) SearchTV(ctx context.Context, q string, year int) ([]SearchResult, error) {
+	c.searchCalls.Add(1)
 	if c.onSearch != nil {
 		c.onSearch()
 	}
@@ -75,7 +77,7 @@ func TestEngineReusesLocalNFOByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	m := &countingMatcher{
+	m := &nfoTestMatcher{
 		fakeMatcher: fakeMatcher{
 			movieHits: []SearchResult{{ID: 27205, Title: "Inception", ReleaseDate: "2010-07-15"}},
 			tvHits:    []SearchResult{{ID: 999, Name: "九门", FirstAirDate: "2026-07-29"}},
@@ -85,8 +87,8 @@ func TestEngineReusesLocalNFOByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.searchCalls != 0 {
-		t.Fatalf("TMDB search called %d times, want 0 when NFO is reused", m.searchCalls)
+	if got := m.searchCalls.Load(); got != 0 {
+		t.Fatalf("TMDB search called %d times, want 0 when NFO is reused", got)
 	}
 	if res.Run.Matched != 3 || res.Run.Total != 3 {
 		t.Fatalf("run = %+v", res.Run)
@@ -120,13 +122,13 @@ func TestEngineNFOReuseCanBeDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	m := &countingMatcher{fakeMatcher: fakeMatcher{
+	m := &nfoTestMatcher{fakeMatcher: fakeMatcher{
 		movieHits: []SearchResult{{ID: 27205, Title: "Inception", ReleaseDate: "2010-07-15"}},
 	}}
 	if _, err := (&Engine{Store: st}).Run(context.Background(), RunOptions{Root: root, Matcher: m, NoNFOReuse: true}); err != nil {
 		t.Fatal(err)
 	}
-	if m.searchCalls == 0 {
+	if m.searchCalls.Load() == 0 {
 		t.Fatal("expected TMDB lookup when NFO reuse is disabled")
 	}
 	movies, _, _ := st.ListItems(Query{Kind: KindMovie})
@@ -144,19 +146,24 @@ func TestEngineIndexesLocallyBeforeMatching(t *testing.T) {
 	}
 	defer st.Close()
 	var phases []string
+	var mu sync.Mutex
 	sawLocalDuringMatch := false
-	m := &countingMatcher{
+	m := &nfoTestMatcher{
 		fakeMatcher: fakeMatcher{movieHits: []SearchResult{{ID: 27205, Title: "Inception", ReleaseDate: "2010-07-15"}}},
 		onSearch: func() {
 			items, _, _ := st.ListItems(Query{Kind: KindMovie})
 			if len(items) == 1 && items[0].Title == "Inception" && items[0].State == MatchUnmatched {
+				mu.Lock()
 				sawLocalDuringMatch = true
+				mu.Unlock()
 			}
 		},
 	}
 	_, err = (&Engine{Store: st}).Run(context.Background(), RunOptions{
 		Root: root, Matcher: m,
 		Progress: func(p Progress) {
+			mu.Lock()
+			defer mu.Unlock()
 			if len(phases) == 0 || phases[len(phases)-1] != p.Phase {
 				phases = append(phases, p.Phase)
 			}
@@ -165,10 +172,13 @@ func TestEngineIndexesLocallyBeforeMatching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !sawLocalDuringMatch {
+	mu.Lock()
+	saw := sawLocalDuringMatch
+	mu.Unlock()
+	if !saw {
 		t.Fatal("local item was not stored before TMDB matching started")
 	}
-	wantOrder := []string{"scan", "index", "match"}
+	wantOrder := []string{"scan", "match"}
 	if len(phases) < len(wantOrder) {
 		t.Fatalf("phases = %v", phases)
 	}
@@ -181,28 +191,29 @@ func TestEngineIndexesLocallyBeforeMatching(t *testing.T) {
 
 func TestEngineStopsMatchingAfterConsecutiveNetworkErrors(t *testing.T) {
 	root := t.TempDir()
-	touch(t, filepath.Join(root, "A (2001)", "A.2001.mkv"))
-	touch(t, filepath.Join(root, "B (2002)", "B.2002.mkv"))
-	touch(t, filepath.Join(root, "C (2003)", "C.2003.mkv"))
+	for _, name := range []string{"A (2001)", "B (2002)", "C (2003)", "D (2004)", "E (2005)", "F (2006)", "G (2007)", "H (2008)"} {
+		touch(t, filepath.Join(root, name, name+".mkv"))
+	}
 	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	m := &countingMatcher{movieErr: errors.New("dial tcp: i/o timeout")}
+	m := &nfoTestMatcher{movieErr: errors.New("dial tcp: i/o timeout")}
 	res, err := (&Engine{Store: st}).Run(context.Background(), RunOptions{Root: root, Matcher: m})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.searchCalls != 2 {
-		t.Fatalf("search calls = %d, want 2 (abort after two consecutive failures)", m.searchCalls)
+	calls := int(m.searchCalls.Load())
+	if calls == 0 || calls > matchWorkers {
+		t.Fatalf("search calls = %d, want at most %d (abort after consecutive failures)", calls, matchWorkers)
 	}
 	if res.Warning == "" || res.Run.Status != "done" {
 		t.Fatalf("run = %+v warning = %q", res.Run, res.Warning)
 	}
 	movies, _, _ := st.ListItems(Query{Kind: KindMovie})
-	if len(movies) != 3 {
-		t.Fatalf("local index should keep all 3 movies, got %d", len(movies))
+	if len(movies) != 8 {
+		t.Fatalf("local index should keep all 8 movies, got %d", len(movies))
 	}
 }
 

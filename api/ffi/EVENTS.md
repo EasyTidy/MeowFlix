@@ -89,6 +89,11 @@ again.
 }
 ```
 
+The `scan` phase also reports `dirs` (folders read so far) and `empty_dirs`
+(folders with no video files below them; they are excluded from the index).
+During that phase `total` is 0 until the walk finishes, so treat the progress
+as indeterminate.
+
 Progress events are throttled to about one per second; the final event has
 `running: false` and `error` set when the scan failed or was cancelled.
 

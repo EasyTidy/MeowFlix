@@ -43,6 +43,7 @@ server:
 
 ```yaml
 server:
+  enabled: true                           # Emby casting plugin; local library works when false
   type: emby                              # emby | jellyfin
   address: https://emby.example.com       # Required — must start with http:// or https://
   username: alice
@@ -151,9 +152,18 @@ log:
 ui:
   enabled: true
   listen: 127.0.0.1:18096      # loopback addresses only
-  theme: auto                  # auto (follow the system) | light | dark
+  theme: dark_gold             # dark_gold (default) | dark_warm | light_full | light_warm | oled
   language: auto               # auto (follow the system) | zh | en
+  image_cache: true            # cache posters/stills on disk between launches
+  image_cache_days: 30         # entry lifetime in days; renewed silently near expiry
 ```
+
+The desktop shell stores artwork in `<config dir>/cache/images` in a private
+container (`.mfc`), so other programs do not recognise it as an image. An entry
+that is read within the last 7 days of its lifetime is renewed automatically;
+entries that lapse while the app is closed are deleted on the next launch and
+downloaded again when first needed. Setting `image_cache: false` turns the disk
+cache off (the in-memory cache stays active).
 
 The settings page has two entry points:
 
@@ -174,6 +184,10 @@ edit the raw file.
 
 The page has a light and a dark theme, set by `ui.theme` (default: follow the system) or
 under "界面与托盘"; the ◐ button at the top right switches it for the current window.
+
+The navigation layout is set by `ui.nav`: `top` (default) keeps the original header bar,
+while `side` moves it into a left rail. The side rail also adds a "Library settings"
+shortcut that opens the 媒体库 tab of the settings page directly.
 
 The language is set by `ui.language` (default: follow the system), Chinese or English, and
 applies to the settings page, the library and the tray menu; the 文/A button at the top right
@@ -230,11 +244,14 @@ Origin checks), so other devices on the LAN cannot reach it.
 library:
   genre_shelves: true      # show genre chips and shelves
   genre_rows: []           # explicit genres; empty picks the most common ones, e.g. [Action, Drama]
+  ambient: follow          # artwork tint: follow = sample the poster, dark, light
+  nav_genres: []           # side-rail genre shortcuts; empty hides them, e.g. [Drama, Action]
 ```
 
 Genres come from TMDB and are stored in SQLite during scraping; turning the shelves off
-keeps the data, so switching back on does not need a rescan. The "资源库" section on the
-settings page toggles it and takes effect immediately.
+keeps the data, so switching back on does not need a rescan. `ambient` controls the colour
+the home artwork fades into: `follow` samples the poster's main colour, `dark` and `light`
+always use a fixed scheme. The settings page ("Settings → Home background") edits it.
 
 **Library folders and scraper options live in SQLite (like tinyMediaManager).** The
 "媒体库" tab on the settings page adds/edits/removes media folders (name, path, kind,
@@ -315,6 +332,10 @@ scrape:
     language: zh-CN
   write_nfo: true           # write Emby/Jellyfin/Kodi compatible .nfo files
   download_images: true     # download poster / fanart / episode stills
+  reuse_nfo: true           # reuse metadata from existing local .nfo files (default on)
+  proxy:
+    mode: system            # system | none | http | socks5
+    url: ""                 # proxy address for http / socks5, e.g. 127.0.0.1:7890
   roots:
     - path: Z:\Movies       # local disk or a mounted cloud-drive path
       kind: auto             # auto | movies | tv
@@ -327,6 +348,14 @@ matching uses title similarity plus year; low-confidence hits are marked
 `failed` instead of writing wrong data. Results live in SQLite (`libraries`,
 `items`, `scrape_runs`) and a rescan replaces the library atomically.
 
+The scan publishes locally parsed titles to SQLite before TMDB matching starts,
+so the library is usable while matching runs or when the network is unavailable.
+Existing NFO files (movie `<file>.nfo`/`movie.nfo`, series `tvshow.nfo`, episode
+`<episode>.nfo`) are reused by default (`reuse_nfo: true`) and skip TMDB lookups.
+`proxy.mode` supports `system` (Windows system proxy, macOS system proxy, else
+`HTTP_PROXY`/`HTTPS_PROXY`), `none` (direct), `http` and `socks5`. After
+repeated network failures TMDB matching stops early and keeps the local index.
+
 Command line for now (the settings page entry and the shared DLL follow):
 
 ```bash
@@ -336,6 +365,8 @@ meowflix scrape -config meowflix.yaml -library 2           # one library by id
 meowflix scrape -config meowflix.yaml -root "Z:\Movies" -json
 meowflix scrape -config meowflix.yaml -no-match            # index only
 meowflix scrape -config meowflix.yaml -tmdb-key KEY -tmdb-api URL -tmdb-image URL
+meowflix scrape -config meowflix.yaml -proxy-mode http -proxy-url 127.0.0.1:7890
+meowflix scrape -config meowflix.yaml -no-nfo-reuse     # ignore local .nfo files
                                                           # override TMDB for this run
 ```
 

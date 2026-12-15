@@ -87,6 +87,7 @@ func (e *Engine) Resolve(item *mediaserver.MediaItem, urls mediaserver.URLBuilde
 	// Subtitle selection: external subtitles only make sense for HTTP playback.
 	sub := SelectSubtitle(src.Streams, cfg.SubtitlePriority, d.MountDisk)
 	d.SubIndex = sub.InnerIndex
+	d.SubEmbyIndex = sub.EmbyIndex
 	if sub.External != nil && !d.MountDisk {
 		d.SubFile = urls.SubtitleURL(item, src, sub.External)
 	}
@@ -96,12 +97,8 @@ func (e *Engine) Resolve(item *mediaserver.MediaItem, urls mediaserver.URLBuilde
 
 // translatable reports whether serverPath starts with any configured src prefix.
 func translatable(serverPath string, maps []PathMap) bool {
-	for _, m := range maps {
-		if m.Src != "" && strings.HasPrefix(serverPath, m.Src) {
-			return true
-		}
-	}
-	return false
+	_, _, ok := bestMap(serverPath, maps)
+	return ok
 }
 
 // hostMatches reports whether the URL's host (or the whole URL) contains any

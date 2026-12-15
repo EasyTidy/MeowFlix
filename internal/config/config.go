@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
 )
 
 // ServerType identifies the media server flavour.
@@ -34,17 +37,104 @@ type Config struct {
 	Version  VersionConfig  `yaml:"version" json:"version"`
 	Log      LogConfig      `yaml:"log" json:"log"`
 	UI       UIConfig       `yaml:"ui" json:"ui"`
+	Nav      NavConfig      `yaml:"nav" json:"nav"`
 	Tray     TrayConfig     `yaml:"tray" json:"tray"`
 	Update   UpdateConfig   `yaml:"update" json:"update"`
 	Scrape   ScrapeConfig   `yaml:"scrape" json:"scrape"`
 	Library  LibraryConfig  `yaml:"library" json:"library"`
+	Agent    AgentConfig    `yaml:"agent" json:"agent"`
 }
+
+// AgentConfig is the AI agent surface. Read-only endpoints are always on;
+// playback is opt-in. LAN is off until explicitly configured.
+type AgentConfig struct {
+	Playback AgentPlaybackConfig `yaml:"playback" json:"playback"`
+	LAN      AgentLANConfig      `yaml:"lan" json:"lan"`
+	Skills   AgentSkillsConfig   `yaml:"skills" json:"skills"`
+}
+
+// AgentSkillsConfig gates the Agent Skills installer. It is off by default:
+// until it is on, the settings page neither lists nor writes into the
+// assistants' home directories.
+type AgentSkillsConfig struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
+}
+
+// AgentPlaybackConfig gates the agent's playback tools.
+type AgentPlaybackConfig struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
+}
+
+// AgentLANConfig configures the optional LAN listener that exposes the same
+// agent handlers plus MCP over streamable HTTP. It is independent of the
+// loopback settings page and uses its own token and Origin allow-list.
+type AgentLANConfig struct {
+	Enabled        bool     `yaml:"enabled" json:"enabled"`
+	Listen         string   `yaml:"listen" json:"listen"`
+	Token          string   `yaml:"token" json:"token"`
+	TLSCert        string   `yaml:"tls_cert" json:"tls_cert"`
+	TLSKey         string   `yaml:"tls_key" json:"tls_key"`
+	AllowPlayback  bool     `yaml:"allow_playback" json:"allow_playback"`
+	AllowedOrigins []string `yaml:"allowed_origins" json:"allowed_origins"`
+}
+
+// Validate checks listen/token requirements and TLS pairing. Unlike the
+// settings page, listen may bind a non-loopback address.
+func (a AgentLANConfig) Validate() error {
+	if !a.Enabled {
+		return nil
+	}
+	if a.Listen == "" {
+		return i18n.Errorf(i18n.KeyConfigAgentLANListen)
+	}
+	if a.Token == "" {
+		return i18n.Errorf(i18n.KeyConfigAgentLANToken)
+	}
+	if (a.TLSCert == "") != (a.TLSKey == "") {
+		return i18n.Errorf(i18n.KeyConfigAgentLANTLSPair)
+	}
+	return nil
+}
+
+// Validate checks the agent section on its own.
+func (a AgentConfig) Validate() error { return a.LAN.Validate() }
 
 // LibraryConfig controls how the local library homepage is laid out.
 type LibraryConfig struct {
 	GenreShelves bool     `yaml:"genre_shelves" json:"genre_shelves"`
 	GenreRows    []string `yaml:"genre_rows" json:"genre_rows"` // empty = pick the most common genres
+	// Shelves is the ordered home-shelf list. Empty means the default order
+	// (continue → recent → favorites → collections → genre → top). The old
+	// genre_shelves / genre_rows keys are still read and mapped when Shelves is
+	// absent.
+	Shelves []ShelfConfig `yaml:"shelves" json:"shelves"`
+	// Ambient selects the colour the home artwork fades into: follow (sample
+	// the artwork's dominant colour) or theme (the page's own colours). The
+	// older dark/light values are still accepted as theme.
+	Ambient string `yaml:"ambient" json:"ambient"`
+	// NavGenres lists the genre shortcuts shown in the side navigation.
+	// Empty (the default) keeps that section hidden.
+	NavGenres []string `yaml:"nav_genres" json:"nav_genres"`
+	// TopFade fades the local-home header into the artwork. Off uses a solid
+	// header instead.
+	TopFade bool `yaml:"top_fade" json:"top_fade"`
 }
+
+// ShelfConfig is one home shelf: its kind, the genre for a genre shelf and an
+// optional per-row item limit. Enabled is a pointer so a missing key means
+// "shown": only an explicit enabled: false hides the shelf.
+type ShelfConfig struct {
+	Kind    string `yaml:"kind" json:"kind"` // continue|recent|favorites|collections|genre|top
+	Genre   string `yaml:"genre,omitempty" json:"genre,omitempty"`
+	Limit   int    `yaml:"limit,omitempty" json:"limit,omitempty"`
+	Enabled *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+}
+
+// IsEnabled reports whether the shelf should be rendered on the home page.
+func (s ShelfConfig) IsEnabled() bool { return s.Enabled == nil || *s.Enabled }
+
+// ShelfKinds are the shelf kinds a config may name.
+var ShelfKinds = []string{"continue", "recent", "favorites", "collections", "genre", "top"}
 
 // Validate checks the library section on its own.
 func (l LibraryConfig) Validate() error {
@@ -52,6 +142,22 @@ func (l LibraryConfig) Validate() error {
 		if strings.TrimSpace(g) == "" {
 			return fmt.Errorf("library.genre_rows[%d] is empty", i)
 		}
+	}
+	for i, s := range l.Shelves {
+		if !slices.Contains(ShelfKinds, s.Kind) {
+			return fmt.Errorf("library.shelves[%d].kind must be one of %s, got %q", i, strings.Join(ShelfKinds, "|"), s.Kind)
+		}
+		if s.Kind == "genre" && strings.TrimSpace(s.Genre) == "" {
+			return fmt.Errorf("library.shelves[%d] (genre) needs a genre name", i)
+		}
+		if s.Limit < 0 {
+			return fmt.Errorf("library.shelves[%d].limit must be >= 0", i)
+		}
+	}
+	switch l.Ambient {
+	case "", "follow", "theme", "dark", "light":
+	default:
+		return fmt.Errorf("library.ambient must be follow or theme")
 	}
 	return nil
 }
@@ -139,13 +245,138 @@ type UIConfig struct {
 	Theme   string `yaml:"theme" json:"theme"`   // auto | light | dark; empty = auto
 	// Language of the settings page and tray menu: auto (system) | zh | en.
 	Language string `yaml:"language" json:"language"`
+	// Nav is the navigation layout: top (default) or side.
+	Nav string `yaml:"nav" json:"nav"`
+	// Shell selects the desktop interface: auto (use the Flutter shell when
+	// it is installed) | flutter | web (always the embedded page). It is the
+	// rollout switch for the UI migration; see docs/zh-CN/06-flutter-ui-migration.md.
+	Shell string `yaml:"shell" json:"shell"`
+	// Backdrop selects the desktop window material: off (solid paper, the
+	// default) or mica (Windows 11 22H2+; ignored elsewhere).
+	Backdrop string `yaml:"backdrop" json:"backdrop"`
+	// Font selects the desktop shell font. Only the Windows shell honours it;
+	// other platforms keep their native stack. Empty = the bundled Source Han
+	// Sans (思源黑体 / Noto Sans SC); otherwise one of Fonts (a system family).
+	Font string `yaml:"font" json:"font"`
+	// ImageCache keeps posters and stills on disk between launches so the
+	// shell does not re-download them every time. ImageCacheDays is the entry
+	// lifetime in days; an entry read near its expiry is renewed silently.
+	ImageCache     bool `yaml:"image_cache" json:"image_cache"`
+	ImageCacheDays int  `yaml:"image_cache_days" json:"image_cache_days"`
 }
 
-// Languages are the ui.language values; "auto" follows the system.
-var Languages = []string{"auto", "zh", "en"}
+// Shells are the ui.shell values.
+var Shells = []string{"auto", "flutter", "web"}
 
-// Themes are the settings page color themes; "auto" follows the system.
-var Themes = []string{"auto", "light", "dark"}
+// Backdrops are the ui.backdrop values.
+var Backdrops = []string{"off", "mica"}
+
+// Fonts are the ui.font values the Windows shell offers as system fonts.
+// The bundled Source Han Sans is the default and is selected by leaving
+// ui.font empty.
+var Fonts = []string{"microsoft_yahei", "simsun", "simhei", "dengxian", "kaiti", "fangsong"}
+
+// Image cache defaults: one month, renewed silently near expiry.
+const (
+	DefaultImageCacheDays = 30
+	MaxImageCacheDays     = 3650
+)
+
+// languageTag accepts "auto" or a BCP-47 style tag: zh, en, ja, zh-CN, pt-BR.
+// The daemon itself only ships Chinese and English copy, but the settings page
+// may provide more, so the config must not reject a tag the UI already speaks.
+var languageTag = regexp.MustCompile(`^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$`)
+
+// Themes are the four fixed ui.theme colour schemes. The pre-four-scheme
+// auto/light/dark values are still accepted so an existing config keeps
+// working; the UIs map them to the closest scheme.
+var Themes = []string{"dark_gold", "dark_warm", "light_full", "light_warm", "oled"}
+
+var legacyThemes = []string{"auto", "light", "dark"}
+
+// Navs are the ui.nav layouts; top is the original header bar.
+var Navs = []string{"top", "side"}
+
+// NavConfig is the navigation bar's layout and entries. It has its own section
+// so the nav settings tab and the general tab never hold the same section:
+// two tabs writing one section would collide on the config revision.
+type NavConfig struct {
+	// Position is where the navigation sits: top (default) or side. It
+	// replaces ui.nav, which is still read while this is empty.
+	Position string `yaml:"position" json:"position"`
+	// Start is the side rail's state at launch: expanded (default) or
+	// collapsed.
+	Start string `yaml:"start" json:"start"`
+	// Search keeps the search field at the top of the rail. When it is off
+	// the search entry moves back into the item list.
+	Search *bool `yaml:"search,omitempty" json:"search,omitempty"`
+	// Genres are the genre shortcuts shown under the rail's type section, in
+	// order. It replaces library.nav_genres.
+	Genres []string `yaml:"genres" json:"genres"`
+	// Items are the rail's entries in order. An entry that is not listed is
+	// appended in its default position; `on: false` hides it.
+	Items []NavItemConfig `yaml:"items" json:"items"`
+}
+
+// NavItemConfig is one side-rail entry. On is a pointer so a missing key means
+// "shown".
+type NavItemConfig struct {
+	Path string `yaml:"path" json:"path"`
+	On   *bool  `yaml:"on,omitempty" json:"on,omitempty"`
+}
+
+// NavStarts are the nav.start values.
+var NavStarts = []string{"expanded", "collapsed"}
+
+// NavItemPaths are the entries nav.items may hold, in their default order.
+// Home is always first and Settings always last, so neither is listed; the
+// search entry follows nav.search instead of the list.
+var NavItemPaths = []string{"/recent", "/movies", "/tv", "/collections"}
+
+// DefaultNavItems is the rail order used when nav.items is empty.
+func DefaultNavItems() []NavItemConfig {
+	out := make([]NavItemConfig, 0, len(NavItemPaths))
+	for _, p := range NavItemPaths {
+		out = append(out, NavItemConfig{Path: p})
+	}
+	return out
+}
+
+// NavItems returns the configured entries, or the default order when the key
+// is absent (an older config, or a user who never opened the nav settings).
+func (n NavConfig) NavItems() []NavItemConfig {
+	if len(n.Items) == 0 {
+		return DefaultNavItems()
+	}
+	return n.Items
+}
+
+// SearchShown reports whether the rail's search field is on (the default).
+func (n NavConfig) SearchShown() bool { return n.Search == nil || *n.Search }
+
+// Visible reports whether an entry should be rendered.
+func (i NavItemConfig) Visible() bool { return i.On == nil || *i.On }
+
+// Validate checks the nav section on its own.
+func (n NavConfig) Validate() error {
+	if n.Position != "" && !slices.Contains(Navs, n.Position) {
+		return fmt.Errorf("nav.position must be one of %s, got %q", strings.Join(Navs, "|"), n.Position)
+	}
+	if n.Start != "" && !slices.Contains(NavStarts, n.Start) {
+		return fmt.Errorf("nav.start must be one of %s, got %q", strings.Join(NavStarts, "|"), n.Start)
+	}
+	seen := map[string]bool{}
+	for i, it := range n.Items {
+		if !slices.Contains(NavItemPaths, it.Path) {
+			return fmt.Errorf("nav.items[%d].path must be one of %s, got %q", i, strings.Join(NavItemPaths, "|"), it.Path)
+		}
+		if seen[it.Path] {
+			return fmt.Errorf("nav.items[%d] repeats %q", i, it.Path)
+		}
+		seen[it.Path] = true
+	}
+	return nil
+}
 
 // TrayConfig controls the system tray icon (Windows, console/autostart mode
 // only) and the logo style used by the tray and the settings page.
@@ -155,10 +386,14 @@ type TrayConfig struct {
 }
 
 // IconStyles are the selectable logo styles (generated by tools/genlogo).
-var IconStyles = []string{"classic", "screen", "line", "night"}
+var IconStyles = []string{"classic", "screen", "line", "night", "dev"}
 
 // DefaultIconStyle is the logo used when tray.icon is empty.
 const DefaultIconStyle = "classic"
+
+// DevIconStyle marks a local development build in the tray/taskbar and the
+// settings-page logo. ApplyDevDefaults selects it unless the user chose a style.
+const DevIconStyle = "dev"
 
 // IconStyle returns the configured style, or the default when unset.
 func (t TrayConfig) IconStyle() string {
@@ -193,6 +428,10 @@ type UpdateConfig struct {
 // DefaultUIListen is the default loopback address of the settings page.
 const DefaultUIListen = "127.0.0.1:18096"
 
+// DevUIListen is the loopback address used by local development builds, so a
+// dev instance can run beside an installed release on the default port.
+const DevUIListen = "127.0.0.1:18197"
+
 // OpenlistConfig configures the openlist (AList-compatible) direct-cloud
 // strategy: when a server-side file path is not present on a local mount, its
 // path is mapped into openlist and resolved to a cloud-direct raw URL via the
@@ -208,6 +447,9 @@ type OpenlistConfig struct {
 
 // ServerConfig describes how to reach and authenticate against the media server.
 type ServerConfig struct {
+	// Enabled turns the Emby/Jellyfin casting plugin on. The local library
+	// and local playback work regardless of this switch.
+	Enabled    bool       `yaml:"enabled" json:"enabled"`
 	Type       ServerType `yaml:"type" json:"type"`
 	Address    string     `yaml:"address" json:"address"`
 	Username   string     `yaml:"username" json:"username"`
@@ -226,11 +468,40 @@ type PathMap struct {
 
 // PlaybackConfig controls how a media source is turned into a playable target.
 type PlaybackConfig struct {
-	PathMaps          []PathMap `yaml:"path_maps" json:"path_maps"`
-	ForceDiskPrefixes []string  `yaml:"force_disk_prefixes" json:"force_disk_prefixes"`
-	DirectURLHosts    []string  `yaml:"direct_url_hosts" json:"direct_url_hosts"`
-	PathCheck         bool      `yaml:"path_check" json:"path_check"`
-	OneInstance       bool      `yaml:"one_instance" json:"one_instance"`
+	PathMaps          []PathMap  `yaml:"path_maps" json:"path_maps"`
+	ForceDiskPrefixes []string   `yaml:"force_disk_prefixes" json:"force_disk_prefixes"`
+	DirectURLHosts    []string   `yaml:"direct_url_hosts" json:"direct_url_hosts"`
+	PathCheck         bool       `yaml:"path_check" json:"path_check"`
+	OneInstance       bool       `yaml:"one_instance" json:"one_instance"`
+	Skip              SkipConfig `yaml:"skip" json:"skip"`
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// SkipConfig controls automatic intro/outro skipping. Boolean fields are
+// pointers so a missing key means "on": only an explicit false disables it.
+type SkipConfig struct {
+	AutoIntro      *bool  `yaml:"auto_intro,omitempty" json:"auto_intro,omitempty"`
+	AutoOutro      *bool  `yaml:"auto_outro,omitempty" json:"auto_outro,omitempty"`
+	ExternalLookup *bool  `yaml:"external_lookup,omitempty" json:"external_lookup,omitempty"`
+	ExternalURL    string `yaml:"external_url,omitempty" json:"external_url,omitempty"`
+}
+
+// AutoIntroOn reports whether the intro is skipped automatically.
+func (s SkipConfig) AutoIntroOn() bool { return s.AutoIntro == nil || *s.AutoIntro }
+
+// AutoOutroOn reports whether the outro is skipped automatically.
+func (s SkipConfig) AutoOutroOn() bool { return s.AutoOutro == nil || *s.AutoOutro }
+
+// ExternalLookupOn reports whether the external intro database is queried.
+func (s SkipConfig) ExternalLookupOn() bool { return s.ExternalLookup == nil || *s.ExternalLookup }
+
+// Validate checks playback.skip on its own.
+func (s SkipConfig) Validate() error {
+	if s.ExternalURL != "" && !strings.HasPrefix(s.ExternalURL, "http://") && !strings.HasPrefix(s.ExternalURL, "https://") {
+		return fmt.Errorf("playback.skip.external_url must start with http:// or https://")
+	}
+	return nil
 }
 
 // PlayerByPath selects a specific player when the media path matches keywords.
@@ -294,10 +565,38 @@ func ParseBytes(raw []byte, name string, withEnv bool) (*Config, error) {
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("parse config %q: %w", name, err)
 	}
+	cfg.migrateNav()
 	if withEnv {
 		cfg.applyEnvOverrides()
 	}
 	return cfg, nil
+}
+
+// migrateNav folds the pre-nav-section keys into nav while the old ones are
+// still readable: ui.nav → nav.position, library.nav_genres → nav.genres.
+// The old keys are only read, never written by the UIs.
+// NavPosition is the effective navigation layout: nav.position, falling back
+// to the older ui.nav and finally to top.
+func (c Config) NavPosition() string {
+	if c.Nav.Position != "" {
+		return c.Nav.Position
+	}
+	if c.UI.Nav != "" {
+		return c.UI.Nav
+	}
+	return "top"
+}
+
+func (c *Config) migrateNav() {
+	if c.Nav.Position == "" {
+		c.Nav.Position = c.UI.Nav
+	}
+	if c.Nav.Position == "" {
+		c.Nav.Position = "top"
+	}
+	if len(c.Nav.Genres) == 0 && len(c.Library.NavGenres) > 0 {
+		c.Nav.Genres = append([]string(nil), c.Library.NavGenres...)
+	}
 }
 
 // WithEnv returns a deep copy of c with environment overrides applied.
@@ -328,15 +627,19 @@ func Default() *Config {
 	}
 	return &Config{
 		Server: ServerConfig{
+			Enabled:    true,
 			Type:       ServerEmby,
 			DeviceName: "MeowFlix (" + host + ")",
 		},
-		Playback: PlaybackConfig{PathCheck: false, OneInstance: false},
-		Players:  PlayersConfig{Default: "mpv", Exe: map[string]string{}},
-		Log:      LogConfig{Level: "info", MaskSensitive: true},
-		UI:       UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "auto", Language: "auto"},
-		Tray:     TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
-		Library:  LibraryConfig{GenreShelves: true},
+		Playback: PlaybackConfig{PathCheck: false, OneInstance: false, Skip: SkipConfig{
+			AutoIntro: boolPtr(true), AutoOutro: boolPtr(true), ExternalLookup: boolPtr(true),
+		}},
+		Players: PlayersConfig{Default: "mpv", Exe: map[string]string{}},
+		Log:     LogConfig{Level: "info", MaskSensitive: true},
+		UI:      UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "dark_gold", Language: "auto", Nav: "top", Backdrop: "off", ImageCache: true, ImageCacheDays: DefaultImageCacheDays},
+		Tray:    TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
+		Library: LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}, TopFade: true},
+		Agent:   AgentConfig{},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true,
 			ReuseNFO: true, Proxy: ProxyConfig{Mode: "system"}, TMDB: TMDBConfig{
 				APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
@@ -348,6 +651,19 @@ func Default() *Config {
 			APIBase:       "https://api.github.com",
 		},
 	}
+}
+
+// ApplyDevDefaults makes a local development instance safe to run beside an
+// installed release: its own settings port, the dev logo, and no auto-update.
+// Explicit ui.listen and tray.icon values are kept.
+func (c *Config) ApplyDevDefaults() {
+	if c.UI.Listen == DefaultUIListen {
+		c.UI.Listen = DevUIListen
+	}
+	if c.Tray.Icon == "" || c.Tray.Icon == DefaultIconStyle {
+		c.Tray.Icon = DevIconStyle
+	}
+	c.Update.Enabled = false
 }
 
 // envOverrides maps each supported environment variable to the config key it
@@ -387,19 +703,23 @@ func (c *Config) applyEnvOverrides() {
 
 // Validate checks required fields and internal consistency.
 func (c *Config) Validate() error {
-	switch c.Server.Type {
-	case ServerEmby, ServerJellyfin, ServerPlex:
-	default:
-		return fmt.Errorf("server.type must be emby|jellyfin|plex, got %q", c.Server.Type)
-	}
-	if strings.TrimSpace(c.Server.Address) == "" {
-		return fmt.Errorf("server.address is required")
-	}
-	if !strings.HasPrefix(c.Server.Address, "http://") && !strings.HasPrefix(c.Server.Address, "https://") {
-		return fmt.Errorf("server.address must start with http:// or https://")
-	}
-	if c.Server.APIKey == "" && (c.Server.Username == "" || c.Server.Password == "") {
-		return fmt.Errorf("provide server.api_key, or both server.username and server.password")
+	if c.Server.Enabled {
+		switch c.Server.Type {
+		case ServerEmby, ServerJellyfin:
+		default:
+			// Plex is not implemented; accepting it only produced a retry
+			// loop with an error every 15 seconds.
+			return fmt.Errorf("server.type must be emby|jellyfin, got %q", c.Server.Type)
+		}
+		if strings.TrimSpace(c.Server.Address) == "" {
+			return fmt.Errorf("server.address is required")
+		}
+		if !strings.HasPrefix(c.Server.Address, "http://") && !strings.HasPrefix(c.Server.Address, "https://") {
+			return fmt.Errorf("server.address must start with http:// or https://")
+		}
+		if c.Server.APIKey == "" && (c.Server.Username == "" || c.Server.Password == "") {
+			return fmt.Errorf("provide server.api_key, or both server.username and server.password")
+		}
 	}
 	if c.Players.Default == "" {
 		return fmt.Errorf("players.default is required")
@@ -426,6 +746,9 @@ func (c *Config) Validate() error {
 	if err := c.UI.Validate(); err != nil {
 		return err
 	}
+	if err := c.Nav.Validate(); err != nil {
+		return err
+	}
 	if err := c.Tray.Validate(); err != nil {
 		return err
 	}
@@ -435,16 +758,37 @@ func (c *Config) Validate() error {
 	if err := c.Library.Validate(); err != nil {
 		return err
 	}
+	if err := c.Agent.Validate(); err != nil {
+		return err
+	}
+	if err := c.Playback.Skip.Validate(); err != nil {
+		return err
+	}
 	return c.Update.Validate()
 }
 
 // Validate checks the settings page section on its own.
 func (u UIConfig) Validate() error {
-	if u.Language != "" && !slices.Contains(Languages, u.Language) {
-		return fmt.Errorf("ui.language must be one of %s, got %q", strings.Join(Languages, "|"), u.Language)
+	if u.Language != "" && u.Language != "auto" && !languageTag.MatchString(u.Language) {
+		return fmt.Errorf(`ui.language must be "auto" or a language tag such as zh, en or zh-CN, got %q`, u.Language)
 	}
-	if u.Theme != "" && !slices.Contains(Themes, u.Theme) {
+	if u.Theme != "" && !slices.Contains(Themes, u.Theme) && !slices.Contains(legacyThemes, u.Theme) {
 		return fmt.Errorf("ui.theme must be one of %s, got %q", strings.Join(Themes, "|"), u.Theme)
+	}
+	if u.Nav != "" && !slices.Contains(Navs, u.Nav) {
+		return fmt.Errorf("ui.nav must be one of %s, got %q", strings.Join(Navs, "|"), u.Nav)
+	}
+	if u.Shell != "" && !slices.Contains(Shells, u.Shell) {
+		return fmt.Errorf("ui.shell must be one of %s, got %q", strings.Join(Shells, "|"), u.Shell)
+	}
+	if u.Backdrop != "" && !slices.Contains(Backdrops, u.Backdrop) {
+		return fmt.Errorf("ui.backdrop must be one of %s, got %q", strings.Join(Backdrops, "|"), u.Backdrop)
+	}
+	if u.Font != "" && !slices.Contains(Fonts, u.Font) {
+		return fmt.Errorf("ui.font must be one of %s, got %q", strings.Join(Fonts, "|"), u.Font)
+	}
+	if u.ImageCacheDays != 0 && (u.ImageCacheDays < 1 || u.ImageCacheDays > MaxImageCacheDays) {
+		return fmt.Errorf("ui.image_cache_days must be between 1 and %d, got %d", MaxImageCacheDays, u.ImageCacheDays)
 	}
 	if !u.Enabled {
 		return nil

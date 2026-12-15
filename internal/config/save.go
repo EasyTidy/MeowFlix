@@ -88,6 +88,21 @@ func mergeNode(dst, src, def *yaml.Node) {
 		}
 		return
 	}
+	if dst.Kind == yaml.SequenceNode && src.Kind == yaml.SequenceNode {
+		// Keep the existing node (and its style: an inline [a, b] list stays
+		// inline) and merge item by item where the lengths match, so comments
+		// attached to list items survive a save.
+		if len(dst.Content) == len(src.Content) {
+			for i := range src.Content {
+				mergeNode(dst.Content[i], src.Content[i], nil)
+			}
+			return
+		}
+		style := dst.Style
+		*dst = *src
+		dst.Style = style
+		return
+	}
 	head, line, foot := dst.HeadComment, dst.LineComment, dst.FootComment
 	style, wasScalar, tag := dst.Style, dst.Kind == yaml.ScalarNode, dst.Tag
 	*dst = *src

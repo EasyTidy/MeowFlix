@@ -1,0 +1,102 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:window_manager/legacy.dart' as legacy;
+import 'package:window_manager/window_manager.dart';
+
+import 'window_shell.dart';
+
+/// The window_manager backed implementation. Windows draws its own controls;
+/// macOS and Linux keep the system frame.
+class WindowManagerShell implements WindowShell {
+  WindowManagerShell._(this._window);
+
+  static WindowManagerShell? _instance;
+  final _maximized = StreamController<bool>.broadcast();
+
+  /// Null when the native window is not available yet (nativeapi returns null
+  /// rather than throwing); every action then becomes a no-op.
+  final Window? _window;
+
+  /// Prepares the window; call once from main() before runApp.
+  ///
+  /// The window is hidden here and revealed by [show] after Flutter paints its
+  /// first frame, so the user never sees an empty native window (the runner
+  /// creates it visible).
+  static Future<WindowManagerShell> initialize({
+    String title = 'MeowFlix',
+    bool dev = false,
+  }) async {
+    final isWindows = Platform.isWindows;
+    if (dev) title = 'MeowFlix Dev';
+    final window = WindowManager.instance.getCurrent();
+    if (window != null) {
+      window.title = title;
+      window.setSize(const Size(1280, 800).toNative(), false);
+      window.minimumSize = const Size(960, 600).toNative();
+      window.center();
+      window.backgroundColor = Colors.transparent.toNative();
+      window.titleBarStyle =
+          isWindows ? TitleBarStyle.hidden : TitleBarStyle.normal;
+      window.hide();
+    }
+    // Windows resolves this path under data/flutter_assets; the dev asset is
+    // bundled next to the logos. Other platforms keep the exe icon.
+    if (dev && isWindows) {
+      try {
+        // ignore: deprecated_member_use
+        await legacy.WindowManager.instance.setIcon('assets/icons/dev.ico');
+      } catch (_) {
+        // The window icon is cosmetic; never fail startup over it.
+      }
+    }
+    final shell = WindowManagerShell._(window);
+    _instance = shell;
+    return shell;
+  }
+
+  static WindowManagerShell get instance =>
+      _instance ?? (throw StateError('WindowManagerShell.initialize not called'));
+
+  @override
+  bool get drawsOwnControls => Platform.isWindows;
+
+  @override
+  EdgeInsets get titleBarInsets {
+    if (Platform.isMacOS) return const EdgeInsets.only(left: 78);
+    return EdgeInsets.zero;
+  }
+
+  @override
+  Widget dragArea({required Widget child}) => DragToMoveArea(child: child);
+
+  @override
+  Future<void> minimize() async => _window?.minimize();
+
+  @override
+  Future<void> toggleMaximize() async {
+    final window = _window;
+    if (window == null) return;
+    if (window.isMaximized) {
+      window.unmaximize();
+    } else {
+      window.maximize();
+    }
+    _maximized.add(window.isMaximized);
+  }
+
+  @override
+  Future<void> close() async => _window?.close();
+
+  @override
+  Stream<bool> get maximized => _maximized.stream;
+
+  @override
+  Future<void> show() async {
+    final window = _window;
+    if (window == null) return;
+    window.show();
+    window.focus();
+  }
+}

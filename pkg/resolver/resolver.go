@@ -67,7 +67,10 @@ type Decision struct {
 	PlayMethod string // DirectPlay | DirectStream | Transcode (for progress reports)
 	MountDisk  bool
 	SubFile    string
-	SubIndex   int
+	SubIndex   int // mpv's per-type subtitle ordinal (--sid)
+	// SubEmbyIndex is the chosen subtitle's absolute MediaStream index, which
+	// is what progress reports to Emby/Jellyfin must carry.
+	SubEmbyIndex int
 	// OpenlistPath is the mapped openlist file path when Method is
 	// MethodOpenlist; the caller resolves it to a raw URL and sets MediaPath.
 	OpenlistPath string

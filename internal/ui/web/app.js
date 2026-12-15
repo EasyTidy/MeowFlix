@@ -1,8 +1,16 @@
 "use strict";
 
+// Releases tag the build date as a fourth segment (v1.7.0.20261213). The page
+// shows the three-part version; the build date lives in the About section.
+function shortVersion(version) {
+  const m = /^((?:v)?\d+\.\d+\.\d+)\.\d{8}$/.exec(version || "");
+  return m ? m[1] : version;
+}
+
 // Field schema. type: text | password | number | bool | select | lines | maps | bypath | exe
 const SECTIONS = [
-  { title: t("媒体服务器"), fields: [
+  { title: t("默认服务器（配置文件）"), tab: "emby", fields: [
+    { path: "server.enabled", label: t("启用 Emby 串流插件"), type: "bool", hint: t("关闭后不连接 Emby；本地媒体库和本地播放器照常使用") },
     { path: "server.type", label: t("类型"), type: "select", options: ["emby", "jellyfin"] },
     { path: "server.address", label: t("服务器地址"), type: "text", hint: t("必须以 http:// 或 https:// 开头") },
     { path: "server.username", label: t("用户名"), type: "text" },
@@ -11,41 +19,54 @@ const SECTIONS = [
     { path: "server.device_name", label: t("设备名"), type: "text", hint: t("在网页「播放到」列表中显示的名字") },
     { path: "server.skip_tls_verify", label: t("跳过证书校验"), type: "bool", hint: t("仅自签名证书时开启") },
   ]},
-  { title: t("播放器"), fields: [
+  { title: t("播放器"), tab: "playback", fields: [
     { path: "players.default", label: t("默认播放器"), type: "select", options: ["mpv", "vlc", "mpc-hc", "potplayer", "generic"],
       hint: t("mpv 支持全部遥控；vlc / mpc-hc 支持大部分；potplayer / generic 仅启动+停止") },
     { path: "players.fullscreen", label: t("全屏启动"), type: "bool" },
     { path: "players.exe", label: t("可执行文件路径"), type: "exe", keys: ["mpv", "vlc", "mpc-hc", "potplayer", "generic"] },
     { path: "players.by_path", label: t("按路径选择播放器"), type: "bypath", hint: t("媒体路径包含任一关键字时使用指定播放器，关键字用逗号分隔") },
   ]},
-  { title: t("播放策略"), fields: [
+  { title: t("播放策略"), tab: "emby", fields: [
     { path: "playback.path_maps", label: t("路径映射"), type: "maps", src: t("服务器路径前缀"), dst: t("本地路径前缀"), hint: t("NAS 已挂载到本机时，把服务器路径换成本地路径直接读盘") },
     { path: "playback.path_check", label: t("校验本地文件存在"), type: "bool" },
     { path: "playback.force_disk_prefixes", label: t("强制本地磁盘前缀"), type: "lines", hint: t("每行一个") },
     { path: "playback.direct_url_hosts", label: t("直连 URL 域名"), type: "lines", hint: t("strm/http 源命中这些关键字时，播放器直连该 URL。每行一个") },
     { path: "playback.one_instance", label: t("播放器单实例"), type: "bool" },
   ]},
-  { title: t("openlist 网盘直连"), fields: [
+  { title: t("跳过片头片尾"), tab: "playback", fields: [
+    { path: "playback.skip.auto_intro", label: t("自动跳过片头"), type: "bool", hint: t("关闭后仍可在播放条手动跳过") },
+    { path: "playback.skip.auto_outro", label: t("自动跳过片尾"), type: "bool", hint: t("关闭后仍可在播放条手动跳过") },
+    { path: "playback.skip.external_lookup", label: t("使用在线片头库"), type: "bool",
+      hint: t("IntroDB；失败时静默回退，不影响本地章节与手动标记") },
+    { path: "playback.skip.external_url", label: t("在线片头库地址"), type: "text",
+      hint: t("留空使用默认 https://api.introdb.app") },
+  ]},
+  { title: t("openlist 网盘直连"), tab: "emby", fields: [
     { path: "openlist.host", label: t("openlist 地址"), type: "text", hint: t("留空关闭。例：http://192.168.31.10:5255") },
     { path: "openlist.token", label: "Token", type: "password" },
     { path: "openlist.path_maps", label: t("路径映射"), type: "maps", src: t("服务器路径前缀"), dst: t("openlist 路径前缀（可空）"), allowEmptyDst: true },
   ]},
-  { title: t("字幕与版本偏好"), fields: [
+  { title: t("字幕与版本偏好"), tab: "playback", fields: [
     { path: "subtitle.priority", label: t("字幕关键字优先级"), type: "lines", hint: t("越靠前越优先，每行一个") },
     { path: "version.prefer", label: t("多版本关键字优先级"), type: "lines", hint: t("越靠前越优先，每行一个") },
   ]},
-  { title: t("界面与托盘"), fields: [
+  { title: t("界面与托盘"), tab: "general", fields: [
     { path: "ui.language", label: t("界面语言"), type: "select", options: ["auto", "zh", "en"],
       labels: { auto: t("跟随系统"), zh: "中文", en: "English" }, hint: t("右上角 文/A 按钮可在本窗口临时切换") },
-    { path: "ui.theme", label: t("界面风格"), type: "select", options: ["auto", "light", "dark"],
-      labels: { auto: t("跟随系统"), light: t("明亮"), dark: t("暗色") }, hint: t("右上角 ◐ 按钮可在本窗口临时切换") },
+    { path: "ui.theme", label: t("界面风格"), type: "select", options: ["dark_gold", "dark_warm", "light_full", "light_warm", "oled"],
+      labels: { dark_gold: t("曜石金"), dark_warm: t("暖夜金"), light_full: t("素白靛"), light_warm: t("暖沙靛"), oled: t("纯黑金") },
+      hint: t("五套固定配色；右上角 ◐ 按钮可在本窗口临时切换明暗") },
+    { path: "nav.position", label: t("导航栏位置"), type: "select", options: ["top", "side"],
+      labels: { top: t("顶部"), side: t("侧边") }, hint: t("侧边导航会显示媒体库设置入口") },
     { path: "tray.enabled", label: t("显示托盘图标"), type: "bool", hint: t("仅 Windows。以服务方式运行时不显示") },
     { path: "tray.icon", label: t("图标样式"), type: "icon", hint: t("托盘图标和本页图标，保存后立即切换"),
       options: [["classic", t("经典")], ["screen", t("屏幕猫")], ["line", t("线条")], ["night", t("夜猫")]] },
     { path: "ui.enabled", label: t("启用设置页"), type: "bool", hint: t("关闭后只能编辑配置文件来修改设置") },
     { path: "ui.listen", label: t("设置页监听地址"), type: "text", hint: t("只能是本机回环地址，如 127.0.0.1:18096") },
+    { path: "ui.image_cache", label: t("图片缓存"), type: "bool", hint: t("海报与剧照缓存到本地，减少重复网络请求") },
+    { path: "ui.image_cache_days", label: t("缓存时长（天）"), type: "number", min: 1, hint: t("默认 30 天，快到期时自动续期") },
   ]},
-  { title: t("自动更新"), fields: [
+  { title: t("自动更新"), tab: "general", fields: [
     { path: "update.enabled", label: t("定期检查更新"), type: "bool" },
     { path: "update.auto_install", label: t("自动安装"), type: "bool", hint: t("发现新版本后自动下载安装，空闲时重启") },
     { path: "update.interval_hours", label: t("检查间隔（小时）"), type: "number", min: 1 },
@@ -55,14 +76,30 @@ const SECTIONS = [
     { path: "update.repo", label: t("仓库"), type: "text", hint: "owner/name" },
     { path: "update.api_base", label: t("API 地址"), type: "text", hint: t("默认 https://api.github.com ，可换成兼容的代理") },
   ]},
-  { title: t("日志"), fields: [
+  { title: t("日志"), tab: "general", fields: [
     { path: "log.level", label: t("级别"), type: "select", options: ["debug", "info", "warn", "error"] },
     { path: "log.file", label: t("日志文件"), type: "text", hint: t("留空输出到控制台") },
+  ]},
+  { title: t("AI 接入"), tab: "ai", fields: [
+    { path: "agent.playback.enabled", label: t("允许 AI 控制播放"), type: "bool",
+      hint: t("开启后 MCP / CLI 可暂停、继续、跳转或发起播放；关闭时只读工具照常") },
+    { path: "agent.lan.enabled", label: t("启用局域网监听"), type: "bool",
+      hint: t("开启后局域网设备可用独立 token 访问 agent API 与 MCP") },
+    { path: "agent.lan.listen", label: t("监听地址"), type: "text", hint: t("形如 0.0.0.0:18097；启用局域网时必填") },
+    { path: "agent.lan.token", label: t("局域网 token"), type: "password", hint: t("启用局域网时必填；可点下方重新生成") },
+    { path: "agent.lan.tls_cert", label: t("TLS 证书"), type: "text", hint: t("证书与私钥必须成对配置；留空走明文 HTTP") },
+    { path: "agent.lan.tls_key", label: t("TLS 私钥"), type: "text", hint: t("证书与私钥必须成对配置") },
+    { path: "agent.lan.allow_playback", label: t("允许局域网播放"), type: "bool",
+      hint: t("还需同时开启「允许 AI 控制播放」，否则局域网写操作返回 playback_disabled") },
+    { path: "agent.lan.allowed_origins", label: t("允许的 Origin"), type: "lines",
+      hint: t("每行一个；留空则拒绝一切带 Origin 的浏览器请求。非浏览器客户端通常不带 Origin") },
   ]},
 ];
 
 const $ = (sel) => document.querySelector(sel);
 let loaded = null;   // config as last loaded from the server
+let configRevision = ""; // hash of the file that produced `loaded`
+let activeSettingsTab = "";
 let envKeys = [];
 
 function get(obj, path) {
@@ -122,7 +159,12 @@ function rowsEditor(container, rows, makeRow) {
 
 function renderField(f, cfg) {
   const id = "f-" + f.path.replace(/\./g, "-");
-  const val = get(cfg, f.path);
+  let val = get(cfg, f.path);
+  if (f.path === "ui.theme") {
+    // Old files may still say auto/light/dark; show the closest new scheme so
+    // saving the form migrates the value.
+    val = val === "dark" ? "dark_warm" : val === "light" ? "light_warm" : (!val || val === "auto" ? "dark_gold" : val);
+  }
   const wrap = el("div", { class: "field" }, el("label", { for: id }, f.label));
   const box = el("div");
   let read;
@@ -234,6 +276,8 @@ function renderForm(cfg) {
   readers = [];
   for (const sec of SECTIONS) {
     const fs = el("fieldset", {}, el("legend", {}, sec.title));
+    fs.dataset.tab = sec.tab || "general";
+    fs.hidden = fs.dataset.tab !== activeSettingsTab;
     for (const f of sec.fields) {
       const r = renderField(f, cfg);
       readers.push(r);
@@ -247,6 +291,13 @@ function collect() {
   // Start from the loaded document so fields the form doesn't show survive.
   const cfg = structuredClone(loaded);
   for (const r of readers) set(cfg, r.path, r.read());
+  // Turning the LAN listener on implies a working default: an address and a
+  // token, so the switch alone is enough and the config passes validation.
+  const lan = cfg.agent?.lan;
+  if (lan?.enabled) {
+    if (!String(lan.listen ?? "").trim()) lan.listen = "0.0.0.0:18097";
+    if (!String(lan.token ?? "").trim()) lan.token = newAgentToken();
+  }
   return cfg;
 }
 
@@ -260,10 +311,30 @@ const STATE_TEXT = {
 function renderStatus(s) {
   envKeys = s.env_overrides || [];
   const badge = $("#state");
-  badge.className = "badge " + s.state;
-  badge.textContent = (STATE_TEXT[s.state] || s.state) + (s.playing ? t(" · 播放中") : "");
-  $("#version").textContent = s.version + (s.commit && s.commit !== "none" ? ` (${s.commit})` : "");
+  if (badge) {
+    badge.className = "badge " + s.state;
+    badge.textContent = (STATE_TEXT[s.state] || s.state) + (s.playing ? t(" · 播放中") : "");
+  }
+  const navpos = $("#navpos-toggle");
+  if (navpos && s.nav) {
+    navpos.title = s.nav === "side" ? t("切换到顶部导航") : t("切换到侧边导航");
+    navpos.setAttribute("aria-label", navpos.title);
+  }
+  const e = s.emby || {};
+  const es = $("#emby-state");
+  if (es) {
+    const text = e.enabled === false ? t("未启用")
+      : ({ starting: t("启动中"), connecting: t("连接中"), connected: t("已连接"), error: t("连接失败") })[e.state] || e.state;
+    es.className = "badge " + (e.enabled === false ? "off" : e.state === "connected" ? "running" : e.state === "error" ? "config_error" : "starting");
+    es.textContent = text;
+  }
+  const ee = $("#emby-error");
+  if (ee) { ee.hidden = !e.error; ee.textContent = e.error || ""; }
+  const ver = shortVersion(s.version) + (s.commit && s.commit !== "none" ? ` (${s.commit})` : "");
+  $("#version").textContent = ver;
   $("#cfg-path").textContent = s.config_path;
+  if ($("#about-version")) $("#about-version").textContent = t("版本") + " " + ver;
+  if ($("#about-cfg")) $("#about-cfg").textContent = s.config_path;
   if (s.icon) {
     const src = `icons/${s.icon}.png`;
     if ($("#logo").getAttribute("src") !== src) {
@@ -324,14 +395,15 @@ async function refreshStatus() {
   try {
     renderStatus(await api("GET", "api/status"));
   } catch (e) {
-    $("#state").className = "badge stopped";
-    $("#state").textContent = t("无法连接");
+    const badge = $("#state");
+    if (badge) { badge.className = "badge stopped"; badge.textContent = t("无法连接"); }
   }
 }
 
 async function loadConfig() {
   const doc = await api("GET", "api/config");
   loaded = doc.config;
+  configRevision = doc.revision || "";
   const pe = $("#parse-error");
   pe.hidden = !doc.parse_error;
   pe.textContent = doc.parse_error
@@ -356,29 +428,395 @@ async function busy(btn, fn) {
 
 // ---- wiring -----------------------------------------------------------------
 
+// The settings page opens on a hub of category cards. Clicking a card
+// switches to that category; the back button returns to the hub.
+const settingsTabs = () => document.querySelector("#view-settings .tabs");
+function hideSettingsContent() {
+  for (const sel of ["#general-cards", "#emby-card", "#ai-card", "#form", "#libraries", "#scrape", "#yaml", "#about"]) {
+    const node = $(sel);
+    if (node) node.hidden = true;
+  }
+  document.querySelectorAll("#fields fieldset").forEach((fs) => { fs.hidden = true; });
+}
+function showSettingsHub() {
+  activeSettingsTab = "";
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.remove("active"));
+  const tabs = settingsTabs();
+  if (tabs) tabs.hidden = false;
+  $("#settings-back").hidden = true;
+  $("#settings-title").textContent = t("设置");
+  hideSettingsContent();
+}
+window.meowSettingsHome = showSettingsHub;
+
+async function showSettingsTab(name) {
+  if (!name) { showSettingsHub(); return; }
+  if (name === "libraries") name = "library";
+  const b = document.querySelector(`.tabs button[data-tab="${name}"]`);
+  if (!b) return;
+  activeSettingsTab = name;
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+  const tabs = settingsTabs();
+  if (tabs) tabs.hidden = true;
+  $("#settings-back").hidden = false;
+  $("#settings-title").textContent = b.querySelector(".tab-label")?.textContent || b.textContent.trim();
+  $("#general-cards").hidden = name !== "general";
+  $("#emby-card").hidden = name !== "emby";
+  $("#ai-card").hidden = name !== "ai";
+  $("#form").hidden = name === "library" || name === "yaml" || name === "about";
+  $("#libraries").hidden = name !== "library";
+  $("#scrape").hidden = name !== "library";
+  $("#yaml").hidden = name !== "yaml";
+  $("#about").hidden = name !== "about";
+  document.querySelectorAll("#fields fieldset").forEach((fs) => { fs.hidden = fs.dataset.tab !== name; });
+  if (name === "yaml") await loadYAML();
+  else if (name === "library") {
+    await loadConfig();
+    await loadLibraries();
+    await loadScrape();
+    await loadTrakt();
+  } else if (name !== "about") await loadConfig();
+  if (name === "emby") await loadEmbyServers();
+  if (name === "ai") renderAI();
+}
+window.meowSelectSettingsTab = showSettingsTab;
+
+// Toggle between the side rail and the top bar. The settings page keeps the
+// same option (nav.position); both write the config file. ui.nav is only read
+// as the fallback for configurations written before the nav section existed.
+async function toggleNavPosition() {
+  try {
+    const doc = await api("GET", "api/config");
+    const cfg = doc.config;
+    const current = cfg.nav?.position || cfg.ui?.nav || "top";
+    const next = current === "side" ? "top" : "side";
+    cfg.nav = Object.assign({}, cfg.nav, { position: next });
+    cfg.revision = doc.revision || "";
+    const s = await api("PUT", "api/config", cfg);
+    renderStatus(s);
+    // Refresh the cached form base so a later save does not put the old
+    // navigation position back.
+    await loadConfig();
+    say(t(next === "side" ? "已切换到侧边导航" : "已切换到顶部导航"));
+  } catch (e) {
+    say(t("切换失败：") + e.message, true);
+  }
+}
+
+// ---- saved Emby/Jellyfin servers -------------------------------------------
+let embyServers = { servers: [], active_id: 0 };
+let editingEmby = 0;
+
+function say(msg, bad) {
+  if (typeof window.toast === "function") window.toast(msg, bad);
+}
+
+async function loadEmbyServers() {
+  try {
+    embyServers = await api("GET", "api/emby/servers");
+  } catch {
+    embyServers = { servers: [], active_id: 0 };
+  }
+  renderEmbyServers();
+}
+
+function renderEmbyServers() {
+  const box = $("#emby-server-list");
+  if (!box) return;
+  const activeID = Number(embyServers.active_id || 0);
+  const rows = [];
+  const defaultAddr = loaded?.server?.address || "";
+  rows.push(el("div", { class: "server-row" },
+    el("div", { class: "meta" },
+      el("div", { class: "name" }, t("默认（配置文件）"),
+        activeID === 0 ? el("span", { class: "pill" }, t("默认")) : ""),
+      el("div", { class: "addr" }, defaultAddr || t("尚未配置服务器地址"))),
+    el("div", { class: "actions" },
+      activeID === 0 ? "" : el("button", { type: "button", class: "small", onclick: () => activateEmby(0) }, t("设为默认")))));
+  for (const s of embyServers.servers || []) {
+    rows.push(el("div", { class: "server-row" },
+      el("div", { class: "meta" },
+        el("div", { class: "name" }, s.name || s.address,
+          s.id === activeID ? el("span", { class: "pill" }, t("默认")) : ""),
+        el("div", { class: "addr" }, s.address + (s.username ? " · " + s.username : ""))),
+      el("div", { class: "actions" },
+        s.id === activeID ? "" : el("button", { type: "button", class: "small", onclick: () => activateEmby(s.id) }, t("设为默认")),
+        el("button", { type: "button", class: "small", onclick: () => openEmbyModal(s.id) }, t("编辑")),
+        el("button", { type: "button", class: "small", onclick: () => deleteEmby(s.id) }, t("删除")))));
+  }
+  box.replaceChildren(...rows);
+  renderServerSwitchers();
+}
+
+// ---- server switcher (side rail + top bar) ---------------------------------
+function embySourceActive() {
+  const b = document.querySelector(".source-switch button.active");
+  return (b?.dataset.source || localStorage.getItem("meowflix-source") || "") === "emby";
+}
+
+function configCurrentID() {
+  const list = embyServers.servers || [];
+  const cur = Number(embyServers.current_id || 0);
+  if (cur > 0) return cur;
+  const addr = embyServers.config_address || "";
+  if (!addr) return 0;
+  const hit = list.find((s) => s.address === addr);
+  return hit ? hit.id : 0;
+}
+
+function serverAvatar(s) {
+  const box = el("span", { class: "srv-avatar" });
+  const name = (s?.name || s?.address || "?").trim();
+  if (s?.id) {
+    const img = el("img", { src: "api/emby/server/" + s.id + "/image", alt: "" });
+    img.addEventListener("error", () => {
+      img.remove();
+      box.textContent = name.slice(0, 1).toUpperCase();
+    });
+    box.append(img);
+  } else {
+    box.textContent = name.slice(0, 1).toUpperCase();
+  }
+  return box;
+}
+
+function renderServerSwitchers() {
+  const side = $("#side-servers");
+  const sideList = $("#side-server-list");
+  const picker = $("#server-picker");
+  const menu = $("#server-picker-menu");
+  const chipName = $("#server-picker-name");
+  const chipAvatar = $("#server-picker-avatar");
+  if (!side || !sideList || !picker || !menu || !chipName || !chipAvatar) return;
+  const list = embyServers.servers || [];
+  const show = embySourceActive() && list.length >= 2;
+  const current = configCurrentID();
+  const makeRow = (s) => el("button", {
+    type: "button", role: "menuitem",
+    class: "server-nav-item" + (s.id === current ? " current" : ""),
+    onclick: () => switchEmbyServer(s.id),
+  }, serverAvatar(s), el("span", { class: "srv-name" }, s.name || s.address));
+  sideList.replaceChildren(...list.map(makeRow));
+  menu.replaceChildren(...list.map(makeRow));
+  side.classList.toggle("show", show);
+  picker.classList.toggle("show", show);
+  if (!show) menu.hidden = true;
+  const cur = list.find((s) => s.id === current);
+  const label = cur ? (cur.name || cur.address) : (embyServers.config_address || t("配置文件"));
+  chipName.textContent = label;
+  const av = serverAvatar(cur || { name: label });
+  chipAvatar.replaceChildren(...av.childNodes);
+  chipAvatar.className = av.className;
+}
+
+window.meowRefreshServers = () => { loadEmbyServers(); };
+
+async function switchEmbyServer(id) {
+  const menu = $("#server-picker-menu");
+  if (menu) menu.hidden = true;
+  try {
+    await api("POST", "api/emby/servers/current", { id });
+    embyServers.current_id = id;
+    renderEmbyServers();
+    say(t("正在切换服务器…"));
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 800));
+      try {
+        const s = await api("GET", "api/status");
+        if (s?.emby?.state === "connected") break;
+      } catch { /* keep waiting */ }
+    }
+    await loadEmbyServers();
+    if (typeof window.route === "function") window.route();
+  } catch (e) {
+    say(t("切换失败：") + e.message, true);
+  }
+}
+
+function openEmbyModal(id) {
+  editingEmby = id;
+  const s = (embyServers.servers || []).find((x) => x.id === id);
+  $("#emby-modal-title").textContent = id ? t("编辑服务器") : t("添加服务器");
+  $("#emby-name").value = s?.name || "";
+  $("#emby-type").value = s?.type || "emby";
+  $("#emby-address").value = s?.address || "";
+  $("#emby-user").value = s?.username || "";
+  $("#emby-pass").value = "";
+  $("#emby-pass").placeholder = s?.password_set ? t("已设置，留空保持不变") : "";
+  $("#emby-key").value = "";
+  $("#emby-key").placeholder = s?.api_key_set ? t("已设置，留空保持不变") : t("可选");
+  $("#emby-device").value = s?.device_name || "";
+  $("#emby-skip").checked = !!s?.skip_tls_verify;
+  $("#emby-modal").hidden = false;
+  $("#emby-address").focus();
+}
+
+function closeEmbyModal() { $("#emby-modal").hidden = true; }
+
+async function saveEmby() {
+  const input = {
+    name: $("#emby-name").value.trim(), type: $("#emby-type").value,
+    address: $("#emby-address").value.trim(), username: $("#emby-user").value.trim(),
+    password: $("#emby-pass").value, api_key: $("#emby-key").value,
+    device_name: $("#emby-device").value.trim(), skip_tls_verify: $("#emby-skip").checked,
+  };
+  if (!input.address) { say(t("请填写服务器地址"), true); return; }
+  try {
+    if (editingEmby) await api("PUT", "api/emby/servers/" + editingEmby, input);
+    else await api("POST", "api/emby/servers", input);
+    closeEmbyModal();
+    await loadConfig();
+    await loadEmbyServers();
+    say(t("已保存"));
+  } catch (e) {
+    say(t("保存失败：") + e.message, true);
+  }
+}
+
+async function deleteEmby(id) {
+  if (!confirm(t("删除这个服务器？"))) return;
+  try {
+    await api("DELETE", "api/emby/servers/" + id);
+    await loadConfig();
+    await loadEmbyServers();
+    say(t("已删除"));
+  } catch (e) {
+    say(t("操作失败：") + e.message, true);
+  }
+}
+
+async function activateEmby(id) {
+  try {
+    await api("POST", "api/emby/servers/activate", { id });
+    say(t("正在切换服务器…"));
+    await loadConfig();
+    await loadEmbyServers();
+    setTimeout(refreshStatus, 1500);
+  } catch (e) {
+    say(t("切换失败：") + e.message, true);
+  }
+}
+
+// ---- AI access ---------------------------------------------------------------
+
+// The form fields for the agent section are built by renderForm; the card above
+// them only shows derived values (MCP URL, plaintext warning).
+const aiField = (name) => document.getElementById("f-agent-lan-" + name);
+
+function aiTLSConfigured() {
+  return !!aiField("tls_cert")?.value.trim() && !!aiField("tls_key")?.value.trim();
+}
+
+function aiMCPURL() {
+  const raw = aiField("listen")?.value.trim() || "";
+  let host = raw;
+  let port = "18097";
+  if (raw.startsWith("[")) {
+    const end = raw.indexOf("]");
+    if (end > 0) {
+      host = raw.slice(0, end + 1);
+      const rest = raw.slice(end + 1);
+      if (rest.startsWith(":") && rest.length > 1) port = rest.slice(1);
+    }
+  } else if ((raw.match(/:/g) || []).length === 1) {
+    const i = raw.lastIndexOf(":");
+    host = raw.slice(0, i);
+    if (raw.slice(i + 1)) port = raw.slice(i + 1);
+  }
+  // A wildcard listener has no usable host name; the user must paste their LAN IP.
+  if (!host || host === "0.0.0.0" || host === "::" || host === "[::]") host = "<" + t("局域网 IP") + ">";
+  return `${aiTLSConfigured() ? "https" : "http"}://${host}:${port}/mcp`;
+}
+
+function renderAI() {
+  const url = $("#ai-mcp-url");
+  if (url) url.value = aiMCPURL();
+  const plain = $("#ai-plaintext");
+  if (plain) plain.hidden = !aiField("enabled")?.checked || aiTLSConfigured();
+}
+
+async function copyText(text) {
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = el("textarea");
+    ta.value = text;
+    Object.assign(ta.style, { position: "fixed", top: "-1000px", left: "-1000px", opacity: "0" });
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+function regenerateAgentToken() {
+  const input = aiField("token");
+  if (!input) return;
+  input.value = newAgentToken();
+  input.type = "text"; // the fresh value is meant to be copied right away
+  say(t("已生成新的 token，点「保存并应用」后生效"));
+}
+
+// Same shape the desktop shell generates: MF_ plus 32 mixed-case
+// alphanumerics, at least one of each class, no look-alike glyphs (0/O, 1/l/I).
+function newAgentToken() {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const all = upper + lower + digits;
+  const pick = (set) => set[randomIndex(set.length)];
+  const chars = [pick(upper), pick(lower), pick(digits)];
+  while (chars.length < 32) chars.push(pick(all));
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = randomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return "MF_" + chars.join("");
+}
+
+// Uniform index in [0, n) without modulo bias.
+function randomIndex(n) {
+  const buf = new Uint8Array(1);
+  const max = 256 - (256 % n);
+  for (;;) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < max) return buf[0] % n;
+  }
+}
+
+
 document.addEventListener("DOMContentLoaded", async () => {
   for (const b of document.querySelectorAll(".tabs button")) {
-    b.addEventListener("click", async () => {
-      document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
-      $("#form").hidden = b.dataset.tab !== "form";
-      $("#yaml").hidden = b.dataset.tab !== "yaml";
-      $("#scrape").hidden = b.dataset.tab !== "scrape";
-      $("#libraries").hidden = b.dataset.tab !== "libraries";
-      if (b.dataset.tab === "yaml") await loadYAML();
-      else if (b.dataset.tab === "scrape") await loadScrape();
-      else if (b.dataset.tab === "libraries") await loadLibraries();
-      else await loadConfig();
+    b.addEventListener("click", () => {
+      // Keep the open tab in the URL so a status refresh / source switch
+      // (which calls route()) does not kick the user back to the settings hub.
+      const target = `#/settings/${b.dataset.tab}`;
+      if (location.hash !== target) location.hash = target;
+      else showSettingsTab(b.dataset.tab);
     });
   }
+  $("#settings-back")?.addEventListener("click", () => {
+    showSettingsHub();
+    if (location.hash.startsWith("#/settings")) location.hash = "#/settings";
+  });
+  showSettingsHub();
 
   $("#form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const btn = ev.submitter || $("#form button[type=submit]");
     busy(btn, async () => {
       try {
-        const s = await api("PUT", "api/config", collect());
+        const body = collect();
+        body.revision = configRevision;
+        const s = await api("PUT", "api/config", body);
         renderStatus(s);
-        await loadConfig();
+        // Saving ui.listen/ui.enabled restarts the settings server; the
+        // follow-up read can lose the connection, which is not a save error.
+        try { await loadConfig(); } catch { /* server is restarting */ }
         window.meowTheme?.clearOverride();
         window.meowLang.clearOverride();
         flash($("#save-msg"), t("已保存。"), true);
@@ -388,6 +826,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
   $("#btn-reset").addEventListener("click", () => renderForm(loaded));
+
+  $("#btn-ai-copy")?.addEventListener("click", async () => {
+    const ok = await copyText($("#ai-mcp-url")?.value || "");
+    say(ok ? t("已复制 MCP 地址") : t("复制失败，请手动选择"), !ok);
+  });
+  $("#btn-ai-copy-token")?.addEventListener("click", async () => {
+    const ok = await copyText(aiField("token")?.value || "");
+    say(ok ? t("已复制 token") : t("复制失败，请手动选择"), !ok);
+  });
+  $("#btn-ai-token")?.addEventListener("click", regenerateAgentToken);
+  for (const ev of ["input", "change"]) {
+    $("#fields")?.addEventListener(ev, () => { if (activeSettingsTab === "ai") renderAI(); });
+  }
 
   $("#btn-yaml-reload").addEventListener("click", loadYAML);
   $("#btn-yaml-save").addEventListener("click", (ev) => busy(ev.target, async () => {
@@ -411,7 +862,36 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
 
-  $("#theme-toggle").addEventListener("click", () => window.meowTheme.toggle());
+  $("#server-picker-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const m = $("#server-picker-menu");
+    if (!m) return;
+    m.hidden = !m.hidden;
+    $("#server-picker-btn")?.setAttribute("aria-expanded", String(!m.hidden));
+  });
+  document.addEventListener("click", (ev) => {
+    if (ev.target.closest?.("#server-picker")) return;
+    const m = $("#server-picker-menu");
+    if (m) m.hidden = true;
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      const m = $("#server-picker-menu");
+      if (m) m.hidden = true;
+    }
+  });
+  loadEmbyServers();
+  $("#emby-add")?.addEventListener("click", () => openEmbyModal(0));
+  $("#emby-cancel")?.addEventListener("click", closeEmbyModal);
+  $("#emby-save")?.addEventListener("click", saveEmby);
+  $("#emby-modal")?.addEventListener("click", (ev) => { if (ev.target.id === "emby-modal") closeEmbyModal(); });
+  $("#navpos-toggle")?.addEventListener("click", toggleNavPosition);
+  $("#theme-toggle").addEventListener("click", () => {
+    const next = window.meowTheme?.current?.() === "dark" ? "light" : "dark";
+    // Persist the choice and keep the artwork pages in the same scheme.
+    window.meowTheme?.set(next);
+    window.meowHomeTheme?.(next);
+  });
   $("#lang-toggle").addEventListener("click", () => window.meowLang.toggle());
   // In our own window, links that would open a new window go to the
   // default browser instead.
@@ -425,6 +905,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   await refreshStatus();
   await loadConfig();
   await loadInstall();
+  // The floating scan bubble stays in sync even when the scan was started
+  // from another tab, the CLI or the Emby plugin.
+  fetchScrapeStatus();
+  setInterval(fetchScrapeStatus, 4000);
   setInterval(refreshStatus, 5000);
 });
 
@@ -445,8 +929,8 @@ function renderInstall(st) {
   card.hidden = !st.supported;
   if (!st.supported) return;
   $("#install-current").textContent = st.running_as_service
-    ? t("当前以 Windows 服务运行（开机即运行，无需登录；服务模式下没有托盘图标）。")
-    : t("当前以普通进程运行（双击 meowflix.exe / 2-启动.bat 前台运行，或开机自启在后台运行）。开机自启与 Windows 服务二选一。");
+    ? t("当前以 Windows 服务运行（开机即运行，无需登录；为 Emby 串流插件提供后台服务；服务模式下没有托盘图标）。")
+    : t("当前以普通进程运行（双击 meowflix.exe 或 2-启动.bat 启动）。以下选项控制 MeowFlix 后台守护进程（Emby 串流插件依赖它运行）；本地资源库和本地播放不依赖 Emby 插件。开机自启与 Windows 服务二选一。");
 
   const row = (title, state, desc, buttons) => el("div", { class: "install-row" },
     el("div", {}, el("b", {}, title), " ", el("span", { class: "pill" }, state), el("div", { class: "muted small" }, desc)),
@@ -460,7 +944,7 @@ function renderInstall(st) {
   const rows = [];
   rows.push(row(t("开机自启"),
     a.installed ? (a.points_here ? t("已开启") : t("已开启（指向其他位置）")) : t("未开启"),
-    t("登录 Windows 后自动在后台运行，不显示控制台窗口。无需管理员权限。"),
+    t("登录 Windows 后自动在后台运行守护进程（Emby 插件依赖它提供串流），不显示控制台窗口。无需管理员权限。"),
     a.installed
       ? [btn(t("关闭"), "autostart-uninstall", { disabled: st.running_as_service,
           confirm: a.points_here ? "" : t("这条开机自启指向另一处安装：\n") + a.command + t("\n确定移除？") })]
@@ -476,15 +960,15 @@ function renderInstall(st) {
     } else if (!st.running_as_service) {
       svcButtons.push(btn(t("启动"), "service-start", { primary: true, confirm: t("将弹出管理员权限确认，服务会接替当前进程运行。继续？") }));
     }
-    svcButtons.push(btn(t("卸载"), "service-uninstall", { confirm: t("卸载 Windows 服务？") + (st.running_as_service ? t("MeowFlix 会随之停止。") : "") }));
+    svcButtons.push(btn(t("卸载"), "service-uninstall", { confirm: t("卸载 Windows 服务？") + (st.running_as_service ? t("后台守护进程会随之停止。") : "") }));
   }
   rows.push(row(t("Windows 服务"),
     sv.installed ? (SERVICE_STATE[sv.state] || sv.state) + (sv.points_here ? "" : t("（指向其他位置）")) : t("未安装"),
-    t("开机即运行，无需登录；适合常开的电脑。安装/启动/卸载需要管理员权限（会弹出 UAC 确认）。"),
+    t("开机即运行守护进程（Emby 插件依赖它提供串流），无需登录；适合常开的电脑。安装/启动/卸载需要管理员权限（会弹出 UAC 确认）。"),
     svcButtons));
   rows.push(row(t("桌面快捷方式"),
     sc.exists ? t("已创建") : t("未创建"),
-    t("双击快捷方式打开本页；MeowFlix 未运行时会先启动。") + (st.running_as_service ? t("（服务模式下创建在公共桌面）") : ""),
+    t("双击快捷方式打开本页；后台守护进程未运行时会先启动。") + (st.running_as_service ? t("（服务模式下创建在公共桌面）") : ""),
     sc.exists ? [btn(t("删除"), "shortcut-remove")] : [btn(t("创建"), "shortcut-create", { primary: true })]));
   $("#install-rows").replaceChildren(...rows);
 }
@@ -511,19 +995,126 @@ async function loadYAML() {
   }
 }
 
+// ---- Trakt -------------------------------------------------------------------
+
+let traktStatus = { configured: false, connected: false };
+let traktPolling = null;
+
+async function loadTrakt() {
+  try {
+    traktStatus = await api("GET", "api/trakt/status");
+  } catch {
+    traktStatus = { configured: false, connected: false };
+  }
+  renderTrakt();
+}
+
+function renderTrakt() {
+  const s = traktStatus || {};
+  const badge = $("#trakt-state");
+  if (badge) {
+    let text = t("未配置"), cls = "badge";
+    if (s.connected) { text = t("已连接"); cls += " running"; }
+    else if (s.configured) { text = t("未连接"); cls += " starting"; }
+    if (s.error) { text = t("同步出错"); cls += " config_error"; }
+    badge.className = cls;
+    badge.textContent = text;
+    badge.title = s.error || "";
+  }
+  const idEl = $("#trakt-client-id");
+  if (idEl && !idEl.value) idEl.value = s.client_id || "";
+  const secret = $("#trakt-client-secret");
+  if (secret) {
+    secret.placeholder = t(s.client_secret_set ? "已保存（留空不修改）" : "Trakt Client Secret");
+  }
+  const connect = $("#trakt-connect");
+  const disconnect = $("#trakt-disconnect");
+  if (connect) connect.hidden = !!s.connected;
+  if (disconnect) disconnect.hidden = !s.connected;
+}
+
+async function saveTraktSettings() {
+  const clientID = ($("#trakt-client-id")?.value || "").trim();
+  const clientSecret = $("#trakt-client-secret")?.value || "";
+  traktStatus = await api("POST", "api/trakt/settings", { client_id: clientID, client_secret: clientSecret });
+  const secret = $("#trakt-client-secret");
+  if (secret) secret.value = "";
+  renderTrakt();
+  return traktStatus;
+}
+
+async function connectTrakt() {
+  const msg = $("#trakt-msg");
+  try {
+    await saveTraktSettings();
+    const dev = await api("POST", "api/trakt/device", {});
+    $("#trakt-device").hidden = false;
+    $("#trakt-code").textContent = dev.user_code || "";
+    const link = $("#trakt-verify");
+    if (link && dev.verification_url) link.href = dev.verification_url;
+    const note = $("#trakt-device-msg");
+    if (note) note.textContent = t("等待授权…");
+    clearTimeout(traktPolling);
+    const interval = Math.max(2, dev.interval || 5) * 1000;
+    const poll = async () => {
+      try {
+        const r = await api("POST", "api/trakt/device/poll", { device_code: dev.device_code });
+        if (r.status === "connected") {
+          $("#trakt-device").hidden = true;
+          await loadTrakt();
+          toast(t("Trakt 已连接"));
+          return;
+        }
+        if (note) note.textContent = r.status === "slow_down" ? t("请稍候…") : t("等待授权…");
+        traktPolling = setTimeout(poll, interval);
+      } catch (e) {
+        if (note) note.textContent = e.message;
+      }
+    };
+    traktPolling = setTimeout(poll, interval);
+  } catch (e) {
+    if (msg) { msg.textContent = e.message; msg.className = "err"; }
+  }
+}
+
+async function disconnectTrakt() {
+  try {
+    traktStatus = await api("POST", "api/trakt/disconnect", {});
+    clearTimeout(traktPolling);
+    $("#trakt-device").hidden = true;
+    renderTrakt();
+    toast(t("已断开 Trakt"));
+  } catch (e) {
+    toast(t("操作失败：") + e.message, true);
+  }
+}
+
 // ---- scraper page -------------------------------------------------------------
 
 let scrapePoll = null;
-let scrapeLastKey = "";
 let matchCtx = null;
+let scanWasRunning = false;
+let scanStatusBusy = false;
+let lastScanErr = "";
+let scanRefreshKey = "";
+let lastLiveRefresh = 0;
+// Background identification (manual match / refresh) follows the same status
+// poll as scanning and shows in the same bottom-right bubble.
+let identifyFinishedSeen = -1;
+let identifyWatchUntil = 0;
+let repairFinishedSeen = -1;
+let repairWatchUntil = 0;
+let lastScrapeStatus = null;
 
-function scrapePhaseLabel(phase) {
-  return {
-    scan: t("扫描目录"),
-    index: t("本地入库"),
-    match: t("匹配 TMDB"),
-    write: t("写入 NFO / 图片"),
-  }[phase] || phase || "";
+const SCAN_PHASES = { scan: "扫描目录", match: "匹配 TMDB", write: "写入元数据" };
+
+async function fetchScrapeStatus() {
+  if (scanStatusBusy) return;
+  scanStatusBusy = true;
+  try {
+    renderScrapeStatus(await api("GET", "api/scrape/status"));
+  } catch { /* keep the last known state */ }
+  finally { scanStatusBusy = false; }
 }
 
 async function loadScrape() {
@@ -535,7 +1126,160 @@ async function loadScrape() {
   await loadScrapeItems();
 }
 
+function scanPercent(s) {
+  return s.total ? Math.min(100, Math.round((s.done / s.total) * 100)) : 0;
+}
+
+// One-line description of the current scan phase for the scraper page.
+function scanPhaseText(s) {
+  if (s.phase === "scan" && !s.total) {
+    let text = t("正在扫描目录：已扫描 {0} 个目录", s.dirs || 0);
+    if (s.empty_dirs) text += t("，跳过 {0} 个无视频目录", s.empty_dirs);
+    return text;
+  }
+  if (s.phase === "scan") {
+    return t("已找到 {0} 个条目，跳过 {1} 个无视频目录", s.total, s.empty_dirs || 0);
+  }
+  if (s.phase === "write") {
+    return t("正在写入元数据：{0}/{1}", s.done, s.total) + (s.current ? "  " + s.current : "");
+  }
+  return t("正在匹配 TMDB：{0}/{1}，匹配 {2}，失败 {3}", s.done, s.total, s.matched, s.failed) +
+    (s.current ? "  " + s.current : "");
+}
+
+function renderScanBubble(s) {
+  const bubble = $("#scan-bubble");
+  if (!bubble) return;
+  if (s.repair_running) {
+    scanWasRunning = false;
+    bubble.hidden = false;
+    bubble.title = t("扫描缺失数据");
+    const pct = s.repair_total ? Math.min(100, Math.round((s.repair_done / s.repair_total) * 100)) : 0;
+    bubble.style.setProperty("--pct", String(pct));
+    $("#scan-bubble-phase").textContent = t("扫描缺失数据");
+    let detail = t("扫描缺失数据：{0}/{1}，已修复 {2}", s.repair_done || 0, s.repair_total || 0, s.repair_fixed || 0);
+    if (s.repair_current) detail += "  " + s.repair_current;
+    $("#scan-bubble-detail").textContent = detail;
+    return;
+  }
+  if (s.identify_running) {
+    scanWasRunning = false;
+    bubble.hidden = false;
+    bubble.title = t("识别元数据");
+    const pct = s.identify_total ? Math.min(100, Math.round((s.identify_done / s.identify_total) * 100)) : 0;
+    bubble.style.setProperty("--pct", String(pct));
+    $("#scan-bubble-phase").textContent = t("识别元数据");
+    let detail = t("{0}/{1} · {2}%", s.identify_done || 0, s.identify_total || 0, pct);
+    if (s.identify_current) detail += "  " + s.identify_current;
+    $("#scan-bubble-detail").textContent = detail;
+    return;
+  }
+  if (!s.running) {
+    bubble.hidden = true;
+    if (scanWasRunning && !s.error) say(t("扫描完成"));
+    scanWasRunning = false;
+    return;
+  }
+  scanWasRunning = true;
+  bubble.hidden = false;
+  bubble.title = t("查看扫描进度");
+  const pct = scanPercent(s);
+  const scanning = s.phase === "scan" && !s.total;
+  bubble.style.setProperty("--pct", String(scanning ? 0 : pct));
+  $("#scan-bubble-phase").textContent = SCAN_PHASES[s.phase] || t("扫描中");
+  let detail;
+  if (scanning) {
+    detail = t("已扫描 {0} 个目录", s.dirs || 0);
+  } else if (s.phase === "scan") {
+    detail = t("找到 {0} 个条目，跳过 {1} 个无视频目录", s.total, s.empty_dirs || 0);
+  } else {
+    detail = t("{0}/{1} · {2}%", s.done, s.total, pct);
+    if (s.current) detail += "  " + s.current;
+  }
+  $("#scan-bubble-detail").textContent = detail;
+}
+
+// While a scan publishes matches, refresh the local-library page (and the
+// settings match list) so completed items appear without a manual reload.
+function refreshLibraryWhileScanning(s) {
+  if (!s.running) {
+    if (scanRefreshKey) {
+      scanRefreshKey = "";
+      window.meowLibraryRefresh?.(true);
+      if (activeSettingsTab === "library") loadScrapeItems();
+    }
+    return;
+  }
+  const key = [s.phase || "", s.done || 0, s.total || 0, s.dirs || 0].join(":");
+  if (key === scanRefreshKey) return;
+  scanRefreshKey = key;
+  const now = Date.now();
+  if (now - lastLiveRefresh < 4000) return;
+  lastLiveRefresh = now;
+  window.meowLibraryRefresh?.();
+  if (activeSettingsTab === "library") loadScrapeItems();
+}
+
+// meowWatchIdentify tells the status poll to keep checking (fast) until the
+// queued identification finishes, even though the modal is already closed.
+window.meowWatchIdentify = () => {
+  identifyWatchUntil = Date.now() + 10 * 60 * 1000;
+  setTimeout(fetchScrapeStatus, 300);
+};
+
+// meowWatchRepair keeps the status poll fast until the repair pass finishes.
+window.meowWatchRepair = () => {
+  repairWatchUntil = Date.now() + 30 * 60 * 1000;
+  setTimeout(fetchScrapeStatus, 300);
+};
+
+// handleRepairStatus reacts to the missing-metadata pass finishing.
+function handleRepairStatus(s) {
+  const finished = Number(s.repair_finished || 0);
+  if (repairFinishedSeen < 0) {
+    repairFinishedSeen = finished;
+    return;
+  }
+  if (finished !== repairFinishedSeen) {
+    repairFinishedSeen = finished;
+    if (!s.repair_running) {
+      repairWatchUntil = 0;
+      if (s.repair_error) toast(t("缺失数据扫描失败：") + s.repair_error, true);
+      else if (!s.repair_total) toast(t("没有发现缺失的媒体数据"));
+      else toast(t("缺失数据扫描完成，处理 {0} 条，修复 {1} 条", s.repair_total || 0, s.repair_fixed || 0));
+      window.meowLibraryRefresh?.(true);
+      if (activeSettingsTab === "library") loadScrapeItems();
+      if (location.hash && !location.hash.startsWith("#/settings")) route();
+    }
+  }
+}
+
+// handleIdentifyStatus reacts to background identification finishing: show
+// the result, refresh the visible library, and stop the fast poll.
+function handleIdentifyStatus(s) {
+  const finished = Number(s.identify_finished || 0);
+  if (identifyFinishedSeen < 0) {
+    identifyFinishedSeen = finished;
+    return;
+  }
+  if (finished !== identifyFinishedSeen) {
+    identifyFinishedSeen = finished;
+    if (!s.identify_running) {
+      identifyWatchUntil = 0;
+      if (s.identify_error) toast(t("识别失败：") + s.identify_error, true);
+      else toast(t("识别完成"));
+      window.meowLibraryRefresh?.(true);
+      if (activeSettingsTab === "library") loadScrapeItems();
+      // A detail page is not covered by meowLibraryRefresh; redraw it.
+      if (location.hash && !location.hash.startsWith("#/settings")) route();
+    }
+  }
+}
+
 function renderScrapeStatus(s) {
+  lastScrapeStatus = s;
+  handleIdentifyStatus(s);
+  handleRepairStatus(s);
   const counts = s.counts || {};
   $("#scrape-summary").textContent = [
     t("目录：{0}", (s.roots || []).join("、") || t("未配置")),
@@ -545,48 +1289,41 @@ function renderScrapeStatus(s) {
   ].filter(Boolean).join("    ");
   $("#scrape-start").disabled = !!s.running;
   $("#scrape-cancel").hidden = !s.running;
-  const fill = $("#scrape-fill");
-  const bar = fill.parentElement;
-  const detecting = !!s.running && s.phase === "scan";
-  bar.classList.toggle("indeterminate", detecting);
-  if (detecting) {
-    fill.style.width = "";
-  } else {
-    const pct = s.total ? Math.min(100, Math.round((s.done / s.total) * 100)) : 0;
-    fill.style.width = (s.running ? pct : 0) + "%";
-  }
+  const busyAny = !!s.running || !!s.identify_running || !!s.repair_running;
+  const repairBtn = $("#scrape-repair");
+  if (repairBtn) repairBtn.disabled = busyAny;
+  const indeterminate = !!s.running && s.phase === "scan" && !s.total;
+  const pct = scanPercent(s);
+  const repairPct = s.repair_total ? Math.min(100, Math.round((s.repair_done / s.repair_total) * 100)) : 0;
+  $("#scrape-progress")?.classList.toggle("indeterminate", indeterminate);
+  $("#scrape-fill").style.width =
+    (s.repair_running ? repairPct : (s.running ? (indeterminate ? 100 : pct) : 0)) + "%";
   let text = t("空闲");
-  if (s.running) {
-    const cur = s.current ? "  " + s.current : "";
-    if (s.phase === "scan") {
-      text = t("正在扫描目录：已发现 {0} 个视频", s.done) + cur;
-    } else if (s.phase === "index") {
-      text = t("正在本地入库：{0}/{1}", s.done, s.total) + cur;
-    } else {
-      text = t("正在扫描：{0} {1}/{2}，匹配 {3}，失败 {4}",
-        scrapePhaseLabel(s.phase), s.done, s.total, s.matched, s.failed) + cur;
-    }
-  } else if (s.done > 0) {
-    text = t("上次扫描：共 {0}，匹配 {1}，失败 {2}", s.total, s.matched, s.failed);
+  if (s.repair_running) {
+    text = t("扫描缺失数据：{0}/{1}，已修复 {2}", s.repair_done || 0, s.repair_total || 0, s.repair_fixed || 0) +
+      (s.repair_current ? "  " + s.repair_current : "");
+  } else if (s.running) text = scanPhaseText(s);
+  else if (s.done > 0) {
+    text = t("上次扫描：共 {0}，匹配 {1}，失败 {2}", s.total, s.matched, s.failed) +
+      (s.empty_dirs ? t("，跳过 {0} 个无视频目录", s.empty_dirs) : "");
   }
   $("#scrape-progress-text").textContent = text;
-  $("#scrape-msg").textContent = s.error || "";
-  $("#scrape-msg").className = s.error ? "err" : "";
-  // Refresh the item list as soon as local items hit the index and when the
-  // scan finishes, so parsed titles are visible before TMDB matching ends.
-  const key = s.running
-    ? (s.phase === "index" ? (s.done >= s.total ? "index:done" : "index:start") : (s.phase || ""))
-    : "";
-  if (key !== scrapeLastKey) {
-    if (key === "index:done" || key === "match" || key === "write" || (key === "" && scrapeLastKey !== "")) {
-      loadScrapeItems();
-    }
-    scrapeLastKey = key;
+  // Only rewrite the message line when the daemon error changes, so flash
+  // messages (manual match, save) are not wiped by the 4s status poll.
+  const scanErr = s.error || "";
+  if (scanErr !== lastScanErr) {
+    lastScanErr = scanErr;
+    $("#scrape-msg").textContent = scanErr;
+    $("#scrape-msg").className = scanErr ? "err" : "";
   }
+  renderScanBubble(s);
+  refreshLibraryWhileScanning(s);
   clearTimeout(scrapePoll);
-  if (s.running) scrapePoll = setTimeout(async () => {
-    try { renderScrapeStatus(await api("GET", "api/scrape/status")); } catch { /* ignore */ }
-  }, 1000);
+  scrapePoll = null;
+  if (s.running || s.identify_running || s.repair_running ||
+      Date.now() < identifyWatchUntil || Date.now() < repairWatchUntil) {
+    scrapePoll = setTimeout(fetchScrapeStatus, 1000);
+  }
 }
 
 async function loadScrapeItems() {
@@ -616,10 +1353,40 @@ async function loadScrapeItems() {
   }));
 }
 
+let matchOpenToken = 0;
 function openMatch(item) {
   matchCtx = item;
+  const token = ++matchOpenToken;
   $("#match-title").textContent = t("手动匹配：{0}", item.name);
   $("#match-q").value = item.name;
+  const idInput = $("#match-id");
+  if (idInput) idInput.value = "";
+  const pathBox = $("#match-path");
+  if (pathBox) {
+    const paths = item.paths || [];
+    if (paths.length) {
+      // List responses now carry the files, so the dialog shows the path
+      // immediately (a separate detail fetch was queued behind image loads).
+      pathBox.hidden = false;
+      pathBox.replaceChildren(...paths.map((p) => el("div", { class: "match-path-line", title: p }, p)));
+    } else if (item.id) {
+      pathBox.hidden = false;
+      pathBox.replaceChildren(el("div", { class: "muted" }, t("正在读取文件路径…")));
+      api("GET", "api/local/item/" + encodeURIComponent(item.id))
+        .then((doc) => {
+          if (token !== matchOpenToken) return;
+          const list = (doc.item && doc.item.paths) || [];
+          pathBox.replaceChildren(...(list.length
+            ? list.map((p) => el("div", { class: "match-path-line", title: p }, p))
+            : [el("div", { class: "muted" }, t("没有可用的文件路径"))]));
+        })
+        .catch(() => {
+          if (token === matchOpenToken) pathBox.hidden = true;
+        });
+    } else {
+      pathBox.hidden = true;
+    }
+  }
   $("#match-kind").value = item.type === "Series" ? "tv" : "movie";
   $("#match-results").replaceChildren(el("div", { class: "muted small" }, t("输入片名搜索 TMDB")));
   $("#match-modal").hidden = false;
@@ -656,15 +1423,44 @@ async function searchMatch(ev) {
 
 async function applyMatch(tmdbID) {
   if (!matchCtx) return;
+  $("#match-results").replaceChildren(el("div", { class: "muted small" }, t("识别中…")));
+  const idBtn = $("#match-apply-id");
+  if (idBtn) idBtn.disabled = true;
   try {
+    // The daemon queues the work and returns immediately; it keeps running if
+    // this window closes, and the bottom-right bubble follows it.
     await api("POST", "api/scrape/match", { id: matchCtx.id, tmdb_id: tmdbID });
     $("#match-modal").hidden = true;
-    flash($("#scrape-msg"), t("匹配已更新。"), true);
-    await loadScrape();
+    toast(t("已转入后台识别"));
+    window.meowWatchIdentify?.();
+  } catch (e) {
+    $("#match-results").replaceChildren(el("div", { class: "err" }, e.message));
+    flash($("#scrape-msg"), e.message, false);
+  } finally {
+    if (idBtn) idBtn.disabled = false;
+  }
+}
+
+$("#trakt-save")?.addEventListener("click", (ev) => busy(ev.target, async () => {
+  try {
+    await saveTraktSettings();
+    toast(t("已保存。"));
+  } catch (e) {
+    toast(t("保存失败：") + e.message, true);
+  }
+}));
+$("#trakt-connect")?.addEventListener("click", (ev) => busy(ev.target, connectTrakt));
+$("#trakt-disconnect")?.addEventListener("click", (ev) => busy(ev.target, disconnectTrakt));
+
+$("#scrape-repair")?.addEventListener("click", (ev) => busy(ev.target, async () => {
+  try {
+    renderScrapeStatus(await api("POST", "api/scrape/repair", {}));
+    window.meowWatchRepair?.();
+    toast(t("已开始扫描缺失数据"));
   } catch (e) {
     flash($("#scrape-msg"), e.message, false);
   }
-}
+}));
 
 $("#scrape-start").addEventListener("click", (ev) => busy(ev.target, async () => {
   try {
@@ -679,8 +1475,42 @@ $("#scrape-cancel").addEventListener("click", async () => {
 });
 $("#scrape-filter").addEventListener("change", loadScrapeItems);
 $("#match-form").addEventListener("submit", searchMatch);
+$("#match-apply-id")?.addEventListener("click", () => {
+  const raw = ($("#match-id")?.value || "").trim();
+  const tmdbID = Number(raw);
+  if (!raw || !Number.isInteger(tmdbID) || tmdbID <= 0) {
+    $("#match-results").replaceChildren(el("div", { class: "err" }, t("请输入 TMDB 编号")));
+    $("#match-id")?.focus();
+    return;
+  }
+  applyMatch(tmdbID);
+});
+// Typing a new value must clear the previous validation error, otherwise it
+// looks as if the new click did nothing.
+$("#match-id")?.addEventListener("input", () => {
+  const box = $("#match-results");
+  if (box && box.querySelector(".err")) {
+    box.replaceChildren(el("div", { class: "muted small" }, t("输入片名搜索 TMDB")));
+  }
+});
+$("#match-id")?.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    $("#match-apply-id")?.click();
+  }
+});
 $("#match-close").addEventListener("click", () => { $("#match-modal").hidden = true; });
 $("#match-modal").addEventListener("click", (e) => { if (e.target.id === "match-modal") $("#match-modal").hidden = true; });
+$("#scan-bubble")?.addEventListener("click", () => {
+  const scroll = () => $("#scrape")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (location.hash.startsWith("#/settings")) {
+    window.meowSelectSettingsTab?.("library");
+    setTimeout(scroll, 60);
+  } else {
+    location.hash = "#/settings/library";
+    setTimeout(scroll, 450);
+  }
+});
 
 // ---- media libraries (SQLite, tinyMediaManager-like) ---------------------------
 
@@ -725,12 +1555,16 @@ async function loadLibSettings() {
   syncProxyFields();
   $("#set-nfo").checked = !!s.write_nfo;
   $("#set-images").checked = !!s.download_images;
+  await loadLibAppearance();
 }
 
 function syncProxyFields() {
-  const mode = $("#set-proxy-mode").value;
+  const sel = $("#set-proxy-mode");
+  if (!sel) return;
+  const mode = sel.value;
   const manual = mode === "http" || mode === "socks5";
   const input = $("#set-proxy-url");
+  if (!input) return;
   input.disabled = !manual;
   const field = input.closest(".field");
   if (field) field.style.opacity = manual ? "1" : "0.55";
@@ -738,6 +1572,71 @@ function syncProxyFields() {
     ? "socks5://127.0.0.1:7891 或 127.0.0.1:7891"
     : "http://127.0.0.1:7890 或 127.0.0.1:7890";
 }
+
+// loadLibAppearance fills the local-home appearance controls from ui config.
+async function loadLibAppearance() {
+  const lib = (loaded && loaded.library) || {};
+  const ambient = $("#lib-ambient");
+  if (ambient) ambient.value = lib.ambient || "follow";
+  const genres = $("#lib-genres");
+  if (genres) genres.checked = lib.genre_shelves !== false;
+  const topFade = $("#lib-top-fade");
+  if (topFade) topFade.checked = lib.top_fade !== false;
+
+  const box = $("#lib-nav-genres-list");
+  const btn = $("#lib-nav-genres-btn");
+  const menu = $("#lib-nav-genres-menu");
+  const label = $("#lib-nav-genres-label");
+  if (!box || !btn || !menu || !label) return;
+  let all = [];
+  try { all = (await api("GET", "api/local/genres")).genres || []; } catch { /* keep empty */ }
+  // nav.genres replaced library.nav_genres; the daemon migrates the old key
+  // into the new section when it reads the file.
+  const nav = (loaded && loaded.nav) || {};
+  const chosen = new Set(nav.genres || lib.nav_genres || []);
+  const updateLabel = () => {
+    const picked = [...box.querySelectorAll("input:checked")].map((x) => x.value);
+    label.textContent = picked.length ? picked.join("、") : t("未选择");
+    btn.title = label.textContent;
+  };
+  if (!all.length) {
+    box.replaceChildren(el("div", { class: "muted small multi-select-empty" }, t("还没有类型数据，请先扫描媒体库。")));
+    btn.disabled = true;
+    updateLabel();
+    return;
+  }
+  btn.disabled = false;
+  box.replaceChildren(...all.map((g) => el("label", {},
+    el("input", { type: "checkbox", value: g, checked: chosen.has(g) }), g)));
+  updateLabel();
+  // onchange (not addEventListener): the library tab is re-entered many times
+  // and used to stack one listener per visit.
+  box.onchange = updateLabel;
+}
+
+document.addEventListener("click", (ev) => {
+  const wrap = $("#lib-nav-genres");
+  const menu = $("#lib-nav-genres-menu");
+  const btn = $("#lib-nav-genres-btn");
+  if (!wrap || !menu || !btn) return;
+  if (btn.contains(ev.target)) {
+    const open = menu.hidden;
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+  } else if (!wrap.contains(ev.target)) {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+  }
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  const menu = $("#lib-nav-genres-menu");
+  const btn = $("#lib-nav-genres-btn");
+  if (menu && !menu.hidden) {
+    menu.hidden = true;
+    btn?.setAttribute("aria-expanded", "false");
+  }
+});
 
 function openLibrary(lib) {
   editLibraryID = lib ? lib.id : 0;
@@ -802,7 +1701,6 @@ async function browseDir(path) {
     el("button", { type: "button", class: "dir-item", onclick: () => browseDir(d.path) }, "📁 " + d.name)));
 }
 
-$("#set-proxy-mode").addEventListener("change", syncProxyFields);
 $("#lib-add").addEventListener("click", () => openLibrary(null));
 $("#lib-cancel").addEventListener("click", () => { $("#lib-modal").hidden = true; });
 $("#lib-save").addEventListener("click", saveLibrary);
@@ -822,6 +1720,34 @@ $("#dir-choose").addEventListener("click", () => {
   }
   $("#dir-modal").hidden = true;
 });
+$("#set-official").addEventListener("click", () => {
+  $("#set-api").value = "https://api.themoviedb.org/3";
+  $("#set-img").value = "https://image.tmdb.org/t/p";
+});
+
+$("#lib-appearance-save").addEventListener("click", async (ev) => {
+  const btn = ev.target;
+  btn.disabled = true;
+  try {
+    if (!loaded) await loadConfig();
+    const cfg = structuredClone(loaded);
+    const navGenres = [...document.querySelectorAll("#lib-nav-genres-list input:checked")].map((x) => x.value);
+    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, top_fade: $("#lib-top-fade").checked };
+    // The nav page in the desktop shell owns this key too; both write nav.genres
+    // so the two interfaces never disagree about which genres the rail shows.
+    // The old library.nav_genres is no longer written.
+    delete cfg.library.nav_genres;
+    cfg.nav = { ...(cfg.nav || {}), genres: navGenres };
+    cfg.revision = configRevision;
+    renderStatus(await api("PUT", "api/config", cfg));
+    await loadConfig();
+    flash($("#lib-appearance-msg"), t("已保存。"), true);
+  } catch (e) {
+    flash($("#lib-appearance-msg"), t("保存失败：") + e.message, false);
+  } finally { btn.disabled = false; }
+});
+
+$("#set-proxy-mode")?.addEventListener("change", syncProxyFields);
 $("#lib-settings-save").addEventListener("click", async (ev) => {
   const btn = ev.target;
   btn.disabled = true;
@@ -830,6 +1756,7 @@ $("#lib-settings-save").addEventListener("click", async (ev) => {
     const proxyURL = $("#set-proxy-url").value.trim();
     if ((proxyMode === "http" || proxyMode === "socks5") && !proxyURL) {
       flash($("#lib-settings-msg"), t("请填写代理地址"), false);
+      btn.disabled = false;
       return;
     }
     const body = {

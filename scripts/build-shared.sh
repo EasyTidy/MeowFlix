@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the MeowFlixEmby C-shared library (FFI) for the host platform.
+# Build the MeowFlix C-shared library (FFI) for the host platform.
 #
 # Requires a C toolchain (CGO_ENABLED=1):
 #   Windows: mingw-w64 gcc on PATH

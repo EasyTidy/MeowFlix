@@ -9,6 +9,8 @@
 # Local config & logs
 meowflix.yaml
 meowflix.*.yaml
+# The dev deployment template that scripts/dev.sh copies is part of the repo.
+!configs/meowflix.dev.yaml
 .meowflix-device-id
 .meowflix-instance.json
 *.log
@@ -19,9 +21,15 @@ meowflix.*.yaml
 
 # Build output
 /dist/
+.dart_tool/
 
 # OS / editor
 .DS_Store
+.idea/
 /cmd/mpvprobe/
 /e2e_test.sh
 /gc_test.sh
+
+# local scratch dirs (builds, browser profiles)
+.tmp-*/
+/.local-run/

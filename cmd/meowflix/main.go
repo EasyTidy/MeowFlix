@@ -26,9 +26,11 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/daemon"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
 	"github.com/EasyTidy/MeowFlix/internal/tray"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
+	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/internal/window"
 )
 
@@ -39,14 +41,47 @@ var (
 	buildDate = "unknown"
 )
 
+// selfExe is the executable path captured at startup. Resolving it later
+// (after an in-place update) can point at a deleted ".old" file on Linux,
+// where os.Executable follows the renamed file.
+var selfExe string
+
+func captureSelfExe() {
+	if p, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			p = resolved
+		}
+		selfExe = p
+	}
+}
+
 func main() {
+	captureSelfExe()
+	// A build without a release tag (or with -dev/-local) runs as an isolated
+	// development instance: its own data folder, config, settings port, start
+	// methods and icon, so it cannot replace an installed release.
+	dev := update.IsDevVersion(version) || os.Getenv("MEOWFLIX_DEV") != ""
+	install.SetDev(dev)
+	cfgName := "meowflix.yaml"
+	if dev {
+		cfgName = "meowflix-dev.yaml"
+	}
 	// `meowflix scrape ...` indexes media folders without starting the daemon.
 	if len(os.Args) > 1 && os.Args[1] == "scrape" {
+		setupConsole(true)
 		runScrape(os.Args[2:])
 		return
 	}
+	// lib and mcp talk to an already running daemon; neither starts one.
+	if len(os.Args) > 1 && os.Args[1] == "lib" {
+		setupConsole(true)
+		os.Exit(runLib(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		os.Exit(runMCP(os.Args[2:]))
+	}
 
-	cfgPath := flag.String("config", "meowflix.yaml", "path to config file")
+	cfgPath := flag.String("config", cfgName, "path to config file")
 	svcAction := flag.String("service", "", "Windows service control: install|uninstall|start|stop|status|run (comma-separated runs several)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	settings := flag.Bool("settings", false, "open the settings page (starts MeowFlix first if it is not running)")
@@ -56,7 +91,11 @@ func main() {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Printf("meowflix %s (commit %s, built %s)\n", version, commit, buildDate)
+		channel := ""
+		if dev {
+			channel = " [dev]"
+		}
+		fmt.Printf("meowflix %s (commit %s, built %s)%s\n", version, commit, buildDate, channel)
 		return
 	}
 
@@ -67,13 +106,20 @@ func main() {
 		absCfg = p
 	}
 	// No arguments at all means meowflix.exe was double-clicked (every
-	// scripted start passes -config): open the settings page for the
-	// meowflix.yaml next to the exe (a shortcut's "Start in" may differ).
+	// scripted start passes -config): open the settings page for the config
+	// next to the exe (a shortcut's "Start in" may differ). Dev builds use
+	// meowflix-dev.yaml so they never touch the release config.
 	if len(os.Args) == 1 {
 		*settings = true
 		if exe, err := os.Executable(); err == nil {
-			absCfg = filepath.Join(filepath.Dir(exe), "meowflix.yaml")
+			absCfg = filepath.Join(filepath.Dir(exe), cfgName)
 		}
+	}
+	// A dev build must never take over the installed release's config (which
+	// would also share its instance record/lock).
+	if dev && filepath.Base(absCfg) == "meowflix.yaml" {
+		fmt.Fprintln(os.Stderr, "development build: refusing the release config meowflix.yaml; use meowflix-dev.yaml")
+		os.Exit(2)
 	}
 
 	// Messages shown by this process (message boxes) follow ui.language.
@@ -90,6 +136,12 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+
+	// Move the pre-rename data folder and rewrite the login autostart entry.
+	// Best-effort: a locked folder just leaves the old copy for the next start.
+	if err := install.MigrateLegacy(selfExe, absCfg); err != nil {
+		slog.Warn("rename migration incomplete", slog.String("err", err.Error()))
 	}
 
 	if *windowMode {
@@ -135,15 +187,31 @@ func runWindow(cfgPath string) error {
 	link, err := login()
 	if err != nil {
 		if errors.Is(err, instance.ErrNotRunning) {
-			return i18n.Errorf("MeowFlix 没有在运行")
+			return i18n.Errorf(i18n.KeyInstanceNotRunning)
 		}
 		return err
+	}
+	// Self-close when the daemon goes away (tray Quit, update, crash).
+	closeCh := make(chan struct{})
+	if rec, err := instance.Read(cfgPath); err == nil && rec.PID > 0 {
+		pid := rec.PID
+		go func() {
+			tick := time.NewTicker(2 * time.Second)
+			defer tick.Stop()
+			for range tick.C {
+				if !instance.Alive(pid) {
+					close(closeCh)
+					return
+				}
+			}
+		}()
 	}
 	err = window.Run(window.Options{
 		URL:          link,
 		Icon:         tray.Icon,
 		Relogin:      login,
 		OpenExternal: func(u string) { _ = ui.Open(u) },
+		Close:        closeCh,
 	})
 	if errors.Is(err, window.ErrUnavailable) {
 		return ui.OpenApp(link) // no WebView2 runtime: browser app window
@@ -167,7 +235,7 @@ func openAfterHandover(cfgPath string, pid int) error {
 		}
 		if time.Now().After(deadline) {
 			if errors.Is(err, instance.ErrNotRunning) {
-				return i18n.Errorf("MeowFlix 没有在 45 秒内启动，请检查服务状态或日志")
+				return i18n.Errorf(i18n.KeyInstanceStartTimeout)
 			}
 			return err
 		}
@@ -201,6 +269,7 @@ func runConsole(cfgPath string, openSettings bool) error {
 	defer stop()
 	d := daemon.New(daemon.Options{
 		ConfigPath:   cfgPath,
+		Exe:          selfExe,
 		Mode:         daemon.ModeConsole,
 		Build:        buildInfo(),
 		OpenSettings: openSettings,
@@ -217,14 +286,20 @@ func runConsole(cfgPath string, openSettings bool) error {
 // relaunched with an explicit -config so the update does not pop up the
 // settings page again.
 func relaunch(cfgPath string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("restart after update: %w", err)
+	exe := selfExe
+	if exe == "" {
+		var err error
+		if exe, err = os.Executable(); err != nil {
+			return fmt.Errorf("restart after update: %w", err)
+		}
 	}
 	args := os.Args[1:]
 	if len(args) == 0 {
 		args = []string{"-config", cfgPath}
 	}
+	// An update restart must not reopen the settings window; only a real
+	// double-click should do that.
+	args = append(args, "-settings=false")
 	cmd := exec.Command(exe, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {

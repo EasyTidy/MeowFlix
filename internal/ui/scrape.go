@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -30,6 +31,29 @@ type ScrapeStatus struct {
 	Error   string         `json:"error,omitempty"`
 	TMDB    bool           `json:"tmdb"`
 	DB      string         `json:"db,omitempty"`
+	// Dirs / EmptyDirs come from the scan phase: directories read, and
+	// directories with no video files below them (excluded from the index).
+	Dirs      int `json:"dirs,omitempty"`
+	EmptyDirs int `json:"empty_dirs,omitempty"`
+
+	// Background identification (manual match / refresh). It runs in the
+	// daemon so closing the settings window does not stop it; the page shows
+	// it in the same bottom-right bubble as a scan.
+	IdentifyRunning  bool   `json:"identify_running"`
+	IdentifyCurrent  string `json:"identify_current,omitempty"`
+	IdentifyDone     int    `json:"identify_done"`
+	IdentifyTotal    int    `json:"identify_total"`
+	IdentifyError    string `json:"identify_error,omitempty"`
+	IdentifyFinished int    `json:"identify_finished"`
+
+	// Background "repair missing metadata" pass.
+	RepairRunning  bool   `json:"repair_running"`
+	RepairCurrent  string `json:"repair_current,omitempty"`
+	RepairDone     int    `json:"repair_done"`
+	RepairTotal    int    `json:"repair_total"`
+	RepairFixed    int    `json:"repair_fixed"`
+	RepairError    string `json:"repair_error,omitempty"`
+	RepairFinished int    `json:"repair_finished"`
 }
 
 // ScrapeSettings are the library/scraper settings stored in SQLite.
@@ -72,9 +96,11 @@ func (h *handler) scrapeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fs/dirs", h.browseDirs)
 	mux.HandleFunc("POST /api/scrape/scan", h.scrapeScan)
 	mux.HandleFunc("POST /api/scrape/cancel", h.scrapeCancel)
+	mux.HandleFunc("POST /api/scrape/repair", h.scrapeRepair)
 	mux.HandleFunc("GET /api/scrape/items", h.scrapeItems)
 	mux.HandleFunc("GET /api/scrape/search", h.scrapeSearch)
 	mux.HandleFunc("POST /api/scrape/match", h.scrapeMatch)
+	mux.HandleFunc("POST /api/scrape/refresh", h.scrapeRefresh)
 }
 
 func (h *handler) scrapeStatus(w http.ResponseWriter, _ *http.Request) {
@@ -102,11 +128,19 @@ func (h *handler) scrapeScan(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if root == "" {
-			writeErr(w, r, http.StatusNotFound, i18n.Errorf("媒体库不存在"))
+			writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryNotFound))
 			return
 		}
 	}
 	if err := h.b.ScrapeStart(root); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h.b.ScrapeStatus())
+}
+
+func (h *handler) scrapeRepair(w http.ResponseWriter, r *http.Request) {
+	if err := h.b.ScrapeRepair(); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
@@ -131,7 +165,7 @@ func (h *handler) scrapeItems(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 200 {
 		limit = 80
 	}
-	var out []localItem
+	out := make([]localItem, 0)
 	for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries} {
 		items, _, err := st.ListItems(scrape.Query{Kind: kind, State: state, Limit: limit, Sort: scrape.SortTitle})
 		if err != nil {
@@ -159,7 +193,26 @@ func (h *handler) scrapeSearch(w http.ResponseWriter, r *http.Request) {
 	for i := range hits {
 		hits[i].Poster = h.localImageURL(hits[i].Poster, "w92")
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": hits})
+	writeJSON(w, http.StatusOK, map[string]any{"items": nonNil(hits)})
+}
+
+// scrapeRefresh re-fetches metadata for an already matched item, keeping its
+// automatic/manual state.
+func (h *handler) scrapeRefresh(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := h.b.ScrapeRefresh(ctx, req.ID); err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (h *handler) scrapeMatch(w http.ResponseWriter, r *http.Request) {
@@ -168,7 +221,7 @@ func (h *handler) scrapeMatch(w http.ResponseWriter, r *http.Request) {
 		TMDBID int64 `json:"tmdb_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 || req.TMDBID <= 0 {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -186,7 +239,7 @@ func (h *handler) listLibraries(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusServiceUnavailable, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": libs})
+	writeJSON(w, http.StatusOK, map[string]any{"items": nonNil(libs)})
 }
 
 func (h *handler) createLibrary(w http.ResponseWriter, r *http.Request) {
@@ -196,7 +249,7 @@ func (h *handler) createLibrary(w http.ResponseWriter, r *http.Request) {
 		Kind string `json:"kind"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("路径不能为空"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryFolderRequired))
 		return
 	}
 	lib, err := h.b.AddLibrary(req.Name, req.Path, req.Kind)
@@ -210,7 +263,7 @@ func (h *handler) createLibrary(w http.ResponseWriter, r *http.Request) {
 func (h *handler) updateLibrary(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
 		return
 	}
 	var req struct {
@@ -220,7 +273,7 @@ func (h *handler) updateLibrary(w http.ResponseWriter, r *http.Request) {
 		Enabled bool   `json:"enabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("路径不能为空"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryFolderRequired))
 		return
 	}
 	if err := h.b.UpdateLibrary(id, req.Name, req.Path, req.Kind, req.Enabled); err != nil {
@@ -233,7 +286,7 @@ func (h *handler) updateLibrary(w http.ResponseWriter, r *http.Request) {
 func (h *handler) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		writeErr(w, r, http.StatusBadRequest, i18n.Errorf("无效的条目 ID"))
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
 		return
 	}
 	if err := h.b.DeleteLibrary(id); err != nil {
@@ -251,10 +304,29 @@ func (h *handler) getScrapeSettings(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *handler) putScrapeSettings(w http.ResponseWriter, r *http.Request) {
-	var s ScrapeSettings
-	if err := json.NewDecoder(r.Body).Decode(&s); err != nil {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
 		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
 		return
+	}
+	var s ScrapeSettings
+	if err := json.Unmarshal(body, &s); err != nil {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	// Older clients (e.g. the Flutter settings page) do not send the newer
+	// proxy / NFO-reuse fields; keep the stored values instead of resetting.
+	var present map[string]json.RawMessage
+	_ = json.Unmarshal(body, &present)
+	cur := h.b.ScrapeSettings()
+	if _, ok := present["proxy_mode"]; !ok {
+		s.ProxyMode = cur.ProxyMode
+	}
+	if _, ok := present["proxy_url"]; !ok {
+		s.ProxyURL = cur.ProxyURL
+	}
+	if _, ok := present["reuse_nfo"]; !ok {
+		s.ReuseNFO = cur.ReuseNFO
 	}
 	if err := h.b.SaveScrapeSettings(s); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
@@ -269,5 +341,5 @@ func (h *handler) browseDirs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": dirs})
+	writeJSON(w, http.StatusOK, map[string]any{"items": nonNil(dirs)})
 }

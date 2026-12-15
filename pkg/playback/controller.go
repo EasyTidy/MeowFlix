@@ -11,6 +11,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/player"
 	"github.com/EasyTidy/MeowFlix/pkg/remote"
 	"github.com/EasyTidy/MeowFlix/pkg/resolver"
+	"github.com/EasyTidy/MeowFlix/pkg/skip"
 )
 
 // PlayerSelector picks a player for a given media path. *player.MapRegistry
@@ -35,7 +36,20 @@ type Options struct {
 	DeviceID      string
 	Logger        *slog.Logger
 	ProgressEvery time.Duration // progress report interval; default 5s
+	// SkipResolver resolves skip markers for the item about to play. Optional:
+	// nil disables automatic and manual skipping on the cast path.
+	SkipResolver  SkipResolver
+	SkipAutoIntro bool
+	SkipAutoOutro bool
 }
+
+// SkipResolver resolves the merged skip markers for a playback target.
+type SkipResolver interface {
+	Resolve(ctx context.Context, target skip.Target) (skip.Markers, error)
+}
+
+// ErrNoSkip means the current playback has no marker for the requested kind.
+var ErrNoSkip = errors.New("playback: no skip marker for the current playback")
 
 // Controller consumes remote commands and orchestrates local playback.
 type Controller struct {
@@ -45,6 +59,10 @@ type Controller struct {
 	mu      sync.Mutex
 	current *session
 	ctx     context.Context // set by Consume; parent of local Play sessions
+	// playMu serialises "stop the old session and install the new one".
+	// Concurrent Play commands come from the UI and the remote-control
+	// goroutine; without it two players could start and only one be tracked.
+	playMu sync.Mutex
 }
 
 // New builds a Controller.
@@ -83,6 +101,13 @@ func (c *Controller) dispatch(ctx context.Context, cmd remote.Command) {
 	switch cmd.Type {
 	case remote.CmdPlay:
 		if cmd.Play != nil {
+			// PlayNext/PlayLast append to the running queue ("add to queue")
+			// instead of replacing what is playing now.
+			if s := c.currentSession(); s != nil &&
+				(cmd.Play.Command == remote.PlayNext || cmd.Play.Command == remote.PlayLast) {
+				s.enqueue(cmd.Play.ItemIDs, cmd.Play.Command == remote.PlayLast)
+				return
+			}
 			c.startPlay(ctx, cmd.Play)
 		}
 	case remote.CmdPlaystate:
@@ -97,21 +122,24 @@ func (c *Controller) dispatch(ctx context.Context, cmd remote.Command) {
 }
 
 // startPlay cancels any current session and begins a new one for the queue.
-func (c *Controller) startPlay(ctx context.Context, req *remote.PlayRequest) {
+func (c *Controller) startPlay(ctx context.Context, req *remote.PlayRequest) *session {
 	if len(req.ItemIDs) == 0 {
 		c.log.Warn("play command with no items")
-		return
+		return nil
 	}
-	c.stopCurrent()
+	c.playMu.Lock()
+	defer c.playMu.Unlock()
+	c.stopCurrentLocked()
 
 	sctx, cancel := context.WithCancel(ctx)
 	s := &session{
-		ctrl:      c,
-		ctx:       sctx,
-		cancel:    cancel,
-		queue:     req.ItemIDs,
-		index:     req.StartIndex,
-		startTick: req.StartPositionTick,
+		ctrl:       c,
+		ctx:        sctx,
+		cancel:     cancel,
+		queue:      req.ItemIDs,
+		index:      req.StartIndex,
+		startTick:  req.StartPositionTick,
+		firstStart: make(chan error, 1),
 	}
 	if s.index < 0 || s.index >= len(s.queue) {
 		s.index = 0
@@ -124,6 +152,7 @@ func (c *Controller) startPlay(ctx context.Context, req *remote.PlayRequest) {
 		s.run()
 		c.clearIfCurrent(s)
 	}()
+	return s
 }
 
 // clearIfCurrent forgets s once its queue has finished on its own, so Active
@@ -176,8 +205,15 @@ func (c *Controller) handleGeneral(req *remote.GeneralRequest) {
 // ErrNotReady means Consume is not running (the cast session is down).
 var ErrNotReady = errors.New("playback: not connected to the media server")
 
+// startWait bounds how long Play waits for the player to come up. mpv's own
+// IPC handshake gives up after 10s, so this only covers a slow start.
+const startWait = 20 * time.Second
+
 // Play starts playing a queue locally, the same as a "Play On" cast from the
-// web client (used by the local library UI).
+// web client (used by the local library UI and the agent API).
+//
+// It waits for the first item to start, so the caller learns that the player
+// refused the media instead of reporting a session that dies a second later.
 func (c *Controller) Play(req *remote.PlayRequest) error {
 	c.mu.Lock()
 	ctx := c.ctx
@@ -188,24 +224,52 @@ func (c *Controller) Play(req *remote.PlayRequest) error {
 	if len(req.ItemIDs) == 0 {
 		return errors.New("playback: nothing to play")
 	}
-	c.startPlay(ctx, req)
-	return nil
+	s := c.startPlay(ctx, req)
+	if s == nil {
+		return errors.New("playback: nothing to play")
+	}
+	select {
+	case err := <-s.firstStart:
+		return err
+	case <-time.After(startWait):
+		return nil // still starting; NowPlaying reports it once it is up
+	case <-s.ctx.Done():
+		return nil // stopped while starting; the stop owns the state now
+	}
 }
 
 // Playstate applies a transport command (pause, stop, next, ...) locally.
 func (c *Controller) Playstate(cmd remote.PlaystateCommand) {
-	c.handlePlaystate(&remote.PlaystateRequest{Command: cmd})
+	_ = c.PlaystateAt(cmd, 0)
+}
+
+// PlaystateAt applies a transport command with an explicit seek position in
+// 100ns ticks. Non-seek commands ignore seekTicks.
+func (c *Controller) PlaystateAt(cmd remote.PlaystateCommand, seekTicks int64) error {
+	c.handlePlaystate(&remote.PlaystateRequest{Command: cmd, SeekPositionTicks: seekTicks})
+	return nil
 }
 
 // NowPlaying describes the active session for the local UI.
 type NowPlaying struct {
-	ItemID     string  `json:"item_id"`
-	Title      string  `json:"title"`
-	Player     string  `json:"player"`
-	Position   float64 `json:"position"` // seconds
-	Duration   float64 `json:"duration"` // seconds
-	QueueIndex int     `json:"queue_index"`
-	QueueLen   int     `json:"queue_len"`
+	ItemID     string       `json:"item_id"`
+	Title      string       `json:"title"`
+	Player     string       `json:"player"`
+	Position   float64      `json:"position"` // seconds
+	Duration   float64      `json:"duration"` // seconds
+	Paused     bool         `json:"paused,omitempty"`
+	QueueIndex int          `json:"queue_index"`
+	QueueLen   int          `json:"queue_len"`
+	Skip       *skip.Status `json:"skip,omitempty"`
+}
+
+// Skip performs a manual skip on the cast session currently playing.
+func (c *Controller) Skip(kind skip.Kind) error {
+	s := c.currentSession()
+	if s == nil {
+		return ErrNoSkip
+	}
+	return s.manualSkip(kind)
 }
 
 // NowPlaying returns the active session, or nil when idle.
@@ -231,6 +295,13 @@ func (c *Controller) currentSession() *session {
 
 // stopCurrent tears down the active session, if any.
 func (c *Controller) stopCurrent() {
+	c.playMu.Lock()
+	defer c.playMu.Unlock()
+	c.stopCurrentLocked()
+}
+
+// stopCurrentLocked is stopCurrent for callers already holding playMu.
+func (c *Controller) stopCurrentLocked() {
 	c.mu.Lock()
 	s := c.current
 	c.current = nil

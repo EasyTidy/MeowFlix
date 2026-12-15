@@ -7,7 +7,8 @@
 </h1>
 
 <p align="center"><sub>原名 <b>MeowFlixEmby</b>。可执行文件（<code>meowflix.exe</code>）、配置文件名
-（<code>meowflix.yaml</code>）、发布资源名、Windows 服务名和安装目录保持不变，现有安装和自动更新无需迁移。</sub></p>
+（<code>meowflix.yaml</code>）和发布资源名保持不变。Windows 安装目录、快捷方式、开机自启项和服务名现在统一为
+<b>MeowFlix</b>：安装包会移动已有的按用户安装（连同配置和数据库）；旧版 Windows 服务需要在设置页卸载后重新安装（需要管理员权限）。</sub></p>
 
 <p align="center">
   <strong>Emby / Jellyfin 本地播放桥 + 本地媒体库伴侣。</strong>
@@ -38,6 +39,7 @@
 
 - [它如何工作](#它如何工作)
 - [核心特性](#核心特性)
+- [界面截图](#界面截图)
 - [安装](#安装)
 - [快速开始](#快速开始)
 - [媒体库与刮削](#媒体库与刮削)
@@ -47,6 +49,20 @@
 - [高级用法](#高级用法)
 - [设计文档](#设计文档)
 - [许可](#许可)
+
+## 界面截图
+
+<p align="center">
+  <img src="docs/images/home.jpg" alt="首页：随机推荐大图、继续播放、类型货架与继续观看" width="100%">
+</p>
+<p align="center">
+  <img src="docs/images/tv.jpg" alt="剧集海报墙" width="49%">
+  <img src="docs/images/detail.jpg" alt="剧集详情页：季与剧集列表" width="49%">
+</p>
+<p align="center">
+  <img src="docs/images/search.jpg" alt="搜索页与类型筛选" width="49%">
+  <img src="docs/images/settings.jpg" alt="WinUI 风格设置页" width="49%">
+</p>
 
 ## 它如何工作
 
@@ -110,7 +126,7 @@ MeowFlix 是一个常驻本机的守护进程，提供两条互相配合的使�
 | Linux x64 / ARM64 | `meowflix_<版本>_linux_<arch>.deb` / `.rpm` | `meowflix_<版本>_linux_<arch>.tar.gz` |
 | macOS（Intel + Apple 芯片） | `meowflix_<版本>_darwin_universal.pkg` | `meowflix_<版本>_darwin_<arch>.tar.gz` |
 
-- **Windows 安装包**：安装到 `%LOCALAPPDATA%\Programs\MeowFlixEmby`，免管理员，可选桌面快捷方式；卸载时保留配置。
+- **Windows 安装包**：安装到 `%LOCALAPPDATA%\Programs\MeowFlix`，免管理员，可选桌面快捷方式；卸载时保留配置。从 MeowFlixEmby 升级时，安装包会自动移动旧目录及配置/数据库。
 - **Linux / macOS 安装包**：系统级安装到 `/usr/bin` 或 `/usr/local/bin`，程序内自动更新无法替换，请用新版安装包升级。
 - 安装包未签名：Windows 会有 SmartScreen 提示（更多信息 → 仍要运行）；macOS 需右键「打开」。
 - 压缩包解压到固定目录即可。
@@ -127,9 +143,22 @@ cd MeowFlix
 go build ./cmd/meowflix
 ```
 
+### 本地开发部署
+
+开发版（版本号不是发布 tag，或带 `-local` / `-dev`）使用独立的 `MeowFlixDev` 身份：默认配置
+`meowflix-dev.yaml`、设置页端口 `127.0.0.1:18197`、数据目录 `%LOCALAPPDATA%\MeowFlixDev`，
+服务/开机自启/快捷方式都以 `MeowFlixDev` 命名，关闭自动更新，并使用绿色开发图标。启动它不会
+替换、停止或改动正式安装的任何文件、注册表项和数据。
+
+```bash
+./scripts/dev.sh --ui        # 构建 Go + Flutter 界面（开发图标）并启动
+./scripts/dev.sh --no-ui     # 只重建 Go，沿用已有界面
+./scripts/dev.sh --build-only
+```
+
 ## 快速开始
 
-1. **准备配置**：复制模板并按需修改（最少只填服务器地址、用户名、密码）：
+1. **准备配置**：复制模板并按需修改。模板默认关闭 Emby 投放，复制后可以直接启动；要用投放，填好服务器地址、用户名、密码，再把 `server.enabled` 改成 `true`：
 
 ```bash
 cp configs/meowflix.example.yaml meowflix.yaml
@@ -137,6 +166,7 @@ cp configs/meowflix.example.yaml meowflix.yaml
 
 ```yaml
 server:
+  enabled: true              # 填好地址和账号后打开
   type: emby                 # emby | jellyfin
   address: http://192.168.1.10:8096
   username: 你的用户名
@@ -241,7 +271,8 @@ scripts/package.sh        # 本地能构建的安装包 → dist/installers/
 scripts/build-shared.sh   # C 共享库 + 头文件
 ```
 
-版本通过 `-ldflags` 注入，`meowflix -version` 查看。
+版本通过 `-ldflags` 注入，`meowflix -version` 查看。发布标签使用
+`v<major>.<minor>.<patch>.<YYYYMMDD>`：前三段是版本号，第四段是构建日期。
 
 ### GitHub Actions 自动发版
 
@@ -330,6 +361,10 @@ scripts/build-shared.sh   # dist/{meowflix.dll,libmeowflix.so,libmeowflix.dylib}
 | 4 | [Go 工程分层与规范](docs/zh-CN/04-go-project-structure.md) | [Go Project Layering & Conventions](docs/04-go-project-structure.md) |
 | 5 | [实施计划](docs/zh-CN/05-implementation-plan.md) | [Implementation Plan](docs/05-implementation-plan.md) |
 |     | [配置指南](docs/zh-CN/Configuration.md) | [Configuration Guide](docs/Configuration.md) |
+
+## 多语言
+
+界面文案在 `app/lib/core/i18n/translations/`，每种语言一个 Dart map。新增语言 = 新建一个文件 + 在注册表加一行；未翻译的条目逐 key 回退英文，半成品也能安全合并。key 规范与查找顺序见 [09-i18n.md](docs/zh-CN/09-i18n.md)。
 
 ## 许可
 

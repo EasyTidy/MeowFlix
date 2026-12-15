@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
@@ -52,13 +54,25 @@ func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 		}
 	}
 	d.scrapeMu.Lock()
-	defer d.scrapeMu.Unlock()
-	return ui.ScrapeStatus{
+	st := ui.ScrapeStatus{
 		Roots: roots, Counts: counts, Running: d.scrapeRunning, Phase: d.scrapePhase,
 		Total: d.scrapeTotal, Done: d.scrapeDone, Matched: d.scrapeMatched,
 		Failed: d.scrapeFailed, Current: d.scrapeCurrent, Error: d.scrapeErr,
+		Dirs: d.scrapeDirs, EmptyDirs: d.scrapeEmpty,
 		TMDB: c.TMDB.APIKey != "", DB: c.DB,
 	}
+	d.scrapeMu.Unlock()
+	d.identifyMu.Lock()
+	st.IdentifyRunning, st.IdentifyCurrent = d.identifyRunning, d.identifyCurrent
+	st.IdentifyDone, st.IdentifyTotal = d.identifyDone, d.identifyTotal
+	st.IdentifyError, st.IdentifyFinished = d.identifyErr, d.identifyFinished
+	d.identifyMu.Unlock()
+	d.repairMu.Lock()
+	st.RepairRunning, st.RepairCurrent = d.repairRunning, d.repairCurrent
+	st.RepairDone, st.RepairTotal = d.repairDone, d.repairTotal
+	st.RepairFixed, st.RepairError, st.RepairFinished = d.repairFixed, d.repairErr, d.repairFinished
+	d.repairMu.Unlock()
+	return st
 }
 
 // ScrapeStart implements ui.Backend. root may be empty to scan every
@@ -66,7 +80,7 @@ func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 func (d *Daemon) ScrapeStart(root string) error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	c := d.scrapeConfig()
 	var roots []string
@@ -78,7 +92,7 @@ func (d *Daemon) ScrapeStart(root string) error {
 		}
 	}
 	if len(roots) == 0 {
-		return i18n.Errorf("没有配置媒体目录")
+		return i18n.Errorf(i18n.KeyLibraryNoFolders)
 	}
 	matcher, err := d.newMatcher()
 	if err != nil {
@@ -88,14 +102,16 @@ func (d *Daemon) ScrapeStart(root string) error {
 	d.scrapeMu.Lock()
 	if d.scrapeRunning {
 		d.scrapeMu.Unlock()
-		return i18n.Errorf("已有扫描在进行中")
+		return i18n.Errorf(i18n.KeyScrapeAlreadyRunning)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.scrapeRunning = true
 	d.scrapeCancel = cancel
 	d.scrapePhase, d.scrapeCurrent, d.scrapeErr = "scan", "", ""
 	d.scrapeTotal, d.scrapeDone, d.scrapeMatched, d.scrapeFailed = 0, 0, 0, 0
+	d.scrapeDirs, d.scrapeEmpty = 0, 0
 	d.scrapeMu.Unlock()
+	d.publishScrape()
 
 	var exporter *scrape.Exporter
 	if c.WriteNFO || c.DownloadImages {
@@ -104,18 +120,29 @@ func (d *Daemon) ScrapeStart(root string) error {
 			Proxy: scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
 		})
 	}
-	go d.runScrape(ctx, st, roots, matcher, exporter)
+	d.safeGo("scrape", func() { d.runScrape(ctx, st, roots, matcher, exporter) })
 	return nil
 }
 
 func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string, matcher scrape.Matcher, exporter *scrape.Exporter) {
 	engine := &scrape.Engine{Store: st}
-	var lastErr, warning error
+	var lastErr error
+	var warning string
+	// The grid follows a scan through library events. Publishing on every
+	// progress tick would make the shell refetch constantly, so throttle it.
+	var lastLibraryPublish time.Time
 	for _, root := range roots {
+		// The database is authoritative for a library's type; the config only
+		// seeds it. Looking it up here stops a page-triggered scan of a
+		// disabled library from resetting its kind to "auto".
 		kind := "auto"
-		for _, r := range d.scrapeConfig().Roots {
-			if r.Path == root && r.Kind != "" {
-				kind = r.Kind
+		if lib, err := st.LibraryByRoot(root); err == nil && lib.Kind != "" {
+			kind = lib.Kind
+		} else {
+			for _, r := range d.scrapeConfig().Roots {
+				if r.Path == root && r.Kind != "" {
+					kind = r.Kind
+				}
 			}
 		}
 		res, err := engine.Run(ctx, scrape.RunOptions{
@@ -125,7 +152,20 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 				d.scrapeMu.Lock()
 				d.scrapePhase, d.scrapeTotal, d.scrapeDone = p.Phase, p.Total, p.Done
 				d.scrapeMatched, d.scrapeFailed, d.scrapeCurrent = p.Matched, p.Failed, p.Current
+				// The walk reports these before matching starts; later
+				// phases do not carry them, so keep the last values.
+				if p.Dirs > 0 {
+					d.scrapeDirs = p.Dirs
+				}
+				if p.EmptyDirs > 0 {
+					d.scrapeEmpty = p.EmptyDirs
+				}
 				d.scrapeMu.Unlock()
+				d.publishScrape()
+				if time.Since(lastLibraryPublish) >= 2*time.Second {
+					lastLibraryPublish = time.Now()
+					d.publishLibrary()
+				}
 			},
 		})
 		if err != nil {
@@ -133,11 +173,51 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 			break
 		}
 		if res != nil && res.Warning != "" {
-			warning = i18n.Errorf("%s", res.Warning)
-			d.log.Warn("scrape partial", slog.String("warning", res.Warning))
+			warning = res.Warning
+			d.log.Warn("scrape partial", slog.String("warning", warning))
 		}
 		if ctx.Err() != nil {
 			break
+		}
+	}
+	if ctx.Err() == nil && lastErr == nil {
+		// The scanner runs root by root; now that every root is in, join the
+		// same movie/episode and the same show's split seasons.
+		if n, err := st.MergeDuplicates(); err != nil {
+			d.log.Warn("duplicate merge failed", slog.String("err", err.Error()))
+		} else if n > 0 {
+			d.log.Info("merged duplicate library items", slog.Int("keys", n))
+			d.publishLibrary()
+		}
+		if warning != "" {
+			// TMDB was unreachable; skip remote backfills so the user sees
+			// the result right away instead of waiting through more timeouts.
+		} else if n, err := scrape.BackfillLogos(ctx, st, matcher, 500); n > 0 {
+			d.log.Info("logo backfill finished", slog.Int("items", n))
+		} else if err != nil && ctx.Err() == nil {
+			d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
+		}
+		if warning == "" {
+			if n, err := scrape.BackfillYears(ctx, st, matcher, 500); n > 0 {
+				d.log.Info("year backfill finished", slog.Int("items", n))
+			} else if err != nil && ctx.Err() == nil {
+				d.log.Warn("year backfill stopped", slog.String("err", err.Error()))
+			}
+			if n, err := scrape.BackfillCertifications(ctx, st, matcher, 500); n > 0 {
+				d.log.Info("certification backfill finished", slog.Int("items", n))
+			} else if err != nil && ctx.Err() == nil {
+				d.log.Warn("certification backfill stopped", slog.String("err", err.Error()))
+			}
+			if n, err := scrape.BackfillPeople(ctx, st, matcher, 500); n > 0 {
+				d.log.Info("people backfill finished", slog.Int("items", n))
+			} else if err != nil && ctx.Err() == nil {
+				d.log.Warn("people backfill stopped", slog.String("err", err.Error()))
+			}
+			if n, err := scrape.BackfillCollections(ctx, st, matcher, 500); n > 0 {
+				d.log.Info("collection backfill finished", slog.Int("items", n))
+			} else if err != nil && ctx.Err() == nil {
+				d.log.Warn("collection backfill stopped", slog.String("err", err.Error()))
+			}
 		}
 	}
 	d.scrapeMu.Lock()
@@ -145,18 +225,20 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 	d.scrapePhase = ""
 	d.scrapeCurrent = ""
 	if ctx.Err() != nil {
-		d.scrapeErr = i18n.T(i18n.Default(), "扫描已取消")
+		d.scrapeErr = i18n.T(i18n.Default(), i18n.KeyScrapeCancelled)
 	} else if lastErr != nil {
 		d.scrapeErr = lastErr.Error()
 		d.log.Error("scrape failed", slog.String("err", lastErr.Error()))
-	} else if warning != nil {
-		d.scrapeErr = warning.Error()
+	} else if warning != "" {
+		d.scrapeErr = warning
 	}
 	if cancel := d.scrapeCancel; cancel != nil {
 		cancel()
 		d.scrapeCancel = nil
 	}
 	d.scrapeMu.Unlock()
+	d.publishScrape()
+	d.publishLibrary() // items were added, removed or re-matched
 	d.log.Info("scrape finished")
 }
 
@@ -177,7 +259,7 @@ func (d *Daemon) ScrapeSearch(ctx context.Context, query, kind string) ([]ui.Scr
 		return nil, err
 	}
 	if m == nil {
-		return nil, i18n.Errorf("未配置 TMDB API Key")
+		return nil, i18n.Errorf(i18n.KeyScrapeNoAPIKey)
 	}
 	tm, ok := m.(*scrape.TMDB)
 	if !ok {
@@ -204,11 +286,380 @@ func (d *Daemon) ScrapeSearch(ctx context.Context, query, kind string) ([]ui.Scr
 	return out, nil
 }
 
-// ScrapeMatch applies a TMDB match by id (manual correction).
+// LocalItemImages lists the poster and backdrop paths TMDB offers for a
+// matched item, with the item's current choice first. The UI turns each path
+// into a proxied URL; saving writes one back through SetLocalItemImages.
+func (d *Daemon) LocalItemImages(ctx context.Context, itemID int64) (posters, backdrops []string, err error) {
+	st := d.local.Load()
+	if st == nil {
+		return nil, nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if it.TMDBID <= 0 {
+		return nil, nil, i18n.Errorf(i18n.KeyLibraryNotMatched)
+	}
+	m, err := d.newMatcher()
+	if err != nil {
+		return nil, nil, err
+	}
+	if m == nil {
+		return nil, nil, i18n.Errorf(i18n.KeyScrapeNoAPIKey)
+	}
+	tm, ok := m.(*scrape.TMDB)
+	if !ok {
+		return nil, nil, errors.New("unexpected matcher")
+	}
+	var images scrape.Images
+	if it.Kind == scrape.KindSeries || it.Kind == scrape.KindEpisode {
+		detail, derr := tm.TV(ctx, it.TMDBID)
+		if derr != nil {
+			return nil, nil, derr
+		}
+		images = detail.Images
+	} else {
+		detail, derr := tm.Movie(ctx, it.TMDBID)
+		if derr != nil {
+			return nil, nil, derr
+		}
+		images = detail.Images
+	}
+	return imagePaths(images.Posters, it.Poster), imagePaths(images.Backdrops, it.Backdrop), nil
+}
+
+// imagePaths flattens a TMDB image list, keeping the item's current choice
+// first even when the language filter dropped it.
+func imagePaths(list []scrape.Image, current string) []string {
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(list)+1)
+	if current != "" {
+		out = append(out, current)
+		seen[current] = struct{}{}
+	}
+	for _, img := range list {
+		if img.FilePath == "" {
+			continue
+		}
+		if _, ok := seen[img.FilePath]; ok {
+			continue
+		}
+		seen[img.FilePath] = struct{}{}
+		out = append(out, img.FilePath)
+		if len(out) >= 24 {
+			break
+		}
+	}
+	return out
+}
+
+// EditLocalItem saves the user-edited title, year and overview of a local
+// item and publishes the change so open grids and the detail page reload.
+func (d *Daemon) EditLocalItem(itemID int64, title string, year int, overview string) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if _, err := st.GetItem(itemID); err != nil {
+		return err
+	}
+	if err := st.SetItemMetadata(itemID, title, year, overview); err != nil {
+		return err
+	}
+	d.publishLibrary(itemID)
+	return nil
+}
+
+// SetLocalItemImages writes the chosen poster/backdrop paths of a local item.
+func (d *Daemon) SetLocalItemImages(itemID int64, poster, backdrop string) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if _, err := st.GetItem(itemID); err != nil {
+		return err
+	}
+	if err := st.SetItemImages(itemID, poster, backdrop); err != nil {
+		return err
+	}
+	d.publishLibrary(itemID)
+	return nil
+}
+
+// identifyTask is one queued manual identification.
+type identifyTask struct {
+	itemID int64
+	tmdbID int64
+	state  scrape.MatchState
+	title  string
+}
+
+// enqueueIdentify validates and queues a manual match. It returns as soon as
+// the job is queued: the work continues in the daemon when the settings window
+// is closed, and the page follows it through ScrapeStatus.
+func (d *Daemon) enqueueIdentify(t identifyTask) error {
+	d.identifyMu.Lock()
+	if d.identifyQueue == nil {
+		d.identifyQueue = make(chan identifyTask, 64)
+		go d.identifyWorker(d.identifyQueue)
+	}
+	if !d.identifyRunning && d.identifyDone >= d.identifyTotal {
+		d.identifyDone, d.identifyTotal, d.identifyErr = 0, 0, ""
+	}
+	d.identifyTotal++
+	ch := d.identifyQueue
+	d.identifyMu.Unlock()
+	select {
+	case ch <- t:
+		return nil
+	default:
+		d.identifyMu.Lock()
+		d.identifyTotal--
+		d.identifyMu.Unlock()
+		return i18n.Errorf(i18n.KeyLibraryQueueFull)
+	}
+}
+
+func (d *Daemon) identifyWorker(ch <-chan identifyTask) {
+	for t := range ch {
+		d.identifyMu.Lock()
+		d.identifyRunning, d.identifyCurrent, d.identifyErr = true, t.title, ""
+		d.identifyMu.Unlock()
+		d.refreshTray()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		err := func() (err error) {
+			defer func() {
+				if r := recover(); r != nil {
+					err = i18n.Errorf(i18n.KeyScrapeIdentifyFailed, r)
+				}
+			}()
+			return d.matchItem(ctx, t.itemID, t.tmdbID, t.state, true)
+		}()
+		cancel()
+		d.identifyMu.Lock()
+		d.identifyDone++
+		if err != nil {
+			d.identifyErr = err.Error()
+		}
+		if d.identifyDone >= d.identifyTotal {
+			d.identifyRunning = false
+		}
+		d.identifyFinished++
+		d.identifyMu.Unlock()
+		if err == nil {
+			d.publishLibrary(t.itemID)
+		}
+		d.refreshTray()
+	}
+}
+
+// repairHint finds an explicit {tmdb-...} annotation on a path or its parents.
+func repairHint(p string) int64 {
+	d := p
+	for depth := 0; depth < 3; depth++ {
+		if id := scrape.TMDBHint(filepath.Base(d)); id > 0 {
+			return id
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			break
+		}
+		d = parent
+	}
+	return 0
+}
+
+// matchUpdateFromItem converts a matched Item into the store's update shape.
+func matchUpdateFromItem(it *scrape.Item) scrape.MatchUpdate {
+	return scrape.MatchUpdate{
+		Title: it.Title, Year: it.Year, EndYear: it.EndYear, Status: it.Status,
+		Overview: it.Overview, Poster: it.Poster, Backdrop: it.Backdrop, Logo: it.Logo,
+		Certification: it.Certification,
+		CollectionID:  it.CollectionID, CollectionName: it.CollectionName,
+		CollectionPoster: it.CollectionPoster, CollectionBackdrop: it.CollectionBackdrop,
+		Rating: it.Rating, Runtime: it.Runtime, Genres: it.Genres, People: it.People,
+		TMDBID: it.TMDBID, State: it.State, Score: it.Score,
+	}
+}
+
+// ScrapeRepair starts a background pass that refetches details for matched
+// items with missing metadata and retries failed matches.
+func (d *Daemon) ScrapeRepair() error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	m, err := d.newMatcher()
+	if err != nil {
+		return err
+	}
+	if m == nil {
+		return i18n.Errorf(i18n.KeyScrapeNoAPIKey)
+	}
+	d.scrapeMu.Lock()
+	scanning := d.scrapeRunning
+	d.scrapeMu.Unlock()
+	d.identifyMu.Lock()
+	identifying := d.identifyRunning
+	d.identifyMu.Unlock()
+	d.repairMu.Lock()
+	if d.repairRunning || scanning || identifying {
+		d.repairMu.Unlock()
+		return i18n.Errorf(i18n.KeyLibraryTaskRunning)
+	}
+	d.repairRunning = true
+	d.repairCurrent, d.repairErr = "", ""
+	d.repairDone, d.repairTotal, d.repairFixed = 0, 0, 0
+	d.repairMu.Unlock()
+	d.refreshTray()
+	d.safeGo("repair metadata", func() { d.runRepair(st, m) })
+	return nil
+}
+
+func (d *Daemon) runRepair(st *scrape.Store, m scrape.Matcher) {
+	defer func() {
+		d.repairMu.Lock()
+		d.repairRunning = false
+		d.repairFinished++
+		d.repairMu.Unlock()
+		d.publishLibrary() // repaired metadata changes what the grid renders
+		d.refreshTray()
+	}()
+	missing, err := st.ItemsMissingMetadata(5000)
+	if err != nil {
+		d.setRepairErr(err)
+		return
+	}
+	failed, err := st.ItemsFailed(5000)
+	if err != nil {
+		d.setRepairErr(err)
+		return
+	}
+	all := make([]scrape.Item, 0, len(missing)+len(failed))
+	all = append(all, missing...)
+	all = append(all, failed...)
+	d.repairMu.Lock()
+	d.repairTotal = len(all)
+	d.repairMu.Unlock()
+	base := d.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	for i := range all {
+		it := &all[i]
+		d.repairMu.Lock()
+		d.repairCurrent = it.Title
+		d.repairMu.Unlock()
+		ctx, cancel := context.WithTimeout(base, 3*time.Minute)
+		ok := false
+		var rerr error
+		if it.TMDBID > 0 {
+			state := it.State
+			if state != scrape.MatchAuto && state != scrape.MatchManual {
+				state = scrape.MatchAuto
+			}
+			rerr = d.matchItem(ctx, it.ID, it.TMDBID, state, false)
+			if rerr == nil {
+				if after, aerr := st.GetItem(it.ID); aerr == nil {
+					ok = metadataChanged(it, after)
+				}
+			}
+		} else {
+			var hint int64
+			if len(it.Paths) > 0 {
+				hint = repairHint(it.Paths[0])
+			}
+			cand := &scrape.Item{
+				ID: it.ID, LibraryID: it.LibraryID, Key: it.Key, Kind: it.Kind,
+				Title: it.Title, Year: it.Year, Paths: it.Paths, TMDBHint: hint,
+			}
+			rerr = scrape.MatchItem(ctx, m, cand)
+			if rerr == nil && cand.State == scrape.MatchAuto {
+				if uerr := st.UpdateMatch(it.ID, matchUpdateFromItem(cand)); uerr != nil {
+					rerr = uerr
+				} else {
+					if cand.Kind == scrape.KindSeries {
+						_ = st.UpdateSeriesEpisodes(cand.Key, cand.Genres, cand.State, cand.Score)
+					}
+					ok = true
+				}
+			}
+		}
+		cancel()
+		d.repairMu.Lock()
+		d.repairDone++
+		if rerr != nil && d.repairErr == "" {
+			d.repairErr = rerr.Error()
+		}
+		if ok {
+			d.repairFixed++
+		}
+		d.repairMu.Unlock()
+	}
+}
+
+// metadataChanged reports whether a detail refetch filled anything.
+func metadataChanged(before, after *scrape.Item) bool {
+	return before.Poster != after.Poster || before.Backdrop != after.Backdrop ||
+		before.Overview != after.Overview || before.Year != after.Year ||
+		before.EndYear != after.EndYear || before.Status != after.Status ||
+		before.Runtime != after.Runtime || before.Logo != after.Logo ||
+		before.Certification != after.Certification ||
+		before.CollectionID != after.CollectionID || before.CollectionName != after.CollectionName ||
+		before.CollectionChecked != after.CollectionChecked ||
+		!slices.Equal(before.Genres, after.Genres) || !slices.Equal(before.People, after.People)
+}
+
+func (d *Daemon) setRepairErr(err error) {
+	d.repairMu.Lock()
+	d.repairErr = err.Error()
+	d.repairMu.Unlock()
+}
+
+// ScrapeMatch applies a TMDB match by id (manual correction). The work is
+// queued and runs in the background.
 func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 	st := d.local.Load()
 	if st == nil {
-		return i18n.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if tmdbID <= 0 {
+		return i18n.Errorf(i18n.KeyScrapeInvalidTMDBID)
+	}
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return err
+	}
+	return d.enqueueIdentify(identifyTask{itemID: itemID, tmdbID: tmdbID, state: scrape.MatchManual, title: it.Title})
+}
+
+// ScrapeRefresh re-fetches metadata for the item's current TMDB id without
+// changing how it was matched. The card menu's "刷新元数据" must not silently
+// turn an automatic match into a manual one.
+func (d *Daemon) ScrapeRefresh(ctx context.Context, itemID int64) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return err
+	}
+	if it.TMDBID == 0 {
+		return i18n.Errorf(i18n.KeyLibraryNotMatched)
+	}
+	state := it.State
+	if state != scrape.MatchAuto && state != scrape.MatchManual {
+		state = scrape.MatchAuto
+	}
+	return d.enqueueIdentify(identifyTask{itemID: itemID, tmdbID: it.TMDBID, state: state, title: it.Title})
+}
+
+func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scrape.MatchState, exportSidecars bool) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	it, err := st.GetItem(itemID)
 	if err != nil {
@@ -219,34 +670,54 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 		return err
 	}
 	if m == nil {
-		return i18n.Errorf("未配置 TMDB API Key")
+		return i18n.Errorf(i18n.KeyScrapeNoAPIKey)
 	}
 	tm, ok := m.(*scrape.TMDB)
 	if !ok {
 		return errors.New("unexpected matcher")
 	}
 	c := d.scrapeConfig()
-	exporter := scrape.NewExporter(scrape.ExportOptions{
-		NFO: c.WriteNFO, Images: c.DownloadImages, ImageBase: c.TMDB.ImageBase,
-		Proxy: scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
-	})
+	var exporter *scrape.Exporter
+	if exportSidecars {
+		exporter = scrape.NewExporter(scrape.ExportOptions{
+			NFO: c.WriteNFO, Images: c.DownloadImages, ImageBase: c.TMDB.ImageBase,
+			Overwrite: true, // a new match must replace the old artwork
+			Proxy:     scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
+		})
+	}
 	switch it.Kind {
 	case scrape.KindMovie:
 		mv, err := tm.Movie(ctx, tmdbID)
 		if err != nil {
 			return err
 		}
+		var collectionID int64
+		var collectionName, collectionPoster, collectionBackdrop string
+		if c := mv.Collection; c != nil && c.ID > 0 {
+			collectionID, collectionName = c.ID, c.Name
+			collectionPoster, collectionBackdrop = c.PosterPath, c.BackdropPath
+		}
 		if err := st.UpdateMatch(itemID, scrape.MatchUpdate{
-			Title: mv.Title, Overview: mv.Overview, Poster: mv.PosterPath, Backdrop: mv.Backdrop,
+			Title: mv.Title, Year: max(scrape.YearOf(mv.Release), 0), Overview: mv.Overview,
+			Poster: mv.PosterPath, Backdrop: mv.Backdrop, Logo: mv.Logo,
+			CollectionID: collectionID, CollectionName: collectionName,
+			CollectionPoster: collectionPoster, CollectionBackdrop: collectionBackdrop,
 			Rating: mv.Rating, Runtime: mv.Runtime, Genres: scrape.GenreNames(mv.Genres),
-			TMDBID: tmdbID, State: scrape.MatchManual, Score: 1,
+			People: scrape.PeopleFromCredits(mv.Credits),
+			TMDBID: tmdbID, State: state, Score: 1,
 		}); err != nil {
 			return err
 		}
-		it.Title, it.Overview, it.Poster, it.Backdrop = mv.Title, mv.Overview, mv.PosterPath, mv.Backdrop
-		it.Rating, it.Runtime, it.Genres = mv.Rating, mv.Runtime, scrape.GenreNames(mv.Genres)
-		it.State, it.TMDBID = scrape.MatchManual, tmdbID
-		exporter.Export(ctx, []*scrape.Item{it}, nil)
+		it.CollectionID, it.CollectionName = collectionID, collectionName
+		it.CollectionPoster, it.CollectionBackdrop = collectionPoster, collectionBackdrop
+		it.CollectionChecked = true
+		it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = mv.Title, mv.Overview, mv.PosterPath, mv.Backdrop, mv.Logo
+		it.Year = max(scrape.YearOf(mv.Release), it.Year)
+		it.Rating, it.Runtime, it.Genres, it.People = mv.Rating, mv.Runtime, scrape.GenreNames(mv.Genres), scrape.PeopleFromCredits(mv.Credits)
+		it.State, it.TMDBID = state, tmdbID
+		if exporter != nil {
+			exporter.Export(ctx, []*scrape.Item{it}, nil)
+		}
 		return nil
 	case scrape.KindSeries:
 		tv, err := tm.TV(ctx, tmdbID)
@@ -255,20 +726,25 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 		}
 		genres := scrape.GenreNames(tv.Genres)
 		if err := st.UpdateMatch(itemID, scrape.MatchUpdate{
-			Title: tv.Name, Overview: tv.Overview, Poster: tv.PosterPath, Backdrop: tv.Backdrop,
-			Rating: tv.Rating, Genres: genres, TMDBID: tmdbID, State: scrape.MatchManual, Score: 1,
+			Title: tv.Name, Year: max(scrape.YearOf(tv.FirstAir), 0), EndYear: max(scrape.YearOf(tv.LastAir), 0),
+			Status: tv.Status, Overview: tv.Overview, Poster: tv.PosterPath, Backdrop: tv.Backdrop, Logo: tv.Logo,
+			Rating: tv.Rating, Genres: genres, People: scrape.PeopleFromCredits(tv.Credits),
+			TMDBID: tmdbID, State: state, Score: 1,
 		}); err != nil {
 			return err
 		}
-		if err := st.UpdateSeriesEpisodes(it.Key, genres, scrape.MatchManual, 1); err != nil {
+		if err := st.UpdateSeriesEpisodes(it.Key, genres, state, 1); err != nil {
 			return err
 		}
-		it.Title, it.Overview, it.Poster, it.Backdrop = tv.Name, tv.Overview, tv.PosterPath, tv.Backdrop
-		it.Rating, it.Genres, it.State, it.TMDBID = tv.Rating, genres, scrape.MatchManual, tmdbID
-		exporter.Export(ctx, []*scrape.Item{it}, nil)
+		it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = tv.Name, tv.Overview, tv.PosterPath, tv.Backdrop, tv.Logo
+		it.Year, it.EndYear, it.Status = max(scrape.YearOf(tv.FirstAir), it.Year), max(scrape.YearOf(tv.LastAir), it.EndYear), tv.Status
+		it.Rating, it.Genres, it.People, it.State, it.TMDBID = tv.Rating, genres, scrape.PeopleFromCredits(tv.Credits), state, tmdbID
+		if exporter != nil {
+			exporter.Export(ctx, []*scrape.Item{it}, nil)
+		}
 		return nil
 	}
-	return i18n.Errorf("该条目类型不支持手动匹配")
+	return i18n.Errorf(i18n.KeyScrapeUnsupportedMatch)
 }
 
 // cancelScrape stops a scan on shutdown.

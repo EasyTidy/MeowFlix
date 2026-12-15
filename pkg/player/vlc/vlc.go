@@ -83,7 +83,7 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 
 	cmd := exec.CommandContext(ctx, p.exePath, args...)
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("launch vlc: %w", err)
+		return nil, player.WrapLaunchError("vlc", err)
 	}
 
 	h := &handle{
@@ -134,6 +134,7 @@ type handle struct {
 	mu     sync.RWMutex
 	posSec float64
 	durSec float64
+	paused bool
 
 	doneOnce sync.Once
 	done     chan struct{}
@@ -187,6 +188,7 @@ func (h *handle) status(ctx context.Context) (statusXML, error) {
 	}
 	h.mu.Lock()
 	h.posSec, h.durSec = st.Time, st.Length
+	h.paused = st.State == "paused"
 	h.mu.Unlock()
 	return st, nil
 }
@@ -199,6 +201,14 @@ func (h *handle) Progress() (posSec, durSec float64, ok bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.posSec, h.durSec, true
+}
+
+// Paused returns the state from the last status.xml read; a pause made in
+// VLC's own window is picked up on the next progress tick.
+func (h *handle) Paused() (paused, ok bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.paused, true
 }
 
 // Wait blocks until VLC exits and returns the last observed position.

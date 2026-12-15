@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MeowFlix 设计方案 · 首页货架与货架设置</title>
+<style>
+:root{
+  --canvas:#08090C; --surface:#101218; --raised:#171A22; --overlay:#1F232C;
+  --hairline:rgba(255,255,255,.07); --hairline-strong:rgba(255,255,255,.16);
+  --text:#F4F5F7; --text2:#9AA1AF; --text3:#626878;
+  --accent:#E8B45F; --accent-soft:rgba(232,180,95,.12); --on-accent:#1A1305;
+  --e1:0 1px 2px rgba(0,0,0,.40); --e2:0 8px 24px rgba(0,0,0,.45);
+  --r-sm:10px; --r-md:14px; --r-full:999px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0b0c10;color:var(--text);font:14px/1.5 Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;padding:40px 24px 72px}
+.wrap{max-width:1340px;margin:0 auto}
+h1{font-size:22px;font-weight:600;letter-spacing:-.3px}
+.sub{color:var(--text2);margin:6px 0 28px;font-size:13px}
+h2{font-size:17px;font-weight:600;margin:36px 0 6px}
+.note{color:var(--text2);font-size:13px;margin-bottom:14px;max-width:76ch}
+.label{font-size:11px;letter-spacing:1.2px;color:var(--text3);text-transform:uppercase;margin:18px 0 8px}
+.panel{background:var(--canvas);border:1px solid var(--hairline);border-radius:var(--r-md);overflow:hidden}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+/* 货架 */
+.shelf{padding:22px 0 6px}
+.shead{display:flex;align-items:baseline;gap:12px;padding:0 56px 12px}
+.stitle{font-size:17px;font-weight:600}
+.srule{font-size:12px;color:var(--text3)}
+.smeta{margin-left:auto;display:flex;align-items:baseline;gap:14px;font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums}
+.sall{font-size:13px;font-weight:500;color:var(--text2);display:inline-flex;align-items:center;gap:4px}
+.sall svg{width:13px;height:13px}
+.srow{position:relative}
+.track{display:flex;gap:16px;padding:0 56px;overflow:hidden}
+.fade{position:absolute;right:0;top:0;bottom:0;width:96px;background:linear-gradient(270deg,var(--canvas) 0%,rgba(8,9,12,.72) 45%,rgba(8,9,12,0) 100%);pointer-events:none}
+.arrow{position:absolute;right:14px;top:50%;transform:translateY(-50%);width:34px;height:34px;border-radius:50%;background:rgba(31,35,44,.88);border:1px solid var(--hairline-strong);display:grid;place-items:center;color:var(--text);box-shadow:var(--e1)}
+.arrow svg{width:20px;height:20px}
+
+.card{width:150px;flex:none}
+.poster{width:150px;height:225px;border-radius:var(--r-md);background:linear-gradient(160deg,#3a4760,#171c27);position:relative;overflow:hidden}
+.poster .tag{position:absolute;left:8px;top:8px;font-size:10.5px;font-weight:700;letter-spacing:.5px;background:rgba(0,0,0,.55);color:#fff;border-radius:3px;padding:2px 5px}
+.ctitle{font-size:13.5px;font-weight:500;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.csub{font-size:11px;color:var(--text3);margin-top:2px}
+
+.wide{width:286px;flex:none}
+.still{width:286px;height:161px;border-radius:var(--r-md);background:linear-gradient(150deg,#46546e,#1b2230);position:relative;overflow:hidden}
+.still::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 45%,rgba(0,0,0,.70))}
+.mini{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.42);display:grid;place-items:center;color:#fff;z-index:2}
+.mini svg{width:20px;height:20px}
+.left{position:absolute;right:10px;bottom:10px;z-index:2;font-size:10.5px;color:rgba(255,255,255,.9);font-variant-numeric:tabular-nums}
+.pbar{position:absolute;left:0;right:0;bottom:0;height:2px;background:rgba(255,255,255,.22);z-index:2}
+.pbar i{display:block;height:100%;background:var(--accent)}
+
+/* 设置页 */
+.set{padding:8px 0 12px}
+.srow2{display:flex;align-items:center;gap:14px;height:56px;padding:0 20px;border-bottom:1px solid var(--hairline)}
+.srow2:last-child{border-bottom:none}
+.grip{color:var(--text3);cursor:grab}
+.name{font-size:15px;font-weight:500;min-width:96px}
+.kind{font-size:11px;letter-spacing:.6px;color:var(--text2);border:1px solid var(--hairline-strong);border-radius:4px;padding:1px 6px}
+.param{margin-left:auto;display:flex;align-items:center;gap:12px}
+.sel{height:34px;display:inline-flex;align-items:center;gap:8px;padding:0 12px;border-radius:var(--r-sm);background:var(--raised);border:1px solid var(--hairline);font-size:13px;color:var(--text);min-width:132px}
+.sel svg{margin-left:auto;width:14px;height:14px;color:var(--text3)}
+.count{font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums;min-width:64px;text-align:right}
+.sw{width:40px;height:24px;border-radius:var(--r-full);background:var(--accent);position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:var(--e1)}
+.sw.off{background:var(--overlay);border:1px solid var(--hairline-strong)}
+.sw.off::after{right:auto;left:2px;background:var(--text3)}
+.lock{color:var(--text3);width:15px;height:15px}
+.add{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 16px;margin:12px 20px 4px;border-radius:var(--r-sm);color:var(--text2);font-size:14px;font-weight:500}
+.add:hover{background:var(--raised)}
+.hint{font-size:12px;color:var(--text3);padding:4px 20px 0}
+</style>
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5-11-6.5z" fill="currentColor"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01" stroke-width="2.6"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+</svg>
+<div class="wrap">
+  <h1>MeowFlix 设计方案 · 首页货架与货架设置</h1>
+  <p class="sub">海报用渐变占位。核心改动：跨货架去重、标题行带规则与「全部」入口、右侧渐隐、设置项从文本框改成货架列表。</p>
+
+  <h2>一、货架</h2>
+  <p class="note">顺序按意图排：接着看 → 新加的 → 我标记的 → 合集 → 类型 → 高分。同一张海报只出现在最靠前的一个货架里。</p>
+
+  <div class="panel">
+    <div class="shelf">
+      <div class="shead">
+        <div class="stitle">继续观看</div>
+        <div class="smeta"><span>3 部</span><span class="sall">全部<svg><use href="#i-right"/></svg></span></div>
+      </div>
+      <div class="srow">
+        <div class="track">
+          <div class="wide"><div class="still"><div class="mini"><svg><use href="#i-play"/></svg></div><div class="left">剩 42:18</div><div class="pbar"><i style="width:64%"></i></div></div><div class="ctitle">红海行动</div><div class="csub">2018</div></div>
+          <div class="wide"><div class="still"><div class="mini"><svg><use href="#i-play"/></svg></div><div class="left">剩 1:12:05</div><div class="pbar"><i style="width:31%"></i></div></div><div class="ctitle">罗小黑战记 2</div><div class="csub">2025</div></div>
+          <div class="wide"><div class="still"><div class="mini"><svg><use href="#i-play"/></svg></div><div class="left">剩 12:40</div><div class="pbar"><i style="width:78%"></i></div></div><div class="ctitle">奇妙游戏</div><div class="csub">第 3 季 · 第 1 集</div></div>
+          <div class="wide"><div class="still"></div><div class="ctitle">戊戌日夕</div><div class="csub">第 1 季 · 第 21 集</div></div>
+        </div>
+        <div class="fade"></div><div class="arrow"><svg><use href="#i-right"/></svg></div>
+      </div>
+    </div>
+
+    <div class="shelf">
+      <div class="shead">
+        <div class="stitle">最近添加</div>
+        <div class="srule">按加入时间倒序</div>
+        <div class="smeta"><span>18 部</span><span class="sall">全部<svg><use href="#i-right"/></svg></span></div>
+      </div>
+      <div class="srow">
+        <div class="track">
+          <div class="card"><div class="poster"><span class="tag">新</span></div><div class="ctitle">驯龙高手 3</div><div class="csub">2019</div></div>
+          <div class="card"><div class="poster"><span class="tag">新</span></div><div class="ctitle">飞龙再生</div><div class="csub">2003</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">雷霆沙赞！</div><div class="csub">2019</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">超能陆战队</div><div class="csub">2014</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">超能查派</div><div class="csub">2015</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">蜘蛛侠：英伦远征</div><div class="csub">2019</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">英伦对决</div><div class="csub">2017</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">龙虾</div><div class="csub">2015</div></div>
+        </div>
+        <div class="fade"></div><div class="arrow"><svg><use href="#i-right"/></svg></div>
+      </div>
+    </div>
+
+    <div class="shelf">
+      <div class="shead">
+        <div class="stitle">合集</div>
+        <div class="smeta"><span>12 个</span><span class="sall">全部<svg><use href="#i-right"/></svg></span></div>
+      </div>
+      <div class="srow">
+        <div class="track">
+          <div class="card"><div class="poster"></div><div class="ctitle">方世玉（系列）</div><div class="csub">含 6 部</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">敢死队（系列）</div><div class="csub">含 3 部</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">007（系列）</div><div class="csub">含 25 部</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">博物馆奇妙夜</div><div class="csub">含 3 部</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">加勒比海盗（系列）</div><div class="csub">含 5 部</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">冰川时代（系列）</div><div class="csub">含 5 部</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">X 战警（系列）</div><div class="csub">含 13 部</div></div>
+        </div>
+        <div class="fade"></div><div class="arrow"><svg><use href="#i-right"/></svg></div>
+      </div>
+    </div>
+
+    <div class="shelf">
+      <div class="shead">
+        <div class="stitle">动作</div>
+        <div class="srule">该类型里最新加入的</div>
+        <div class="smeta"><span>14 部</span><span class="sall">全部<svg><use href="#i-right"/></svg></span></div>
+      </div>
+      <div class="srow">
+        <div class="track">
+          <div class="card"><div class="poster"></div><div class="ctitle">蝙蝠侠：黑暗骑士</div><div class="csub">2008</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">指环王 3：王者无敌</div><div class="csub">2003</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">指环王 1：护戒使者</div><div class="csub">2001</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">蜘蛛侠：崭新之日</div><div class="csub">2026</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">罗小黑战记</div><div class="csub">2019</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">蜘蛛侠：平行宇宙</div><div class="csub">2018</div></div>
+          <div class="card"><div class="poster"></div><div class="ctitle">疾速追杀</div><div class="csub">2014</div></div>
+        </div>
+        <div class="fade"></div><div class="arrow"><svg><use href="#i-right"/></svg></div>
+      </div>
+    </div>
+  </div>
+
+  <h2>二、货架设置</h2>
+  <p class="note">从「开关 + 逗号文本框」改成货架列表：拖拽排序、开关、类型货架用下拉选类型、每行显示当前会出多少部。固定货架只能隐藏不能删除。</p>
+  <div class="panel set">
+    <div class="srow2"><svg class="grip"><use href="#i-grip"/></svg><div class="name">继续观看</div><span class="kind">固定</span><div class="param"><span class="count">3 部</span><span class="sw"></span></div></div>
+    <div class="srow2"><svg class="grip"><use href="#i-grip"/></svg><div class="name">最近添加</div><span class="kind">固定</span><div class="param"><span class="sel">最多 18 部<svg><use href="#i-chev"/></svg></span><span class="count">18 部</span><span class="sw"></span></div></div>
+    <div class="srow2"><svg class="grip"><use href="#i-grip"/></svg><div class="name">我的收藏</div><span class="kind">固定</span><div class="param"><span class="count">0 部</span><span class="sw off"></span></div></div>
+    <div class="srow2"><svg class="grip"><use href="#i-grip"/></svg><div class="name">合集</div><span class="kind">固定</span><div class="param"><span class="count">12 个</span><span class="sw"></span></div></div>
+    <div class="srow2"><svg class="grip"><use href="#i-grip"/></svg><div class="name">类型货架</div><span class="kind">类型</span><div class="param"><span class="sel">动作<svg><use href="#i-chev"/></svg></span><span class="count">14 部</span><span class="sw"></span></div></div>
+    <div class="srow2"><svg class="grip"><use href="#i-grip"/></svg><div class="name">类型货架</div><span class="kind">类型</span><div class="param"><span class="sel">冒险<svg><use href="#i-chev"/></svg></span><span class="count">11 部</span><span class="sw"></span></div></div>
+    <div class="srow2"><svg class="grip"><use href="#i-grip"/></svg><div class="name">高分推荐</div><span class="kind">固定</span><div class="param"><span class="count">18 部</span><span class="sw"></span></div></div>
+    <div class="add"><svg><use href="#i-plus"/></svg>添加类型货架</div>
+    <div class="hint">固定货架可以隐藏，但不能删除；数量为 0 的货架自动不显示。</div>
+  </div>
+</div>
+</body>
+</html>

@@ -3,8 +3,14 @@ package scrape
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode"
 )
 
 // Matcher is the part of a metadata provider the engine needs. *TMDB
@@ -49,14 +55,7 @@ type Result struct {
 // Run scans opts.Root, matches items when a Matcher is given, and stores the
 // result. Items that cannot be matched keep their parsed names so the local
 // library is still usable without TMDB.
-//
-// The scan is split into phases: the directory is walked locally, parsed
-// titles (and any reusable NFO metadata) are written to SQLite immediately so
-// the library is usable right away, and only then TMDB matching starts.
 func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if e.Store == nil {
 		return nil, fmt.Errorf("scrape: engine has no store")
 	}
@@ -68,99 +67,156 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	progress := opts.Progress
-	if progress == nil {
-		progress = func(Progress) {}
+	rawProgress := opts.Progress
+	if rawProgress == nil {
+		rawProgress = func(Progress) {}
+	}
+	// Progress is reported from several matching workers; serialize callbacks
+	// so callers can update their state without locking.
+	var progressMu sync.Mutex
+	progress := func(p Progress) {
+		progressMu.Lock()
+		defer progressMu.Unlock()
+		rawProgress(p)
 	}
 
-	// Phase 1: local directory walk (cancellable, reports discovered count).
-	scanRes, err := ScanContext(ctx, opts.Root, func(sp ScanProgress) {
-		progress(Progress{LibraryID: lib.ID, Phase: "scan", Done: sp.Videos, Current: sp.Current})
+	scanRes, err := ScanWithProgressKind(ctx, opts.Root, opts.Kind, func(dirs int) {
+		progress(Progress{LibraryID: lib.ID, Phase: "scan", Dirs: dirs})
 	})
 	if err != nil {
-		if ctx.Err() != nil {
-			run.Status, run.Message = "cancelled", "scan cancelled"
-		} else {
-			run.Status, run.Message = "failed", err.Error()
-		}
-		_ = e.Store.FinishRun(run)
-		return nil, err
-	}
-	all := scanRes.All()
-
-	// Reuse metadata from local NFO files before any network call.
-	if !opts.NoNFOReuse {
-		for _, it := range all {
-			applyNFO(it)
-		}
-	}
-	matched, failed := countStates(all)
-
-	// Phase 2: store the locally parsed items right away, so titles show up
-	// in the library while TMDB matching is still running or unavailable.
-	total := len(all)
-	progress(Progress{LibraryID: lib.ID, Phase: "index", Total: total})
-	if err := e.Store.ReplaceItems(lib.ID, all); err != nil {
 		run.Status, run.Message = "failed", err.Error()
 		_ = e.Store.FinishRun(run)
 		return nil, err
 	}
-	progress(Progress{LibraryID: lib.ID, Phase: "index", Total: total, Done: total, Matched: matched, Failed: failed})
+	// Files the user split out of a multi-version item are not part of the
+	// scan any more; their rows stay in place and are protected on publish.
+	if overrides, oerr := e.Store.OverriddenPaths(lib.ID); oerr != nil {
+		run.Status, run.Message = "failed", oerr.Error()
+		_ = e.Store.FinishRun(run)
+		return nil, oerr
+	} else if len(overrides) > 0 {
+		stripOverriddenPaths(scanRes, overrides)
+	}
+	all := scanRes.All()
+	total := len(all)
+	progress(Progress{LibraryID: lib.ID, Phase: "scan", Total: total,
+		Dirs: scanRes.Dirs, EmptyDirs: scanRes.EmptyDirs})
 
-	var messages []string
-	var warning string
-	if opts.Matcher != nil {
-		const maxConsecutiveErrors = 2
-		errStreak := 0
-		for i, it := range all {
-			if ctx.Err() != nil {
-				run.Status = "cancelled"
-				break
-			}
-			// Episodes follow their series; NFO-matched items are already done.
-			if it.Kind == KindEpisode || it.State == MatchNFO {
-				progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: i + 1,
-					Matched: matched, Failed: failed, Current: it.Title})
+	failRun := func(err error) (*Result, error) {
+		run.Status, run.Message = "failed", err.Error()
+		_ = e.Store.FinishRun(run)
+		return nil, err
+	}
+
+	// A scan that could not read everything (cancelled, offline disk, an
+	// unreadable subtree) must never delete rows: the missing items are
+	// unknown, not gone.
+	complete := !scanRes.Incomplete && ctx.Err() == nil
+
+	// Carry match state and metadata over from the previous index. Without
+	// this an upsert of the freshly parsed (unmatched) items would wipe every
+	// manual match and every poster on each rescan.
+	prev, err := e.Store.ItemsByLibrary(lib.ID)
+	if err != nil {
+		return failRun(err)
+	}
+	hadItems := len(prev) > 0
+	// Remember the parsed name before the previous match's metadata (which
+	// may be wrong) is carried over: the search must use the file name.
+	for _, it := range all {
+		it.searchTitle, it.searchYear, it.searchSet = it.Title, it.Year, true
+	}
+	renames := applyPreviousMatches(all, prev)
+	// Reuse metadata from local NFO files unless disabled. Manual matches in
+	// the database are the user's explicit decision and are left untouched.
+	if !opts.NoNFOReuse {
+		for _, it := range all {
+			if it.State == MatchManual {
 				continue
 			}
-			var merr error
-			switch it.Kind {
-			case KindMovie:
-				merr = matchMovie(ctx, opts.Matcher, it)
-			case KindSeries:
-				merr = matchSeries(ctx, opts.Matcher, it)
-			}
-			if merr != nil {
-				if ctx.Err() != nil {
-					run.Status = "cancelled"
-				} else {
-					failed++
-					if len(messages) < 5 {
-						messages = append(messages, fmt.Sprintf("%s: %v", it.Title, merr))
-					}
-					errStreak++
-					if errStreak >= maxConsecutiveErrors {
-						warning = fmt.Sprintf("TMDB 连续请求失败，已跳过后续匹配并保留本地索引（请检查网络或代理设置）：%v", merr)
-					}
-				}
-			} else {
-				errStreak = 0
-				switch it.State {
-				case MatchAuto:
-					matched++
-				case MatchFailed:
-					failed++
-				}
-			}
-			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: i + 1,
-				Matched: matched, Failed: failed, Current: it.Title})
-			if warning != "" || run.Status == "cancelled" {
-				break
-			}
+			applyNFO(it)
 		}
+	}
+	if complete && len(all) == 0 && hadItems {
+		return failRun(fmt.Errorf("scrape: scan found no media files; kept the existing library (delete it explicitly if the folder is really empty)"))
+	}
 
-		dedupeByTMDB(scanRes)
-		// Episodes follow their series unless they have their own NFO.
+	// Publish the fresh scan right away (parsed titles only). Matching can
+	// take minutes, and the library page should not stay empty until it ends.
+	// Upsert, not replace: dedupe may still move rows between keys, and
+	// deleting here would drop favorites and playback history.
+	if err := e.Store.UpsertItems(lib.ID, all); err != nil {
+		return failRun(err)
+	}
+	if opts.Matcher == nil || ctx.Err() != nil {
+		// Without matching there is no dedupe step; move user data from the
+		// old keys to the new ones now.
+		if err := e.Store.MigrateRenamedItems(lib.ID, renames); err != nil {
+			return failRun(err)
+		}
+	}
+
+	matched, failed := 0, 0
+	var messages []string
+	var warning string
+	if opts.Matcher != nil && ctx.Err() == nil {
+		// Publish matches in small batches while they happen. The final write
+		// below is authoritative; these upserts are best effort so a transient
+		// error does not abort the scan.
+		var flushMu sync.Mutex
+		var pending []*Item
+		lastFlush := time.Now()
+		persist := func(it *Item, force bool) {
+			flushMu.Lock()
+			if it != nil {
+				pending = append(pending, it)
+			}
+			if len(pending) == 0 || (!force && time.Since(lastFlush) < 500*time.Millisecond) {
+				flushMu.Unlock()
+				return
+			}
+			batch := pending
+			pending = nil
+			lastFlush = time.Now()
+			flushMu.Unlock()
+			_ = e.Store.UpsertItems(lib.ID, batch)
+		}
+		// Flush on a timer too: when several workers finish at once, only the
+		// first completion would otherwise be visible until the next one.
+		stopFlush := make(chan struct{})
+		var flushWG sync.WaitGroup
+		flushWG.Add(1)
+		go func() {
+			defer flushWG.Done()
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopFlush:
+					return
+				case <-ticker.C:
+					persist(nil, true)
+				}
+			}
+		}()
+		matched, failed, messages, warning = matchAll(ctx, opts.Matcher, all, func(done, matched, failed int, current string, it *Item) {
+			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: done,
+				Matched: matched, Failed: failed, Current: current})
+			if ctx.Err() == nil {
+				persist(it, false)
+			}
+		})
+		close(stopFlush)
+		flushWG.Wait()
+		persist(nil, true)
+
+		// A failed search must not erase an earlier good match (TMDB is often
+		// unreachable for a moment); put the previous metadata back.
+		restorePreviousMatches(all, prev)
+		for oldKey, newKey := range dedupeByTMDB(scanRes) {
+			renames[oldKey] = newKey
+		}
+		// Episodes follow their series.
 		byKey := map[string]*Item{}
 		for _, it := range all {
 			if it.Kind == KindSeries {
@@ -179,17 +235,38 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			ep.Score = s.Score
 			ep.Genres = s.Genres
 		}
+		// Merged duplicates disappear from the index here. Do not delete yet:
+		// the only destructive write is the final publish below.
+		if err := e.Store.UpsertItems(lib.ID, scanRes.All()); err != nil {
+			return failRun(err)
+		}
+		// The old rows still exist, so progress/favorites can move to the new
+		// keys before the final publish deletes them.
+		if err := e.Store.MigrateRenamedItems(lib.ID, renames); err != nil {
+			return failRun(err)
+		}
+
+		if warning == "" && ctx.Err() == nil {
+			enrichEpisodes(ctx, opts.Matcher, scanRes)
+		}
 		all = scanRes.All()
 		total = len(all)
-		matched, failed = countStates(all)
-		if warning == "" && ctx.Err() == nil {
-			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: total,
-				Matched: matched, Failed: failed})
-			enrichEpisodes(ctx, opts.Matcher, scanRes, func(title string) {
-				progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: total,
-					Matched: matched, Failed: failed, Current: title})
-			})
+		matched, failed = 0, 0
+		for _, it := range all {
+			switch it.State {
+			case MatchAuto, MatchNFO:
+				matched++
+			case MatchFailed:
+				failed++
+			}
 		}
+		// Episode titles/stills are complete; persist before artwork downloads
+		// so a long "write" phase does not keep the index stale.
+		if err := e.publishFinal(lib.ID, all, complete); err != nil {
+			return failRun(err)
+		}
+	} else if err := e.publishFinal(lib.ID, all, complete); err != nil {
+		return failRun(err)
 	}
 
 	var exportStats ExportStats
@@ -200,13 +277,13 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 				Matched: matched, Failed: failed, Current: current})
 		})
 	}
-	if err := e.Store.ReplaceItems(lib.ID, all); err != nil {
-		run.Status, run.Message = "failed", err.Error()
-		_ = e.Store.FinishRun(run)
-		return nil, err
-	}
-	if run.Status != "cancelled" {
+	if ctx.Err() != nil {
+		run.Status = "cancelled"
+	} else {
 		run.Status = "done"
+		if !complete {
+			messages = append(messages, "scan incomplete: entries that could not be read were kept")
+		}
 	}
 	run.Total, run.Matched, run.Failed = total, matched, failed
 	if warning != "" {
@@ -221,23 +298,318 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	return &Result{Library: lib, Run: run, Scan: scanRes, Export: exportStats, Warning: warning}, nil
 }
 
-func countStates(items []*Item) (matched, failed int) {
-	for _, it := range items {
-		switch it.State {
-		case MatchAuto, MatchManual, MatchNFO:
-			matched++
-		case MatchFailed:
-			failed++
+// stripOverriddenPaths removes manually split files from a scan result. Their
+// rows already exist in the store and are kept by ReplaceItems because of the
+// path_overrides rows.
+func stripOverriddenPaths(res *ScanResult, overrides map[string]struct{}) {
+	filter := func(items []*Item) []*Item {
+		out := items[:0]
+		for _, it := range items {
+			kept := it.Paths[:0]
+			for _, p := range it.Paths {
+				if _, split := overrides[p]; !split {
+					kept = append(kept, p)
+				}
+			}
+			it.Paths = kept
+			if len(it.Paths) > 0 {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	res.Movies = filter(res.Movies)
+	res.Series = filter(res.Series)
+	res.Episodes = filter(res.Episodes)
+}
+
+// publishFinal writes the authoritative result of a pass. Only a complete scan
+// may delete rows that vanished from the disk; an incomplete one is an upsert.
+func (e *Engine) publishFinal(libraryID int64, items []*Item, complete bool) error {
+	if complete {
+		return e.Store.ReplaceItems(libraryID, items)
+	}
+	return e.Store.UpsertItems(libraryID, items)
+}
+
+// applyPreviousMatches copies match state and metadata from the previous index
+// onto the freshly scanned items. Manual matches are carried over verbatim and
+// are later skipped by the matcher; automatic matches keep their metadata until
+// a new lookup succeeds. Rows are matched by key first and, when a parse fix
+// changed the key, by a shared file path. It returns the old→new key renames
+// so playback history and favorites can follow the row.
+func applyPreviousMatches(items []*Item, prev map[string]*Item) map[string]string {
+	renames := map[string]string{}
+	byPath := map[string]*Item{}
+	for _, old := range prev {
+		for _, p := range old.Paths {
+			if _, ok := byPath[p]; !ok {
+				byPath[p] = old
+			}
 		}
 	}
-	return matched, failed
+	for _, it := range items {
+		old := prev[it.Key]
+		renamed := false
+		if old == nil {
+			for _, p := range it.Paths {
+				if cand := byPath[p]; cand != nil && cand.Kind == it.Kind {
+					old, renamed = cand, true
+					break
+				}
+			}
+		}
+		if old == nil {
+			continue
+		}
+		if renamed {
+			renames[old.Key] = it.Key
+		}
+		it.Favorite = it.Favorite || old.Favorite
+		it.CreatedAt = old.CreatedAt
+		switch old.State {
+		case MatchManual:
+			copyMatchFields(it, old)
+			it.State, it.Score = MatchManual, old.Score
+		case MatchAuto:
+			if old.TMDBID == 0 {
+				continue
+			}
+			copyMatchFields(it, old)
+			it.State, it.Score = MatchAuto, old.Score
+		}
+	}
+	return renames
+}
+
+// restorePreviousMatches undoes a failed lookup that overwrote an earlier good
+// match: the old metadata wins instead of the item losing its poster/title.
+func restorePreviousMatches(items []*Item, prev map[string]*Item) {
+	for _, it := range items {
+		if it.State != MatchFailed {
+			continue
+		}
+		old := prev[it.Key]
+		if old == nil || (old.State != MatchAuto && old.State != MatchManual) {
+			continue
+		}
+		if old.State == MatchAuto && old.TMDBID == 0 {
+			continue
+		}
+		copyMatchFields(it, old)
+		it.State, it.Score = old.State, old.Score
+	}
+}
+
+func copyMatchFields(dst, src *Item) {
+	dst.Title, dst.Year, dst.EndYear, dst.Status = src.Title, src.Year, src.EndYear, src.Status
+	dst.TMDBID, dst.Overview = src.TMDBID, src.Overview
+	dst.Poster, dst.Backdrop, dst.Logo = src.Poster, src.Backdrop, src.Logo
+	dst.Certification = src.Certification
+	dst.Rating, dst.Runtime = src.Rating, src.Runtime
+	dst.Genres, dst.People = src.Genres, src.People
+	dst.CollectionID, dst.CollectionName = src.CollectionID, src.CollectionName
+	dst.CollectionPoster, dst.CollectionBackdrop = src.CollectionPoster, src.CollectionBackdrop
+	dst.CollectionChecked = src.CollectionChecked
+	dst.Favorite = dst.Favorite || src.Favorite
+}
+
+// matchWorkers is how many items are matched against TMDB at once. Matching is
+// network-bound, so a small pool overlaps request latency without hammering
+// the API (the TMDB client still paces all requests through one limiter).
+const matchWorkers = 4
+
+// matchAll matches movies and series concurrently and returns the counts.
+// progress is called after each item with the item itself so callers can
+// publish it before the whole pass finishes.
+func matchAll(ctx context.Context, m Matcher, items []*Item, progress func(done, matched, failed int, current string, it *Item)) (matched, failed int, messages []string, warning string) {
+	if len(items) == 0 {
+		return 0, 0, nil, ""
+	}
+	const maxConsecutiveErrors = 2
+	workers := matchWorkers
+	if len(items) < workers {
+		workers = len(items)
+	}
+	matchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var mu sync.Mutex
+	var aborted int32
+	done, errStreak := 0, 0
+	jobs := make(chan *Item)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for it := range jobs {
+				if matchCtx.Err() != nil || atomic.LoadInt32(&aborted) != 0 {
+					return
+				}
+				// A manual match or a local NFO match is authoritative; never replace it.
+				if it.State == MatchManual || it.State == MatchNFO {
+					mu.Lock()
+					done++
+					if it.State == MatchNFO {
+						matched++
+					}
+					d, ma, fa := done, matched, failed
+					mu.Unlock()
+					progress(d, ma, fa, it.Title, it)
+					continue
+				}
+				err := MatchItem(matchCtx, m, it)
+				if atomic.LoadInt32(&aborted) != 0 {
+					return
+				}
+				mu.Lock()
+				done++
+				if err != nil {
+					failed++
+					if len(messages) < 5 {
+						messages = append(messages, fmt.Sprintf("%s: %v", it.Title, err))
+					}
+					errStreak++
+					if errStreak >= maxConsecutiveErrors && warning == "" {
+						warning = fmt.Sprintf("TMDB 连续请求失败，已跳过后续匹配并保留本地索引（请检查网络或代理设置）：%v", err)
+						atomic.StoreInt32(&aborted, 1)
+						cancel()
+					}
+				} else {
+					errStreak = 0
+					if it.State == MatchAuto {
+						matched++
+					}
+				}
+				d, ma, fa := done, matched, failed
+				mu.Unlock()
+				progress(d, ma, fa, it.Title, it)
+				if atomic.LoadInt32(&aborted) != 0 {
+					return
+				}
+			}
+		}()
+	}
+send:
+	for _, it := range items {
+		if atomic.LoadInt32(&aborted) != 0 {
+			break
+		}
+		select {
+		case jobs <- it:
+		case <-matchCtx.Done():
+			break send
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	return matched, failed, messages, warning
+}
+
+// alternativeTitles returns extra TMDB queries from the release name when the
+// parsed title does not match: Chinese names in brackets
+// ("[大话西游之月光宝盒].A.Chinese.Odyssey...") and, for movies, the folder name.
+func alternativeTitles(it *Item) []string {
+	if len(it.Paths) == 0 {
+		return nil
+	}
+	var out []string
+	// Seed with the parsed name, not a previous (possibly wrong) match title.
+	seen := map[string]bool{NormKey(it.searchName()): true}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		k := NormKey(s)
+		if k == "" || seen[k] || genericName(s) || meaninglessTitle(s) {
+			return
+		}
+		seen[k] = true
+		out = append(out, s)
+	}
+	path := it.Paths[0]
+	for _, t := range BracketedTitles(path) {
+		add(t)
+	}
+	if it.Kind == KindMovie {
+		parent := filepath.Base(filepath.Dir(path))
+		if p := ParseName(parent); p.Title != "" {
+			add(p.Title)
+		}
+		for _, t := range BracketedTitles(parent) {
+			add(t)
+		}
+	}
+	if len(out) > 3 {
+		out = out[:3]
+	}
+	return out
+}
+
+// englishSearcher is optionally implemented by matchers that can run a search
+// with en-US titles while detail requests keep the configured language. A
+// release folder often carries only the English title while the localized
+// TMDB result lists the Chinese one ("The Captain" -> 中国机长, "Hi Mom" ->
+// 你好，李焕英); the localized search then finds the right film but scores 0.
+type englishSearcher interface {
+	SearchMovieEnglish(ctx context.Context, query string, year int) ([]SearchResult, error)
+	SearchTVEnglish(ctx context.Context, query string, year int) ([]SearchResult, error)
+}
+
+// MatchItem runs the same matching rules as a scan for one item (movie or
+// series) and fills its match metadata in place. It lets callers re-identify a
+// single item without walking a folder.
+func MatchItem(ctx context.Context, m Matcher, it *Item) error {
+	switch it.Kind {
+	case KindMovie:
+		return matchMovie(ctx, m, it)
+	case KindSeries:
+		return matchSeries(ctx, m, it)
+	}
+	return nil
 }
 
 func matchMovie(ctx context.Context, m Matcher, it *Item) error {
-	best, score, err := searchBest(ctx, m.SearchMovie, it.Title, it.Year, false)
+	// An explicit {tmdb-...} annotation is authoritative.
+	if it.TMDBHint > 0 {
+		if d, derr := m.Movie(ctx, it.TMDBHint); derr == nil {
+			it.State, it.Score, it.TMDBID = MatchAuto, 1, it.TMDBHint
+			applyMovieDetail(it, d)
+			return nil
+		}
+	}
+	name, year := it.searchName(), it.searchYearOr()
+	best, score, err := searchBest(ctx, m.SearchMovie, name, year, false)
 	if err != nil {
 		it.State = MatchFailed
 		return err
+	}
+	// Release names often keep only a mangled English title; the Chinese name
+	// in brackets or the movie's folder name is a better query.
+	for _, alt := range alternativeTitles(it) {
+		if score >= MatchThreshold {
+			break
+		}
+		if cand, s, aerr := searchBest(ctx, m.SearchMovie, alt, year, false); aerr == nil && s > score {
+			best, score = cand, s
+		}
+	}
+	if needsEnglishFallback(best, score, year, name) {
+		if en, ok := m.(englishSearcher); ok {
+			// A popularity tie-break is only safe for the main title: an
+			// alternative query (the folder name) can be ambiguous, and two
+			// equal matches there must not displace the specific file name.
+			for i, q := range append([]string{name}, alternativeTitles(it)...) {
+				if ctx.Err() != nil {
+					break
+				}
+				cand, s, aerr := searchBest(ctx, en.SearchMovieEnglish, q, year, false)
+				if aerr != nil {
+					continue
+				}
+				if (i == 0 && betterMatch(cand, s, best, score)) || (i > 0 && s > score) {
+					best, score = cand, s
+				}
+			}
+		}
 	}
 	if best == nil || score < MatchThreshold {
 		it.State = MatchFailed
@@ -254,10 +626,48 @@ func matchMovie(ctx context.Context, m Matcher, it *Item) error {
 }
 
 func matchSeries(ctx context.Context, m Matcher, it *Item) error {
-	best, score, err := searchBest(ctx, m.SearchTV, it.Title, it.Year, true)
+	// A folder/season label is not a show; never search TMDB for it (a lone
+	// "Special" folder used to match "LOL: ... Halloween Special").
+	name, year := it.searchName(), it.searchYearOr()
+	if titleIsContainer(name) {
+		it.State, it.Score = MatchFailed, 0
+		return nil
+	}
+	if it.TMDBHint > 0 {
+		if d, derr := m.TV(ctx, it.TMDBHint); derr == nil {
+			it.State, it.Score, it.TMDBID = MatchAuto, 1, it.TMDBHint
+			applyTVDetail(it, d)
+			return nil
+		}
+	}
+	best, score, err := searchBest(ctx, m.SearchTV, name, year, true)
 	if err != nil {
 		it.State = MatchFailed
 		return err
+	}
+	for _, alt := range alternativeTitles(it) {
+		if score >= MatchThreshold {
+			break
+		}
+		if cand, s, aerr := searchBest(ctx, m.SearchTV, alt, year, true); aerr == nil && s > score {
+			best, score = cand, s
+		}
+	}
+	if needsEnglishFallback(best, score, year, name) {
+		if en, ok := m.(englishSearcher); ok {
+			for i, q := range append([]string{name}, alternativeTitles(it)...) {
+				if ctx.Err() != nil {
+					break
+				}
+				cand, s, aerr := searchBest(ctx, en.SearchTVEnglish, q, year, true)
+				if aerr != nil {
+					continue
+				}
+				if (i == 0 && betterMatch(cand, s, best, score)) || (i > 0 && s > score) {
+					best, score = cand, s
+				}
+			}
+		}
 	}
 	if best == nil || score < MatchThreshold {
 		it.State = MatchFailed
@@ -266,22 +676,135 @@ func matchSeries(ctx context.Context, m Matcher, it *Item) error {
 	}
 	it.State, it.Score, it.TMDBID = MatchAuto, score, best.ID
 	if d, err := m.TV(ctx, best.ID); err == nil {
-		it.Title = orDefault(d.Name, it.Title)
-		it.Overview = d.Overview
-		it.Poster, it.Backdrop = d.PosterPath, d.Backdrop
-		it.Rating = d.Rating
-		it.Genres = genreNames(d.Genres)
+		applyTVDetail(it, d)
 	} else {
 		applySearchHit(it, *best)
 	}
 	return nil
 }
 
+// needsEnglishFallback decides whether a localized search result is good
+// enough to stop. A confident hit from the right year does not need the extra
+// request; an exact title from another year does (the localized TMDB entry
+// often only has the Chinese name, which scores 0 for an English folder).
+// Latin titles that only matched by containment also get a second look: the
+// en-US search often finds the exact title (Your Name vs What's Your Name?).
+// Mixed Han+Latin names are always checked, because splitting them can make a
+// short Chinese segment ("战斗天使") match an unrelated film exactly while the
+// full release name ("阿丽塔：战斗天使 Alita Battle Angel") is still the real one.
+func needsEnglishFallback(best *SearchResult, score float64, year int, query string) bool {
+	if best == nil || score < MatchThreshold {
+		return true
+	}
+	if year > 0 && best.year() != year {
+		return true
+	}
+	han, latin := titleScripts(query)
+	if len(latin) > 0 && len(han) > 0 {
+		return true
+	}
+	return len(latin) > 0 && score < 0.999
+}
+
+// titleCoverage counts how many words/Han runs of the full title appear in
+// any name of the candidate. It breaks equal-score ties in favour of the hit
+// that actually explains the whole release name.
+func titleCoverage(full string, cand *SearchResult) int {
+	if cand == nil {
+		return 0
+	}
+	names := []string{cand.Title, cand.Name, cand.OriginalTitle, cand.OriginalName}
+	nk := make([]string, 0, len(names))
+	for _, n := range names {
+		if k := NormKey(n); k != "" {
+			nk = append(nk, k)
+		}
+	}
+	var segs []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			if k := NormKey(cur.String()); k != "" {
+				segs = append(segs, k)
+			}
+			cur.Reset()
+		}
+	}
+	for _, r := range strings.ToLower(full) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			cur.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	covered := 0
+	for _, seg := range segs {
+		for _, n := range nk {
+			if strings.Contains(n, seg) {
+				covered++
+				break
+			}
+		}
+	}
+	return covered
+}
+
+// betterMatch reports whether cand should replace the current best result.
+// Equal scores prefer the more popular title, which breaks ties between a
+// feature film and a short/extra with an identical name.
+func betterMatch(cand *SearchResult, score float64, best *SearchResult, bestScore float64) bool {
+	if cand == nil {
+		return false
+	}
+	if score > bestScore {
+		return true
+	}
+	if score < bestScore {
+		return false
+	}
+	return score > 0 && (best == nil || cand.Popularity > best.Popularity)
+}
+
+// titleScripts reports whether a title contains Han characters and/or Latin
+// letters/digits (separators and punctuation are ignored).
+func titleScripts(s string) (han, latin []rune) {
+	for _, r := range s {
+		switch {
+		case r >= 0x4e00 && r <= 0x9fff:
+			han = append(han, r)
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			latin = append(latin, r)
+		}
+	}
+	return han, latin
+}
+
+// applyTVDetail copies a series detail response onto the item.
+func applyTVDetail(it *Item, d *TVDetail) {
+	it.Title = orDefault(d.Name, it.Title)
+	it.Overview = d.Overview
+	it.Poster, it.Backdrop, it.Logo = d.PosterPath, d.Backdrop, d.Logo
+	it.Certification = d.Certification
+	it.Rating = d.Rating
+	it.Genres = genreNames(d.Genres)
+	if y := yearFromDate(d.FirstAir); y > 0 {
+		it.Year = y
+	}
+	if y := yearFromDate(d.LastAir); y > 0 {
+		it.EndYear = y
+	}
+	it.Status = d.Status
+	it.People = PeopleFromCredits(d.Credits)
+}
+
 // enrichEpisodes fills episode titles/overviews/stills from TMDB seasons.
-// progress (if set) is called with the series title before each season fetch.
-func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult, progress func(string)) {
-	if ctx == nil {
-		ctx = context.Background()
+// Seasons are fetched concurrently; each job owns a disjoint set of episodes.
+func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
+	type job struct {
+		series *Item
+		season int
+		eps    []*Item
 	}
 	bySeries := map[string][]*Item{}
 	for _, ep := range r.Episodes {
@@ -291,62 +814,121 @@ func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult, progress func
 	for _, s := range r.Series {
 		seriesByKey[s.Key] = s
 	}
+	var jobs []job
 	for key, eps := range bySeries {
-		if ctx.Err() != nil {
-			return
-		}
 		s := seriesByKey[key]
-		if s == nil || s.State != MatchAuto || s.TMDBID == 0 {
+		if s == nil || (s.State != MatchAuto && s.State != MatchManual) || s.TMDBID == 0 {
 			continue
 		}
-		seasons := map[int]bool{}
+		bySeason := map[int][]*Item{}
 		for _, ep := range eps {
-			seasons[ep.Season] = true
+			bySeason[ep.Season] = append(bySeason[ep.Season], ep)
 		}
-		for season := range seasons {
-			if ctx.Err() != nil {
-				return
-			}
-			if progress != nil {
-				progress(s.Title)
-			}
-			info, err := m.Season(ctx, s.TMDBID, season)
-			if err != nil {
-				continue
-			}
-			byNum := map[int]EpisodeInfo{}
-			for _, e := range info {
-				byNum[e.Number] = e
-			}
-			for _, ep := range eps {
-				if ep.Season != season || ep.State == MatchNFO {
-					continue
-				}
-				e, ok := byNum[ep.Episode]
-				if !ok {
-					continue
-				}
-				if e.Name != "" {
-					ep.Title = e.Name
-				}
-				ep.Overview = e.Overview
-				ep.Poster = e.Still
-				ep.Rating = e.Rating
-				if e.Runtime > 0 {
-					ep.Runtime = e.Runtime
-				}
-			}
+		for season, list := range bySeason {
+			jobs = append(jobs, job{s, season, list})
 		}
 	}
+	if len(jobs) == 0 {
+		return
+	}
+	workers := matchWorkers
+	if len(jobs) < workers {
+		workers = len(jobs)
+	}
+	ch := make(chan job)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range ch {
+				if ctx.Err() != nil {
+					return
+				}
+				info, err := m.Season(ctx, j.series.TMDBID, j.season)
+				if err != nil {
+					continue
+				}
+				byNum := make(map[int]EpisodeInfo, len(info))
+				for _, e := range info {
+					byNum[e.Number] = e
+				}
+				for _, ep := range j.eps {
+					e, ok := byNum[ep.Episode]
+					if !ok {
+						continue
+					}
+					if e.Name != "" {
+						ep.Title = e.Name
+					}
+					ep.Overview = e.Overview
+					ep.Poster = e.Still
+					ep.Rating = e.Rating
+					if e.Runtime > 0 {
+						ep.Runtime = e.Runtime
+					}
+				}
+			}
+		}()
+	}
+send:
+	for _, j := range jobs {
+		select {
+		case ch <- j:
+		case <-ctx.Done():
+			break send
+		}
+	}
+	close(ch)
+	wg.Wait()
 }
 
 func applyMovieDetail(it *Item, d *MovieDetail) {
 	it.Title = orDefault(d.Title, it.Title)
 	it.Overview = d.Overview
-	it.Poster, it.Backdrop = d.PosterPath, d.Backdrop
+	it.Poster, it.Backdrop, it.Logo = d.PosterPath, d.Backdrop, d.Logo
+	it.Certification = d.Certification
 	it.Rating = d.Rating
 	it.Runtime = d.Runtime
 	it.Genres = genreNames(d.Genres)
+	if y := yearFromDate(d.Release); y > 0 {
+		it.Year = y
+	}
+	it.People = PeopleFromCredits(d.Credits)
+	it.CollectionChecked = true
+	if c := d.Collection; c != nil && c.ID > 0 {
+		it.CollectionID, it.CollectionName = c.ID, c.Name
+		it.CollectionPoster, it.CollectionBackdrop = c.PosterPath, c.BackdropPath
+	}
+}
+
+// PeopleFromCredits keeps the top-billed cast plus key crew (director,
+// writer/creator), dropping duplicates and empty names. It is exported so
+// manual matches can reuse the same rules.
+func PeopleFromCredits(c Credits) []Person {
+	var out []Person
+	seen := map[string]bool{}
+	add := func(name, role, profile string) {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] || len(out) >= 24 {
+			return
+		}
+		seen[name] = true
+		out = append(out, Person{Name: name, Role: strings.TrimSpace(role), Profile: profile})
+	}
+	for _, p := range c.Cast {
+		if len(out) >= 20 {
+			break
+		}
+		add(p.Name, p.Character, p.ProfilePath)
+	}
+	for _, p := range c.Crew {
+		switch p.Job {
+		case "Director", "Writer", "Screenplay", "Creator", "Story":
+			add(p.Name, p.Job, p.ProfilePath)
+		}
+	}
+	return out
 }
 
 func applySearchHit(it *Item, r SearchResult) {
@@ -354,6 +936,92 @@ func applySearchHit(it *Item, r SearchResult) {
 	it.Overview = r.Overview
 	it.Poster, it.Backdrop = r.PosterPath, r.BackdropPath
 	it.Rating = r.VoteAverage
+	if y := r.Year(); y > 0 && it.Year == 0 {
+		it.Year = y
+	}
+}
+
+// BackfillPeople fills cast/crew for matched movies and series that were
+// indexed before credits were stored.
+func BackfillPeople(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingPeople(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		var people []Person
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				people = PeopleFromCredits(d.Credits)
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				people = PeopleFromCredits(d.Credits)
+			}
+		}
+		if len(people) > 0 {
+			if err := st.SetItemPeople(it.ID, people); err == nil {
+				done++
+			}
+		}
+	}
+	return done, nil
+}
+
+// BackfillCollections fills TMDB collection (franchise) data for matched
+// movies indexed before collections were stored. Movies without a collection
+// are marked as checked so they are not requested again.
+func BackfillCollections(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingCollection(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		d, err := m.Movie(ctx, it.TMDBID)
+		if err != nil {
+			continue // stay unchecked; the next run retries
+		}
+		var cid int64
+		var name, poster, backdrop string
+		if c := d.Collection; c != nil && c.ID > 0 {
+			cid, name, poster, backdrop = c.ID, c.Name, c.PosterPath, c.BackdropPath
+			done++
+		}
+		if err := st.SetItemCollection(it.ID, cid, name, poster, backdrop); err != nil {
+			continue
+		}
+	}
+	return done, nil
+}
+
+// YearOf extracts the four-digit year from a TMDB date string.
+func YearOf(s string) int { return yearFromDate(s) }
+
+// yearFromDate extracts the four-digit year from a TMDB date string.
+func yearFromDate(s string) int {
+	if len(s) < 4 {
+		return 0
+	}
+	y, err := strconv.Atoi(s[:4])
+	if err != nil {
+		return 0
+	}
+	return y
 }
 
 // searchBest tries the title and its simplified variants and keeps the best
@@ -374,24 +1042,34 @@ func searchBest(ctx context.Context, search func(context.Context, string, int) (
 				if firstErr == nil {
 					firstErr = err
 				}
-				// Network/proxy errors repeat for every variant; stop here
-				// instead of multiplying timeouts.
+				// Network/proxy errors repeat for every variant and alternative
+				// query; stop here instead of multiplying timeouts.
 				return false
 			}
-			if cand, score := bestMatch(q, y, hits, lenientYear); cand != nil && score > bestScore {
+			// Always score against the parsed year, even when the request drops
+			// the server-side year filter. A mirror that ignores the filter must
+			// not make an exact title from the wrong year (The Captain, 2013 vs
+			// the 2019 folder) look like a perfect match.
+			// On equal scores prefer the hit that covers more of the full
+			// title: the sequel "方世玉续集" must not lose to the shorter,
+			// more popular "方世玉", and "Alita: Battle Angel" must not lose
+			// to the unrelated "战斗天使".
+			cand, score := bestMatch(q, year, hits, lenientYear)
+			if cand != nil && (score > bestScore ||
+				(score == bestScore && score > 0 && best != nil && titleCoverage(title, cand) > titleCoverage(title, best))) {
 				best, bestScore = cand, score
 			}
-			// A confident match needs no further variants.
-			if bestScore >= 0.9 {
+			// A perfect title+year hit needs no further variants.
+			if bestScore >= 0.999 {
 				return true
 			}
 		}
 		return true
 	}
 	ok := pass(year)
-	if ok && ctx.Err() == nil && bestScore < MatchThreshold && year > 0 && firstErr == nil {
+	if ok && bestScore < MatchThreshold && year > 0 && firstErr == nil {
 		// The year may have filtered out the right title (season-pack year,
-		// localized release year); retry without it.
+		// localized release year); retry without the server-side filter.
 		pass(0)
 	}
 	if best == nil && firstErr != nil {
@@ -422,6 +1100,8 @@ func scoreMatch(title string, year int, r SearchResult, lenientYear bool) float6
 	if qt == "" {
 		return 0
 	}
+	qLoose := looseTitleKey(title)
+	qWords := looseWords(title)
 	var titleScore float64
 	for _, name := range []string{r.Title, r.Name, r.OriginalTitle, r.OriginalName} {
 		rt := NormKey(name)
@@ -433,6 +1113,14 @@ func scoreMatch(title string, year int, r SearchResult, lenientYear bool) float6
 			titleScore = max(titleScore, 0.9)
 		case strings.Contains(rt, qt) || strings.Contains(qt, rt):
 			titleScore = max(titleScore, 0.8)
+		case qLoose != "" && qLoose == looseTitleKey(name):
+			// Same title differing only in connector words: "Once Upon A Time
+			// In China America" vs "Once Upon a Time in China and America".
+			titleScore = max(titleScore, 0.9)
+		case len(qWords) >= 3 && wordsInOrder(qWords, looseWords(name)):
+			// Every query word appears in order, with extra subtitle words in
+			// the TMDB title.
+			titleScore = max(titleScore, 0.8)
 		default:
 			titleScore = max(titleScore, 0.6*tokenOverlap(qt, rt))
 		}
@@ -441,12 +1129,16 @@ func scoreMatch(title string, year int, r SearchResult, lenientYear bool) float6
 		return 0
 	}
 	yearScore := 0.0
-	if year > 0 && r.year() > 0 {
+	if year > 0 {
 		switch d := r.year() - year; {
-		case d == 0:
+		case d == 0 && r.year() > 0:
 			yearScore = 0.1
-		case d == 1 || d == -1:
+		case (d == 1 || d == -1) && r.year() > 0:
 			yearScore = 0.05
+		case r.year() == 0:
+			// A hit without a release date is not evidence for the year; it
+			// used to score as a perfect match ("The Captain" 1473130).
+			yearScore = -0.25
 		case !lenientYear:
 			yearScore = -0.25
 		}
@@ -459,6 +1151,70 @@ func scoreMatch(title string, year int, r SearchResult, lenientYear bool) float6
 		s = 1
 	}
 	return s
+}
+
+// titleStopWords are short English connectors that release names and TMDB
+// titles disagree on ("Once Upon a Time in China and America").
+var titleStopWords = map[string]bool{
+	"a": true, "an": true, "the": true, "and": true, "of": true,
+	"in": true, "on": true, "to": true, "at": true, "for": true, "with": true,
+}
+
+// looseWords tokenises a title, drops the connector words above and turns
+// Roman numerals into digits ("Episode II" -> ["episode","2"]).
+func looseWords(s string) []string {
+	var words []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			words = append(words, cur.String())
+			cur.Reset()
+		}
+	}
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			cur.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	out := words[:0]
+	for _, w := range words {
+		if titleStopWords[w] {
+			continue
+		}
+		if n, ok := romanNumeral[w]; ok {
+			w = strconv.Itoa(n)
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// looseTitleKey removes separators and the connector words above, so titles
+// that differ only by them compare equal. Non-Latin scripts are kept as-is.
+func looseTitleKey(s string) string {
+	return strings.Join(looseWords(s), "")
+}
+
+// wordsInOrder reports whether every word of q appears in t in order. It
+// bridges subtitle differences such as "Demon Slayer the Movie Mugen Train"
+// against "Demon Slayer -Kimetsu no Yaiba- The Movie: Mugen Train".
+func wordsInOrder(q, t []string) bool {
+	i := 0
+	for _, w := range t {
+		if i < len(q) && w == q[i] {
+			i++
+		}
+	}
+	return i == len(q)
+}
+
+// romanNumeral maps the Roman numerals used in film titles (I–XIII).
+var romanNumeral = map[string]int{
+	"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7,
+	"viii": 8, "ix": 9, "x": 10, "xi": 11, "xii": 12, "xiii": 13,
 }
 
 // tokenOverlap is a cheap similarity for non-identical titles: characters of
@@ -482,8 +1238,10 @@ func tokenOverlap(a, b string) float64 {
 
 // dedupeByTMDB merges items that resolved to the same TMDB entry (the same
 // show stored under a Chinese and a bilingual folder, or movie versions in
-// differently named folders).
-func dedupeByTMDB(r *ScanResult) {
+// differently named folders). It returns old→new key renames for the merged
+// rows so their playback history can be moved before deletion.
+func dedupeByTMDB(r *ScanResult) map[string]string {
+	renames := map[string]string{}
 	keptSeries := map[int64]*Item{}
 	remap := map[string]string{}
 	series := r.Series[:0]
@@ -494,6 +1252,7 @@ func dedupeByTMDB(r *ScanResult) {
 		}
 		if k, ok := keptSeries[s.TMDBID]; ok {
 			remap[s.Key] = k.Key
+			renames[s.Key] = k.Key
 			if len(s.Title) > len(k.Title) {
 				k.Title = s.Title
 				k.Year = s.Year
@@ -509,12 +1268,15 @@ func dedupeByTMDB(r *ScanResult) {
 	epByKey := map[string]*Item{}
 	episodes := r.Episodes[:0]
 	for _, ep := range r.Episodes {
+		oldKey := ep.Key
 		if nk, ok := remap[ep.SeriesKey]; ok {
 			ep.SeriesKey = nk
 			ep.Key = "e:" + nk + ":" + itoa(ep.Season) + ":" + itoa(ep.Episode)
+			renames[oldKey] = ep.Key
 		}
 		if kept, ok := epByKey[ep.Key]; ok {
 			kept.Paths = append(kept.Paths, ep.Paths...)
+			renames[oldKey] = kept.Key
 			continue
 		}
 		epByKey[ep.Key] = ep
@@ -531,12 +1293,14 @@ func dedupeByTMDB(r *ScanResult) {
 		}
 		if k, ok := keptMovies[m.TMDBID]; ok {
 			k.Paths = append(k.Paths, m.Paths...)
+			renames[m.Key] = k.Key
 			continue
 		}
 		keptMovies[m.TMDBID] = m
 		movies = append(movies, m)
 	}
 	r.Movies = movies
+	return renames
 }
 
 // SortedPaths is a helper for callers that need the main file first.
@@ -544,4 +1308,121 @@ func SortedPaths(paths []string) []string {
 	out := append([]string(nil), paths...)
 	sort.Slice(out, func(i, j int) bool { return qualityRank(out[i]) > qualityRank(out[j]) })
 	return out
+}
+
+// BackfillLogos fetches title logos for matched movies and series that were
+// stored without one (for example when a detail request failed during a
+// scan). It is safe to call repeatedly; only rows with an empty logo are read.
+func BackfillLogos(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingLogo(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		var logo string
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				logo = d.Logo
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				logo = d.Logo
+			}
+		}
+		if logo != "" {
+			if err := st.SetItemLogo(it.ID, logo); err == nil {
+				done++
+			}
+		}
+	}
+	return done, nil
+}
+
+// BackfillCertifications fills missing US certifications for matched movies
+// and series, so indexes created before the column existed catch up without a
+// full rescan.
+func BackfillCertifications(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingCertifications(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		var certification string
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				certification = d.Certification
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				certification = d.Certification
+			}
+		}
+		if certification != "" {
+			if err := st.SetItemCertification(it.ID, certification); err == nil {
+				done++
+			}
+		}
+	}
+	return done, nil
+}
+
+// BackfillYears fills missing first/last air years for matched movies and
+// series (for indexes created before the end_year column existed).
+func BackfillYears(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingYears(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		year, end, status := it.Year, it.EndYear, it.Status
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				if y := yearFromDate(d.Release); y > 0 {
+					year = y
+				}
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				if y := yearFromDate(d.FirstAir); y > 0 {
+					year = y
+				}
+				if y := yearFromDate(d.LastAir); y > 0 {
+					end = y
+				}
+				if d.Status != "" {
+					status = d.Status
+				}
+			}
+		}
+		if year != it.Year || end != it.EndYear || status != it.Status {
+			if err := st.SetItemYears(it.ID, year, end, status); err == nil {
+				done++
+			}
+		}
+	}
+	return done, nil
 }

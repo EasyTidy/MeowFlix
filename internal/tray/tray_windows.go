@@ -9,9 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fyne.io/systray"
+	"golang.org/x/sys/windows"
 
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/tray/systray"
 )
 
 var used atomic.Bool
@@ -22,17 +23,27 @@ type winTray struct {
 	mu      sync.Mutex
 	status  *systray.MenuItem
 	install *systray.MenuItem
-	version string                       // shown in the install item
-	labels  map[*systray.MenuItem]string // item -> Chinese label (i18n key)
+	version string                         // shown in the install item
+	labels  map[*systray.MenuItem]i18n.Key // item -> i18n key, re-rendered on language change
 	closed  bool
 }
 
 // Start shows the tray icon. The systray message loop runs on its own locked
 // OS thread, so Start returns once the menu is built.
 func Start(opts Options) (Tray, error) {
-	if used.Swap(true) {
+	// Only latch after a successful start: a failed attempt (no shell access,
+	// a timed-out message loop) must not disable the tray for the rest of the
+	// process. Closing a running tray still needs a restart (the library owns
+	// one locked OS thread), which the daemon surfaces separately.
+	if used.Load() {
 		return nil, ErrRestartRequired
 	}
+	// Per-monitor DPI awareness (V2) keeps the native menu and icon sharp on
+	// scaled displays. The daemon process has no window of its own, so this is
+	// set here, before the tray icon is created.
+	const perMonitorAwareV2 = ^uintptr(3) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (-4)
+	u32 := windows.NewLazySystemDLL("user32.dll")
+	_, _, _ = u32.NewProc("SetProcessDpiAwarenessContext").Call(perMonitorAwareV2)
 	t := &winTray{tooltip: opts.Tooltip}
 	ready := make(chan struct{})
 	go func() {
@@ -46,6 +57,7 @@ func Start(opts Options) (Tray, error) {
 		systray.Quit()
 		return nil, errTimeout
 	}
+	used.Store(true)
 	return t, nil
 }
 
@@ -60,9 +72,9 @@ func (t *winTray) build(opts Options) {
 	t.status.Disable()
 	systray.AddSeparator()
 
-	t.labels = map[*systray.MenuItem]string{}
+	t.labels = map[*systray.MenuItem]i18n.Key{}
 	lang := i18n.Default()
-	add := func(title string, fn func()) *systray.MenuItem {
+	add := func(title i18n.Key, fn func()) *systray.MenuItem {
 		if fn == nil {
 			return nil
 		}
@@ -75,16 +87,16 @@ func (t *winTray) build(opts Options) {
 		}()
 		return item
 	}
-	add("打开设置", opts.OnOpenSettings)
-	t.install = add("安装新版本", opts.OnInstallUpdate)
+	add(i18n.KeyTrayOpenSettings, opts.OnOpenSettings)
+	t.install = add(i18n.KeyTrayInstallUpdate, opts.OnInstallUpdate)
 	if t.install != nil {
 		t.install.Hide()
 	}
-	add("检查更新", opts.OnCheckUpdate)
-	add("重新加载配置", opts.OnReload)
-	add("打开日志", opts.OnOpenLog)
+	add(i18n.KeyTrayCheckUpdate, opts.OnCheckUpdate)
+	add(i18n.KeyTrayReload, opts.OnReload)
+	add(i18n.KeyTrayOpenLog, opts.OnOpenLog)
 	systray.AddSeparator()
-	add("退出", opts.OnQuit)
+	add(i18n.KeyTrayQuit, opts.OnQuit)
 
 	if fn := opts.OnOpenSettings; fn != nil {
 		// Runs on the message-loop thread: never block it.
@@ -113,7 +125,7 @@ func (t *winTray) SetUpdate(version string) {
 		return
 	}
 	t.version = version
-	t.install.SetTitle(i18n.T(i18n.Default(), "安装新版本 %s", version))
+	t.install.SetTitle(i18n.T(i18n.Default(), i18n.KeyTrayInstallVersion, version))
 	t.install.Show()
 }
 
@@ -123,12 +135,12 @@ func (t *winTray) Relabel(lang string) {
 	if t.closed {
 		return
 	}
-	for item, zh := range t.labels {
+	for item, key := range t.labels {
 		if item == t.install && t.version != "" {
-			item.SetTitle(i18n.T(lang, "安装新版本 %s", t.version))
+			item.SetTitle(i18n.T(lang, i18n.KeyTrayInstallVersion, t.version))
 			continue
 		}
-		item.SetTitle(i18n.T(lang, zh))
+		item.SetTitle(i18n.T(lang, key))
 	}
 }
 

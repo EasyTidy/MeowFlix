@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,6 +68,32 @@ func TestSearchRetriesWithoutYear(t *testing.T) {
 	}
 }
 
+// TestSearchMovieYearAndEnglish: movies filter with primary_release_year
+// (the "year" parameter was ignored by the configured mirror), and the
+// English fallback searches with language=en-US.
+func TestSearchMovieYearAndEnglish(t *testing.T) {
+	var lang, primary, year string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		lang, primary, year = q.Get("language"), q.Get("primary_release_year"), q.Get("year")
+		w.Write([]byte(`{"results":[{"id":1,"title":"x","release_date":"2019-01-01"}]}`))
+	}))
+	defer srv.Close()
+	c, _ := NewTMDB(TMDBOptions{APIKey: "k", APIBase: srv.URL, Language: "zh-CN", Delay: time.Millisecond})
+	if _, err := c.SearchMovie(context.Background(), "The Captain", 2019); err != nil {
+		t.Fatal(err)
+	}
+	if primary != "2019" || year != "" || lang != "zh-CN" {
+		t.Fatalf("movie search: primary=%q year=%q lang=%q", primary, year, lang)
+	}
+	if _, err := c.SearchMovieEnglish(context.Background(), "The Captain", 2019); err != nil {
+		t.Fatal(err)
+	}
+	if lang != "en-US" {
+		t.Fatalf("English search language = %q", lang)
+	}
+}
+
 func TestTMDBClientV4Token(t *testing.T) {
 	var auth, key string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -86,5 +113,98 @@ func TestTMDBClientV4Token(t *testing.T) {
 func TestTMDBNeedsKey(t *testing.T) {
 	if _, err := NewTMDB(TMDBOptions{}); err == nil {
 		t.Fatal("missing key must be an error")
+	}
+}
+
+func TestPickLogo(t *testing.T) {
+	logos := []Image{
+		{FilePath: "/en.png", ISO6391: "en", VoteAverage: 5},
+		{FilePath: "/zh.png", ISO6391: "zh", VoteAverage: 2},
+		{FilePath: "/none.png", VoteAverage: 9},
+	}
+	if got := pickLogo(logos, "zh-CN"); got != "/zh.png" {
+		t.Fatalf("zh pick = %q", got)
+	}
+	if got := pickLogo(logos, "fr-FR"); got != "/en.png" {
+		t.Fatalf("fallback pick = %q", got)
+	}
+	if got := pickLogo(nil, "zh-CN"); got != "" {
+		t.Fatalf("empty pick = %q", got)
+	}
+}
+
+func TestTMDBCertificationUS(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/movie/1":
+			if !strings.Contains(r.URL.Query().Get("append_to_response"), "release_dates") {
+				t.Errorf("movie detail did not request release_dates: %s", r.URL.RawQuery)
+			}
+			w.Write([]byte(`{"id":1,"title":"X","release_dates":{"results":[
+				{"iso_3166_1":"GB","release_dates":[{"certification":"15"}]},
+				{"iso_3166_1":"US","release_dates":[
+					{"certification":""},
+					{"certification":"PG-13"}
+				]}
+			]}}`))
+		case "/tv/2":
+			if !strings.Contains(r.URL.Query().Get("append_to_response"), "content_ratings") {
+				t.Errorf("tv detail did not request content_ratings: %s", r.URL.RawQuery)
+			}
+			w.Write([]byte(`{"id":2,"name":"Y","content_ratings":{"results":[
+				{"iso_3166_1":"US","rating":"TV-14"},
+				{"iso_3166_1":"GB","rating":"15"}
+			]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := NewTMDB(TMDBOptions{APIKey: "k", APIBase: srv.URL, Delay: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := c.Movie(context.Background(), 1)
+	if err != nil || m.Certification != "PG-13" {
+		t.Fatalf("movie certification = %q err=%v", m.Certification, err)
+	}
+	tv, err := c.TV(context.Background(), 2)
+	if err != nil || tv.Certification != "TV-14" {
+		t.Fatalf("tv certification = %q err=%v", tv.Certification, err)
+	}
+}
+
+func TestTMDBExternalIMDB(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/movie/27205/external_ids":
+			w.Write([]byte(`{"id":27205,"imdb_id":"tt1375666"}`))
+		case "/tv/1396/external_ids":
+			w.Write([]byte(`{"id":1396,"imdb_id":"tt0903747"}`))
+		case "/tv/9/external_ids":
+			w.Write([]byte(`{"id":9,"imdb_id":null}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c, err := NewTMDB(TMDBOptions{APIKey: "k", APIBase: srv.URL, Delay: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.ExternalIMDB(context.Background(), "movie", 27205); err != nil || got != "tt1375666" {
+		t.Fatalf("movie imdb = %q %v", got, err)
+	}
+	if got, err := c.ExternalIMDB(context.Background(), "tv", 1396); err != nil || got != "tt0903747" {
+		t.Fatalf("tv imdb = %q %v", got, err)
+	}
+	if got, err := c.ExternalIMDB(context.Background(), "tv", 9); err != nil || got != "" {
+		t.Fatalf("missing imdb = %q %v", got, err)
+	}
+	if len(paths) != 3 || paths[0] != "/movie/27205/external_ids" || paths[1] != "/tv/1396/external_ids" {
+		t.Fatalf("paths = %v", paths)
 	}
 }

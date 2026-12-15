@@ -48,7 +48,7 @@ func (p *Player) Name() string { return p.name }
 // Start launches the executable on the media path.
 func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Handle, error) {
 	if p.exePath == "" {
-		return nil, fmt.Errorf("%s: no executable configured", p.name)
+		return nil, player.MissingExecutable(p.name)
 	}
 	var args []string
 	if p.argTemplate != nil {
@@ -59,7 +59,7 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 	}
 	cmd := exec.CommandContext(ctx, p.exePath, args...)
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("launch %s: %w", p.name, err)
+		return nil, player.WrapLaunchError(p.name, err)
 	}
 	h := &handle{name: p.name, cmd: cmd, done: make(chan struct{})}
 	go h.watch()
@@ -94,6 +94,10 @@ func (h *handle) Control(c player.Control) error {
 	}
 	return fmt.Errorf("%s: control %d not supported (launch-only)", h.name, c.Cmd)
 }
+
+// Paused reports ok=false: this launch-only integration cannot read the
+// player's transport state.
+func (h *handle) Paused() (paused, ok bool) { return false, false }
 
 // Wait blocks until the player exits. Final position is unknown (0).
 func (h *handle) Wait() (stopSec float64, err error) {

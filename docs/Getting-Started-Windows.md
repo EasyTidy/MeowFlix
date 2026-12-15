@@ -45,18 +45,19 @@ deploy\                 Advanced scripts
 
 This script does two things:
 
-1. Copies `meowflix.example.yaml` to `meowflix.yaml` (your actual config file).
+1. Copies `meowflix.example.yaml` to `meowflix.yaml` (your actual config file). The template ships with Emby casting disabled, so it starts cleanly before you fill anything in.
 2. Opens it in Notepad for you to edit.
 
-### At Minimum, Change These 3 Settings
+### To Enable Casting, Change These 4 Settings
 
 In the Notepad window, find the `server:` section near the top:
 
 ```yaml
 server:
+  enabled: false                          # ← Turn this to true after filling in the address and account
   type: emby                              # Change to jellyfin if using Jellyfin
-  address: https://emby.example.com       # ← Replace with your server address
-  username: alice                         # ← Replace with your username
+  address: ""                             # ← Replace with your server address
+  username: ""                            # ← Replace with your username
   password: ""                            # ← Put your password inside the quotes
 ```
 
@@ -64,11 +65,14 @@ After editing, it should look something like:
 
 ```yaml
 server:
+  enabled: true
   type: emby
   address: http://192.168.1.10:8096
   username: rick
   password: "my-password"
 ```
+
+If you only want the local library for now, leave `enabled: false` as it is.
 
 **Important notes:**
 

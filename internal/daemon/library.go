@@ -5,7 +5,6 @@ package daemon
 // on first run; afterwards the database is authoritative.
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,9 +25,13 @@ const (
 	setTMDBLanguage = "tmdb.language"
 	setWriteNFO     = "scrape.write_nfo"
 	setImages       = "scrape.download_images"
-	setProxyMode    = "proxy.mode"
-	setProxyURL     = "proxy.url"
-	setReuseNFO     = "scrape.reuse_nfo"
+	// setRootsImported records that the config's roots were imported once.
+	// Without it, deleting the last library made the next reload import the
+	// (still present) config root again as a new library with a new ID.
+	setRootsImported = "scrape.roots_imported"
+	setProxyMode     = "proxy.mode"
+	setProxyURL      = "proxy.url"
+	setReuseNFO      = "scrape.reuse_nfo"
 )
 
 // mergeScrapeSettings overlays the SQLite settings on the config (seeding the
@@ -79,13 +82,15 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 	if v, ok := kv[setTMDBKey]; ok {
 		c.TMDB.APIKey = v
 	}
-	if v, ok := kv[setTMDBAPI]; ok && v != "" {
+	// An empty value is meaningful ("use the official/default endpoint");
+	// ignoring it kept the old mirror address in use after the page cleared it.
+	if v, ok := kv[setTMDBAPI]; ok {
 		c.TMDB.APIBase = v
 	}
-	if v, ok := kv[setTMDBImage]; ok && v != "" {
+	if v, ok := kv[setTMDBImage]; ok {
 		c.TMDB.ImageBase = v
 	}
-	if v, ok := kv[setTMDBLanguage]; ok && v != "" {
+	if v, ok := kv[setTMDBLanguage]; ok {
 		c.TMDB.Language = v
 	}
 	if v, ok := kv[setWriteNFO]; ok {
@@ -112,15 +117,22 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 		d.log.Warn("read libraries", "err", err)
 		return c
 	}
-	if len(libs) == 0 && len(c.Roots) > 0 {
-		for _, r := range c.Roots {
-			if _, err := st.AddLibraryFull(filepath.Base(filepath.Clean(r.Path)), r.Path, r.Kind); err != nil {
-				d.log.Warn("import scrape root", "path", r.Path, "err", err)
+	// Import the config roots exactly once. Re-importing after the user
+	// deleted every library resurrected it with a fresh id and no items.
+	if _, done := kv[setRootsImported]; !done && len(c.Roots) > 0 {
+		if len(libs) == 0 {
+			for _, r := range c.Roots {
+				if _, err := st.AddLibraryFull(filepath.Base(filepath.Clean(r.Path)), r.Path, r.Kind); err != nil {
+					d.log.Warn("import scrape root", "path", r.Path, "err", err)
+				}
+			}
+			if libs, err = st.Libraries(); err != nil {
+				return c
 			}
 		}
-		if libs, err = st.Libraries(); err != nil {
-			return c
-		}
+		// Mark the config as consumed even when the DB already had rows, so a
+		// later "delete all libraries" cannot resurrect the YAML roots.
+		_ = st.SetSettings(map[string]string{setRootsImported: "1"})
 	}
 	// Backfill names for libraries created before the column existed.
 	for i := range libs {
@@ -131,12 +143,16 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 			}
 		}
 	}
-	c.Roots = c.Roots[:0]
+	// Build a new slice: reusing c.Roots' backing array mutated the caller's
+	// config when the lengths differed (M8), so every settings save looked
+	// like a change and reopened SQLite / restarted the cast session.
+	roots := make([]config.ScrapeRoot, 0, len(libs))
 	for _, l := range libs {
 		if l.Enabled {
-			c.Roots = append(c.Roots, config.ScrapeRoot{Path: l.Root, Kind: l.Kind})
+			roots = append(roots, config.ScrapeRoot{Path: l.Root, Kind: l.Kind})
 		}
 	}
+	c.Roots = roots
 	return c
 }
 
@@ -158,7 +174,7 @@ func (d *Daemon) refreshScrapeConfig() {
 func (d *Daemon) Libraries() ([]scrape.Library, error) {
 	st := d.local.Load()
 	if st == nil {
-		return nil, fmt.Errorf("本地刮削库未启用或不可用")
+		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	return st.Libraries()
 }
@@ -167,13 +183,14 @@ func (d *Daemon) Libraries() ([]scrape.Library, error) {
 func (d *Daemon) AddLibrary(name, path, kind string) (*scrape.Library, error) {
 	st := d.local.Load()
 	if st == nil {
-		return nil, fmt.Errorf("本地刮削库未启用或不可用")
+		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	lib, err := st.AddLibraryFull(name, path, kind)
 	if err != nil {
 		return nil, err
 	}
 	d.refreshScrapeConfig()
+	d.publishLibrary()
 	return lib, nil
 }
 
@@ -181,12 +198,13 @@ func (d *Daemon) AddLibrary(name, path, kind string) (*scrape.Library, error) {
 func (d *Daemon) UpdateLibrary(id int64, name, path, kind string, enabled bool) error {
 	st := d.local.Load()
 	if st == nil {
-		return fmt.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	if err := st.UpdateLibrary(id, name, path, kind, enabled); err != nil {
 		return err
 	}
 	d.refreshScrapeConfig()
+	d.publishLibrary()
 	return nil
 }
 
@@ -194,12 +212,13 @@ func (d *Daemon) UpdateLibrary(id int64, name, path, kind string, enabled bool) 
 func (d *Daemon) DeleteLibrary(id int64) error {
 	st := d.local.Load()
 	if st == nil {
-		return fmt.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	if err := st.DeleteLibrary(id); err != nil {
 		return err
 	}
 	d.refreshScrapeConfig()
+	d.publishLibrary()
 	return nil
 }
 
@@ -222,19 +241,19 @@ func (d *Daemon) ScrapeSettingsKeySet() bool { return d.scrapeConfig().TMDB.APIK
 func (d *Daemon) SaveScrapeSettings(s ui.ScrapeSettings) error {
 	st := d.local.Load()
 	if st == nil {
-		return fmt.Errorf("本地刮削库未启用或不可用")
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	mode := scrape.NormalizeProxyMode(s.ProxyMode)
 	switch mode {
 	case scrape.ProxyModeSystem, scrape.ProxyModeNone, scrape.ProxyModeHTTP, scrape.ProxyModeSOCKS5:
 	default:
-		return i18n.Errorf("无效的代理模式")
+		return i18n.Errorf(i18n.KeyScrapeInvalidProxyMode)
 	}
 	if (mode == scrape.ProxyModeHTTP || mode == scrape.ProxyModeSOCKS5) && strings.TrimSpace(s.ProxyURL) == "" {
-		return i18n.Errorf("请填写代理地址")
+		return i18n.Errorf(i18n.KeyScrapeProxyURLRequired)
 	}
 	if err := scrape.ValidateProxyConfig(scrape.ProxyConfig{Mode: mode, URL: s.ProxyURL}); err != nil {
-		return i18n.Errorf("代理地址格式不正确：%s", err)
+		return i18n.Errorf(i18n.KeyScrapeProxyURLInvalid, err)
 	}
 	kv := map[string]string{
 		setTMDBAPI:      s.TMDBAPI,

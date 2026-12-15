@@ -23,11 +23,14 @@ import (
 type Player interface {
 	Play(itemIDs []string, startIndex int, startTicks int64) error
 	Playstate(cmd remote.PlaystateCommand) error
+	// PlaystateAt applies a transport command with an explicit seek position
+	// in 100ns ticks (used by the agent control endpoint).
+	PlaystateAt(cmd remote.PlaystateCommand, seekTicks int64) error
 	NowPlaying() *playback.NowPlaying
 }
 
 // errNotConnected is shown while the cast session is not authenticated.
-var errNotConnected = i18n.Errorf("尚未连接到媒体服务器（检查服务器设置，或稍后重试）")
+var errNotConnected = i18n.Errorf(i18n.KeyLibraryNotConnected)
 
 func (h *handler) library() (mediaserver.Browser, error) {
 	if b := h.b.Library(); b != nil {
@@ -41,7 +44,10 @@ func (h *handler) libraryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/library/items", h.libItems)
 	mux.HandleFunc("GET /api/library/item/{id}", h.libItem)
 	mux.HandleFunc("GET /api/library/episodes/{series}", h.libEpisodes)
+	mux.HandleFunc("GET /api/library/persons", h.libPersons)
 	mux.HandleFunc("GET /api/library/image/{item}/{kind}", h.libImage)
+	mux.HandleFunc("POST /api/library/favorite", h.libFavorite)
+	mux.HandleFunc("POST /api/library/watched", h.libWatched)
 	mux.HandleFunc("POST /api/play", h.play)
 	mux.HandleFunc("POST /api/playstate", h.playstate)
 	mux.HandleFunc("GET /api/install", h.installStatus)
@@ -77,11 +83,11 @@ func (h *handler) libHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lang := reqLang(r)
-	rows := []homeRow{{ID: "resume", Title: i18n.T(lang, "继续观看"), Kind: "resume"}, {ID: "nextup", Title: i18n.T(lang, "接下来"), Kind: "nextup"}}
+	rows := []homeRow{{ID: "resume", Title: i18n.T(lang, i18n.KeyLibraryContinueWatching), Kind: "resume"}, {ID: "nextup", Title: i18n.T(lang, i18n.KeyLibraryNextUp), Kind: "nextup"}}
 	for i := range views {
 		v := &views[i]
 		if v.CollectionType == "movies" || v.CollectionType == "tvshows" {
-			rows = append(rows, homeRow{ID: "latest-" + v.ID, Title: i18n.T(lang, "最新 · %s", v.Name), Kind: "latest", View: v})
+			rows = append(rows, homeRow{ID: "latest-" + v.ID, Title: i18n.T(lang, i18n.KeyLibraryLatest, v.Name), Kind: "latest", View: v})
 		}
 	}
 	var wg sync.WaitGroup
@@ -106,12 +112,13 @@ func (h *handler) libHome(w http.ResponseWriter, r *http.Request) {
 		}(&rows[i])
 	}
 	wg.Wait()
-	out := homeDoc{Views: views}
+	out := homeDoc{Views: nonNil(views)}
 	for _, row := range rows {
 		if len(row.Items) > 0 {
 			out.Rows = append(out.Rows, row)
 		}
 	}
+	out.Rows = nonNil(out.Rows)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -129,6 +136,7 @@ func (h *handler) libItems(w http.ResponseWriter, r *http.Request) {
 		ParentID:  q.Get("parent"),
 		Search:    strings.TrimSpace(q.Get("search")),
 		Genre:     q.Get("genre"),
+		PersonID:  q.Get("person"),
 		SortBy:    q.Get("sort"),
 		SortOrder: q.Get("order"),
 	}
@@ -152,12 +160,16 @@ func (h *handler) libItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadGateway, err)
 		return
 	}
+	page.Items = nonNil(page.Items)
 	writeJSON(w, http.StatusOK, page)
 }
 
 type itemDoc struct {
 	Item    *mediaserver.LibraryItem  `json:"item"`
 	Seasons []mediaserver.LibraryItem `json:"seasons,omitempty"`
+	// TopFade mirrors library.top_fade so the Emby detail page's header
+	// follows the same setting as the local home.
+	TopFade bool `json:"top_fade"`
 	// Episodes of the season to show first (series: the one in progress).
 	Episodes []mediaserver.LibraryItem `json:"episodes,omitempty"`
 	SeasonID string                    `json:"season_id,omitempty"`
@@ -174,7 +186,7 @@ func (h *handler) libItem(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadGateway, err)
 		return
 	}
-	doc := itemDoc{Item: item}
+	doc := itemDoc{Item: item, TopFade: h.b.LocalSettings().TopFade}
 	switch item.Type {
 	case "Series":
 		if doc.Seasons, err = lib.Seasons(r.Context(), item.ID); err == nil && len(doc.Seasons) > 0 {
@@ -213,7 +225,32 @@ func (h *handler) libEpisodes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"episodes": eps})
+	writeJSON(w, http.StatusOK, map[string]any{"episodes": nonNil(eps)})
+}
+
+// libPersons resolves a cast/crew name to the server's people, so the page can
+// turn "Tom Hanks" into the id Items needs.
+func (h *handler) libPersons(w http.ResponseWriter, r *http.Request) {
+	lib, err := h.library()
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	search := strings.TrimSpace(r.URL.Query().Get("search"))
+	if search == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"people": []mediaserver.Person{}})
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 50 {
+		limit = 10
+	}
+	people, err := lib.Persons(r.Context(), search, limit)
+	if err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"people": nonNil(people)})
 }
 
 // libImage proxies an image from the media server so the page never needs
@@ -235,17 +272,77 @@ func (h *handler) libImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer img.Body.Close()
-	w.Header().Set("Content-Type", img.ContentType)
-	if img.Length > 0 {
-		w.Header().Set("Content-Length", strconv.FormatInt(img.Length, 10))
+	// Buffer the image before responding. Streaming straight through lets an
+	// upstream disconnect end a 200 response mid-image, and the browser caches
+	// the truncated JPEG for a week.
+	body, err := io.ReadAll(io.LimitReader(img.Body, 32<<20))
+	if err != nil || (img.Length > 0 && int64(len(body)) != img.Length) {
+		http.Error(w, "image unavailable", http.StatusBadGateway)
+		return
 	}
+	w.Header().Set("Content-Type", img.ContentType)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	if q.Get("tag") != "" {
 		// The tag changes whenever the image does.
 		w.Header().Set("Cache-Control", "private, max-age=604800, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 	}
-	_, _ = io.Copy(w, io.LimitReader(img.Body, 32<<20))
+	_, _ = w.Write(body)
+}
+
+// userState reaches the media-server writer; nil while the cast session is
+// unauthenticated, which is exactly when the buttons must not lie.
+func (h *handler) userState() (mediaserver.UserState, error) {
+	if s := h.b.UserState(); s != nil {
+		return s, nil
+	}
+	return nil, errNotConnected
+}
+
+// libFavorite toggles the favorite flag of a media-server item.
+func (h *handler) libFavorite(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ItemID   string `json:"item_id"`
+		Favorite bool   `json:"favorite"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ItemID == "" {
+		writeErr(w, r, http.StatusBadRequest, errors.New("item_id is required"))
+		return
+	}
+	st, err := h.userState()
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	if err := st.SetFavorite(r.Context(), req.ItemID, req.Favorite); err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item_id": req.ItemID, "favorite": req.Favorite})
+}
+
+// libWatched marks a media-server item played or unplayed. On a series the
+// server applies it to every episode.
+func (h *handler) libWatched(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ItemID  string `json:"item_id"`
+		Watched bool   `json:"watched"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ItemID == "" {
+		writeErr(w, r, http.StatusBadRequest, errors.New("item_id is required"))
+		return
+	}
+	st, err := h.userState()
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	if err := st.SetPlayed(r.Context(), req.ItemID, req.Watched); err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item_id": req.ItemID, "watched": req.Watched})
 }
 
 type playReq struct {
@@ -273,8 +370,38 @@ func (h *handler) play(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadGateway, err)
 		return
 	}
+	ids, start, ticks, err := buildPlayQueue(ctx, lib, *item)
+	if errors.Is(err, errNoEpisodes) {
+		writeErr(w, r, http.StatusNotFound, errors.New(i18n.T(reqLang(r), i18n.KeyLibraryNoEpisodes)))
+		return
+	}
+	if err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	if req.FromStart {
+		ticks = 0
+	}
+	if err := h.b.Player().Play(ids, start, ticks); err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	h.log.Info("local play from library", "item", item.ID, "queue", len(ids), "start", start)
+	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
+}
+
+// errNoEpisodes signals a Series/Season item with no episodes; callers map it
+// to a localized 404 (or 400 not_playable on the agent endpoint).
+var errNoEpisodes = errors.New("no episodes")
+
+// buildPlayQueue turns a library item into a play queue shared by the local
+// /api/play handler and the agent play endpoint. An episode queues its season
+// and starts at itself; a series/season starts at the first unwatched episode;
+// other types play alone. Returns (ids, start index, resume ticks, error).
+func buildPlayQueue(ctx context.Context, lib mediaserver.Browser, item mediaserver.LibraryItem) ([]string, int, int64, error) {
 	ids, start, ticks := []string{item.ID}, 0, item.PositionTicks
 	var eps []mediaserver.LibraryItem
+	var err error
 	switch item.Type {
 	case "Episode":
 		eps, err = lib.Episodes(ctx, item.SeriesID, item.SeasonID)
@@ -284,8 +411,7 @@ func (h *handler) play(w http.ResponseWriter, r *http.Request) {
 		eps, err = lib.Episodes(ctx, item.ID, "")
 	}
 	if err != nil {
-		writeErr(w, r, http.StatusBadGateway, err)
-		return
+		return nil, 0, 0, err
 	}
 	if len(eps) > 0 {
 		ids = ids[:0]
@@ -301,18 +427,9 @@ func (h *handler) play(w http.ResponseWriter, r *http.Request) {
 			ticks = eps[start].PositionTicks
 		}
 	} else if item.Type == "Series" || item.Type == "Season" {
-		writeErr(w, r, http.StatusNotFound, errors.New(i18n.T(reqLang(r), "没有可播放的剧集")))
-		return
+		return nil, 0, 0, errNoEpisodes
 	}
-	if req.FromStart {
-		ticks = 0
-	}
-	if err := h.b.Player().Play(ids, start, ticks); err != nil {
-		writeErr(w, r, http.StatusServiceUnavailable, err)
-		return
-	}
-	h.log.Info("local play from library", "item", item.ID, "queue", len(ids), "start", start)
-	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
+	return ids, start, ticks, nil
 }
 
 func firstUnwatched(eps []mediaserver.LibraryItem) int {

@@ -1,8 +1,9 @@
 "use strict";
 // Applies the color theme before first paint (loaded synchronously in
-// <head>), so a dark page never flashes white. "auto" follows the system.
-// The configured theme (ui.theme) arrives with the status; the header
-// toggle saves an override in localStorage.
+// <head>), so a dark page never flashes white. ui.theme is one of four fixed
+// schemes; the web page itself only distinguishes light/dark, so the scheme
+// is mapped to that pair here. The header toggle saves an override in
+// localStorage.
 (function () {
   const KEY = "meowflix-theme";
   // Window title bar color of the Edge/Chrome app window; must equal
@@ -10,10 +11,24 @@
   const TITLE_BAR = { light: "#ffffff", dark: "#18181d" };
   const media = window.matchMedia("(prefers-color-scheme: dark)");
   let configured = "auto";
+  // temporary is a page-scoped scheme (the local library's ambient setting).
+  // It is deliberately not persisted: the settings page must keep following
+  // ui.theme, and saving the config arms the "returning home re-applies the
+  // library look" path instead of a stale in-memory cache.
+  let temporary = null;
 
+  // Maps the four fixed ui.theme schemes (and the legacy values) to the web
+  // page's two visual modes.
+  function schemeColor(v) {
+    if (v === "light" || v === "light_full" || v === "light_warm") return "light";
+    if (v === "dark" || v === "dark_gold" || v === "dark_warm" || v === "oled") return "dark";
+    return null;
+  }
   function effective() {
+    if (temporary === "light" || temporary === "dark") return temporary;
     const pref = localStorage.getItem(KEY) || configured;
-    if (pref === "light" || pref === "dark") return pref;
+    const picked = schemeColor(pref);
+    if (picked) return picked;
     return media.matches ? "dark" : "light";
   }
   function apply() {
@@ -37,23 +52,48 @@
     const t = document.documentElement.dataset.theme || "light";
     const color = titleOverride ? titleOverride.color : TITLE_BAR[t];
     const dark = titleOverride ? titleOverride.dark : t === "dark";
-    window.meowChrome({ color, dark, title: document.title, icon });
+    const bar = document.querySelector(".top");
+    window.meowChrome({
+      color, dark, title: document.title, icon,
+      nav: document.body?.classList.contains("nav-side") ? "side" : "top",
+      navWidth: Math.round(bar ? bar.getBoundingClientRect().width : 0),
+    });
   }
   window.meowTheme = {
     // setConfigured is called with ui.theme from the status.
     setConfigured(t) {
       if (t && t !== configured) { configured = t; apply(); }
     },
+    // set switches to an explicit light/dark and remembers it for this window.
+    set(t) {
+      if (t !== "light" && t !== "dark") return;
+      temporary = null;
+      localStorage.setItem(KEY, t);
+      apply();
+    },
+    // setTemporary applies a page-scoped scheme without touching the stored
+    // override (the library page's ambient look).
+    setTemporary(t) {
+      if (t !== "light" && t !== "dark") return;
+      temporary = t;
+      apply();
+    },
+    clearTemporary() {
+      if (temporary === null) return;
+      temporary = null;
+      apply();
+    },
     // toggle flips light/dark and remembers it in this browser.
     toggle() {
+      temporary = null;
       const next = effective() === "dark" ? "light" : "dark";
       // Matching the configured/system choice needs no override.
-      const base = configured === "auto" ? (media.matches ? "dark" : "light") : configured;
+      const base = schemeColor(configured) || (media.matches ? "dark" : "light");
       if (next === base) localStorage.removeItem(KEY); else localStorage.setItem(KEY, next);
       apply();
     },
     // clearOverride drops the toggle's choice (after saving ui.theme).
-    clearOverride() { localStorage.removeItem(KEY); apply(); },
+    clearOverride() { temporary = null; localStorage.removeItem(KEY); apply(); },
     // setIcon / titleChanged keep the native window icon and title in sync.
     setIcon(style) { if (style && style !== icon) { icon = style; syncChrome(); } },
     titleChanged: syncChrome,
@@ -76,6 +116,10 @@
       return true;
     },
     current: effective,
+    // isAuto reports whether ui.theme has no fixed brightness (legacy "auto").
+    isAuto() { return schemeColor(configured) === null; },
+    // isOverridden reports an explicit choice from the header toggle.
+    isOverridden() { return localStorage.getItem(KEY) !== null; },
   };
   // Auto-hiding scrollbars: show while scrolling the page (or a text box),
   // hide again shortly after the last scroll event.

@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// semver is a parsed vN.N[.N...][-PRE] version. The project tags releases
-// with four numeric parts (v1.0.2.0725: semver + release date), so any number
-// of numeric parts is accepted; missing parts compare as 0.
+// semver is a parsed vN.N[.N...][-PRE] version. Releases are tagged with a
+// three-part version plus the build date (v1.7.0.20261213), so any number of
+// numeric parts is accepted; missing parts compare as 0.
 type semver struct {
 	nums []int
 	pre  []string
@@ -23,8 +23,25 @@ func IsReleaseVersion(v string) bool {
 	if strings.HasSuffix(v, "-dirty") || gitDescribeSuffix.MatchString(v) {
 		return false
 	}
-	_, ok := parseSemver(v)
-	return ok
+	s, ok := parseSemver(v)
+	if !ok || len(s.nums) < 3 {
+		// "1234567" (a numeric commit hash) parses as a version of one part;
+		// only major.minor.patch counts as a release.
+		return false
+	}
+	return true
+}
+
+// IsDevVersion reports whether v is a local development build. It uses the
+// same rules as IsReleaseVersion plus the explicit -dev/-local suffixes used by
+// local deployments, so a dev binary can isolate its data and never auto-update
+// over an installed release.
+func IsDevVersion(v string) bool {
+	if !IsReleaseVersion(v) {
+		return true
+	}
+	s := strings.ToLower(v)
+	return strings.Contains(s, "-dev") || strings.Contains(s, "-local")
 }
 
 func parseSemver(v string) (semver, bool) {
@@ -37,7 +54,7 @@ func parseSemver(v string) (semver, bool) {
 	}
 	core, pre, _ := strings.Cut(v, "-")
 	parts := strings.Split(core, ".")
-	if len(parts) > 6 {
+	if len(parts) == 0 || len(parts) > 6 {
 		return semver{}, false
 	}
 	var s semver

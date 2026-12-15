@@ -2,7 +2,7 @@
 # Post-install hint. The systemd unit is a per-user unit, so it cannot be
 # enabled for every user from here.
 echo ""
-echo "MeowFlixEmby installed: /usr/bin/meowflix"
+echo "MeowFlix installed: /usr/bin/meowflix"
 echo ""
 echo "To run it at login (as your own user, not root):"
 echo "  mkdir -p ~/.config/meowflix"

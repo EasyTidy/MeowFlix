@@ -10,34 +10,110 @@
 <script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="library.css">
+<link rel="stylesheet" href="library-chrome.css">
+<link rel="stylesheet" href="library-pages.css">
+<link rel="stylesheet" href="settings.css">
 <script src="app.js" defer></script>
-<script src="library.js" defer></script>
+<script src="library-core.js" defer></script>
+<script src="library-home.js" defer></script>
+<script src="library-browse.js" defer></script>
+<script src="library-detail.js" defer></script>
+<script src="library-router.js" defer></script>
 </head>
 <body>
 <header class="top">
-  <a href="#/home" class="brand"><img src="icons/classic.png" alt="" class="logo" id="logo"><span>MeowFlix</span></a>
+  <div class="side-head">
+    <button type="button" id="nav-toggle" class="nav-toggle" aria-label="收起 / 展开导航" title="收起 / 展开导航">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <a href="#/home" class="brand"><img src="icons/classic.png" alt="" class="logo" id="logo"><span>MeowFlix</span></a>
+  </div>
   <div class="source-switch" role="group" aria-label="媒体来源">
     <button type="button" data-source="local">资源库</button>
     <button type="button" data-source="emby">Emby</button>
   </div>
+  <div id="server-picker" class="server-picker">
+    <button type="button" id="server-picker-btn" class="server-chip" aria-haspopup="menu" aria-expanded="false">
+      <span id="server-picker-avatar" class="srv-avatar"></span>
+      <span id="server-picker-name" class="srv-name"></span>
+    </button>
+    <div id="server-picker-menu" class="server-menu" role="menu" hidden></div>
+  </div>
   <nav class="mainnav">
-    <a href="#/home" data-route="home">主页</a>
-    <a href="#/movies" data-route="movies">电影</a>
-    <a href="#/tv" data-route="tv">剧集</a>
-    <a href="#/settings" data-route="settings">设置</a>
+    <div class="nav-section">媒体库</div>
+    <a href="#/home" data-route="home" title="主页">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg>
+      <span>主页</span>
+    </a>
+    <a href="#/recent" data-route="recent" title="最近观看">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>最近观看</span>
+    </a>
+    <a href="#/movies" data-route="movies" title="电影">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>
+      <span>电影</span>
+    </a>
+    <a href="#/tv" data-route="tv" title="剧集">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+      <span>剧集</span>
+    </a>
+    <a href="#/collections" data-route="collections" id="nav-collections" title="合集">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="12" height="12" rx="2"/><path d="M8 4h11a2 2 0 0 1 2 2v11"/></svg>
+      <span>合集</span>
+    </a>
+    <div id="side-genres" class="side-genres"></div>
+    <div id="side-servers" class="nav-servers">
+      <div class="nav-section">服务器</div>
+      <div id="side-server-list" class="server-nav"></div>
+    </div>
   </nav>
+  <div class="nav-bottom">
+    <a href="#/settings/libraries" data-route="library-settings" title="媒体库设置">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
+      <span>媒体库设置</span>
+    </a>
+    <a href="#/settings" data-route="settings" title="设置">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1Z"/></svg>
+      <span>设置</span>
+    </a>
+  </div>
   <form id="search-form" class="search" role="search">
+    <button type="button" id="search-toggle" class="search-toggle" aria-label="搜索">
+      <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    </button>
     <input id="search-input" type="search" placeholder="搜索电影、剧集…" autocomplete="off">
   </form>
-  <button type="button" id="lang-toggle" class="theme-toggle lang-toggle" title="切换语言">文/A</button>
+  <button type="button" id="navpos-toggle" class="theme-toggle navpos-toggle" title="切换导航位置" aria-label="切换导航位置">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+  </button>
+  <button type="button" id="lang-toggle" class="theme-toggle lang-toggle" title="切换语言" aria-label="切换语言">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+  </button>
   <button type="button" id="theme-toggle" class="theme-toggle" title="切换明亮 / 暗色">◐</button>
-  <span id="state" class="badge">…</span>
+  <a href="#/settings" data-route="settings" id="top-settings" class="theme-toggle settings-toggle" title="设置" aria-label="设置">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1Z"/></svg>
+  </a>
 </header>
+
+<div class="titlebar-strip"></div>
+
+<div class="window-controls" aria-hidden="true">
+  <button type="button" id="win-min" title="最小化">
+    <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5h8"/></svg>
+  </button>
+  <button type="button" id="win-max" title="最大化">
+    <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg>
+  </button>
+  <button type="button" id="win-close" title="关闭">
+    <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 2.5 7 7M9.5 2.5l-7 7"/></svg>
+  </button>
+</div>
 
 <div id="nowbar" class="nowbar" hidden>
   <div class="now-title"><span class="muted small">正在本机播放</span> <b id="now-title"></b> <span id="now-time" class="muted small"></span></div>
   <div class="now-progress"><div id="now-fill"></div></div>
   <div class="now-actions">
+    <button type="button" id="now-skip" hidden>跳过片头</button>
     <button type="button" data-cmd="PreviousTrack" title="上一集">⏮</button>
     <button type="button" data-cmd="PlayPause" title="暂停 / 继续">⏯</button>
     <button type="button" data-cmd="Stop" title="停止">⏹</button>
@@ -48,36 +124,114 @@
 <main id="view-library" class="library"></main>
 
 <main id="view-settings" hidden>
-  <section id="status-card" class="card">
-    <div id="status-msg"></div>
-    <ul id="status-notes" class="notes"></ul>
-    <div class="muted small"><span>版本</span> <span id="version"></span> <span>· 配置文件：</span><code id="cfg-path"></code></div>
-  </section>
-
-  <section id="install-card" class="card" hidden>
-    <h2>运行方式</h2>
-    <p class="muted small" id="install-current"></p>
-    <div id="install-rows"></div>
-    <div id="install-msg"></div>
-  </section>
-
-  <section id="update-card" class="card">
-    <h2>更新</h2>
-    <div id="update-info" class="muted">尚未检查。</div>
-    <div class="row-actions">
-      <button type="button" id="btn-check">检查更新</button>
-      <button type="button" id="btn-install" class="primary" hidden>立即更新</button>
-      <a id="release-link" href="#" target="_blank" rel="noopener noreferrer" hidden>发布页</a>
-    </div>
-    <details id="release-notes" hidden><summary>更新说明</summary><pre></pre></details>
-  </section>
-
-  <nav class="tabs">
-    <button type="button" data-tab="form" class="active">设置</button>
-    <button type="button" data-tab="libraries">媒体库</button>
-    <button type="button" data-tab="scrape">刮削</button>
-    <button type="button" data-tab="yaml" class="advanced">YAML 编辑</button>
+  <header class="settings-head">
+    <button type="button" id="settings-back" class="settings-back" hidden aria-label="返回">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <h1 id="settings-title">设置</h1>
+  </header>
+  <nav class="tabs" aria-label="设置分类">
+    <button type="button" data-tab="general">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.2"/></svg>
+      <span class="tab-label">常规</span><small class="tab-desc">启动、更新与运行方式</small></button>
+    <button type="button" data-tab="library">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M9 4.5v15"/></svg>
+      <span class="tab-label">媒体库</span><small class="tab-desc">媒体目录、刮削与首页外观</small></button>
+    <button type="button" data-tab="playback">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m10 8.5 5.5 3.5-5.5 3.5z"/></svg>
+      <span class="tab-label">播放</span><small class="tab-desc">播放器与播放行为</small></button>
+    <button type="button" data-tab="emby">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg>
+      <span class="tab-label">Emby 插件</span><small class="tab-desc">串流插件连接与状态</small></button>
+    <button type="button" data-tab="ai">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 10h.01M12 10h.01M16 10h.01M8 14h8"/></svg>
+      <span class="tab-label">AI 接入</span><small class="tab-desc">MCP、CLI 与局域网</small></button>
+    <button type="button" data-tab="yaml" class="advanced">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13 5l-2 14"/></svg>
+      <span class="tab-label">高级</span><small class="tab-desc">直接编辑 YAML 配置</small></button>
+    <button type="button" data-tab="about">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>
+      <span class="tab-label">关于</span><small class="tab-desc">版本、项目与致谢</small></button>
   </nav>
+
+  <div id="general-cards" class="tab">
+    <section id="status-card" class="card">
+      <div id="status-msg"></div>
+      <ul id="status-notes" class="notes"></ul>
+      <div class="muted small"><span>版本</span> <span id="version"></span> <span>· 配置文件：</span><code id="cfg-path"></code></div>
+    </section>
+
+    <section id="install-card" class="card" hidden>
+      <h2>后台运行方式</h2>
+      <p class="muted small" id="install-current"></p>
+      <div id="install-rows"></div>
+      <div id="install-msg"></div>
+    </section>
+
+    <section id="update-card" class="card">
+      <h2>更新</h2>
+      <div id="update-info" class="muted">尚未检查。</div>
+      <div class="row-actions end">
+        <button type="button" id="btn-check">检查更新</button>
+        <button type="button" id="btn-install" class="primary" hidden>立即更新</button>
+        <a id="release-link" href="#" target="_blank" rel="noopener noreferrer" hidden>发布页</a>
+      </div>
+      <details id="release-notes" hidden><summary>更新说明</summary><pre></pre></details>
+    </section>
+  </div>
+
+  <div id="emby-card" class="tab" hidden>
+    <section class="card">
+      <div class="row-actions between">
+        <div class="card-title">
+          <h2>Emby 服务器</h2>
+          <p class="card-sub">可保存多个服务器；切换时会把该服务器的配置写入配置文件，作为默认值</p>
+        </div>
+        <button type="button" id="emby-add" class="primary">添加服务器</button>
+      </div>
+      <div id="emby-server-list" class="server-list"></div>
+    </section>
+    <section class="card">
+      <h2>Emby 串流插件</h2>
+      <p class="muted small">启用后，网页端「Play On」会把播放投到本机。插件停用或连接失败时，本地媒体库仍可扫描、浏览和用本地播放器播放。</p>
+      <div class="plugin-state"><span id="emby-state" class="badge">…</span></div>
+      <p id="emby-error" class="err small"></p>
+    </section>
+  </div>
+
+  <div id="ai-card" class="tab" hidden>
+    <section class="card">
+      <h2>AI 接入</h2>
+      <p class="muted small">把本地媒体库与播放能力开放给 AI 客户端（CLI / MCP）。只读能力始终可用；播放与局域网需显式打开，均默认关闭。</p>
+      <p id="ai-plaintext" class="err small" hidden>未启用 TLS，局域网流量为明文。建议同时配置 tls_cert 与 tls_key。</p>
+      <div class="field">
+        <label for="ai-mcp-url">MCP 端点</label>
+        <div><input id="ai-mcp-url" type="text" readonly></div>
+      </div>
+      <div class="row-actions">
+        <button type="button" id="btn-ai-copy" class="small">复制 MCP 地址</button>
+        <button type="button" id="btn-ai-copy-token" class="small">复制 token</button>
+        <button type="button" id="btn-ai-token" class="small">重新生成 token</button>
+      </div>
+      <p class="muted small">监听地址为 0.0.0.0 时，请把端点里的 &lt;局域网 IP&gt; 换成本机实际地址。</p>
+      <details>
+        <summary>CLI 与 MCP 用法</summary>
+        <pre><code>meowflix lib overview
+meowflix lib search "片名" --limit 10
+meowflix lib item --id &lt;id&gt; --source local
+meowflix lib now-playing
+meowflix lib play --id &lt;id&gt; --source local
+meowflix lib control pause|resume|stop|seek --position 300
+
+# MCP stdio 服务器（Claude Desktop 等）
+command: meowflix
+args: ["mcp"]
+
+# 局域网客户端：把上面的 MCP 端点作为 streamable HTTP 地址，
+# 请求头带 Authorization: Bearer &lt;token&gt;</code></pre>
+      </details>
+    </section>
+  </div>
 
   <form id="form" class="tab" autocomplete="off">
     <div id="parse-error" class="alert" hidden></div>
@@ -89,22 +243,87 @@
     </div>
   </form>
 
+  <section id="about" class="tab" hidden>
+    <div class="card about-hero">
+      <img src="icons/classic.png" alt="" class="about-logo">
+      <div>
+        <h2>MeowFlix</h2>
+        <p class="muted small">本地媒体库 · TMDB 刮削 · Emby 串流插件</p>
+        <p class="muted small" id="about-version"></p>
+      </div>
+    </div>
+    <div class="card">
+      <h2>项目</h2>
+      <div class="field"><label>配置文件</label><div><code id="about-cfg" class="muted"></code></div></div>
+      <div class="row-actions">
+        <a class="about-link" href="https://github.com/EasyTidy/MeowFlix" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="about-link" href="https://github.com/EasyTidy/MeowFlix/releases" target="_blank" rel="noopener noreferrer">发布页</a>
+      </div>
+    </div>
+    <div class="card">
+      <h2>致谢</h2>
+      <p class="muted small">影视元数据与图片由 TMDB 提供；设置窗口使用 Microsoft Edge WebView2；应用由 Go 与开源组件驱动。</p>
+    </div>
+    <div class="card">
+      <h2>许可</h2>
+      <p class="muted small">MeowFlix 以 MIT 许可证发布。TMDB 数据的使用需遵守 TMDB 的使用条款。</p>
+    </div>
+  </section>
+
   <section id="libraries" class="tab" hidden>
     <div class="card">
-      <div class="row-actions" style="justify-content:space-between">
-        <h2 style="margin:0">媒体库</h2>
+      <div class="row-actions between">
+        <h2>媒体库</h2>
         <button type="button" id="lib-add" class="primary">添加媒体库</button>
       </div>
       <p class="muted small">媒体库目录与刮削设置保存在 SQLite 中（类似 tinyMediaManager）。</p>
       <div id="lib-list" class="lib-list"></div>
     </div>
     <div class="card">
+      <h2>首页外观</h2>
+      <div class="field"><label for="lib-ambient">首页背景</label>
+        <select id="lib-ambient">
+          <option value="follow">跟随海报</option>
+          <option value="dark">深色</option>
+          <option value="light">浅色</option>
+        </select>
+        <div class="hint">跟随海报会从封面主色生成渐变；深色 / 浅色使用固定底色。</div></div>
+      <div class="field"><label for="lib-genres">类型货架</label><input id="lib-genres" type="checkbox"></div>
+      <div class="field"><label for="lib-top-fade">顶部渐变</label><input id="lib-top-fade" type="checkbox"></div>
+      <div class="hint">关闭后首页顶栏使用纯色，不再向下渐变过渡。</div>
+      <p class="muted small">类型来自刮削结果；关闭货架不会删除数据。</p>
+      <div class="field"><label>侧边栏类型</label>
+        <div id="lib-nav-genres" class="multi-select">
+          <button type="button" id="lib-nav-genres-btn" class="multi-select-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span id="lib-nav-genres-label">未选择</span>
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg>
+          </button>
+          <div id="lib-nav-genres-menu" class="multi-select-menu" role="listbox" aria-multiselectable="true" hidden>
+            <div id="lib-nav-genres-list" class="genre-checks"></div>
+          </div>
+        </div>
+        <div class="hint">勾选后显示在侧边栏的类型列表；默认不显示。</div>
+      </div>
+      <div class="row-actions end">
+        <span id="lib-appearance-msg"></span>
+        <button type="button" id="lib-appearance-save" class="primary">保存外观</button>
+      </div>
+    </div>
+    <div class="card">
       <h2>刮削设置</h2>
       <div class="field"><label for="set-key">TMDB API Key</label>
         <input id="set-key" type="password" autocomplete="off">
         <div class="hint" id="set-key-hint">留空保持不变</div></div>
-      <div class="field"><label for="set-api">API 地址</label><input id="set-api" type="text"></div>
-      <div class="field"><label for="set-img">图片地址</label><input id="set-img" type="text"></div>
+      <div class="field"><label for="set-api">API 地址</label>
+        <input id="set-api" type="text" placeholder="https://api.themoviedb.org/3">
+        <div class="hint">留空使用官方地址；可填兼容 GitHub 加速的镜像</div></div>
+      <div class="field"><label for="set-img">图片地址</label>
+        <div>
+          <input id="set-img" type="text" placeholder="https://image.tmdb.org/t/p">
+          <div class="row-actions start">
+            <button type="button" id="set-official" class="small">恢复官方地址</button></div>
+        </div>
+        <div class="hint">留空使用官方地址；可填兼容的图片镜像</div></div>
       <div class="field"><label for="set-lang">语言</label>
         <select id="set-lang">
           <option value="zh-CN">简体中文 (zh-CN)</option>
@@ -133,12 +352,31 @@
         <div class="hint">本地已有 .nfo 时直接使用其中信息，不再请求 TMDB；默认开启</div></div>
       <div class="field"><label for="set-nfo">写入 NFO</label><input id="set-nfo" type="checkbox"></div>
       <div class="field"><label for="set-images">下载图片</label><input id="set-images" type="checkbox"></div>
-      <div class="row-actions" style="justify-content:flex-end">
+      <div class="row-actions end">
         <span id="lib-settings-msg"></span>
         <button type="button" id="lib-settings-save" class="primary">保存设置</button>
       </div>
     </div>
   </section>
+
+  <div id="emby-modal" class="modal" hidden>
+    <div class="modal-box">
+      <h3 id="emby-modal-title">添加服务器</h3>
+      <div class="field"><label for="emby-name">名称</label><input id="emby-name" type="text" placeholder="客厅 Emby"></div>
+      <div class="field"><label for="emby-type">类型</label>
+        <select id="emby-type"><option value="emby">Emby</option><option value="jellyfin">Jellyfin</option></select></div>
+      <div class="field"><label for="emby-address">地址</label><input id="emby-address" type="text" placeholder="http://192.168.1.10:8096"></div>
+      <div class="field"><label for="emby-user">用户名</label><input id="emby-user" type="text" autocomplete="off"></div>
+      <div class="field"><label for="emby-pass">密码</label><input id="emby-pass" type="password" autocomplete="new-password"></div>
+      <div class="field"><label for="emby-key">API Key</label><input id="emby-key" type="password" autocomplete="new-password"></div>
+      <div class="field"><label for="emby-device">设备名</label><input id="emby-device" type="text" placeholder="留空使用配置文件里的设备名"></div>
+      <div class="field"><label for="emby-skip">跳过证书校验</label><input id="emby-skip" type="checkbox"></div>
+      <div class="row-actions end">
+        <button type="button" id="emby-cancel">取消</button>
+        <button type="button" id="emby-save" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
 
   <div id="lib-modal" class="modal" hidden>
     <div class="modal-box">
@@ -150,7 +388,7 @@
       <div class="field"><label>类型</label>
         <select id="lib-kind"><option value="auto">自动</option><option value="movies">电影</option><option value="tv">剧集</option></select></div>
       <div class="field"><label>启用</label><input id="lib-enabled" type="checkbox" checked></div>
-      <div class="row-actions" style="justify-content:flex-end">
+      <div class="row-actions end">
         <button type="button" id="lib-cancel">取消</button>
         <button type="button" id="lib-save" class="primary">保存</button>
       </div>
@@ -159,8 +397,8 @@
 
   <div id="dir-modal" class="modal" hidden>
     <div class="modal-box">
-      <div class="row-actions" style="justify-content:space-between">
-        <h3 style="margin:0">选择目录</h3>
+      <div class="row-actions between">
+        <h3>选择目录</h3>
         <button type="button" id="dir-close">关闭</button>
       </div>
       <p id="dir-path" class="muted small"></p>
@@ -174,18 +412,46 @@
     <div class="card">
       <h2>刮削</h2>
       <p id="scrape-summary" class="muted small"></p>
-      <div class="row-actions">
+      <div class="row-actions end">
+        <button type="button" id="scrape-repair" class="small">扫描缺失数据</button>
         <button type="button" id="scrape-start" class="primary">开始扫描</button>
         <button type="button" id="scrape-cancel" hidden>取消扫描</button>
       </div>
-      <div class="scrape-progress"><div id="scrape-fill"></div></div>
+      <div class="scrape-progress" id="scrape-progress"><div id="scrape-fill"></div></div>
       <div id="scrape-progress-text" class="muted small"></div>
       <div id="scrape-msg"></div>
     </div>
+    <div class="card trakt-card">
+      <div class="row-actions between">
+        <div class="card-title">
+          <h2>Trakt 同步</h2>
+          <p class="card-sub">本地库的播放进度与已看记录同步到 Trakt（单向，仅本地库；投屏由 Emby 服务器自行同步）</p>
+        </div>
+        <span id="trakt-state" class="badge">未配置</span>
+      </div>
+      <div class="row-actions trakt-fields">
+        <input id="trakt-client-id" type="text" placeholder="Trakt Client ID" autocomplete="off">
+        <input id="trakt-client-secret" type="password" placeholder="Trakt Client Secret" autocomplete="new-password">
+        <button type="button" id="trakt-save" class="small">保存</button>
+      </div>
+      <div class="row-actions trakt-actions">
+        <button type="button" id="trakt-connect" class="primary">连接 Trakt</button>
+        <button type="button" id="trakt-disconnect" hidden>断开连接</button>
+      </div>
+      <div id="trakt-device" hidden>
+        <p class="muted small">在 <a id="trakt-verify" href="https://trakt.tv/activate" target="_blank" rel="noopener">trakt.tv/activate</a> 输入代码：</p>
+        <p><b id="trakt-code" class="trakt-code"></b></p>
+        <p id="trakt-device-msg" class="muted small"></p>
+      </div>
+      <div id="trakt-msg"></div>
+    </div>
     <div class="card">
-      <div class="row-actions" style="justify-content:space-between">
-        <h2 style="margin:0">匹配项</h2>
-        <select id="scrape-filter" style="width:auto">
+      <div class="row-actions between">
+        <div class="card-title">
+          <h2>匹配项</h2>
+          <p class="card-sub">按 TMDB 匹配状态筛选；点击条目可手动重新匹配</p>
+        </div>
+        <select id="scrape-filter">
           <option value="unmatched">未匹配</option>
           <option value="auto">自动匹配</option>
           <option value="manual">手动匹配</option>
@@ -198,26 +464,8 @@
     </div>
   </section>
 
-  <div id="match-modal" class="modal" hidden>
-    <div class="modal-box">
-      <div class="row-actions" style="justify-content:space-between">
-        <h3 id="match-title" style="margin:0"></h3>
-        <button type="button" id="match-close">关闭</button>
-      </div>
-      <form id="match-form" class="row-actions">
-        <input id="match-q" type="text" placeholder="输入片名搜索 TMDB">
-        <select id="match-kind" style="width:auto">
-          <option value="movie">电影</option>
-          <option value="tv">剧集</option>
-        </select>
-        <button type="submit" class="primary">搜索</button>
-      </form>
-      <div id="match-results" class="match-results"></div>
-    </div>
-  </div>
-
   <section id="yaml" class="tab" hidden>
-    <p class="muted small">高级用户选项：直接编辑配置文件原文（保留注释）。保存前会校验，校验不通过不会写入。普通设置请使用「设置 / 媒体库 / 刮削」页。</p>
+    <p class="muted small">高级用户选项：直接编辑配置文件原文（保留注释）。保存前会校验，校验不通过不会写入。普通设置请使用「常规 / 媒体库 / 播放 / Emby 插件」页。</p>
     <textarea id="yaml-text" spellcheck="false"></textarea>
     <div class="savebar">
       <span id="yaml-msg"></span>
@@ -226,5 +474,37 @@
     </div>
   </section>
 </main>
+
+<div id="match-modal" class="modal" hidden>
+  <div class="modal-box">
+    <div class="row-actions between">
+      <h3 id="match-title"></h3>
+      <button type="button" id="match-close">关闭</button>
+    </div>
+    <div id="match-path" class="match-path" hidden></div>
+    <form id="match-form" class="row-actions">
+      <input id="match-q" type="text" placeholder="输入片名搜索 TMDB">
+      <select id="match-kind">
+        <option value="movie">电影</option>
+        <option value="tv">剧集</option>
+      </select>
+      <button type="submit" class="primary">搜索</button>
+    </form>
+    <div class="row-actions">
+      <input id="match-id" type="text" inputmode="numeric" placeholder="或直接输入 TMDB 编号">
+      <button type="button" id="match-apply-id" class="primary">按编号识别</button>
+    </div>
+    <p class="muted small">识别错误或未匹配时，可搜索正确片名，或填 TMDB 编号（类型需与上面的电影/剧集一致）。</p>
+    <div id="match-results" class="match-results"></div>
+  </div>
+</div>
+
+<button type="button" id="scan-bubble" class="scan-bubble" hidden aria-live="polite" title="查看扫描进度">
+  <span class="scan-ring"><i></i></span>
+  <span class="scan-bubble-text">
+    <b id="scan-bubble-phase">扫描中</b>
+    <span id="scan-bubble-detail"></span>
+  </span>
+</button>
 </body>
 </html>

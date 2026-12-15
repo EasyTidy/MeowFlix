@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,9 +60,53 @@ func (p *Player) Name() string { return "mpv" }
 func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Handle, error) {
 	id := randomID()
 	ipcArg, dialAddr := ipcServerName(id)
+	args := p.startArgs(req, ipcArg)
 
+	cmd := exec.CommandContext(ctx, p.exePath, args...)
+	// A player that dies during startup explains itself on its terminal output
+	// ("Failed to open ...", "Error parsing option ..."). mpv picks stdout or
+	// stderr depending on what is a terminal, so capture both and keep the
+	// tail: otherwise the failure reaches the log as a bare "exited".
+	var output tailBuffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		return nil, player.WrapLaunchError("mpv", err)
+	}
+
+	h := &handle{cmd: cmd, canSeek: true, done: make(chan struct{})}
+	// Reap the process even if the IPC handshake never succeeds, so a failed
+	// start does not leave a zombie and does not wait out the full timeout.
+	go h.watch()
+	conn, err := dialWithRetry(ctx, dialAddr, p.dialTimeout, h.done)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		<-h.done
+		return nil, fmt.Errorf("connect mpv ipc: %w%s", err, h.startupReport(output.String()))
+	}
+	h.mu.Lock()
+	h.ipc = newIPCClient(conn, h.onEvent)
+	h.mu.Unlock()
+
+	// Observe playback properties for progress reporting.
+	obsCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = h.ipc.observeProperty(obsCtx, obsTimePos, "time-pos")
+	_ = h.ipc.observeProperty(obsCtx, obsDuration, "duration")
+	_ = h.ipc.observeProperty(obsCtx, obsPause, "pause")
+
+	return h, nil
+}
+
+// startArgs builds mpv's command line. mpv's own resume is switched off so the
+// position the app asks for is the only starting point: mpv keeps its own
+// watch-later state (--save-position-on-quit), and without this a request that
+// passes no --start ("play from the start") silently resumes wherever mpv last
+// left that file, ignoring the app's progress.
+func (p *Player) startArgs(req player.PlayRequest, ipcArg string) []string {
 	args := []string{
 		"--input-ipc-server=" + ipcArg,
+		"--no-resume-playback",
 		"--force-window=yes",
 		"--keep-open=no",
 	}
@@ -77,34 +122,15 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 	if req.SubIndex > 0 {
 		args = append(args, "--sid="+strconv.Itoa(req.SubIndex))
 	}
+	if req.AudioIndex > 0 {
+		args = append(args, "--aid="+strconv.Itoa(req.AudioIndex))
+	}
 	args = append(args, p.extraArgs...)
 	args = append(args, "--", req.MediaPath)
 	for _, q := range req.Playlist {
 		args = append(args, q.MediaPath)
 	}
-
-	cmd := exec.CommandContext(ctx, p.exePath, args...)
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("launch mpv: %w", err)
-	}
-
-	h := &handle{cmd: cmd, canSeek: true, done: make(chan struct{})}
-	conn, err := dialWithRetry(ctx, dialAddr, p.dialTimeout)
-	if err != nil {
-		_ = cmd.Process.Kill()
-		return nil, fmt.Errorf("connect mpv ipc: %w", err)
-	}
-	h.ipc = newIPCClient(conn, h.onEvent)
-
-	// Observe playback properties for progress reporting.
-	obsCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = h.ipc.observeProperty(obsCtx, obsTimePos, "time-pos")
-	_ = h.ipc.observeProperty(obsCtx, obsDuration, "duration")
-	_ = h.ipc.observeProperty(obsCtx, obsPause, "pause")
-
-	go h.watch()
-	return h, nil
+	return args
 }
 
 // randomID returns a short random hex id for the IPC endpoint name.
@@ -112,6 +138,31 @@ func randomID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// tailBuffer keeps the last few KB a child process wrote, so a player that
+// died during startup can say why.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+const tailLimit = 2048
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf = append(b.buf, p...)
+	if len(b.buf) > tailLimit {
+		b.buf = b.buf[len(b.buf)-tailLimit:]
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(string(b.buf))
 }
 
 // handle observes and controls a running mpv instance. Implements player.Handle.
@@ -122,6 +173,7 @@ type handle struct {
 	mu      sync.RWMutex
 	posSec  float64
 	durSec  float64
+	paused  bool
 	canSeek bool
 
 	doneOnce sync.Once
@@ -133,6 +185,15 @@ var _ player.Handle = (*handle)(nil)
 // onEvent caches property-change values pushed by mpv.
 func (h *handle) onEvent(ev ipcEvent) {
 	if ev.Event != "property-change" || len(ev.Data) == 0 {
+		return
+	}
+	if ev.ID == obsPause {
+		var paused bool
+		if err := json.Unmarshal(ev.Data, &paused); err == nil {
+			h.mu.Lock()
+			h.paused = paused
+			h.mu.Unlock()
+		}
 		return
 	}
 	var f float64
@@ -154,10 +215,31 @@ func (h *handle) watch() {
 	h.signalDone()
 }
 
+// startupReport explains a failed start with the exit code and whatever mpv
+// printed before it died, or an empty string when it gave no clue at all.
+func (h *handle) startupReport(output string) string {
+	var parts []string
+	if st := h.cmd.ProcessState; st != nil {
+		parts = append(parts, fmt.Sprintf("exit %d", st.ExitCode()))
+	}
+	if tail := strings.TrimSpace(output); tail != "" {
+		parts = append(parts, tail)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ": ") + ")"
+}
+
 func (h *handle) signalDone() {
 	h.doneOnce.Do(func() {
 		close(h.done)
-		_ = h.ipc.Close()
+		h.mu.RLock()
+		ipc := h.ipc
+		h.mu.RUnlock()
+		if ipc != nil {
+			_ = ipc.Close()
+		}
 	})
 }
 
@@ -166,6 +248,14 @@ func (h *handle) Progress() (posSec, durSec float64, ok bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.posSec, h.durSec, true
+}
+
+// Paused returns the property observed from mpv, so a pause made with mpv's
+// own hotkey is reflected in the shell.
+func (h *handle) Paused() (paused, ok bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.paused, true
 }
 
 // Control forwards a transport command over IPC.

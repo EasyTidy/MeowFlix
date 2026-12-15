@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>纯黑 · 铜金 完整方案</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:#4c4741; font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;
+         padding:16px 14px 32px; }
+
+  .oled {
+    --wall:#000000; --page:#050505; --raise:#0C0C0C; --overlay:#161616;
+    --line:#1C1C1C; --line-strong:#2A2A2A;
+    --t1:#F7F7F7; --t2:#AAAAAA; --t3:#7A7A7A; --disabled:#5A5A5A;
+    --accent:#F2C46B; --accent-h:#F8D287; --accent-p:#DBAD55; --accent-soft:#241F13;
+    --on-accent:#14100A;
+    --ok:#4FB77D; --warn:#E0A44A; --err:#EE736A; --info:#7A9FD4; --star:#F2C46B;
+    --rim:rgba(255,255,255,.12);
+    --sh-card:none;
+    --sh-hover:0 10px 26px rgba(0,0,0,.9);
+    --sh-pop:0 8px 24px rgba(0,0,0,.85);
+  }
+
+  .wrap { display:grid; grid-template-columns: 780px 340px; gap:14px;
+          max-width:1140px; margin:0 auto; justify-content:center; }
+
+  .app { width:780px; height:620px; background:var(--page); border-radius:10px; overflow:hidden;
+         display:flex; flex-direction:column; box-shadow:0 0 0 1px var(--line-strong),
+         0 18px 44px rgba(0,0,0,.6); }
+
+  .top { height:44px; display:flex; align-items:center; gap:10px; padding:0 14px;
+         background:var(--page); border-bottom:1px solid var(--line); flex:none; }
+  .logo { width:16px; height:16px; border-radius:4px; background:var(--accent); }
+  .nm0 { font-size:11.5px; color:var(--t1); font-weight:600; }
+  .search { margin-left:auto; width:180px; height:24px; border-radius:6px; background:var(--raise);
+            box-shadow:inset 0 0 0 1px var(--line-strong); display:flex; align-items:center;
+            padding:0 8px; font-size:10.5px; color:var(--t3); }
+  .wins { display:flex; gap:14px; color:var(--t3); font-size:11px; }
+
+  .body2 { display:flex; flex:1; min-height:0; }
+  .side { width:168px; flex:none; padding:10px 9px; background:var(--page);
+          border-right:1px solid var(--line); display:flex; flex-direction:column; }
+  .s1 { font-size:9px; color:var(--t3); letter-spacing:.13em; padding:11px 8px 5px; }
+  .it { font-size:11.5px; color:var(--t2); padding:7px 9px; border-radius:6px; margin-bottom:1px;
+        display:flex; align-items:center; gap:8px; position:relative; }
+  .it .ic { width:12px; height:12px; border-radius:3px; border:1.4px solid currentColor; opacity:.45; }
+  .it .n { margin-left:auto; font-size:9.5px; color:var(--t3); }
+  .it.on { color:var(--t1); background:var(--raise); box-shadow:inset 0 0 0 1px var(--line-strong); }
+  .it.on::before { content:""; position:absolute; left:0; top:6px; bottom:6px; width:2.5px;
+                   background:var(--accent); border-radius:0 2px 2px 0; }
+  .it.on .ic { border-color:var(--accent); opacity:1; }
+  .foot { margin-top:auto; }
+
+  .main { flex:1; min-width:0; background:var(--wall); display:flex; flex-direction:column; }
+  .head { padding:14px 16px 0; }
+  .h1 { font-size:14px; color:var(--t1); font-weight:600; margin-bottom:11px; }
+  .h1 small { font-size:10.5px; color:var(--t3); font-weight:400; margin-left:6px; }
+  .grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:13px 11px; }
+  .ph { position:relative; aspect-ratio:2/3; border-radius:6px; overflow:hidden;
+        box-shadow:inset 0 0 0 1px var(--rim); }
+  .ph img { width:100%; height:100%; object-fit:cover; display:block; transition:.18s; }
+  .card:hover .ph { box-shadow:inset 0 0 0 1px rgba(255,255,255,.32), var(--sh-hover); }
+  .card.sel .ph { box-shadow:0 0 0 2px var(--wall), 0 0 0 4px var(--accent), inset 0 0 0 1px var(--rim); }
+  .t { font-size:10px; font-weight:600; color:var(--t1); margin-top:6px;
+       white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .y { font-size:9px; color:var(--t3); margin-top:2px; }
+  .pg { position:absolute; left:0; right:0; bottom:0; height:2.5px; background:rgba(0,0,0,.6); }
+  .pg i { display:block; height:100%; background:var(--accent); }
+  .badge { position:absolute; top:5px; left:5px; font-size:7.5px; font-weight:700;
+           padding:2px 5px; border-radius:3px; background:rgba(0,0,0,.72); color:var(--accent);
+           box-shadow:inset 0 0 0 1px rgba(242,196,107,.45); }
+
+  .player { height:44px; flex:none; display:flex; align-items:center; gap:11px;
+            padding:0 16px; background:var(--page); border-top:1px solid var(--line); }
+  .pb { width:22px; height:22px; border-radius:50%; background:var(--accent); flex:none; position:relative; }
+  .pb::after { content:""; position:absolute; left:7.5px; top:6px; border-left:8px solid var(--on-accent);
+               border-top:5px solid transparent; border-bottom:5px solid transparent; }
+  .info { font-size:10.5px; color:var(--t2); }
+  .info b { color:var(--t1); font-weight:500; }
+  .tr { flex:1; height:3px; border-radius:2px; background:#1A1A1A; position:relative; }
+  .tr i { position:absolute; left:0; top:0; height:100%; width:36%; background:var(--accent); border-radius:2px; }
+  .tr i::after { content:""; position:absolute; right:-4px; top:-3px; width:9px; height:9px;
+                 border-radius:50%; background:var(--accent); }
+  .tm { font-size:9.5px; color:var(--t3); font-variant-numeric:tabular-nums; }
+
+  .kit { background:var(--page); border-radius:10px; padding:14px 15px; height:620px;
+         box-shadow:0 0 0 1px var(--line-strong), 0 18px 44px rgba(0,0,0,.6); overflow:auto; }
+  .kit h3 { font-size:9px; color:var(--t3); letter-spacing:.14em; font-weight:500; margin:0 0 8px; }
+  .kit section { margin-bottom:16px; }
+  .btn { font-family:inherit; font-size:11px; padding:6px 14px; border-radius:6px;
+         border:1px solid transparent; }
+  .btn.pri { background:var(--accent); color:var(--on-accent); font-weight:600; }
+  .btn.pri:hover { background:var(--accent-h); }
+  .btn.sec { background:var(--raise); color:var(--t1); box-shadow:inset 0 0 0 1px var(--line-strong); }
+  .btn.dan { background:var(--err); color:#1A0B0A; font-weight:600; }
+  .btn.ghost { background:transparent; color:var(--accent); box-shadow:inset 0 0 0 1px rgba(242,196,107,.35); }
+  .row { display:flex; gap:7px; flex-wrap:wrap; align-items:center; }
+  .inp { width:100%; height:28px; border-radius:6px; background:var(--raise); padding:0 9px;
+         font-size:11px; color:var(--t1); font-family:inherit; border:none;
+         box-shadow:inset 0 0 0 1px var(--line-strong); }
+  .inp.focus { box-shadow:inset 0 0 0 1px var(--accent), 0 0 0 3px rgba(242,196,107,.16); }
+  .inp::placeholder { color:var(--disabled); }
+  .sw2 { width:34px; height:19px; border-radius:10px; background:var(--accent); position:relative; }
+  .sw2::after { content:""; position:absolute; right:2px; top:2px; width:15px; height:15px;
+                border-radius:50%; background:var(--on-accent); }
+  .sw2.off { background:#2E2E2E; }
+  .sw2.off::after { left:2px; right:auto; background:#8A8A8A; }
+  .menu { background:var(--overlay); border-radius:8px; padding:4px;
+          box-shadow:var(--sh-pop), inset 0 0 0 1px var(--line-strong); }
+  .menu div { font-size:11px; color:var(--t1); padding:6px 9px; border-radius:5px; }
+  .menu div:hover { background:var(--accent-soft); color:var(--accent); }
+  .menu .sep { height:1px; background:var(--line); margin:4px 2px; padding:0; }
+  .tags { display:flex; gap:5px; flex-wrap:wrap; }
+  .tag { font-size:9px; padding:2px 7px; border-radius:10px; }
+  .tag.ok { background:rgba(79,183,125,.16); color:var(--ok); }
+  .tag.warn { background:rgba(224,164,74,.16); color:var(--warn); }
+  .tag.err { background:rgba(238,115,106,.16); color:var(--err); }
+  .tag.info { background:rgba(122,159,212,.16); color:var(--info); }
+  .tag.n { background:#1A1A1A; color:var(--t2); }
+  .stars { color:var(--star); font-size:12px; letter-spacing:1px; }
+  .stars b { color:var(--t2); font-size:10px; font-weight:400; margin-left:4px; letter-spacing:0; }
+
+  .tables { display:grid; grid-template-columns:1fr 1fr; gap:14px; max-width:1140px; margin:16px auto 0; }
+  .box { background:#2b2823; border-radius:10px; padding:15px 18px; }
+  .box h2 { font-size:10.5px; color:#bfb6a6; letter-spacing:.12em; font-weight:500; margin-bottom:9px; }
+  table { width:100%; border-collapse:collapse; font-size:10.5px; }
+  td { padding:4px 0; border-bottom:1px solid rgba(255,255,255,.06); color:#b3ab9d; }
+  td.k { color:#e4ded2; }
+  td.v { font-family:ui-monospace,Menlo,monospace; text-align:right; color:#e4ded2; }
+  td.c { text-align:right; color:#6FCF97; font-family:ui-monospace,monospace; width:56px; }
+</style>
+</head>
+<body>
+<div class="wrap oled">
+  <div class="app">
+    <div class="top">
+      <div class="logo"></div><span class="nm0">MeowFlix</span>
+      <div class="search">搜索标题、演员…</div>
+      <div class="wins">— □ ✕</div>
+    </div>
+    <div class="body2">
+      <div class="side">
+        <div class="s1">媒体库</div>
+        <div class="it"><span class="ic"></span>首页</div>
+        <div class="it"><span class="ic"></span>最近观看</div>
+        <div class="it on"><span class="ic"></span>电影<span class="n">485</span></div>
+        <div class="it"><span class="ic"></span>剧集<span class="n">62</span></div>
+        <div class="it"><span class="ic"></span>合集<span class="n">18</span></div>
+        <div class="s1">分类</div>
+        <div class="it"><span class="ic"></span>动作<span class="n">128</span></div>
+        <div class="it"><span class="ic"></span>剧情<span class="n">96</span></div>
+        <div class="foot"><div class="it"><span class="ic"></span>设置</div></div>
+      </div>
+      <div class="main">
+        <div class="head">
+          <div class="h1">电影<small>485</small></div>
+          <div class="grid" id="grid"></div>
+        </div>
+        <div style="flex:1"></div>
+        <div class="player">
+          <div class="pb"></div>
+          <div class="info"><b>俄罗斯之恋</b> · 1963</div>
+          <div class="tr"><i></i></div>
+          <div class="tm">01:12:04 / 01:55:20</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="kit">
+    <section>
+      <h3>按钮</h3>
+      <div class="row">
+        <button class="btn pri">播放</button>
+        <button class="btn sec">标记已看</button>
+        <button class="btn ghost">更多</button>
+        <button class="btn dan">删除</button>
+      </div>
+    </section>
+    <section>
+      <h3>输入框</h3>
+      <input class="inp" placeholder="搜索片名、演员、导演…">
+      <div style="height:7px"></div>
+      <input class="inp focus" value="／media/movies">
+    </section>
+    <section>
+      <h3>开关</h3>
+      <div class="row"><div class="sw2"></div><div class="sw2 off"></div>
+        <span style="font-size:10.5px;color:var(--t2)">自动刮削</span></div>
+    </section>
+    <section>
+      <h3>菜单（浮层）</h3>
+      <div class="menu">
+        <div>调用本地播放器</div>
+        <div>用内置播放器打开</div>
+        <div class="sep"></div>
+        <div>编辑元数据</div>
+        <div>在文件夹中显示</div>
+      </div>
+    </section>
+    <section>
+      <h3>状态徽标</h3>
+      <div class="tags">
+        <span class="tag ok">已观看</span>
+        <span class="tag warn">刮削缺失</span>
+        <span class="tag err">路径失效</span>
+        <span class="tag info">4K HDR</span>
+        <span class="tag n">未分类</span>
+      </div>
+    </section>
+    <section>
+      <h3>评分</h3>
+      <div class="stars">★★★★☆<b>8.6</b></div>
+    </section>
+    <section>
+      <h3>禁用态</h3>
+      <div class="row"><button class="btn pri" style="opacity:.35">不可用</button>
+        <span style="font-size:10.5px;color:var(--disabled)">未连接播放器</span></div>
+    </section>
+  </div>
+</div>
+
+<div class="tables">
+  <div class="box"><h2>纯黑 · 铜金</h2><table id="t1"></table></div>
+  <div class="box"><h2>实测对比度</h2><table id="t2"></table></div>
+</div>
+
+<script>
+const P0 = [
+  ["russia","俄罗斯之恋","1963",0,""],
+  ["never","巡弋飞弹","1983",0,""],
+  ["live","你死我活","1973",55,"4K"],
+  ["moonraker","太空城","1979",0,""],
+  ["majesty","女王密使","1969",0,""],
+  ["spectre","幽灵党","2015",0,""],
+  ["die","择日而亡","2002",0,""],
+  ["quantum","大破量子危机","2008",0,""],
+];
+document.getElementById('grid').innerHTML = P0.map(([src,t,y,prog,badge], i) => `
+  <div class="card${i === 1 ? ' sel' : ''}">
+    <div class="ph"><img src="posters/${src}.jpg" alt="">
+      ${badge ? `<span class="badge">${badge}</span>` : ''}
+      ${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ''}
+    </div>
+    <div class="t">${t}</div><div class="y">${y}</div>
+  </div>`).join('');
+
+const T1 = [
+  ["海报墙底", "#000000"], ["页面 / 侧栏", "#050505"],
+  ["卡片 / 输入框", "#0C0C0C"], ["浮层 / 菜单", "#161616"],
+  ["分割线", "#1C1C1C"], ["控件描边", "#2A2A2A"],
+  ["文字一级", "#F7F7F7"], ["文字二级", "#AAAAAA"],
+  ["文字三级", "#7A7A7A"], ["禁用文字", "#5A5A5A"],
+  ["强调", "#F2C46B"], ["强调 hover / press", "#F8D287 / #DBAD55"],
+  ["强调浅底", "#241F13"], ["强调上的字", "#14100A"],
+  ["成功 / 警告 / 错误", "#4FB77D / #E0A44A / #EE736A"],
+  ["信息 / 评分星", "#7A9FD4 / #F2C46B"],
+  ["卡片描边", "rgba(255,255,255,.12)"],
+  ["卡片阴影", "none（黑上无影，靠描边）"],
+];
+document.getElementById('t1').innerHTML =
+  T1.map(([k,v]) => `<tr><td class="k">${k}</td><td class="v">${v}</td></tr>`).join('');
+
+const T2 = [
+  ["文字一级 / 墙底", "19.6"], ["文字二级 / 墙底", "9.0"], ["文字三级 / 墙底", "4.9"],
+  ["文字三级 / 卡片", "4.6"], ["铜金 / 墙底", "12.9"], ["铜金 / 卡片", "12.0"],
+  ["深字 / 铜金填充", "11.6"], ["成功 / 墙底", "8.4"], ["警告 / 墙底", "9.6"],
+  ["错误 / 墙底", "7.3"], ["墙 vs 页 层级", "1.03"], ["页 vs 卡 层级", "1.04"],
+];
+document.getElementById('t2').innerHTML =
+  T2.map(([k,v]) => `<tr><td class="k">${k}</td><td class="c">${v} : 1</td></tr>`).join('');
+</script>
+</body>
+</html>

@@ -19,10 +19,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
+	"github.com/EasyTidy/MeowFlix/internal/update"
 )
 
 // FileName is the record's name, in the config file's directory.
@@ -36,6 +38,13 @@ type Record struct {
 	UIError string    `json:"ui_error,omitempty"` // why the settings page is unavailable
 	Config  string    `json:"config"`
 	Started time.Time `json:"started"`
+	// Version, Shell and Exe let a later double-click resolve the Flutter
+	// shell directory without asking the daemon (a download may have completed
+	// after the record was written). Older records leave these empty, which
+	// keeps the embedded web page as the only entry point.
+	Version string `json:"version,omitempty"`
+	Shell   string `json:"shell,omitempty"` // ui.shell: auto | flutter | web
+	Exe     string `json:"exe,omitempty"`   // daemon executable path
 }
 
 // Path returns the record path for a config file.
@@ -78,9 +87,21 @@ func Read(cfgPath string) (*Record, error) {
 	return &rec, nil
 }
 
-// Remove deletes the record if it still belongs to pid.
+// forConfig reports whether rec describes the daemon for cfgPath. Two config
+// files in one directory share the record file; the config path inside the
+// record tells them apart.
+func forConfig(rec *Record, cfgPath string) bool {
+	if rec.Config == "" {
+		return true // records written by older versions did not carry it
+	}
+	a, _ := filepath.Abs(rec.Config)
+	b, _ := filepath.Abs(cfgPath)
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+// Remove deletes the record if it still belongs to pid and this config.
 func Remove(cfgPath string, pid int) {
-	if rec, err := Read(cfgPath); err == nil && rec.PID == pid {
+	if rec, err := Read(cfgPath); err == nil && rec.PID == pid && forConfig(rec, cfgPath) {
 		_ = os.Remove(Path(cfgPath))
 	}
 }
@@ -89,8 +110,39 @@ func Remove(cfgPath string, pid int) {
 // A live pid whose settings page no longer answers is treated as stale
 // (the pid was reused after a crash).
 func Running(cfgPath string) *Record {
+	rec := readRecord(cfgPath)
+	if rec == nil || rec.PID == os.Getpid() {
+		return nil
+	}
+	return usable(rec)
+}
+
+// Current returns the record this process wrote for cfgPath, or nil. Code
+// that runs inside the daemon (the LAN MCP listener reaching the settings
+// API) uses it: Running rejects the record of the calling process, because
+// its question is "is another daemon already running".
+func Current(cfgPath string) *Record {
+	rec := readRecord(cfgPath)
+	if rec == nil || rec.PID != os.Getpid() {
+		return nil
+	}
+	return usable(rec)
+}
+
+// readRecord loads the record for cfgPath unless it belongs to another config
+// file in the same directory.
+func readRecord(cfgPath string) *Record {
 	rec, err := Read(cfgPath)
-	if err != nil || rec.PID == os.Getpid() || !Alive(rec.PID) {
+	if err != nil || !forConfig(rec, cfgPath) {
+		return nil
+	}
+	return rec
+}
+
+// usable reports whether rec still describes a live daemon whose settings
+// page answers.
+func usable(rec *Record) *Record {
+	if !Alive(rec.PID) || !SameImage(rec.PID) {
 		return nil
 	}
 	if rec.URL != "" {
@@ -118,15 +170,15 @@ func LoginLink(ctx context.Context, cfgPath string) (string, error) {
 	if err != nil {
 		return "", ErrNotRunning
 	}
-	if rec.PID == os.Getpid() || !Alive(rec.PID) {
+	if !forConfig(rec, cfgPath) || rec.PID == os.Getpid() || !Alive(rec.PID) || !SameImage(rec.PID) {
 		return "", ErrNotRunning
 	}
 	if rec.URL == "" {
 		reason := rec.UIError
 		if reason == "" {
-			reason = i18n.T(i18n.Default(), "设置页不可用")
+			reason = i18n.T(i18n.Default(), i18n.KeyInstanceUIUnavailable)
 		}
-		return "", i18n.Errorf("MeowFlix 已在运行（PID %d），但%s", rec.PID, reason)
+		return "", i18n.Errorf(i18n.KeyInstanceAlreadyRunning, rec.PID, reason)
 	}
 	link, err := requestLogin(ctx, rec)
 	var opErr *net.OpError
@@ -135,7 +187,7 @@ func LoginLink(ctx context.Context, cfgPath string) (string, error) {
 		return "", ErrNotRunning
 	}
 	if err != nil {
-		return "", i18n.Errorf("MeowFlix 已在运行（PID %d），但无法连接设置页：%s", rec.PID, err)
+		return "", i18n.Errorf(i18n.KeyInstanceAlreadyRunningNoUI, rec.PID, err)
 	}
 	return link, nil
 }
@@ -152,8 +204,17 @@ func OpenSettings(ctx context.Context, cfgPath string) error {
 		_, err := LoginLink(ctx, cfgPath) // explains why there is no page
 		return err
 	}
-	if exe, err := os.Executable(); err == nil && SpawnWindow(exe, cfgPath) == nil {
-		return nil
+	// Prefer the Flutter shell when this daemon build has one. ui.shell: web
+	// makes UIExecutable return "", so the embedded page path is unchanged.
+	if uiExe := UIExecutable(rec.Exe, rec.Shell, rec.Version); uiExe != "" {
+		if _, err := SpawnUI(uiExe, cfgPath, "/settings", update.IsDevVersion(rec.Version)); err == nil {
+			return nil
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		if _, err := SpawnWindow(exe, cfgPath); err == nil {
+			return nil
+		}
 	}
 	link, err := LoginLink(ctx, cfgPath)
 	if err != nil {

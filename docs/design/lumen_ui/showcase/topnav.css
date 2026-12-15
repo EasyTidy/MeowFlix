@@ -1,0 +1,137 @@
+/* 顶部导航版 —— 与左侧图标轨的区别
+   顶部导航的价值在"横向展开"：一级栏目、分类大面板、二级 tab 都在这条线上。
+   代价是：吃掉纵向空间、并且必须处理"浮图 Hero 上的可读性"。
+   所以这里做了三件事：
+   1. 初始透明浮在 hero 上，只加一层顶部渐深；滚过一屏后变磨砂实底（.scrolled）
+   2. 分类面板从导航下方展开，三列 + 一张推广位
+   3. 详情页多一条吸顶二级 tab（top: 68px） */
+
+.tn-body .pc-main{padding-left:0}
+
+/* ── 顶栏 ─────────────────────────────── */
+.tnav{position:fixed;top:0;left:0;right:0;z-index:70;height:68px;
+  background:linear-gradient(180deg,rgba(8,9,12,.78) 0%,rgba(8,9,12,.28) 62%,rgba(8,9,12,0) 100%);
+  transition:background .25s ease,box-shadow .25s ease,border-color .25s ease}
+.tnav.scrolled{
+  background:rgba(10,11,15,.84);
+  -webkit-backdrop-filter:blur(22px) saturate(1.3);backdrop-filter:blur(22px) saturate(1.3);
+  border-bottom:1px solid var(--hair);box-shadow:0 10px 30px rgba(0,0,0,.32)}
+body.light .tnav{background:linear-gradient(180deg,rgba(246,245,242,.86) 0%,rgba(246,245,242,.35) 62%,rgba(246,245,242,0) 100%)}
+body.light .tnav.scrolled{background:rgba(255,255,255,.86);box-shadow:0 10px 30px rgba(20,22,27,.10)}
+
+.tnav-inner{height:68px;display:flex;align-items:center;gap:34px;
+  padding:0 clamp(28px,3.2vw,56px)}
+
+.tnav-brand{display:flex;align-items:center;gap:10px;text-decoration:none;flex:none}
+.brand-mark{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;
+  background:radial-gradient(circle at 32% 24%,#FFE0A8,var(--accent) 58%,#B9862F);box-shadow:var(--glow)}
+.brand-mark svg{width:16px;height:16px;fill:#1A1305}
+.brand-name{font-size:15px;font-weight:700;letter-spacing:.2px;color:var(--t1)}
+
+.tnav-links{display:flex;align-items:center;gap:2px}
+.tnav-links>a,.tnav-trigger{position:relative;display:inline-flex;align-items:center;gap:4px;
+  height:34px;padding:0 12px;border:0;border-radius:8px;background:transparent;
+  font:inherit;font-size:13.5px;font-weight:500;color:var(--t2);text-decoration:none;
+  cursor:pointer;transition:.15s}
+.tnav-links>a:hover,.tnav-trigger:hover{color:var(--t1);background:rgba(255,255,255,.05)}
+body.light .tnav-links>a:hover,body.light .tnav-trigger:hover{background:rgba(0,0,0,.04)}
+.tnav-links>a.on{color:var(--t1);font-weight:600}
+.tnav-links>a.on::after{content:"";position:absolute;left:12px;right:12px;bottom:1px;height:2px;
+  border-radius:2px;background:var(--accent)}
+.tnav-trigger .chev{width:12px;height:12px;transform:rotate(90deg);transition:transform .2s;color:var(--t3)}
+.has-menu:hover .tnav-trigger .chev{transform:rotate(-90deg);color:var(--accent)}
+.has-menu:hover .tnav-trigger{color:var(--t1);background:rgba(255,255,255,.05)}
+
+/* 分类大面板 */
+.tnav-item.has-menu{position:relative;height:68px;display:flex;align-items:center}
+.mega{position:absolute;top:calc(100% + 2px);left:-92px;width:max-content;
+  display:grid;grid-template-columns:repeat(3,minmax(132px,1fr)) 208px;gap:26px;
+  padding:20px 22px;border-radius:16px;background:var(--overlay);border:1px solid var(--hair);
+  box-shadow:var(--e3);
+  -webkit-backdrop-filter:blur(28px);backdrop-filter:blur(28px);
+  opacity:0;pointer-events:none;transform:translateY(-6px);
+  transition:opacity .18s ease,transform .18s cubic-bezier(.05,.7,.1,1)}
+.has-menu:hover .mega,.has-menu.open .mega{opacity:1;pointer-events:auto;transform:translateY(0)}
+.has-menu:hover .tnav-trigger,.has-menu.open .tnav-trigger{color:var(--t1);background:rgba(255,255,255,.05)}
+.has-menu.open .tnav-trigger .chev,.has-menu:hover .tnav-trigger .chev{transform:rotate(-90deg);color:var(--accent)}
+.mega-col{display:flex;flex-direction:column;gap:2px}
+.mega-h{font-size:9.5px;letter-spacing:1.4px;color:var(--t3);font-weight:700;margin-bottom:6px}
+.mega-col a{display:flex;align-items:center;gap:6px;padding:6px 8px;margin:0 -8px;border-radius:7px;
+  font-size:13px;color:var(--t1);text-decoration:none;transition:.12s}
+.mega-col a:hover{background:rgba(255,255,255,.06);color:var(--accent)}
+body.light .mega-col a:hover{background:rgba(0,0,0,.04)}
+.mega-col a em{margin-left:auto;font-style:normal;font-size:11px;color:var(--t3);
+  font-variant-numeric:tabular-nums}
+.mega-promo{position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:3px;
+  padding:14px;border-radius:12px;text-decoration:none;overflow:hidden;
+  background:linear-gradient(168deg,rgba(232,180,95,.28),rgba(8,9,12,.2) 62%),url(assets/poster.jpg) center 22%/cover}
+.mega-promo::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(0deg,rgba(6,7,10,.9),rgba(6,7,10,.15) 62%)}
+.mega-promo>*{position:relative;z-index:1;color:#fff}
+.mp-tag{font-size:9px;letter-spacing:1px;font-weight:700;color:var(--accent)}
+.mega-promo b{font-size:13px;font-weight:600}
+.mega-promo span:last-child{font-size:11px;color:rgba(255,255,255,.7)}
+
+.tnav-right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.tnav-search{display:flex;align-items:center;gap:8px;height:34px;width:228px;padding:0 9px 0 11px;
+  border-radius:999px;background:rgba(8,9,12,.42);border:1px solid rgba(255,255,255,.12);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);transition:.2s}
+.tnav-search input::placeholder{color:rgba(244,245,247,.55)}
+.tnav.scrolled .tnav-search{background:rgba(255,255,255,.06);border-color:transparent}
+body.light .tnav-search{background:rgba(255,255,255,.55);border-color:rgba(0,0,0,.06)}
+.tnav-search:focus-within{width:300px;background:var(--raised);border-color:rgba(232,180,95,.45);
+  box-shadow:0 0 0 4px rgba(232,180,95,.12)}
+.tnav-search svg{width:15px;height:15px;color:var(--t3);flex:none}
+.tnav-search input{flex:1;min-width:0;border:0;background:transparent;outline:0;color:var(--t1);
+  font:inherit;font-size:12.5px}
+.tnav-search input::placeholder{color:var(--t3)}
+.tnav-search .kbd{font-size:9.5px;padding:2px 5px}
+.tnav-icon{width:34px;height:34px;border:0;border-radius:50%;background:transparent;color:var(--t2);
+  display:grid;place-items:center;cursor:pointer;transition:.15s}
+.tnav-icon:hover{background:rgba(255,255,255,.07);color:var(--t1)}
+.tnav-icon svg{width:17px;height:17px}
+.tnav-avatar{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:11px;
+  font-weight:700;color:var(--on-accent);background:linear-gradient(140deg,#F3C77E,#C08A34);margin-left:4px}
+.tnav-burger{display:none}
+
+/* ── Hero 让位给顶栏 ──────────────────── */
+.tn-hero{height:clamp(500px,72vh,720px)}
+.tn-hero-detail{height:clamp(440px,58vh,600px)}
+.tn-main{padding-top:0}
+
+/* ── 二级 tab（吸顶）──────────────────── */
+.subnav{position:sticky;top:68px;z-index:45;
+  background:rgba(8,9,12,.72);
+  -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
+  border-bottom:1px solid var(--hair)}
+body.light .subnav{background:rgba(246,245,242,.8)}
+.subnav-inner{display:flex;align-items:center;gap:26px;height:52px;
+  padding:0 clamp(28px,3.2vw,56px)}
+.subnav-inner a{position:relative;font-size:13px;color:var(--t3);text-decoration:none;
+  height:52px;display:inline-flex;align-items:center;transition:.15s}
+.subnav-inner a:hover{color:var(--t1)}
+.subnav-inner a.on{color:var(--t1);font-weight:600}
+.subnav-inner a.on::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;
+  background:var(--accent);border-radius:2px}
+.subnav-inner a em{font-style:normal;font-size:10.5px;color:var(--t3);margin-left:4px}
+.subnav-right{margin-left:auto;font-size:11.5px;color:var(--t3)}
+.tn-detail{padding-top:26px}
+
+/* ── 窄屏：折叠菜单 ───────────────────── */
+@media (max-width:1000px){
+  .tnav-links{display:none}
+  .tnav-search{width:180px}
+  .tnav-search:focus-within{width:220px}
+  .tnav-burger{display:grid}
+  .mega{display:none}
+}
+@media (max-width:640px){
+  .tnav-inner{gap:14px}
+  .brand-name{display:none}
+  .tnav-search{width:150px}
+  .tnav-search .kbd{display:none}
+  .tnav-icon{display:none}
+  .tnav-burger{display:grid}
+  .subnav-inner{gap:16px;overflow-x:auto;scrollbar-width:none}
+  .subnav-right{display:none}
+}

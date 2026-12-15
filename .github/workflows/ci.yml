@@ -1,0 +1,67 @@
+name: CI
+
+# Every push and pull request must build and pass the tests: most fixes in
+# this project previously had no regression test and no CI gate at all.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      # -unsafeptr=false: the remaining Win32 warnings are the standard
+      # message-parameter usage in internal/window; the real violation in
+      # internal/webview2 was fixed (Window now returns uintptr).
+      - run: go vet -unsafeptr=false ./...
+      - run: go test -count=1 ./...
+      - name: Race tests
+        if: runner.os == 'Linux'
+        run: go test -race -count=1 ./...
+
+  # The Flutter shell is a separate process with its own code base. Until this
+  # job existed nothing compiled or tested it, so a Dart change could not make
+  # a PR fail. Windows runs first because it is the primary development target;
+  # release.yml builds all three platforms.
+  flutter:
+    name: Flutter (windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v6
+      # Read the pin ourselves: flutter-action's `flutter-version-file` runs
+      # through yq and silently falls back to `any` when yq is missing (which
+      # happens on the ARM runners), and `any` cannot be resolved when the
+      # requested architecture has no release in the manifest.
+      - name: Read Flutter version
+        id: flutter_version
+        shell: bash
+        run: |
+          version=$(tr -d '\r\n ' < "$GITHUB_WORKSPACE/app/.flutter-version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ steps.flutter_version.outputs.version }}
+          # Flutter publishes no arm64 Windows SDK; x64 is the only option
+          # (and Windows runs it on ARM machines through emulation).
+          architecture: x64
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test

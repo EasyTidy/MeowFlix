@@ -36,7 +36,10 @@ type LibraryItem struct {
 	RunTimeTicks   int64    `json:"runtime_ticks,omitempty"`
 	Genres         []string `json:"genres,omitempty"`
 	Studios        []string `json:"studios,omitempty"`
-	People         []Person `json:"people,omitempty"`
+	// ProviderIDs are external ids (tmdb, imdb, ...) with lower-cased keys,
+	// used to align Trakt history with library items.
+	ProviderIDs map[string]string `json:"provider_ids,omitempty"`
+	People      []Person          `json:"people,omitempty"`
 	Status         string   `json:"status,omitempty"` // series: Continuing | Ended
 	ChildCount     int      `json:"child_count,omitempty"`
 
@@ -83,6 +86,18 @@ type ItemQuery struct {
 	Start     int
 	Limit     int
 	Genre     string
+	// PersonID restricts the listing to one cast/crew member, which is how a
+	// person page is built.
+	PersonID string
+	// Played / Favorite narrow the listing by the signed-in user's own flags;
+	// nil means "no filter".
+	Played   *bool
+	Favorite *bool
+	// YearFrom / YearTo bound the production year (0 = no bound).
+	YearFrom int
+	YearTo   int
+	// RatingMin keeps items rated at least this high (0 = no bound).
+	RatingMin float64
 }
 
 // Image is an image response body; the caller closes it.
@@ -99,6 +114,9 @@ type Browser interface {
 	NextUp(ctx context.Context, limit int) ([]LibraryItem, error)
 	Latest(ctx context.Context, parentID string, limit int) ([]LibraryItem, error)
 	Items(ctx context.Context, q ItemQuery) (*ItemPage, error)
+	// Persons resolves cast/crew names to people the server indexes, so a name
+	// can be turned into a PersonID for Items.
+	Persons(ctx context.Context, search string, limit int) ([]Person, error)
 	Item(ctx context.Context, id string) (*LibraryItem, error)
 	Seasons(ctx context.Context, seriesID string) ([]LibraryItem, error)
 	Episodes(ctx context.Context, seriesID, seasonID string) ([]LibraryItem, error)

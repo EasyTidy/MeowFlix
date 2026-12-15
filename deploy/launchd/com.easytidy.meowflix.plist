@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  launchd LaunchAgent for the MeowFlixEmby daemon (macOS).
+  launchd LaunchAgent for the MeowFlix daemon (macOS).
 
   Install (per-user, so the daemon shares your GUI session and can launch a player):
     cp deploy/launchd/com.easytidy.meowflix.plist ~/Library/LaunchAgents/

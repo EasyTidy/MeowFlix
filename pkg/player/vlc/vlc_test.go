@@ -15,6 +15,7 @@ import (
 type mockVLC struct {
 	mu       sync.Mutex
 	commands []string
+	state    string // "" = playing
 }
 
 func (m *mockVLC) handler(w http.ResponseWriter, r *http.Request) {
@@ -28,7 +29,13 @@ func (m *mockVLC) handler(w http.ResponseWriter, r *http.Request) {
 		m.mu.Unlock()
 	}
 	w.Header().Set("Content-Type", "text/xml")
-	_, _ = w.Write([]byte(`<root><time>42</time><length>3600</length><state>playing</state></root>`))
+	m.mu.Lock()
+	state := m.state
+	m.mu.Unlock()
+	if state == "" {
+		state = "playing"
+	}
+	_, _ = w.Write([]byte(`<root><time>42</time><length>3600</length><state>` + state + `</state></root>`))
 }
 
 func newTestHandle(t *testing.T) (*handle, *mockVLC, func()) {
@@ -51,6 +58,30 @@ func TestVLCProgress(t *testing.T) {
 	pos, dur, ok := h.Progress()
 	if !ok || pos != 42 || dur != 3600 {
 		t.Fatalf("progress = %v/%v ok=%v, want 42/3600", pos, dur, ok)
+	}
+}
+
+// TestVLCPaused: the shell's pause button must follow VLC's real state, not
+// the last command it sent.
+func TestVLCPaused(t *testing.T) {
+	t.Parallel()
+	h, mock, closeFn := newTestHandle(t)
+	defer closeFn()
+
+	if _, ok := h.Paused(); !ok {
+		t.Fatal("VLC should expose a pause state")
+	}
+	if paused, _ := h.Paused(); paused {
+		t.Fatal("initial state should be playing")
+	}
+	mock.mu.Lock()
+	mock.state = "paused"
+	mock.mu.Unlock()
+	if _, _, ok := h.Progress(); !ok {
+		t.Fatal("progress should refresh from the mock")
+	}
+	if paused, _ := h.Paused(); !paused {
+		t.Fatal("a pause made in VLC must be visible to the shell")
 	}
 }
 

@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>海报墙配色对照 · 亮 / 暗</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  /* ============ 亮色主题 ============ */
+  [data-theme="light"] {
+    --wall:    #DED8CD;
+    --page:    #EFEBE4;
+    --raise:   #F8F5F0;
+    --overlay: #FDFCFA;
+    --line:    #D6D0C6;
+    --t1: #1A1917;
+    --t2: #575249;
+    --t3: #66625A;
+    --accent:  #3B3FA8;
+    --accent-ink: #FFFFFF;
+    --ok: #27703F;
+    --warn: #8C5600;
+    --err: #B5342C;
+    --rim: rgba(26,25,23,0.10);
+    --rim-hover: rgba(26,25,23,0.22);
+    --shadow: 0 6px 18px rgba(26,25,23,0.13);
+    --shadow-hover: 0 14px 32px rgba(26,25,23,0.22);
+    --poster-filter: brightness(0.96) saturate(0.94);
+    --poster-hover: brightness(1.02) saturate(1);
+    --scrim: #EFEBE4;
+  }
+  /* ============ 暗色主题 ============ */
+  [data-theme="dark"] {
+    --wall:    #100E0C;
+    --page:    #1A1714;
+    --raise:   #23201C;
+    --overlay: #2A2721;
+    --line:    #35312B;
+    --t1: #EDE9E2;
+    --t2: #ADA79E;
+    --t3: #7C7770;
+    --accent:  #9599F5;
+    --accent-ink: #14130F;
+    --ok: #5FBF8B;
+    --warn: #E0A44A;
+    --err: #EE736A;
+    --rim: rgba(255,255,255,0.085);
+    --rim-hover: rgba(255,255,255,0.30);
+    --shadow: 0 4px 14px rgba(0,0,0,0.5);
+    --shadow-hover: 0 16px 40px rgba(0,0,0,0.75);
+    --poster-filter: none;
+    --poster-hover: brightness(1.07);
+    --scrim: #171512;
+  }
+
+  body {
+    background: #6b6459;
+    font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    padding: 18px;
+    color: #222;
+  }
+
+  .stage {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 18px;
+    max-width: 1500px;
+    margin: 0 auto;
+  }
+  .stage.split { grid-template-columns: 1fr 1fr; }
+
+  .panel {
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.35);
+    display: flex;
+    flex-direction: column;
+    height: auto; min-height: 640px;
+  }
+  .panel[data-theme="light"] { background: var(--page); }
+  .panel[data-theme="dark"]  { background: var(--page); }
+
+  /* 顶栏 */
+  .topbar {
+    height: 46px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 14px;
+    background: var(--page);
+    border-bottom: 1px solid var(--line);
+    flex: none;
+  }
+  .brand { font-size: 13px; font-weight: 600; letter-spacing: .04em; color: var(--t1); }
+  .brand span { color: var(--accent); }
+  .tabs { display: flex; gap: 2px; margin-left: 8px; }
+  .tab {
+    font-size: 12px; padding: 5px 11px; border-radius: 6px;
+    color: var(--t2); cursor: pointer;
+  }
+  .tab.on { background: var(--raise); color: var(--t1); font-weight: 600;
+            box-shadow: inset 0 0 0 1px var(--line); }
+  .topbar .spacer { flex: 1; }
+  .search {
+    font-size: 12px; color: var(--t3);
+    background: var(--raise); border: 1px solid var(--line);
+    border-radius: 7px; padding: 6px 10px; width: 150px;
+  }
+  .avatar { width: 24px; height: 24px; border-radius: 50%;
+            background: var(--accent); opacity: .85; }
+
+  /* 主体 */
+  .body { flex: 1; display: flex; min-height: 0; }
+
+  .side {
+    width: 148px; flex: none;
+    background: var(--page);
+    border-right: 1px solid var(--line);
+    padding: 12px 8px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .side .grp {
+    font-size: 10px; letter-spacing: .12em; color: var(--t3);
+    padding: 10px 8px 5px;
+  }
+  .item {
+    font-size: 12px; color: var(--t2); padding: 7px 8px; border-radius: 6px;
+    display: flex; align-items: center; gap: 7px;
+  }
+  .item .dotd { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .45; }
+  .item.on {
+    color: var(--t1); font-weight: 600;
+    background: var(--raise);
+    box-shadow: inset 0 0 0 1px var(--line);
+    position: relative;
+  }
+  .item.on::before {
+    content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+    width: 2.5px; height: 14px; border-radius: 2px; background: var(--accent);
+  }
+  .item .n { margin-left: auto; font-size: 10px; color: var(--t3); }
+
+  /* 海报墙 */
+  .main {
+    flex: 1; min-width: 0;
+    background: var(--wall);
+    padding: 16px 16px 14px;
+    overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  .head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+  .h1 { font-size: 15px; font-weight: 650; color: var(--t1); letter-spacing: .01em; }
+  .count { font-size: 11px; color: var(--t3); }
+  .sort { margin-left: auto; font-size: 11px; color: var(--t2);
+          border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px;
+          background: color-mix(in srgb, var(--raise) 60%, transparent); }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    align-content: start;
+  }
+  .card { position: relative; }
+  .poster {
+    position: relative;
+    aspect-ratio: 2 / 3;
+    border-radius: 7px;
+    overflow: hidden;
+    box-shadow: var(--shadow);
+    filter: var(--poster-filter);
+    transition: transform .18s cubic-bezier(.2,.7,.3,1), box-shadow .18s, filter .18s;
+  }
+  .poster::after {
+    content: ""; position: absolute; inset: 0;
+    border-radius: 7px;
+    box-shadow: inset 0 0 0 1px var(--rim);
+    pointer-events: none;
+    transition: box-shadow .18s;
+  }
+  .card:hover .poster {
+    transform: scale(1.055) translateY(-2px);
+    box-shadow: var(--shadow-hover);
+    filter: var(--poster-hover);
+  }
+  .card:hover .poster::after { box-shadow: inset 0 0 0 1px var(--rim-hover); }
+
+  .poster .t {
+    position: absolute; left: 5px; right: 5px; bottom: 5px;
+    font-size: 8.5px; font-weight: 700; line-height: 1.15;
+    color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.75);
+    letter-spacing: .02em;
+  }
+  .poster .yr {
+    position: absolute; left: 5px; top: 5px;
+    font-size: 7.5px; color: rgba(255,255,255,.8);
+    text-shadow: 0 1px 3px rgba(0,0,0,.8);
+  }
+  .cap { font-size: 10px; color: var(--t2); margin-top: 5px;
+         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 选中态 */
+  .card.sel .poster { box-shadow: 0 0 0 2px var(--wall), 0 0 0 4px var(--accent), var(--shadow); }
+  .card.sel .cap { color: var(--t1); font-weight: 600; }
+
+  /* 进度 */
+  .prog { position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px;
+          background: rgba(0,0,0,.45); }
+  .prog i { display: block; height: 100%; background: var(--accent); }
+
+  /* 播放器条 */
+  .player {
+    flex: none; margin-top: 12px; height: 30px; border-radius: 8px;
+    background: var(--raise);
+    border: 1px solid var(--line);
+    display: flex; align-items: center; gap: 9px; padding: 0 10px;
+  }
+  .player .pb { width: 15px; height: 15px; border-radius: 50%;
+                background: var(--accent); }
+  .player .track { flex: 1; height: 3px; border-radius: 2px; background: var(--line); position: relative; }
+  .player .track i { position: absolute; left: 0; top: 0; height: 100%; width: 38%;
+                     border-radius: 2px; background: var(--accent); }
+  .player .tm { font-size: 9.5px; color: var(--t3); font-variant-numeric: tabular-nums; }
+
+  /* 标签 */
+  .tagline {
+    position: absolute; top: 10px; right: 10px; z-index: 3;
+    font-size: 10px; padding: 3px 8px; border-radius: 20px;
+    background: rgba(0,0,0,.55); color: #fff; letter-spacing: .06em;
+  }
+
+  /* 开关 */
+  .switchbar {
+    display: flex; gap: 8px; justify-content: center; margin-bottom: 14px;
+  }
+  .switchbar button {
+    font-family: inherit; font-size: 13px; padding: 8px 18px;
+    border-radius: 20px; border: 1px solid rgba(255,255,255,.25);
+    background: rgba(255,255,255,.10); color: #f4f0e8; cursor: pointer;
+  }
+  .switchbar button.on { background: #f4f0e8; color: #262019; font-weight: 600; }
+  .switchbar .sep { width: 1px; background: rgba(255,255,255,.22); margin: 4px 6px; }
+
+  /* 强调色变体：铜金 */
+  [data-accent="gold"][data-theme="light"] { --accent: #8C5A10; --accent-ink: #FDFCFA; }
+  [data-accent="gold"][data-theme="dark"]  { --accent: #E8B45F; --accent-ink: #1A1714; }
+  /* 铜金下的亮色进度条：细线用深一档保证 3:1 */
+  [data-accent="gold"][data-theme="light"] .prog i,
+  [data-accent="gold"][data-theme="light"] .player .track i { background: #8C5A10; }
+  .legend { font-size: 11px; color: #d8d0c4; text-align: center; margin-top: 10px; opacity: .8; }
+</style>
+</head>
+<body>
+<div class="switchbar">
+  <button data-mode="split" class="on">并排对照</button>
+  <button data-mode="light">只看亮色</button>
+  <button data-mode="dark">只看暗色</button>
+  <div class="sep"></div>
+  <button data-accent="indigo" class="on">靛蓝</button>
+  <button data-accent="gold">铜金 E8B45F / D19E48</button>
+</div>
+
+<div class="stage split" id="stage"></div>
+
+<script>
+const FILMS = [
+  ["银河公路", "1977", "linear-gradient(150deg,#1b2a4a 0%,#3a5a8c 45%,#c9a227 100%)"],
+  ["海边的曼彻斯特", "2016", "linear-gradient(160deg,#5a7b8c 0%,#9db4bd 40%,#e3d7c3 100%)"],
+  ["夜行者", "2014", "linear-gradient(150deg,#0d0f14 0%,#25293a 50%,#7a1f2b 100%)"],
+  ["白日焰火", "2014", "linear-gradient(155deg,#2b1f2a 0%,#6b3b4a 45%,#d8913f 100%)"],
+  ["她说", "2022", "linear-gradient(150deg,#1a1a1a 0%,#3d3d3d 55%,#b8b8b8 100%)"],
+  ["燃烧", "2018", "linear-gradient(160deg,#0f1a14 0%,#2f4a35 45%,#c86b2e 100%)"],
+  ["小森林", "2014", "linear-gradient(155deg,#6f8f6a 0%,#a8bf94 45%,#e6e0c8 100%)"],
+  ["寄生虫", "2019", "linear-gradient(150deg,#1c1c22 0%,#3c4650 50%,#8a9a8a 100%)"],
+  ["花样年华", "2000", "linear-gradient(160deg,#3a1218 0%,#8a2432 45%,#c9a26b 100%)"],
+  ["地球最后的夜晚", "2018", "linear-gradient(150deg,#101c24 0%,#26414f 45%,#5fb0a8 100%)"],
+  ["爱乐之城", "2016", "linear-gradient(155deg,#1d2b52 0%,#3f5ba8 40%,#e8a33d 100%)"],
+  ["降临", "2016", "linear-gradient(160deg,#2c3138 0%,#5b6470 45%,#c3c8ce 100%)"],
+  ["逃出绝命镇", "2017", "linear-gradient(150deg,#120e14 0%,#2e1f33 45%,#a33a3a 100%)"],
+  ["海街日记", "2015", "linear-gradient(155deg,#7fa8b8 0%,#b9d0d8 45%,#efe6d8 100%)"],
+  ["怒火青春", "1995", "linear-gradient(150deg,#1a1a1a 0%,#4a4a4a 50%,#d0d0d0 100%)"],
+  ["一次别离", "2011", "linear-gradient(160deg,#3b2f28 0%,#6e5a4a 45%,#c2b09a 100%)"],
+];
+
+function panel(theme, accent) {
+  const cards = FILMS.slice(0, 16).map((f, i) => `
+    <div class="card ${i === 2 ? 'sel' : ''}">
+      <div class="poster" style="background:${f[2]}">
+        <div class="yr">${f[1]}</div>
+        <div class="t">${f[0]}</div>
+        ${i % 4 === 1 ? '<div class="prog"><i style="width:' + (30 + i * 5) + '%"></i></div>' : ''}
+      </div>
+      <div class="cap">${f[0]}</div>
+    </div>`).join('');
+
+  return `
+  <div class="panel" data-theme="${theme}" data-accent="${accent}">
+    <div class="topbar">
+      <div class="brand">猫<span>·</span>影</div>
+      <div class="tabs">
+        <div class="tab on">海报墙</div>
+        <div class="tab">最近</div>
+        <div class="tab">收藏</div>
+      </div>
+      <div class="spacer"></div>
+      <div class="search">搜索片名、演员…</div>
+      <div class="avatar"></div>
+    </div>
+    <div class="body">
+      <div class="side">
+        <div class="grp">媒体库</div>
+        <div class="item on"><span class="dotd"></span>全部影片<span class="n">1284</span></div>
+        <div class="item"><span class="dotd"></span>最近添加<span class="n">23</span></div>
+        <div class="item"><span class="dotd"></span>未观看<span class="n">412</span></div>
+        <div class="grp">分类</div>
+        <div class="item"><span class="dotd"></span>剧情</div>
+        <div class="item"><span class="dotd"></span>科幻</div>
+        <div class="item"><span class="dotd"></span>纪录片</div>
+        <div class="grp">设置</div>
+        <div class="item"><span class="dotd"></span>刮削来源</div>
+        <div class="item"><span class="dotd"></span>播放器</div>
+      </div>
+      <div class="main">
+        <div class="head">
+          <div class="h1">全部影片</div>
+          <div class="count">1284 部</div>
+          <div class="sort">按添加时间 ▾</div>
+        </div>
+        <div class="grid">${cards}</div>
+        <div class="player">
+          <div class="pb"></div>
+          <div class="track"><i></i></div>
+          <div class="tm">01:12:04 / 02:14:30</div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+const stage = document.getElementById('stage');
+const state = { mode: 'split', accent: 'indigo' };
+
+function render() {
+  const { mode, accent } = state;
+  stage.className = 'stage' + (mode === 'split' ? ' split' : '');
+  stage.innerHTML = mode === 'split'
+    ? panel('light', accent) + panel('dark', accent)
+    : panel(mode, accent);
+  stage.style.maxWidth = mode === 'split' ? '1500px' : '780px';
+}
+render();
+
+document.querySelectorAll('.switchbar button').forEach(b => {
+  b.onclick = () => {
+    if (b.dataset.mode) {
+      state.mode = b.dataset.mode;
+      document.querySelectorAll('[data-mode]').forEach(x => x.classList.remove('on'));
+    } else {
+      state.accent = b.dataset.accent;
+      document.querySelectorAll('[data-accent]').forEach(x => x.classList.remove('on'));
+    }
+    b.classList.add('on');
+    render();
+  };
+});
+</script>
+</body>
+</html>

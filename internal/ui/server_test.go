@@ -11,47 +11,137 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/agentskills"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/install"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
+	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
 type fakeBackend struct {
-	path    string
-	reloads atomic.Int32
+	path         string
+	imageBase    string
+	local        LocalLibrary // nil keeps /api/local/* answering 503
+	lib          mediaserver.Browser
+	traktHist    []trakt.HistoryItem
+	traktRates   []trakt.RatingItem
+	traktErr     error
+	playbackOn   bool
+	localNow     *playback.NowPlaying
+	localCmd     string
+	localPos     float64
+	skillsOn     bool
+	skills       []agentskills.Status
+	skillErr     error
+	skillCalls   []string
+	reloads      atomic.Int32
+	hub          *EventHub
+	statusCalls  atomic.Int32
+	skipView     SkipMarkers
+	skipErr      error
+	savedSkip    SkipMarkerInput
+	savedItemID  int64
+	savedTarget  string
+	localSkipV   string
+	localSkipErr error
 }
 
-func (f *fakeBackend) Status(string) Status { return Status{State: "running"} }
-func (f *fakeBackend) ConfigPath() string   { return f.path }
-func (f *fakeBackend) Reload()              { f.reloads.Add(1) }
+func (f *fakeBackend) Status(string) Status {
+	f.statusCalls.Add(1)
+	return Status{
+		APIVersion: APIVersion, Version: "1.2.3", State: "running",
+		Icon: "default", Theme: "dark_gold", Language: "zh", Nav: "top",
+		ImageCache: true, ImageCacheDays: 30,
+	}
+}
+
+// SubscribeEvents makes the fake an EventPublisher for the /api/events tests.
+func (f *fakeBackend) SubscribeEvents(fn func(Event)) func() {
+	if f.hub == nil {
+		return func() {}
+	}
+	return f.hub.SubscribeFunc(fn)
+}
+
+// LibraryRevision implements LibraryRevisioner for the event snapshot.
+func (f *fakeBackend) LibraryRevision() int64 { return 7 }
+func (f *fakeBackend) ConfigPath() string     { return f.path }
+func (f *fakeBackend) Reload()                { f.reloads.Add(1) }
 func (f *fakeBackend) CheckUpdate(context.Context) (*update.Result, error) {
 	return &update.Result{}, nil
 }
 func (f *fakeBackend) InstallUpdate(context.Context) error { return nil }
-func (f *fakeBackend) Library() mediaserver.Browser        { return nil }
+func (f *fakeBackend) Library() mediaserver.Browser        { return f.lib }
+func (f *fakeBackend) UserState() mediaserver.UserState    { return nil }
 func (f *fakeBackend) Player() Player                      { return nil }
 func (f *fakeBackend) InstallStatus() install.Status       { return install.Status{} }
 func (f *fakeBackend) IsService() bool                     { return false }
 func (f *fakeBackend) InstallAction(context.Context, string, string) (string, error) {
 	return "", nil
 }
-func (f *fakeBackend) LocalLibrary() LocalLibrary { return nil }
-func (f *fakeBackend) LocalImageBase() string     { return "http://127.0.0.1:1" }
+func (f *fakeBackend) LocalLibrary() LocalLibrary { return f.local }
+func (f *fakeBackend) LocalImageBase() string {
+	if f.imageBase != "" {
+		return f.imageBase
+	}
+	return "http://127.0.0.1:1"
+}
 func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 	return config.LibraryConfig{GenreShelves: true}
 }
-func (f *fakeBackend) LocalPlay(int64) error      { return nil }
-func (f *fakeBackend) LocalStop() error           { return nil }
+func (f *fakeBackend) NavSettings() config.NavConfig           { return config.NavConfig{} }
+func (f *fakeBackend) LocalPlay(int64, LocalPlayOptions) error { return nil }
+func (f *fakeBackend) LocalStop() error                        { return nil }
+func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
+	f.localCmd, f.localPos = command, position
+	return nil
+}
+func (f *fakeBackend) LogTail(int) (string, error)     { return "line1\nline2", nil }
+func (f *fakeBackend) LocalWatched(int64, bool) error  { return nil }
+func (f *fakeBackend) LocalFavorite(int64, bool) error { return nil }
+func (f *fakeBackend) LocalItemImages(context.Context, int64) ([]string, []string, error) {
+	return nil, nil, nil
+}
+func (f *fakeBackend) EditLocalItem(int64, string, int, string) error { return nil }
+func (f *fakeBackend) SetLocalItemImages(int64, string, string) error { return nil }
+func (f *fakeBackend) TraktStatus() TraktStatus                       { return TraktStatus{} }
+func (f *fakeBackend) TraktSaveSettings(string, string) error         { return nil }
+func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error)        { return &TraktDevice{}, nil }
+func (f *fakeBackend) TraktPollDevice(string) (TraktPoll, error) {
+	return TraktPoll{}, nil
+}
+func (f *fakeBackend) TraktDisconnect() error { return nil }
+func (f *fakeBackend) TraktHistory(context.Context, int, int, bool) ([]trakt.HistoryItem, error) {
+	return f.traktHist, f.traktErr
+}
+func (f *fakeBackend) TraktRatings(context.Context, int, int, bool) ([]trakt.RatingItem, error) {
+	return f.traktRates, f.traktErr
+}
+func (f *fakeBackend) AgentPlaybackEnabled() bool            { return f.playbackOn }
+func (f *fakeBackend) LocalNowPlaying() *playback.NowPlaying { return f.localNow }
+func (f *fakeBackend) AgentSkillsEnabled() bool              { return f.skillsOn }
+func (f *fakeBackend) AgentSkills() []agentskills.Status     { return f.skills }
+func (f *fakeBackend) InstallAgentSkill(id string) (agentskills.Status, error) {
+	f.skillCalls = append(f.skillCalls, id)
+	if f.skillErr != nil {
+		return agentskills.Status{}, f.skillErr
+	}
+	return agentskills.Status{ID: id, Name: id, Detected: true, Installed: true}, nil
+}
 func (f *fakeBackend) ScrapeStatus() ScrapeStatus { return ScrapeStatus{} }
 func (f *fakeBackend) ScrapeStart(string) error   { return nil }
 func (f *fakeBackend) ScrapeCancel()              {}
 func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit, error) {
 	return nil, nil
 }
+func (f *fakeBackend) ScrapeRepair() error                             { return nil }
 func (f *fakeBackend) ScrapeMatch(context.Context, int64, int64) error { return nil }
+func (f *fakeBackend) ScrapeRefresh(context.Context, int64) error      { return nil }
 func (f *fakeBackend) Libraries() ([]scrape.Library, error)            { return nil, nil }
 func (f *fakeBackend) AddLibrary(string, string, string) (*scrape.Library, error) {
 	return &scrape.Library{}, nil
@@ -62,6 +152,23 @@ func (f *fakeBackend) ScrapeSettings() ScrapeSettings                          {
 func (f *fakeBackend) ScrapeSettingsKeySet() bool                              { return false }
 func (f *fakeBackend) SaveScrapeSettings(ScrapeSettings) error                 { return nil }
 func (f *fakeBackend) BrowseDirs(string) ([]DirEntry, error)                   { return nil, nil }
+func (f *fakeBackend) EmbyServers() (EmbyServersStatus, error)                 { return EmbyServersStatus{}, nil }
+func (f *fakeBackend) SaveEmbyServer(int64, EmbyServerInput) (int64, error)    { return 0, nil }
+func (f *fakeBackend) DeleteEmbyServer(int64) error                            { return nil }
+func (f *fakeBackend) ActivateEmbyServer(int64) error                          { return nil }
+func (f *fakeBackend) SetCurrentEmbyServer(int64) error                        { return nil }
+func (f *fakeBackend) EmbyServerImage(int64) ([]byte, string, error)           { return nil, "", nil }
+func (f *fakeBackend) SkipMarkers(context.Context, int64, string) (SkipMarkers, error) {
+	return f.skipView, f.skipErr
+}
+func (f *fakeBackend) SaveSkipMarkers(_ context.Context, itemID int64, target string, in SkipMarkerInput) error {
+	f.savedItemID, f.savedTarget, f.savedSkip = itemID, target, in
+	return f.skipErr
+}
+func (f *fakeBackend) LocalSkip(kind string) error {
+	f.localSkipV = kind
+	return f.localSkipErr
+}
 
 var client *http.Client
 
@@ -133,7 +240,7 @@ func TestPutConfig(t *testing.T) {
 	s, b := startTest(t)
 	hdr := map[string]string{"Content-Type": "application/json"}
 
-	code, body := do(t, "PUT", s.URL()+"api/config", `{"server":{"type":"emby","address":"ftp://x"}}`, hdr)
+	code, body := do(t, "PUT", s.URL()+"api/config", `{"server":{"enabled":true,"type":"emby","address":"ftp://x"}}`, hdr)
 	if code != 422 || !strings.Contains(body, "server.address") {
 		t.Fatalf("invalid config: %d %s", code, body)
 	}
@@ -141,8 +248,9 @@ func TestPutConfig(t *testing.T) {
 		t.Fatal("invalid config must not be written")
 	}
 
-	valid := `{"server":{"type":"emby","address":"http://emby:8096","api_key":"k"},"players":{"default":"mpv"},
-		"ui":{"enabled":true,"listen":"127.0.0.1:18096"},"update":{"enabled":true,"interval_hours":24}}`
+	valid := `{"server":{"enabled":true,"type":"emby","address":"http://emby:8096","api_key":"k"},"players":{"default":"mpv"},
+		"ui":{"enabled":true,"listen":"127.0.0.1:18096"},"update":{"enabled":true,"interval_hours":24},
+		"agent":{"playback":{"enabled":true}}}`
 	if code, body = do(t, "PUT", s.URL()+"api/config", valid, hdr); code != 200 {
 		t.Fatalf("valid config: %d %s", code, body)
 	}
@@ -150,12 +258,120 @@ func TestPutConfig(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "address: http://emby:8096") {
 		t.Fatalf("config not written: %v %s", err, raw)
 	}
+	if !strings.Contains(string(raw), "agent:") {
+		t.Fatalf("agent section not written: %s", raw)
+	}
+	// A save that changes ui.listen answers first and reloads asynchronously.
+	for deadline := time.Now().Add(2 * time.Second); b.reloads.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if b.reloads.Load() != 1 {
 		t.Fatal("save should trigger a reload")
 	}
 
 	if code, _ = do(t, "PUT", s.URL()+"api/config/raw", `{"yaml":"server: [broken"}`, hdr); code != 422 {
 		t.Fatalf("broken raw yaml: %d", code)
+	}
+}
+
+// TestPutConfigKeepsOmittedSections: a page that posts only one section must
+// not zero the others (a missing ui section used to disable the settings page
+// itself).
+func TestPutConfigKeepsOmittedSections(t *testing.T) {
+	s, b := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, body := do(t, "PUT", s.URL()+"api/config", `{"server":{"enabled":false},"ui":{"enabled":true,"listen":"127.0.0.1:18096","nav":"side"},"players":{"default":"mpv"}}`, hdr); code != 200 {
+		t.Fatalf("initial save: %d %s", code, body)
+	}
+	if code, body := do(t, "PUT", s.URL()+"api/config", `{"players":{"default":"vlc"}}`, hdr); code != 200 {
+		t.Fatalf("partial save: %d %s", code, body)
+	}
+	raw, err := os.ReadFile(b.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, "nav: side") || !strings.Contains(text, "enabled: true") {
+		t.Fatalf("omitted ui section was rewritten:\n%s", text)
+	}
+	if !strings.Contains(text, "default: vlc") {
+		t.Fatalf("posted section not saved:\n%s", text)
+	}
+}
+
+// TestPutConfigRevisionConflict: a save based on an older file version is
+// rejected instead of clobbering another window's changes.
+func TestPutConfigRevisionConflict(t *testing.T) {
+	s, _ := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, body := do(t, "PUT", s.URL()+"api/config", `{"server":{"enabled":false},"players":{"default":"mpv"}}`, hdr); code != 200 {
+		t.Fatalf("save: %d %s", code, body)
+	}
+	code, body := do(t, "PUT", s.URL()+"api/config",
+		`{"players":{"default":"vlc"},"revision":"not-the-current-file"}`, hdr)
+	if code != 409 {
+		t.Fatalf("stale revision: %d %s, want 409", code, body)
+	}
+}
+
+func TestTraktRoutes(t *testing.T) {
+	s, _ := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, body := do(t, "GET", s.URL()+"api/trakt/status", "", nil); code != 200 || !strings.Contains(body, "connected") {
+		t.Fatalf("trakt status: %d %s", code, body)
+	}
+	if code, body := do(t, "POST", s.URL()+"api/trakt/device", "{}", hdr); code != 200 {
+		t.Fatalf("trakt device: %d %s", code, body)
+	}
+	if code, _ := do(t, "POST", s.URL()+"api/trakt/device/poll", "{}", hdr); code != 400 {
+		t.Fatalf("poll without device_code: %d, want 400", code)
+	}
+}
+
+// TestLocalPlaystateRoute: the shell's transport controls are validated before
+// reaching the player, and a valid command answers with the fresh status.
+func TestLocalPlaystateRoute(t *testing.T) {
+	s, _ := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, body := do(t, "POST", s.URL()+"api/local/playstate", `{"command":"Fly"}`, hdr); code != 400 {
+		t.Fatalf("unsupported command: %d %s", code, body)
+	}
+	for _, body := range []string{
+		`{"command":"PlayPause"}`,
+		`{"command":"Pause"}`,
+		`{"command":"Resume"}`,
+		`{"command":"Seek","position":42.5}`,
+		`{"command":"Stop"}`,
+	} {
+		if code, resp := do(t, "POST", s.URL()+"api/local/playstate", body, hdr); code != 200 {
+			t.Fatalf("%s: %d %s", body, code, resp)
+		}
+	}
+}
+
+// TestLocalFavoriteRoute: the favorite toggle is validated and answers with
+// the new flag (the daemon publishes a library event for other shells).
+func TestLocalFavoriteRoute(t *testing.T) {
+	s, _ := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	if code, _ := do(t, "POST", s.URL()+"api/local/favorite", `{"id":0,"favorite":true}`, hdr); code != 400 {
+		t.Fatalf("invalid id: %d, want 400", code)
+	}
+	code, body := do(t, "POST", s.URL()+"api/local/favorite", `{"id":7,"favorite":true}`, hdr)
+	if code != 200 || !strings.Contains(body, `"favorite":true`) {
+		t.Fatalf("favorite: %d %s", code, body)
+	}
+}
+
+// TestLogTailRoute: the About page's log viewer gets the log text as JSON.
+func TestLogTailRoute(t *testing.T) {
+	s, _ := startTest(t)
+	code, body := do(t, "GET", s.URL()+"api/log?lines=2", "", nil)
+	if code != 200 {
+		t.Fatalf("log tail: %d %s", code, body)
+	}
+	if !strings.Contains(body, `"text":"line1\nline2"`) {
+		t.Fatalf("log tail body = %s", body)
 	}
 }
 

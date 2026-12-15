@@ -10,7 +10,9 @@ package ui
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,13 +22,19 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/agentskills"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/install"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
@@ -36,22 +44,46 @@ import (
 //go:embed web
 var webFS embed.FS
 
+// APIVersion is the interface contract level. The desktop shell refuses to
+// start against a daemon that reports a different value, so the two are always
+// shipped together (see docs/zh-CN/06-flutter-ui-migration.md, 6.1).
+const APIVersion = 1
+
 // Status is the daemon state shown on the page.
 type Status struct {
-	Version        string               `json:"version"`
-	Commit         string               `json:"commit"`
-	BuildDate      string               `json:"build_date"`
-	ConfigPath     string               `json:"config_path"`
-	State          string               `json:"state"` // starting | running | retrying | config_error | stopped
-	Error          string               `json:"error,omitempty"`
-	Playing        bool                 `json:"playing"`
-	PendingReload  bool                 `json:"pending_reload"`
-	PendingRestart bool                 `json:"pending_restart"`
-	Notes          []string             `json:"notes,omitempty"`
-	EnvOverrides   []string             `json:"env_overrides,omitempty"`
-	Icon           string               `json:"icon"`      // logo style in use
-	Theme          string               `json:"theme"`     // ui.theme: auto | light | dark
-	Language       string               `json:"language"`  // ui.language: auto | zh | en
+	APIVersion     int      `json:"api_level"`
+	Version        string   `json:"version"`
+	Commit         string   `json:"commit"`
+	BuildDate      string   `json:"build_date"`
+	ConfigPath     string   `json:"config_path"`
+	Exe            string   `json:"exe,omitempty"` // running binary, for MCP client configs
+	State          string   `json:"state"`         // starting | running | retrying | config_error | stopped
+	Error          string   `json:"error,omitempty"`
+	Playing        bool     `json:"playing"`
+	PendingReload  bool     `json:"pending_reload"`
+	PendingRestart bool     `json:"pending_restart"`
+	Notes          []string `json:"notes,omitempty"`
+	EnvOverrides   []string `json:"env_overrides,omitempty"`
+	Icon           string   `json:"icon"`     // logo style in use
+	Theme          string   `json:"theme"`    // ui.theme: auto | light | dark
+	Language       string   `json:"language"` // ui.language: auto | zh | en
+	Nav            string   `json:"nav"`      // nav.position: top | side
+	// The side rail's own settings: start state, search field, genre
+	// shortcuts and entry order. nav_search is a pointer so an older daemon
+	// that does not send it keeps the field visible.
+	NavStart  string          `json:"nav_start,omitempty"` // expanded | collapsed
+	NavSearch *bool           `json:"nav_search,omitempty"`
+	NavGenres []string        `json:"nav_genres,omitempty"`
+	NavItems  []NavItemStatus `json:"nav_items,omitempty"`
+	// TopFade / Ambient mirror library.top_fade and library.ambient so the
+	// shell can style the top bar and the page fades.
+	TopFade        bool                 `json:"top_fade"`
+	Ambient        string               `json:"ambient,omitempty"`
+	Backdrop       string               `json:"backdrop,omitempty"`         // ui.backdrop: off | mica
+	Font           string               `json:"font,omitempty"`             // ui.font: "" (bundled) | system family
+	ImageCache     bool                 `json:"image_cache"`                // ui.image_cache
+	ImageCacheDays int                  `json:"image_cache_days,omitempty"` // ui.image_cache_days
+	Emby           *EmbyStatus          `json:"emby,omitempty"`
 	Connected      bool                 `json:"connected"` // authenticated with the media server
 	Local          bool                 `json:"local"`     // scraped local library available
 	LocalItems     int                  `json:"local_items,omitempty"`
@@ -59,6 +91,70 @@ type Status struct {
 	Update         *update.Result       `json:"update,omitempty"`
 	UpdateError    string               `json:"update_error,omitempty"`
 	Updating       bool                 `json:"updating"`
+}
+
+// NavItemStatus is one side-rail entry as the shell renders it: a path and
+// whether it is on. The default order and the "on" default are applied by the
+// daemon, so the shell never has to guess from a partial list.
+type NavItemStatus struct {
+	Path string `json:"path"`
+	On   bool   `json:"on"`
+}
+
+// EmbyStatus is the state of the optional Emby casting plugin, shown in the
+// Emby settings tab. Local library playback does not depend on it.
+type EmbyStatus struct {
+	Enabled bool   `json:"enabled"`
+	State   string `json:"state"` // starting | disabled | connecting | connected | error
+	Error   string `json:"error,omitempty"`
+}
+
+// EmbyServerInfo is one saved media server as the settings page sees it.
+// Secrets are reported as "set" flags, never sent to the page.
+type EmbyServerInfo struct {
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	Type          string `json:"type"`
+	Address       string `json:"address"`
+	Username      string `json:"username"`
+	PasswordSet   bool   `json:"password_set"`
+	APIKeySet     bool   `json:"api_key_set"`
+	DeviceName    string `json:"device_name"`
+	SkipTLSVerify bool   `json:"skip_tls_verify"`
+}
+
+// EmbyServerInput is an add/edit form for a saved media server. Empty
+// password/api_key on update keeps the stored value.
+type EmbyServerInput struct {
+	Name          string `json:"name"`
+	Type          string `json:"type"`
+	Address       string `json:"address"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	APIKey        string `json:"api_key"`
+	DeviceName    string `json:"device_name"`
+	SkipTLSVerify bool   `json:"skip_tls_verify"`
+}
+
+// EmbyServersStatus is the saved-server list plus the active selection.
+type EmbyServersStatus struct {
+	Servers   []EmbyServerInfo `json:"servers"`
+	ActiveID  int64            `json:"active_id"`  // config default (settings page)
+	CurrentID int64            `json:"current_id"` // runtime switch (side nav), 0 = config
+	// ConfigAddress lets the page mark the saved server that the config file
+	// currently mirrors when CurrentID is 0.
+	ConfigAddress string `json:"config_address,omitempty"`
+	// ConfigName / ConfigType describe the config-file server, so the source
+	// menu can show a readable name and a type badge before it is saved.
+	ConfigName string `json:"config_name,omitempty"`
+	ConfigType string `json:"config_type,omitempty"`
+}
+
+// LocalPlayOptions selects where and how local playback starts.
+type LocalPlayOptions struct {
+	FromStart bool   // ignore saved progress
+	Path      string // chosen file version (must belong to the item)
+	Audio     int    // 1-based audio track ordinal, 0 = player default
 }
 
 // Backend is what the page controls; the daemon implements it.
@@ -74,6 +170,9 @@ type Backend interface {
 	InstallUpdate(ctx context.Context) error
 	// Library is the media server's library, or nil while not connected.
 	Library() mediaserver.Browser
+	// UserState writes favorites / played flags to the media server, or nil
+	// while not connected.
+	UserState() mediaserver.UserState
 	// Player drives local playback.
 	Player() Player
 	// InstallStatus reports the start methods (autostart, service, shortcut).
@@ -88,15 +187,54 @@ type Backend interface {
 	LocalImageBase() string
 	// LocalSettings controls the local library homepage layout.
 	LocalSettings() config.LibraryConfig
+	// NavSettings is the navigation section, which decides the side rail's
+	// genre shortcuts and entry order (and fills nav_genres for the web UI).
+	NavSettings() config.NavConfig
 	// LocalPlay plays a local-library item; LocalStop stops it.
-	LocalPlay(itemID int64) error
+	LocalPlay(itemID int64, opts LocalPlayOptions) error
 	LocalStop() error
+	// LocalPlaystate applies a transport command to local playback:
+	// PlayPause | Pause | Resume | Stop | Seek (position in seconds).
+	LocalPlaystate(command string, position float64) error
+	// LogTail returns the last lines of the daemon log file. It fails when
+	// logging goes to the console (no log.file configured).
+	LogTail(lines int) (string, error)
+	// LocalWatched marks a local item (series = all episodes) played or
+	// unplayed.
+	LocalWatched(itemID int64, watched bool) error
+	// LocalFavorite sets the favorite flag of a local item.
+	LocalFavorite(itemID int64, favorite bool) error
+	// LocalItemImages lists the TMDB poster/backdrop paths for a matched item.
+	LocalItemImages(ctx context.Context, itemID int64) (posters, backdrops []string, err error)
+	// EditLocalItem saves user-edited title/year/overview for a local item.
+	EditLocalItem(itemID int64, title string, year int, overview string) error
+	// SetLocalItemImages writes the chosen poster/backdrop TMDB paths.
+	SetLocalItemImages(itemID int64, poster, backdrop string) error
+	// Trakt integration (local library -> Trakt, one way).
+	TraktStatus() TraktStatus
+	TraktSaveSettings(clientID, clientSecret string) error
+	TraktStartDevice() (*TraktDevice, error)
+	TraktPollDevice(deviceCode string) (TraktPoll, error)
+	TraktDisconnect() error
+	// Agent read side (see internal/ui/agent.go).
+	TraktHistory(ctx context.Context, page, limit int, fresh bool) ([]trakt.HistoryItem, error)
+	TraktRatings(ctx context.Context, page, limit int, fresh bool) ([]trakt.RatingItem, error)
+	AgentPlaybackEnabled() bool
+	LocalNowPlaying() *playback.NowPlaying
+	// Agent skills installer (see internal/agentskills).
+	AgentSkillsEnabled() bool
+	AgentSkills() []agentskills.Status
+	InstallAgentSkill(id string) (agentskills.Status, error)
 	// Scraping management.
 	ScrapeStatus() ScrapeStatus
 	ScrapeStart(root string) error
 	ScrapeCancel()
 	ScrapeSearch(ctx context.Context, query, kind string) ([]ScrapeHit, error)
+	// ScrapeRepair refetches missing metadata and retries failed matches in
+	// the background.
+	ScrapeRepair() error
 	ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error
+	ScrapeRefresh(ctx context.Context, itemID int64) error
 	// Library management (stored in SQLite).
 	Libraries() ([]scrape.Library, error)
 	AddLibrary(name, path, kind string) (*scrape.Library, error)
@@ -106,13 +244,34 @@ type Backend interface {
 	ScrapeSettingsKeySet() bool
 	SaveScrapeSettings(s ScrapeSettings) error
 	BrowseDirs(path string) ([]DirEntry, error)
+	// Saved Emby/Jellyfin servers (SQLite). ActiveID 0 = config default.
+	EmbyServers() (EmbyServersStatus, error)
+	SaveEmbyServer(id int64, in EmbyServerInput) (int64, error)
+	DeleteEmbyServer(id int64) error
+	ActivateEmbyServer(id int64) error
+	SetCurrentEmbyServer(id int64) error
+	EmbyServerImage(id int64) ([]byte, string, error)
+	// Skip markers (intro/outro) and manual skip for the active playback.
+	SkipMarkers(ctx context.Context, itemID int64, target string) (SkipMarkers, error)
+	SaveSkipMarkers(ctx context.Context, itemID int64, target string, in SkipMarkerInput) error
+	LocalSkip(kind string) error
+}
+
+// EventPublisher is implemented by backends that push state changes to the
+// desktop shell. Backends that do not implement it still serve the snapshot;
+// they just never push updates.
+type EventPublisher interface {
+	// SubscribeEvents registers a listener for daemon events. The returned
+	// cancel function must be called when the listener goes away.
+	SubscribeEvents(fn func(Event)) (cancel func())
 }
 
 // Server is a running settings page.
 type Server struct {
-	srv  *http.Server
-	url  string
-	auth *Auth
+	srv         *http.Server
+	url         string
+	auth        *Auth
+	unsubscribe func()
 }
 
 // LoginURL mints a one-time link that opens the page (tray, double-click).
@@ -123,11 +282,14 @@ func (s *Server) LoginURL() string {
 // URL is the page address, e.g. http://127.0.0.1:18096/.
 func (s *Server) URL() string { return s.url }
 
-// Close stops the server.
+// Close stops the server immediately. Graceful shutdown would wait for the
+// very request that changed ui.listen/ui.enabled (it triggered this close from
+// inside its own handler), blocking the settings page for the full timeout.
 func (s *Server) Close() {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	_ = s.srv.Shutdown(ctx)
+	if s.unsubscribe != nil {
+		s.unsubscribe()
+	}
+	_ = s.srv.Close()
 }
 
 // Start listens on listen (a loopback host:port) and serves the page. Access
@@ -143,14 +305,20 @@ func Start(listen string, b Backend, auth *Auth, log *slog.Logger) (*Server, err
 		return nil, fmt.Errorf("ui: refusing non-loopback address %s", addr)
 	}
 	h := &handler{b: b, log: log, auth: auth, hosts: allowedHosts(listen, addr.Port),
-		cookie: fmt.Sprintf("%s_%d", sessionCookie, addr.Port)}
+		cookie: fmt.Sprintf("%s_%d", sessionCookie, addr.Port), eventsHub: NewEventHub()}
+	if pub, ok := b.(EventPublisher); ok {
+		h.unsubscribe = pub.SubscribeEvents(func(ev Event) { h.eventsHub.Publish(ev.Name, ev.Data) })
+	}
 	s := &Server{
 		srv: &http.Server{
 			Handler:           h.routes(),
 			ReadHeaderTimeout: 10 * time.Second,
 		},
-		url:  "http://" + displayHost(listen, addr.Port) + "/",
-		auth: auth,
+		// Use the address the listener actually bound to: with ui.listen on
+		// [::1] the link must not point at 127.0.0.1 (nothing listens there).
+		url:         "http://" + net.JoinHostPort(addr.IP.String(), fmt.Sprint(addr.Port)) + "/",
+		auth:        auth,
+		unsubscribe: h.unsubscribe,
 	}
 	h.server = s
 	go func() {
@@ -161,14 +329,6 @@ func Start(listen string, b Backend, auth *Auth, log *slog.Logger) (*Server, err
 	return s, nil
 }
 
-func displayHost(listen string, port int) string {
-	host, _, _ := net.SplitHostPort(listen)
-	if host == "" || host == "::1" {
-		host = "127.0.0.1"
-	}
-	return net.JoinHostPort(host, fmt.Sprint(port))
-}
-
 func allowedHosts(listen string, port int) map[string]bool {
 	p := fmt.Sprint(port)
 	hosts := map[string]bool{
@@ -176,10 +336,26 @@ func allowedHosts(listen string, port int) map[string]bool {
 		net.JoinHostPort("localhost", p): true,
 		net.JoinHostPort("::1", p):       true,
 	}
+	if port == 80 {
+		// Browsers omit the default port from the Host header.
+		hosts["127.0.0.1"], hosts["localhost"], hosts["[::1]"] = true, true, true
+	}
 	if host, _, err := net.SplitHostPort(listen); err == nil && host != "" {
 		hosts[net.JoinHostPort(host, p)] = true
+		if port == 80 {
+			hosts["["+host+"]"] = true
+		}
 	}
 	return hosts
+}
+
+// cleanPath unescapes and normalises a request path so that access checks see
+// the same path the file server will use ("/icons/%2e%2e/app.js").
+func cleanPath(p string) string {
+	if u, err := url.PathUnescape(p); err == nil {
+		p = u
+	}
+	return path.Clean("/" + p)
 }
 
 type handler struct {
@@ -187,40 +363,107 @@ type handler struct {
 	log    *slog.Logger
 	auth   *Auth
 	hosts  map[string]bool
-	cookie string // per-port name: cookies are shared across ports of a host
+	cookie string // per-port name; changing ui.listen requires a fresh login
 	server *Server
+
+	eventsHub   *EventHub
+	unsubscribe func() // detaches the backend's event source; may be nil
+
+	// Home billboard: drawn once per daemon run so it stays stable across
+	// navigation and reshuffles on restart.
+	featuredMu      sync.Mutex
+	featuredRaw     []scrape.Item
+	featuredDone    bool
+	featuredCount   int
+	featuredUpdated int64
+}
+
+// noCachePage makes the WebView revalidate the app shell and assets so a new
+// build is not hidden behind a cached app.js / library.css.
+func noCachePage(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ext := path.Ext(r.URL.Path)
+		if r.URL.Path == "/" || ext == ".html" || ext == ".js" || ext == ".css" || ext == ".webmanifest" {
+			// no-store, not just no-cache: WebView2 otherwise kept serving an
+			// old index.html/JS pair after an in-place upgrade.
+			w.Header().Set("Cache-Control", "no-store, must-revalidate")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h *handler) routes() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFS, "web")
-	mux.Handle("GET /", http.FileServerFS(static))
+	mux.Handle("GET /", noCachePage(http.FileServerFS(static)))
 	mux.HandleFunc("GET /api/status", h.status)
+	h.embyRoutes(mux)
 	mux.HandleFunc("GET /api/config", h.getConfig)
 	mux.HandleFunc("PUT /api/config", h.putConfig)
 	mux.HandleFunc("GET /api/config/raw", h.getRaw)
 	mux.HandleFunc("PUT /api/config/raw", h.putRaw)
 	mux.HandleFunc("POST /api/reload", h.reload)
+	mux.HandleFunc("GET /api/log", h.logTail)
 	mux.HandleFunc("POST /api/update/check", h.checkUpdate)
 	mux.HandleFunc("POST /api/update/install", h.installUpdate)
 	h.libraryRoutes(mux)
 	h.localRoutes(mux)
 	h.scrapeRoutes(mux)
+	h.skipRoutes(mux)
+	h.traktRoutes(mux)
+	h.agentRoutes(mux)
+	// The agent-skills installer writes into the user's home directories, so
+	// it is served here (loopback settings page only), not on the LAN mux.
+	mux.HandleFunc("GET /api/agent/skills", h.agentSkills)
+	mux.HandleFunc("POST /api/agent/skills/install", h.agentSkillsInstall)
+	mux.HandleFunc("GET /api/events", h.events)
 	mux.HandleFunc("GET /login", h.login)
 	mux.HandleFunc("POST /api/launch", h.launch)
-	return h.guard(h.requireSession(mux))
+	mux.HandleFunc("POST /api/session", h.session)
+	return h.recoverer(h.guard(h.requireSession(mux)))
+}
+
+// recoverer turns a handler panic into a 500 instead of dropping the
+// connection (a nil config used to panic the server listing servers).
+func (h *handler) recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				h.log.Error("settings page panic", slog.Any("panic", rec), slog.String("path", r.URL.Path))
+				defer func() { _ = recover() }() // headers may already be written
+				writeErr(w, r, http.StatusInternalServerError, errors.New("internal error"))
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
 }
 
 // public paths work without a session: the login exchange and what the
-// "locked" page needs to render.
-func public(path string) bool {
-	return path == "/login" || path == "/api/launch" || path == "/style.css" || path == "/theme.js" || path == "/i18n.js" || path == "/manifest.webmanifest" || strings.HasPrefix(path, "/icons/")
+// "locked" page needs to render. The path is normalised first, so
+// "/icons/%2e%2e/app.js" is not treated as a public icon.
+func public(p string) bool {
+	p = cleanPath(p)
+	return p == "/login" || p == "/api/launch" || p == "/api/session" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/")
 }
 
-// requireSession lets requests through only with a session cookie.
+// requireSession lets requests through with a session cookie (browser page)
+// or a Bearer token (desktop shell).
 func (h *handler) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if public(r.URL.Path) || h.validSession(r) {
+		if tok, ok := bearerToken(r); ok && h.auth.validSession(tok) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if c, err := r.Cookie(h.cookie); err == nil && h.auth.validSession(c.Value) {
+			// Slide the session forward: a settings window left open for
+			// more than 12 hours should not force a re-login on every call.
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				h.setSessionCookie(w, c.Value)
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if public(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -237,6 +480,17 @@ func (h *handler) requireSession(next http.Handler) http.Handler {
 func (h *handler) validSession(r *http.Request) bool {
 	c, err := r.Cookie(h.cookie)
 	return err == nil && h.auth.validSession(c.Value)
+}
+
+func (h *handler) setSessionCookie(w http.ResponseWriter, value string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     h.cookie,
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   int(sessionTTL.Seconds()),
+	})
 }
 
 const lockedPage = `<!doctype html>
@@ -258,14 +512,7 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, lockedPage)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     h.cookie,
-		Value:    session,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   int(sessionTTL.Seconds()),
-	})
+	h.setSessionCookie(w, session)
 	http.Redirect(w, r, "/"+safeFragment(r.URL.Query().Get("next")), http.StatusSeeOther)
 }
 
@@ -291,6 +538,33 @@ func (h *handler) launch(w http.ResponseWriter, r *http.Request) {
 
 // LaunchKeyHeader carries Auth.Key in /api/launch requests.
 const LaunchKeyHeader = "X-MeowFlix-Launch-Key"
+
+// sessionResponse is what POST /api/session hands to the desktop shell.
+type sessionResponse struct {
+	Token      string `json:"token"`
+	APIVersion int    `json:"api_level"`
+}
+
+// session exchanges the launch key for a Bearer token. The shell reads the key
+// from the instance record next to the config, so the trust boundary is the
+// same as /api/launch: whoever can read that file can read the config anyway.
+func (h *handler) session(w http.ResponseWriter, r *http.Request) {
+	if !h.auth.checkKey(r.Header.Get(LaunchKeyHeader)) {
+		writeErr(w, r, http.StatusForbidden, errors.New("invalid launch key"))
+		return
+	}
+	writeJSON(w, http.StatusOK, sessionResponse{Token: h.auth.NewSession(), APIVersion: APIVersion})
+}
+
+// bearerToken returns the session id from an Authorization: Bearer header.
+func bearerToken(r *http.Request) (string, bool) {
+	const prefix = "bearer "
+	v := r.Header.Get("Authorization")
+	if len(v) <= len(prefix) || !strings.EqualFold(v[:len(prefix)], prefix) {
+		return "", false
+	}
+	return strings.TrimSpace(v[len(prefix):]), true
+}
 
 // guard enforces the loopback/same-origin rules described in the package doc.
 func (h *handler) guard(next http.Handler) http.Handler {
@@ -349,23 +623,95 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// nonNil turns a nil slice into an empty one, so it encodes as [] and not null.
+// Every list in the contract is an array: both clients call .length / .map on
+// them, and a null makes the page throw and keep showing stale rows (M25).
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+// errorBody is the single error shape of /api/*: "error" is shown to the user
+// in the request language, "code" is stable and meant for branching.
+type errorBody struct {
+	Error string `json:"error"`
+	Code  string `json:"code"`
+}
+
 func writeErr(w http.ResponseWriter, r *http.Request, code int, err error) {
-	writeJSON(w, code, map[string]string{"error": i18n.ErrorIn(err, reqLang(r))})
+	writeJSON(w, code, errorBody{Error: i18n.ErrorIn(err, reqLang(r)), Code: errorCode(code)})
+}
+
+// errorCode maps an HTTP status to the machine-readable code the shell
+// branches on. Handlers that need a finer code set it explicitly.
+func errorCode(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "bad_request"
+	case http.StatusUnauthorized:
+		return "unauthorized"
+	case http.StatusForbidden:
+		return "forbidden"
+	case http.StatusNotFound:
+		return "not_found"
+	case http.StatusConflict:
+		return "config_conflict"
+	case http.StatusUnsupportedMediaType:
+		return "unsupported_media_type"
+	case http.StatusUnprocessableEntity:
+		return "invalid"
+	default:
+		return "internal"
+	}
 }
 
 func (h *handler) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
 }
 
+// logTail returns the last lines of the daemon's log file for the About page.
+// The file is already on this machine; the handler only saves the page from
+// opening it through the OS.
+func (h *handler) logTail(w http.ResponseWriter, r *http.Request) {
+	lines, _ := strconv.Atoi(r.URL.Query().Get("lines"))
+	if lines <= 0 {
+		lines = 200
+	}
+	if lines > 2000 {
+		lines = 2000
+	}
+	text, err := h.b.LogTail(lines)
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"text": text})
+}
+
 type configDoc struct {
 	Config     *config.Config `json:"config"`
 	Exists     bool           `json:"exists"`
 	ParseError string         `json:"parse_error,omitempty"`
+	// Revision is a hash of the file the page loaded. A save that carries an
+	// outdated revision is rejected instead of silently overwriting changes
+	// made in another window / by the nav toggle.
+	Revision string `json:"revision,omitempty"`
 }
 
-// getConfig returns the file's own values (no environment overrides, so
+func configRevision(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// configDoc returns the file's own values (no environment overrides, so
 // saving never copies secrets from the environment into the file).
-func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {
+func (h *handler) configDoc() configDoc {
 	doc := configDoc{Config: config.Default()}
 	cfg, err := config.Parse(h.b.ConfigPath(), false)
 	switch {
@@ -376,26 +722,109 @@ func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {
 		doc.Exists = true
 		doc.ParseError = err.Error()
 	}
-	writeJSON(w, http.StatusOK, doc)
+	doc.Revision = configRevision(h.b.ConfigPath())
+	return doc
+}
+
+func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, h.configDoc())
 }
 
 func (h *handler) putConfig(w http.ResponseWriter, r *http.Request) {
-	cfg := &config.Config{}
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(cfg); err != nil {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
 		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
 		return
 	}
-	if err := cfg.WithEnv().Validate(); err != nil {
+	sections := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &sections); err != nil {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	// The page may echo the revision it loaded. If the file changed since
+	// then, saving would overwrite those changes (for example the nav toggle
+	// writing ui.nav while the form still held the old copy).
+	var revision string
+	if v, ok := sections["revision"]; ok {
+		_ = json.Unmarshal(v, &revision)
+		delete(sections, "revision")
+	}
+	if revision != "" {
+		if cur := configRevision(h.b.ConfigPath()); cur != "" && cur != revision {
+			writeErr(w, r, http.StatusConflict, errors.New("配置文件已被其他窗口修改，请刷新页面后再保存"))
+			return
+		}
+	}
+	// Merge into the file's current config, section by section: a request
+	// that omits a section must keep it, not zero it (a missing ui section
+	// used to disable the settings page itself).
+	base := config.Default()
+	if cfg, perr := config.Parse(h.b.ConfigPath(), false); perr == nil {
+		base = cfg
+	}
+	for key, val := range sections {
+		var derr error
+		switch key {
+		case "server":
+			derr = json.Unmarshal(val, &base.Server)
+		case "playback":
+			derr = json.Unmarshal(val, &base.Playback)
+		case "openlist":
+			derr = json.Unmarshal(val, &base.Openlist)
+		case "players":
+			derr = json.Unmarshal(val, &base.Players)
+		case "subtitle":
+			derr = json.Unmarshal(val, &base.Subtitle)
+		case "version":
+			derr = json.Unmarshal(val, &base.Version)
+		case "log":
+			derr = json.Unmarshal(val, &base.Log)
+		case "ui":
+			derr = json.Unmarshal(val, &base.UI)
+		case "nav":
+			derr = json.Unmarshal(val, &base.Nav)
+		case "tray":
+			derr = json.Unmarshal(val, &base.Tray)
+		case "update":
+			derr = json.Unmarshal(val, &base.Update)
+		case "scrape":
+			derr = json.Unmarshal(val, &base.Scrape)
+		case "library":
+			derr = json.Unmarshal(val, &base.Library)
+		case "agent":
+			derr = json.Unmarshal(val, &base.Agent)
+		default:
+			writeErr(w, r, http.StatusBadRequest, fmt.Errorf("unknown config section %q", key))
+			return
+		}
+		if derr != nil {
+			writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid section %s: %w", key, derr))
+			return
+		}
+	}
+	if err := base.WithEnv().Validate(); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
-	if err := config.Save(h.b.ConfigPath(), cfg); err != nil {
+	if err := config.Save(h.b.ConfigPath(), base); err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
 	}
 	h.log.Info("config saved from settings page")
+	// A save that changes ui.listen/ui.enabled closes this very server while
+	// the request is still open. Send the response first and reload after, so
+	// the page gets its confirmation instead of a network error (and does not
+	// stall 3 seconds on the closed connection).
+	old, _ := config.Parse(h.b.ConfigPath(), false)
+	uiRestart := old == nil || old.UI.Enabled != base.UI.Enabled || old.UI.Listen != base.UI.Listen
+	if uiRestart {
+		writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		go h.b.Reload()
+		return
+	}
 	h.b.Reload()
 	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
 }
@@ -432,6 +861,16 @@ func (h *handler) putRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.log.Info("config saved from settings page (YAML editor)")
+	old, _ := config.Parse(h.b.ConfigPath(), false)
+	uiRestart := old == nil || old.UI.Enabled != cfg.UI.Enabled || old.UI.Listen != cfg.UI.Listen
+	if uiRestart {
+		writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		go h.b.Reload()
+		return
+	}
 	h.b.Reload()
 	writeJSON(w, http.StatusOK, h.b.Status(reqLang(r)))
 }

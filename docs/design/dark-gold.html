@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>中性暗 + 铜金 · 完整方案</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:#3f3b36; font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;
+         padding:20px 16px 40px; color:#e8e2d6; }
+
+  .app {
+    --wall:#0F0F0F; --page:#161616; --raise:#1D1D1D; --overlay:#262626; --line:#2A2A2A;
+    --t1:#F0F0F0; --t2:#A8A8A8; --t3:#808080;
+    --accent:#E8B45F; --accent-h:#F0C678; --accent-p:#D19E48; --on-accent:#1A1611;
+    --rim: inset 0 0 0 1px rgba(255,255,255,.09);
+    width:1120px; max-width:100%; height:720px; margin:0 auto;
+    background:var(--page); border-radius:10px; overflow:hidden;
+    display:flex; box-shadow:0 24px 60px rgba(0,0,0,.55);
+  }
+
+  /* 侧栏 */
+  .side { width:212px; flex:none; padding:14px 12px; border-right:1px solid var(--line);
+          display:flex; flex-direction:column; }
+  .brand { display:flex; align-items:center; gap:9px; padding:6px 8px 18px; }
+  .mark { width:20px; height:20px; border-radius:5px; background:var(--accent); }
+  .brand b { font-size:12.5px; color:var(--t1); font-weight:600; letter-spacing:.02em; }
+  .brand span { font-size:9px; color:var(--t3); margin-left:2px; }
+  .s1 { font-size:9.5px; color:var(--t3); letter-spacing:.14em; padding:12px 10px 6px; }
+  .it { font-size:12.5px; color:var(--t2); padding:8px 10px; border-radius:6px;
+        display:flex; align-items:center; gap:9px; position:relative; margin-bottom:2px; }
+  .it .ic { width:13px; height:13px; border-radius:3px; border:1.5px solid currentColor; opacity:.7; }
+  .it .n { margin-left:auto; font-size:10px; color:var(--t3); font-variant-numeric:tabular-nums; }
+  .it.on { background:var(--raise); color:var(--t1); font-weight:600; }
+  .it.on::before { content:""; position:absolute; left:0; top:7px; bottom:7px; width:3px;
+                   background:var(--accent); border-radius:0 2px 2px 0; }
+  .it.on .ic { border-color:var(--accent); opacity:1; }
+  .side .foot { margin-top:auto; }
+
+  /* 主区 */
+  .main { flex:1; min-width:0; background:var(--wall);
+          display:flex; flex-direction:column; }
+  .top { height:52px; display:flex; align-items:center; gap:14px; padding:0 22px;
+         background:var(--page); border-bottom:1px solid var(--line); flex:none; }
+  .search { flex:1; max-width:280px; height:28px; border-radius:7px; background:var(--raise);
+            box-shadow:var(--rim); display:flex; align-items:center; padding:0 10px;
+            font-size:11.5px; color:var(--t3); }
+  .wins { margin-left:auto; display:flex; gap:16px; color:#585858; font-size:12px; }
+
+  .scroll { flex:1; overflow:hidden; padding:20px 22px 0; position:relative; }
+  .h1 { font-size:15px; color:var(--t1); font-weight:600; margin-bottom:16px; }
+  .h1 small { font-size:11px; color:var(--t3); font-weight:400; margin-left:7px; }
+
+  .grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:18px 15px; }
+  .card { min-width:0; cursor:default; }
+  .ph { position:relative; aspect-ratio:2/3; border-radius:7px; overflow:hidden;
+        box-shadow:0 4px 14px rgba(0,0,0,.5); transition:.18s; }
+  .ph img { width:100%; height:100%; object-fit:cover; display:block; }
+  .ph::after { content:""; position:absolute; inset:0; border-radius:inherit; box-shadow:var(--rim); }
+  .card:hover .ph { transform:translateY(-2px); box-shadow:0 10px 26px rgba(0,0,0,.7); }
+  .card:hover .ph::after { box-shadow:inset 0 0 0 1px rgba(255,255,255,.26); }
+
+  .card.sel .ph { box-shadow:0 0 0 2px var(--wall), 0 0 0 4px var(--accent), 0 4px 14px rgba(0,0,0,.5); }
+  .card.sel .nm { color:var(--t1); }
+  .nm { font-size:11px; font-weight:600; color:var(--t1); margin-top:8px;
+        white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .yr { font-size:9.5px; color:var(--t3); margin-top:3px; }
+
+  .pg { position:absolute; left:0; right:0; bottom:0; height:2.5px; background:rgba(0,0,0,.55); }
+  .pg i { display:block; height:100%; background:var(--accent); }
+
+  .phold { position:absolute; inset:0; background:var(--raise); box-shadow:var(--rim);
+           display:flex; align-items:center; justify-content:center;
+           font-size:26px; color:#4A4A4A; }
+
+  /* 播放条 */
+  .player { height:52px; flex:none; display:flex; align-items:center; gap:13px;
+            padding:0 22px; background:var(--page); border-top:1px solid var(--line); }
+  .pbtn { width:26px; height:26px; border-radius:50%; background:var(--accent);
+          display:flex; align-items:center; justify-content:center; flex:none; }
+  .pbtn::after { content:""; width:0; height:0; margin-left:2px;
+                 border-left:8px solid var(--on-accent); border-top:5px solid transparent;
+                 border-bottom:5px solid transparent; }
+  .info { font-size:11px; color:var(--t2); }
+  .info b { color:var(--t1); font-weight:500; }
+  .track { flex:1; height:3px; border-radius:2px; background:#333; position:relative; }
+  .track i { position:absolute; left:0; top:0; height:100%; width:34%; border-radius:2px;
+             background:var(--accent); }
+  .track i::after { content:""; position:absolute; right:-4px; top:-3px; width:9px; height:9px;
+                    border-radius:50%; background:var(--accent); }
+  .tm { font-size:10px; color:var(--t3); font-variant-numeric:tabular-nums; }
+
+  /* 面板 */
+  .panelrow { display:grid; grid-template-columns:1fr 1fr; gap:16px; max-width:1120px;
+              margin:18px auto 0; }
+  .box { background:#2b2823; border-radius:10px; padding:16px 18px; }
+  .box h2 { font-size:11px; color:#cfc6b6; letter-spacing:.12em; font-weight:500; margin-bottom:12px; }
+  table { width:100%; border-collapse:collapse; font-size:11px; }
+  td { padding:5px 0; border-bottom:1px solid rgba(255,255,255,.07); color:#bdb5a7; }
+  td.k { color:#e8e2d6; }
+  td.v { font-family:ui-monospace,Menlo,monospace; text-align:right; color:#e8e2d6; }
+  .sw { display:flex; gap:6px; margin-top:12px; }
+  .sw div { flex:1; text-align:center; }
+  .sw b { display:block; height:26px; border-radius:5px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.1); }
+  .sw span { display:block; font-size:8px; color:#8d8577; margin-top:4px; font-family:ui-monospace,monospace; }
+  .ok { color:#6FCF97 !important; }
+  .no { color:#EB6F6F !important; }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <div class="side">
+    <div class="brand"><div class="mark"></div><b>MeowFlix</b><span>dev</span></div>
+    <div class="s1">媒体库</div>
+    <div class="it"><span class="ic"></span>首页</div>
+    <div class="it"><span class="ic"></span>最近观看</div>
+    <div class="it on"><span class="ic"></span>电影<span class="n">485</span></div>
+    <div class="it"><span class="ic"></span>剧集<span class="n">62</span></div>
+    <div class="it"><span class="ic"></span>合集<span class="n">18</span></div>
+    <div class="s1">分类</div>
+    <div class="it"><span class="ic"></span>动作<span class="n">128</span></div>
+    <div class="it"><span class="ic"></span>剧情<span class="n">96</span></div>
+    <div class="side-foot foot">
+      <div class="it"><span class="ic"></span>设置</div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="top">
+      <div class="search">搜索标题、演员…</div>
+      <div class="wins">—&nbsp;&nbsp;□&nbsp;&nbsp;✕</div>
+    </div>
+    <div class="scroll">
+      <div class="h1">电影<small>485</small></div>
+      <div class="grid" id="grid"></div>
+    </div>
+    <div class="player">
+      <div class="pbtn"></div>
+      <div class="info"><b>俄罗斯之恋</b> · 1963</div>
+      <div class="track"><i></i></div>
+      <div class="tm">01:12:04 / 01:55:20</div>
+    </div>
+  </div>
+</div>
+
+<div class="panelrow">
+  <div class="box">
+    <h2>暗色 · 中性底 + 铜金</h2>
+    <table>
+      <tr><td class="k">海报墙底</td><td class="v">#0F0F0F</td></tr>
+      <tr><td class="k">页面 / 侧栏</td><td class="v">#161616</td></tr>
+      <tr><td class="k">卡片 / 输入框</td><td class="v">#1D1D1D</td></tr>
+      <tr><td class="k">浮层 / 菜单</td><td class="v">#262626</td></tr>
+      <tr><td class="k">分割线</td><td class="v">#2A2A2A</td></tr>
+      <tr><td class="k">文字一级</td><td class="v">#F0F0F0</td></tr>
+      <tr><td class="k">文字二级</td><td class="v">#A8A8A8</td></tr>
+      <tr><td class="k">文字三级</td><td class="v">#808080</td></tr>
+      <tr><td class="k">强调 · base</td><td class="v">#E8B45F</td></tr>
+      <tr><td class="k">强调 · hover</td><td class="v">#F0C678</td></tr>
+      <tr><td class="k">强调 · press</td><td class="v">#D19E48</td></tr>
+      <tr><td class="k">金底上的文字</td><td class="v">#1A1611</td></tr>
+      <tr><td class="k">卡片描边</td><td class="v">rgba(255,255,255,.09)</td></tr>
+    </table>
+    <div class="sw">
+      <div><b style="background:#0F0F0F"></b><span>0F0F0F</span></div>
+      <div><b style="background:#161616"></b><span>161616</span></div>
+      <div><b style="background:#1D1D1D"></b><span>1D1D1D</span></div>
+      <div><b style="background:#262626"></b><span>262626</span></div>
+      <div><b style="background:#E8B45F"></b><span>E8B45F</span></div>
+      <div><b style="background:#D19E48"></b><span>D19E48</span></div>
+    </div>
+  </div>
+
+  <div class="box">
+    <h2>实测对比度</h2>
+    <table>
+      <tr><td class="k">文字一级 / 页面底</td><td class="v ok">15.9 : 1</td></tr>
+      <tr><td class="k">文字二级 / 页面底</td><td class="v ok">7.6 : 1</td></tr>
+      <tr><td class="k">文字三级 / 页面底</td><td class="v ok">4.6 : 1</td></tr>
+      <tr><td class="k">铜金 / 页面底</td><td class="v ok">9.6 : 1</td></tr>
+      <tr><td class="k">铜金 / 海报墙底</td><td class="v ok">10.2 : 1</td></tr>
+      <tr><td class="k">铜金 hover / 页面底</td><td class="v ok">11.3 : 1</td></tr>
+      <tr><td class="k">铜金 press / 页面底</td><td class="v ok">7.5 : 1</td></tr>
+      <tr><td class="k">深字 #1A1611 / 铜金底</td><td class="v ok">9.5 : 1</td></tr>
+      <tr><td class="k">白字 / 铜金底</td><td class="v no">1.9 : 1 ✕</td></tr>
+      <tr><td class="k">层级：墙 → 页</td><td class="v">ΔL ≈ 3</td></tr>
+      <tr><td class="k">层级：页 → 卡</td><td class="v">ΔL ≈ 4</td></tr>
+      <tr><td class="k">层级：卡 → 浮层</td><td class="v">ΔL ≈ 6</td></tr>
+    </table>
+    <div style="font-size:10.5px;line-height:1.7;color:#9d9587;margin-top:10px">
+      铜金只出现在四处：侧栏选中条、选中海报描边、观看进度、播放键。<br>
+      金底永远配深字，白字在金上是 1.9，会糊。
+    </div>
+  </div>
+</div>
+
+<script>
+const P = [
+  ["russia","俄罗斯之恋","1963",0],
+  ["live","你死我活","1973",62],
+  ["never","巡弋飞弹","1983",0],
+  ["moonraker","太空城","1979",0],
+  ["majesty","女王密使","1969",28],
+  ["spectre","幽灵党","2015",0],
+  ["die","择日而亡","2002",0],
+  ["quantum","大破量子危机","2008",0],
+  ["octopussy","八爪女","1983",0],
+];
+
+function card(p, i) {
+  const [src, nm, yr, prog] = p;
+  const sel = i === 2 ? ' sel' : '';
+  return `<div class="card${sel}">
+    <div class="ph">
+      <img src="posters/${src}.jpg" alt="">
+      ${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ''}
+    </div>
+    <div class="nm">${nm}</div>
+    <div class="yr">${yr}</div>
+  </div>`;
+}
+function hold(name) {
+  return `<div class="card">
+    <div class="ph"><div class="phold">${name[0]}</div></div>
+    <div class="nm">${name}</div>
+    <div class="yr">2024</div>
+  </div>`;
+}
+
+const html = P.map(card).join('') + hold("未刮削影片") + hold("无封面") + hold("待入库");
+document.getElementById('grid').innerHTML = html;
+</script>
+</body>
+</html>

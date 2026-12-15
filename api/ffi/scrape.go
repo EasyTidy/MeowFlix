@@ -32,6 +32,9 @@ type scrapeProgress struct {
 	Current string `json:"current,omitempty"`
 	Error   string `json:"error,omitempty"`
 	DB      string `json:"db,omitempty"`
+	// Scan phase: directories read, and folders with no videos below them.
+	Dirs      int `json:"dirs,omitempty"`
+	EmptyDirs int `json:"empty_dirs,omitempty"`
 }
 
 var (
@@ -234,6 +237,12 @@ func scrapeStart(cfgArg string, ov tmdbOverride) C.int {
 					scrapeState.Total, scrapeState.Done = p.Total, p.Done
 					scrapeState.Matched, scrapeState.Failed = p.Matched, p.Failed
 					scrapeState.Current = p.Current
+					if p.Dirs > 0 {
+						scrapeState.Dirs = p.Dirs
+					}
+					if p.EmptyDirs > 0 {
+						scrapeState.EmptyDirs = p.EmptyDirs
+					}
 					scrapeMu.Unlock()
 					emitScrape(false)
 				},
@@ -477,6 +486,7 @@ func MeowflixScrapeMatch(cfgPath *C.char, itemID C.longlong, tmdbID C.longlong) 
 		NFO:       kvBool(kv, "scrape.write_nfo", cfg.Scrape.WriteNFO),
 		Images:    kvBool(kv, "scrape.download_images", cfg.Scrape.DownloadImages),
 		ImageBase: tmdb.ImageBase,
+		Overwrite: true, // a new match must replace the old artwork
 		Proxy:     tmdb.Proxy,
 	})
 	switch it.Kind {
@@ -486,14 +496,30 @@ func MeowflixScrapeMatch(cfgPath *C.char, itemID C.longlong, tmdbID C.longlong) 
 			setErr(err)
 			return 1
 		}
+		// Carry every field the detail response has: the old update left the
+		// year, logo, cast and collection at zero and marked the collection as
+		// checked, so the backfill never repaired them.
+		var collectionID int64
+		var collectionName, collectionPoster, collectionBackdrop string
+		if c := mv.Collection; c != nil && c.ID > 0 {
+			collectionID, collectionName = c.ID, c.Name
+			collectionPoster, collectionBackdrop = c.PosterPath, c.BackdropPath
+		}
 		err = store.UpdateMatch(it.ID, scrape.MatchUpdate{
-			Title: mv.Title, Overview: mv.Overview, Poster: mv.PosterPath, Backdrop: mv.Backdrop,
+			Title: mv.Title, Year: scrape.YearOf(mv.Release), Overview: mv.Overview,
+			Poster: mv.PosterPath, Backdrop: mv.Backdrop, Logo: mv.Logo,
+			CollectionID: collectionID, CollectionName: collectionName,
+			CollectionPoster: collectionPoster, CollectionBackdrop: collectionBackdrop,
 			Rating: mv.Rating, Runtime: mv.Runtime, Genres: scrape.GenreNames(mv.Genres),
+			People: scrape.PeopleFromCredits(mv.Credits),
 			TMDBID: int64(tmdbID), State: scrape.MatchManual, Score: 1,
 		})
 		if err == nil {
-			it.Title, it.Overview, it.Poster, it.Backdrop = mv.Title, mv.Overview, mv.PosterPath, mv.Backdrop
+			it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = mv.Title, mv.Overview, mv.PosterPath, mv.Backdrop, mv.Logo
 			it.Rating, it.Runtime, it.Genres = mv.Rating, mv.Runtime, scrape.GenreNames(mv.Genres)
+			it.People = scrape.PeopleFromCredits(mv.Credits)
+			it.Year = scrape.YearOf(mv.Release)
+			it.CollectionID, it.CollectionName = collectionID, collectionName
 			it.State, it.TMDBID = scrape.MatchManual, int64(tmdbID)
 			exporter.Export(ctx, []*scrape.Item{it}, nil)
 		}
@@ -505,15 +531,20 @@ func MeowflixScrapeMatch(cfgPath *C.char, itemID C.longlong, tmdbID C.longlong) 
 		}
 		genres := scrape.GenreNames(tv.Genres)
 		err = store.UpdateMatch(it.ID, scrape.MatchUpdate{
-			Title: tv.Name, Overview: tv.Overview, Poster: tv.PosterPath, Backdrop: tv.Backdrop,
-			Rating: tv.Rating, Genres: genres, TMDBID: int64(tmdbID), State: scrape.MatchManual, Score: 1,
+			Title: tv.Name, Year: scrape.YearOf(tv.FirstAir), EndYear: scrape.YearOf(tv.LastAir),
+			Status: tv.Status, Overview: tv.Overview, Poster: tv.PosterPath, Backdrop: tv.Backdrop, Logo: tv.Logo,
+			Rating: tv.Rating, Genres: genres, People: scrape.PeopleFromCredits(tv.Credits),
+			TMDBID: int64(tmdbID), State: scrape.MatchManual, Score: 1,
 		})
 		if err == nil {
 			err = store.UpdateSeriesEpisodes(it.Key, genres, scrape.MatchManual, 1)
 		}
 		if err == nil {
-			it.Title, it.Overview, it.Poster, it.Backdrop = tv.Name, tv.Overview, tv.PosterPath, tv.Backdrop
-			it.Rating, it.Genres, it.State, it.TMDBID = tv.Rating, genres, scrape.MatchManual, int64(tmdbID)
+			it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = tv.Name, tv.Overview, tv.PosterPath, tv.Backdrop, tv.Logo
+			it.Year, it.EndYear, it.Status = scrape.YearOf(tv.FirstAir), scrape.YearOf(tv.LastAir), tv.Status
+			it.Rating, it.Genres = tv.Rating, genres
+			it.People = scrape.PeopleFromCredits(tv.Credits)
+			it.State, it.TMDBID = scrape.MatchManual, int64(tmdbID)
 			exporter.Export(ctx, []*scrape.Item{it}, nil)
 		}
 	default:

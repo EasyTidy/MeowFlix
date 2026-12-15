@@ -25,16 +25,19 @@ func (d *Daemon) configureUI(c config.UIConfig) {
 	d.setNote("ui", i18n.Msg{})
 	switch {
 	case !c.Enabled:
-		d.publish(i18n.M("设置页已关闭（配置 ui.enabled: false）"))
+		d.publish(i18n.M(i18n.KeyDaemonUIDisabled))
 		return
 	case d.uiSrv != nil:
+		// The listener is unchanged, but ui.shell may have: refresh the
+		// instance record so a later double-click launches the new shell.
+		d.publish(i18n.Msg{})
 		return
 	}
 	srv, err := ui.Start(c.Listen, d, d.auth, d.log)
 	if err != nil {
 		d.log.Error("settings page unavailable", slog.String("err", err.Error()))
-		d.setNote("ui", i18n.M("设置页启动失败：%s", err))
-		d.publish(i18n.M("设置页启动失败：%s", err))
+		d.setNote("ui", i18n.M(i18n.KeyDaemonUIStartFailed, err))
+		d.publish(i18n.M(i18n.KeyDaemonUIStartFailed, err))
 		return
 	}
 	d.uiListen = c.Listen
@@ -48,11 +51,18 @@ func (d *Daemon) configureUI(c config.UIConfig) {
 // (internal/instance). uiErr explains a missing settings page. A record of
 // another live daemon on the same config is left alone.
 func (d *Daemon) publish(uiErr i18n.Msg) {
+	shell := ""
+	if d.shell != nil {
+		shell = d.shell.UI.Shell
+	}
 	rec := instance.Record{
 		PID:     os.Getpid(),
 		UIError: uiErr.In(i18n.Default()),
 		Config:  d.opts.ConfigPath,
 		Started: d.started,
+		Version: d.opts.Build.Version,
+		Shell:   shell,
+		Exe:     d.executable(),
 	}
 	if d.uiSrv != nil {
 		rec.URL, rec.Key = d.uiSrv.URL(), d.auth.Key()
@@ -80,43 +90,61 @@ func (d *Daemon) configureTray(c config.TrayConfig) {
 	}
 	d.mu.Lock()
 	running := d.trayT
+	starting := d.trayStarting
 	d.mu.Unlock()
 	if running != nil {
 		running.SetIcon(c.IconStyle()) // the only setting left that can differ
 		return
 	}
-	t, err := tray.Start(tray.Options{
-		Tooltip:         "MeowFlix",
-		Icon:            c.IconStyle(),
-		OnOpenSettings:  d.openSettings,
-		OnCheckUpdate:   func() { _, _ = d.CheckUpdate(d.ctx) },
-		OnInstallUpdate: func() { _ = d.InstallUpdate(d.ctx) },
-		OnReload:        d.Reload,
-		OnOpenLog:       d.openLog,
-		OnQuit:          d.Quit,
-	})
-	switch {
-	case errors.Is(err, tray.ErrUnsupported):
-		d.log.Debug("tray icon not supported on this platform")
-		return
-	case errors.Is(err, tray.ErrRestartRequired):
-		d.setNote("tray", i18n.M("托盘图标将在程序重启后显示。"))
-		return
-	case err != nil:
-		d.log.Warn("tray icon unavailable", slog.String("err", err.Error()))
-		return
+	if starting {
+		return // a background start is already under way
 	}
-	d.setStatus(func() { d.trayT = t })
-	d.setNote("tray", i18n.Msg{})
-	d.refreshTray()
+	d.setStatus(func() { d.trayStarting = true })
+
+	// The systray message loop takes up to ten seconds to come up. Starting it
+	// inline would block the config-save request (and daemon startup) for that
+	// long, which is what made enabling the tray feel like a hang.
+	d.safeGo("tray start", func() {
+		defer d.setStatus(func() { d.trayStarting = false })
+		t, err := tray.Start(tray.Options{
+			Tooltip:         "MeowFlix",
+			Icon:            c.IconStyle(),
+			OnOpenSettings:  d.openSettings,
+			OnCheckUpdate:   func() { _, _ = d.CheckUpdate(d.ctx) },
+			OnInstallUpdate: func() { _ = d.InstallUpdate(d.ctx) },
+			OnReload:        d.Reload,
+			OnOpenLog:       d.openLog,
+			OnQuit:          d.Quit,
+		})
+		switch {
+		case errors.Is(err, tray.ErrUnsupported):
+			d.log.Debug("tray icon not supported on this platform")
+			return
+		case errors.Is(err, tray.ErrRestartRequired):
+			d.setNote("tray", i18n.M(i18n.KeyDaemonTrayAfterRestart))
+			return
+		case err != nil:
+			d.log.Warn("tray icon unavailable", slog.String("err", err.Error()))
+			return
+		}
+		// The tray may have been turned off while the message loop was coming
+		// up; close it instead of leaving a stray icon.
+		if cfg := d.config(); cfg == nil || !cfg.Tray.Enabled {
+			t.Close()
+			return
+		}
+		d.setStatus(func() { d.trayT = t })
+		d.setNote("tray", i18n.Msg{})
+		d.refreshTray()
+	})
 }
 
-var trayStateText = map[string]string{
-	"starting":     "启动中",
-	"running":      "运行中",
-	"retrying":     "连接失败，稍后重试",
-	"config_error": "配置有误，请打开设置",
-	"stopped":      "已停止",
+var trayStateText = map[string]i18n.Key{
+	"starting":     i18n.KeyTrayStateStarting,
+	"running":      i18n.KeyTrayStateRunning,
+	"retrying":     i18n.KeyTrayStateConnectFailed,
+	"config_error": i18n.KeyTrayStateConfigError,
+	"stopped":      i18n.KeyTrayStateStopped,
 }
 
 // relabelTray re-translates the tray menu after ui.language changed.
@@ -150,19 +178,33 @@ func (d *Daemon) refreshTray() {
 	upd := d.st.update
 	switch {
 	case d.st.updating:
-		text += i18n.T(lang, " · 正在更新")
+		text += i18n.T(lang, i18n.KeyTrayUpdating)
 	case d.st.pendingRestart:
-		text += i18n.T(lang, " · 更新已安装，空闲时重启")
+		text += i18n.T(lang, i18n.KeyTrayUpdateInstalled)
 	case upd != nil && upd.Available:
-		text += i18n.T(lang, " · 发现新版本 %s", upd.Latest)
+		text += i18n.T(lang, i18n.KeyTrayUpdateAvailable, upd.Latest)
 	case upd != nil:
-		text += i18n.T(lang, " · 已是最新版本")
+		text += i18n.T(lang, i18n.KeyTrayUpToDate)
 	}
 	installable := ""
 	if upd != nil && upd.Installable && !d.st.pendingRestart && !d.st.updating {
 		installable = upd.Latest
 	}
 	d.mu.Unlock()
+	// Background identification is long enough to be worth the tray tooltip;
+	// the settings window's bubble is gone when every window is closed.
+	d.identifyMu.Lock()
+	identifying, idDone, idTotal := d.identifyRunning, d.identifyDone, d.identifyTotal
+	d.identifyMu.Unlock()
+	if identifying {
+		text += i18n.T(lang, i18n.KeyLibraryIdentifying, idDone, idTotal)
+	}
+	d.repairMu.Lock()
+	repairing, repairDone, repairTotal := d.repairRunning, d.repairDone, d.repairTotal
+	d.repairMu.Unlock()
+	if repairing {
+		text += i18n.T(lang, i18n.KeyLibraryRepairing, repairDone, repairTotal)
+	}
 	if t == nil {
 		return
 	}
@@ -180,10 +222,23 @@ func (d *Daemon) openSettings() {
 		d.log.Warn("settings page is not available (disabled by ui.enabled, or failed to start)")
 		return
 	}
-	// Our own window process (WebView2); it asks us for a login link.
-	if exe, err := os.Executable(); err == nil && d.opts.Mode == ModeConsole &&
-		instance.SpawnWindow(exe, d.opts.ConfigPath) == nil {
+	// The Flutter shell is its own process and talks to the loopback API with
+	// the launch key from the instance record; it needs no login link.
+	if d.openUIShell() {
 		return
+	}
+	// Our own window process (WebView2); it asks us for a login link. The
+	// child is put into a kill-on-close job so the tray Quit also closes it.
+	if exe, err := os.Executable(); err == nil && d.opts.Mode == ModeConsole {
+		if pid, err := instance.SpawnWindow(exe, d.opts.ConfigPath); err == nil {
+			d.windowJobMu.Lock()
+			if d.windowJob == nil {
+				d.windowJob = newKillJob(instance.WindowJobName(d.opts.ConfigPath))
+			}
+			d.windowJob.assign(pid)
+			d.windowJobMu.Unlock()
+			return
+		}
 	}
 	if err := ui.OpenApp(srv.LoginURL()); err != nil {
 		d.log.Error("open settings page", slog.String("err", err.Error()))
@@ -228,7 +283,7 @@ func (d *Daemon) scheduledUpdateCheck() {
 	c := d.st.updateCfg
 	d.mu.Unlock()
 	d.configureUpdate(c) // schedule the next one
-	go func() {
+	d.safeGo("update check", func() {
 		ctx, cancel := context.WithTimeout(d.ctx, time.Minute)
 		defer cancel()
 		res, err := d.CheckUpdate(ctx)
@@ -239,19 +294,22 @@ func (d *Daemon) scheduledUpdateCheck() {
 		ictx, icancel := context.WithTimeout(d.ctx, 15*time.Minute)
 		defer icancel()
 		_ = d.InstallUpdate(ictx)
-	}()
+	})
 }
 
 func (d *Daemon) updateOptions() update.Options {
 	d.mu.Lock()
 	c := d.st.updateCfg
 	d.mu.Unlock()
+	buildDate, _ := time.Parse(time.RFC3339, d.opts.Build.Date)
 	return update.Options{
-		Repo:           c.Repo,
-		APIBase:        c.APIBase,
-		Mirror:         c.Mirror,
-		Prerelease:     c.Prerelease,
-		CurrentVersion: d.opts.Build.Version,
+		Repo:             c.Repo,
+		APIBase:          c.APIBase,
+		Mirror:           c.Mirror,
+		Prerelease:       c.Prerelease,
+		CurrentVersion:   d.opts.Build.Version,
+		CurrentBuildDate: buildDate,
+		ExePath:          d.executable(),
 	}
 }
 

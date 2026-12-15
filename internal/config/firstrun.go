@@ -1,0 +1,81 @@
+package config
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+// firstRunConfig is written when the daemon starts without a config file. It
+// is deliberately small: everything it omits inherits [Default] at parse
+// time, and the values it does spell out must not come from the example file
+// (an enabled server with a placeholder address fails validation and would
+// leave the app in config_error on its very first start).
+const firstRunConfig = `# MeowFlix 配置（首次运行自动生成）
+# 其余项沿用内置默认值；在设置页保存后会写成完整配置。
+# 完整注释示例见同目录的 meowflix.example.yaml。
+server:
+  # 首次运行不启用 Emby 投放；在设置页填写服务器地址与账号后再打开。
+  enabled: false
+
+ui:
+  theme: dark_gold          # 界面风格：dark_gold 石墨色（默认）
+  listen: 127.0.0.1:18096   # 设置页只监听本机回环地址
+  language: auto            # auto 跟随系统 | zh 中文 | en English
+
+nav:
+  position: top             # 顶部导航（默认）
+
+library:
+  top_fade: true            # 顶部渐变（默认开启）
+`
+
+// devFirstRunConfig is the equivalent for an isolated development build: its
+// own settings port and logo, and no auto-update that could replace it with a
+// release.
+const devFirstRunConfig = `# MeowFlix 开发配置（首次运行自动生成）
+# 与正式安装隔离：独立端口、独立图标、不自动更新。
+server:
+  enabled: false
+
+ui:
+  theme: dark_gold
+  listen: 127.0.0.1:18197   # 开发实例专用端口
+  language: auto
+
+nav:
+  position: top
+
+library:
+  top_fade: true
+
+tray:
+  icon: dev                 # 开发版图标
+
+update:
+  enabled: false
+`
+
+// EnsureFile writes a first-run config to path when the file does not exist.
+// An existing file is never touched. Callers log and continue with the
+// built-in defaults when the write fails (for example a read-only install
+// directory); the settings page can still repair the app in that case.
+func EnsureFile(path string) error { return ensure(path, firstRunConfig) }
+
+// EnsureDevFile is EnsureFile with the isolated development defaults.
+func EnsureDevFile(path string) error { return ensure(path, devFirstRunConfig) }
+
+func ensure(path, content string) error {
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return writeFileAtomic(path, []byte(content))
+}

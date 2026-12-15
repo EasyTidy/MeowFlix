@@ -1,0 +1,21 @@
+{
+  "api_level": 1,
+  "build_date": "",
+  "commit": "",
+  "config_path": "",
+  "connected": false,
+  "icon": "default",
+  "image_cache": true,
+  "image_cache_days": 30,
+  "language": "zh",
+  "local": false,
+  "nav": "top",
+  "pending_reload": false,
+  "pending_restart": false,
+  "playing": false,
+  "state": "running",
+  "theme": "dark_gold",
+  "top_fade": false,
+  "updating": false,
+  "version": "1.2.3"
+}

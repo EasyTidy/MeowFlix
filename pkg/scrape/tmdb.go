@@ -26,8 +26,8 @@ type TMDBOptions struct {
 	ImageBase string // empty = DefaultTMDBImages
 	Language  string // e.g. zh-CN; empty = en-US
 	Client    *http.Client
-	// Delay between requests; empty/zero = 250ms. TMDB tolerates more, but
-	// scans are background work and should stay polite.
+	// Delay between requests; empty/zero = 100ms (about 10 req/s). TMDB allows
+	// far more, but scans stay polite; 429/5xx are retried with backoff.
 	Delay time.Duration
 	// Proxy selects the outbound proxy; zero value follows the system proxy.
 	Proxy ProxyConfig
@@ -59,7 +59,7 @@ func NewTMDB(o TMDBOptions) (*TMDB, error) {
 		t.hc = newHTTPClient(12*time.Second, proxyFuncFor(o.Proxy))
 	}
 	if t.delay <= 0 {
-		t.delay = 250 * time.Millisecond
+		t.delay = 100 * time.Millisecond
 	}
 	return t, nil
 }
@@ -121,6 +121,57 @@ type Genre struct {
 	Name string `json:"name"`
 }
 
+// Image is one TMDB image entry (logos and similar).
+type Image struct {
+	FilePath    string  `json:"file_path"`
+	ISO6391     string  `json:"iso_639_1"`
+	VoteAverage float64 `json:"vote_average"`
+	VoteCount   int     `json:"vote_count"`
+	Width       int     `json:"width"`
+	Height      int     `json:"height"`
+}
+
+// CreditPerson is one cast or crew member in a credits response.
+type CreditPerson struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Character   string `json:"character"`
+	Job         string `json:"job"`
+	ProfilePath string `json:"profile_path"`
+	Order       int    `json:"order"`
+}
+
+// Credits is the appended credits block of a detail response.
+type Credits struct {
+	Cast []CreditPerson `json:"cast"`
+	Crew []CreditPerson `json:"crew"`
+}
+
+// Images is the appended images block of a detail response.
+type Images struct {
+	Logos     []Image `json:"logos"`
+	Posters   []Image `json:"posters"`
+	Backdrops []Image `json:"backdrops"`
+}
+
+// ReleaseDates is the appended release_dates block (movie certifications).
+type ReleaseDates struct {
+	Results []struct {
+		ISO   string `json:"iso_3166_1"`
+		Dates []struct {
+			Certification string `json:"certification"`
+		} `json:"release_dates"`
+	} `json:"results"`
+}
+
+// ContentRatings is the appended content_ratings block (TV certifications).
+type ContentRatings struct {
+	Results []struct {
+		ISO    string `json:"iso_3166_1"`
+		Rating string `json:"rating"`
+	} `json:"results"`
+}
+
 // MovieDetail is the subset of /movie/{id} we store.
 type MovieDetail struct {
 	ID         int64   `json:"id"`
@@ -128,10 +179,28 @@ type MovieDetail struct {
 	Overview   string  `json:"overview"`
 	PosterPath string  `json:"poster_path"`
 	Backdrop   string  `json:"backdrop_path"`
+	Logo       string  `json:"-"`
 	Runtime    int     `json:"runtime"`
 	Rating     float64 `json:"vote_average"`
 	Release    string  `json:"release_date"`
 	Genres     []Genre `json:"genres"`
+	Images     Images  `json:"images"`
+	Credits    Credits `json:"credits"`
+	// ReleaseDates carries the regional certifications; Certification is the
+	// picked US value.
+	ReleaseDates  ReleaseDates `json:"release_dates"`
+	Certification string       `json:"-"`
+	// Collection is the franchise the movie belongs to (nil for stand-alone
+	// films). TMDB always includes it in movie details.
+	Collection *CollectionRef `json:"belongs_to_collection"`
+}
+
+// CollectionRef is the subset of TMDB's belongs_to_collection we keep.
+type CollectionRef struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	PosterPath   string `json:"poster_path"`
+	BackdropPath string `json:"backdrop_path"`
 }
 
 // TVDetail is the subset of /tv/{id} we store.
@@ -141,9 +210,18 @@ type TVDetail struct {
 	Overview   string  `json:"overview"`
 	PosterPath string  `json:"poster_path"`
 	Backdrop   string  `json:"backdrop_path"`
+	Logo       string  `json:"-"`
 	Rating     float64 `json:"vote_average"`
 	FirstAir   string  `json:"first_air_date"`
+	LastAir    string  `json:"last_air_date"`
+	Status     string  `json:"status"`
 	Genres     []Genre `json:"genres"`
+	Images     Images  `json:"images"`
+	Credits    Credits `json:"credits"`
+	// ContentRatings carries the regional TV ratings; Certification is the
+	// picked US value.
+	ContentRatings ContentRatings `json:"content_ratings"`
+	Certification  string         `json:"-"`
 }
 
 // EpisodeInfo is one episode of a season.
@@ -159,15 +237,28 @@ type EpisodeInfo struct {
 
 // SearchMovie queries movies by title and optional year.
 func (t *TMDB) SearchMovie(ctx context.Context, query string, year int) ([]SearchResult, error) {
-	q := url.Values{"query": {query}, "include_adult": {"false"}, "language": {t.language}}
+	return t.searchMovie(ctx, query, year, t.language)
+}
+
+// SearchMovieEnglish is SearchMovie with en-US titles, used as a fallback for
+// release names that only carry the English title.
+func (t *TMDB) SearchMovieEnglish(ctx context.Context, query string, year int) ([]SearchResult, error) {
+	return t.searchMovie(ctx, query, year, "en-US")
+}
+
+func (t *TMDB) searchMovie(ctx context.Context, query string, year int, lang string) ([]SearchResult, error) {
+	q := url.Values{"query": {query}, "include_adult": {"false"}, "language": {lang}}
 	if year > 0 {
-		q.Set("year", strconv.Itoa(year))
+		// primary_release_year is what TMDB actually filters on; the older
+		// "year" parameter was ignored by the mirror this project uses, so
+		// wrong-year titles flooded the results.
+		q.Set("primary_release_year", strconv.Itoa(year))
 	}
 	hits, err := t.search(ctx, "/search/movie", q)
 	if err == nil && len(hits) == 0 && year > 0 {
 		// A wrong year (e.g. a season-pack folder year) filters out the
 		// right title; retry without it and let the scorer weigh the year.
-		q.Del("year")
+		q.Del("primary_release_year")
 		return t.search(ctx, "/search/movie", q)
 	}
 	return hits, err
@@ -175,7 +266,16 @@ func (t *TMDB) SearchMovie(ctx context.Context, query string, year int) ([]Searc
 
 // SearchTV queries series by name and optional first-air year.
 func (t *TMDB) SearchTV(ctx context.Context, query string, year int) ([]SearchResult, error) {
-	q := url.Values{"query": {query}, "include_adult": {"false"}, "language": {t.language}}
+	return t.searchTV(ctx, query, year, t.language)
+}
+
+// SearchTVEnglish is SearchTV with en-US names.
+func (t *TMDB) SearchTVEnglish(ctx context.Context, query string, year int) ([]SearchResult, error) {
+	return t.searchTV(ctx, query, year, "en-US")
+}
+
+func (t *TMDB) searchTV(ctx context.Context, query string, year int, lang string) ([]SearchResult, error) {
+	q := url.Values{"query": {query}, "include_adult": {"false"}, "language": {lang}}
 	if year > 0 {
 		q.Set("first_air_date_year", strconv.Itoa(year))
 	}
@@ -200,18 +300,22 @@ func (t *TMDB) search(ctx context.Context, path string, q url.Values) ([]SearchR
 // Movie loads movie details.
 func (t *TMDB) Movie(ctx context.Context, id int64) (*MovieDetail, error) {
 	var out MovieDetail
-	if err := t.get(ctx, fmt.Sprintf("/movie/%d", id), t.langOnly(), &out); err != nil {
+	if err := t.get(ctx, fmt.Sprintf("/movie/%d", id), t.detailQuery("release_dates"), &out); err != nil {
 		return nil, err
 	}
+	out.Logo = pickLogo(out.Images.Logos, t.language)
+	out.Certification = pickMovieCertification(out.ReleaseDates)
 	return &out, nil
 }
 
 // TV loads series details.
 func (t *TMDB) TV(ctx context.Context, id int64) (*TVDetail, error) {
 	var out TVDetail
-	if err := t.get(ctx, fmt.Sprintf("/tv/%d", id), t.langOnly(), &out); err != nil {
+	if err := t.get(ctx, fmt.Sprintf("/tv/%d", id), t.detailQuery("content_ratings"), &out); err != nil {
 		return nil, err
 	}
+	out.Logo = pickLogo(out.Images.Logos, t.language)
+	out.Certification = pickTVCertification(out.ContentRatings)
 	return &out, nil
 }
 
@@ -227,6 +331,80 @@ func (t *TMDB) Season(ctx context.Context, tvID int64, season int) ([]EpisodeInf
 }
 
 func (t *TMDB) langOnly() url.Values { return url.Values{"language": {t.language}} }
+
+// detailQuery asks for the title logos plus one extra block (release_dates
+// for movies, content_ratings for TV).
+func (t *TMDB) detailQuery(extra string) url.Values {
+	q := t.langOnly()
+	q.Set("append_to_response", "images,credits,"+extra)
+	lang := strings.ToLower(t.language)
+	if i := strings.IndexAny(lang, "-_"); i > 0 {
+		lang = lang[:i]
+	}
+	inc := lang
+	if lang != "en" {
+		inc += ",en"
+	}
+	inc += ",null"
+	q.Set("include_image_language", inc)
+	return q
+}
+
+// pickMovieCertification returns the first non-empty US certification.
+func pickMovieCertification(rd ReleaseDates) string {
+	for _, region := range rd.Results {
+		if region.ISO != "US" {
+			continue
+		}
+		for _, d := range region.Dates {
+			if d.Certification != "" {
+				return d.Certification
+			}
+		}
+	}
+	return ""
+}
+
+// pickTVCertification returns the US TV rating.
+func pickTVCertification(cr ContentRatings) string {
+	for _, region := range cr.Results {
+		if region.ISO == "US" && region.Rating != "" {
+			return region.Rating
+		}
+	}
+	return ""
+}
+
+// pickLogo chooses a title logo, preferring the configured language, then
+// English, then textless artwork, and transparent PNGs over JPGs.
+func pickLogo(logos []Image, language string) string {
+	lang := strings.ToLower(language)
+	if i := strings.IndexAny(lang, "-_"); i > 0 {
+		lang = lang[:i]
+	}
+	best, bestScore := "", -1.0
+	for _, l := range logos {
+		if l.FilePath == "" {
+			continue
+		}
+		score := l.VoteAverage*10 + float64(l.VoteCount)/100
+		switch strings.ToLower(l.ISO6391) {
+		case lang:
+			score += 1000
+		case "en":
+			score += 500
+		case "":
+			score += 200
+		}
+		if strings.HasSuffix(strings.ToLower(l.FilePath), ".png") {
+			score += 50
+		}
+		if score > bestScore {
+			best, bestScore = l.FilePath, score
+		}
+	}
+	return best
+}
 
 // get performs a rate-limited GET with retries for 429 and 5xx.
 func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) error {
@@ -250,7 +428,7 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
-			return err
+			return t.safeErr(err, path)
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "MeowFlix-scraper")
@@ -259,13 +437,12 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 		}
 		resp, err := t.hc.Do(req)
 		if err != nil {
-			lastErr = err
+			lastErr = t.safeErr(err, path)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// Network failures (unreachable TMDB, bad proxy) tend to repeat;
-			// try once more and then surface the error quickly instead of
-			// making every scan hang for a minute per request.
+			// Network failures (unreachable TMDB, bad proxy) repeat for every
+			// request; try once more then surface the error quickly.
 			netFails++
 			if netFails >= 2 {
 				break
@@ -282,14 +459,19 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 			return nil
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 			lastErr = fmt.Errorf("scrape: TMDB %s: %s", path, resp.Status)
-			if attempt >= 3 {
-				break
+			if attempt == 3 {
+				break // no point sleeping after the last try
 			}
 			wait := time.Duration(attempt) * time.Second
 			if ra := resp.Header.Get("Retry-After"); ra != "" {
 				if secs, err := strconv.Atoi(ra); err == nil {
 					wait = time.Duration(secs) * time.Second
 				}
+			}
+			// A malicious or misconfigured server must not stall a scan for
+			// hours through Retry-After.
+			if wait > time.Minute {
+				wait = time.Minute
 			}
 			select {
 			case <-ctx.Done():
@@ -307,20 +489,36 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 	return lastErr
 }
 
+// safeErr strips the request URL (which carries api_key) from transport
+// errors; those strings are shown in the identify dialog and stored in run
+// records.
+func (t *TMDB) safeErr(err error, path string) error {
+	if ue, ok := err.(*url.Error); ok {
+		err = ue.Err
+	}
+	msg := err.Error()
+	if t.key != "" {
+		msg = strings.ReplaceAll(msg, t.key, "***")
+	}
+	return fmt.Errorf("scrape: TMDB %s: %s", path, msg)
+}
+
+// wait paces requests. The lock is held across the sleep so concurrent
+// workers queue up instead of all observing the same "next" deadline and
+// firing together.
 func (t *TMDB) wait(ctx context.Context) error {
 	t.mu.Lock()
-	next := t.last.Add(t.delay)
-	t.mu.Unlock()
-	if d := time.Until(next); d > 0 {
+	defer t.mu.Unlock()
+	if d := time.Until(t.last.Add(t.delay)); d > 0 {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(d):
+		case <-timer.C:
 		}
 	}
-	t.mu.Lock()
 	t.last = time.Now()
-	t.mu.Unlock()
 	return nil
 }
 
@@ -343,4 +541,23 @@ func orDefault(s, def string) string {
 		return def
 	}
 	return s
+}
+
+// ExternalIMDB resolves the IMDb id of a TMDB movie or series through
+// /external_ids. mediaType is "movie" or "tv"; an empty result means TMDB has
+// no IMDb id for the item.
+func (t *TMDB) ExternalIMDB(ctx context.Context, mediaType string, tmdbID int64) (string, error) {
+	if tmdbID <= 0 {
+		return "", nil
+	}
+	if mediaType != "movie" {
+		mediaType = "tv"
+	}
+	var doc struct {
+		ImdbID string `json:"imdb_id"`
+	}
+	if err := t.get(ctx, fmt.Sprintf("/%s/%d/external_ids", mediaType, tmdbID), nil, &doc); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(doc.ImdbID), nil
 }

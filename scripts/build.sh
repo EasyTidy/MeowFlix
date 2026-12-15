@@ -25,14 +25,23 @@ LDFLAGS="-s -w \
   -X main.commit=${COMMIT} \
   -X main.buildDate=${BUILD_DATE}"
 
+# Optional: embed the Ed25519 public key that signs SHA256SUMS.txt, so update
+# packages are verified against something other than the mirror serving them.
+if [ -n "${UPDATE_PUBLIC_KEY:-}" ]; then
+  LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/internal/update.TrustedPublicKeyHex=${UPDATE_PUBLIC_KEY}"
+fi
+
 build_one() {
   local goos="$1" goarch="$2"
   local ext=""
   [ "$goos" = "windows" ] && ext=".exe"
   local out="${OUT_DIR}/meowflix-${goos}-${goarch}${ext}"
+  local ldflags="$LDFLAGS"
+  # GUI subsystem: daemon/settings/window must never allocate a console.
+  if [ "$goos" = "windows" ]; then ldflags="$LDFLAGS -H=windowsgui"; fi
   echo "==> building ${out} (version=${VERSION})"
   GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
-    go build -trimpath -ldflags "$LDFLAGS" -o "$out" "$PKG"
+    go build -trimpath -ldflags "$ldflags" -o "$out" "$PKG"
 }
 
 case "${1:-host}" in

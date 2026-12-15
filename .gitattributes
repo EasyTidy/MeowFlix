@@ -3,3 +3,10 @@
 # runs on a Linux runner, where core.autocrlf is off, so pin it explicitly.
 *.bat text eol=crlf
 *.ps1 text eol=crlf
+
+# Keep Go sources LF even on a Windows checkout, so gofmt/vet agree with CI.
+*.go text eol=lf
+
+# The bundled agent skill is embedded verbatim and its YAML frontmatter is
+# parsed from the first line, so a CRLF checkout must not rewrite it.
+internal/agentskills/SKILL.md text eol=lf

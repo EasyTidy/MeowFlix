@@ -1,20 +1,138 @@
 name: Release
 
-# Triggered when a version tag is pushed, e.g. `git tag v1.2.3 && git push origin v1.2.3`.
+# Triggered when a version tag is pushed, e.g.
+# `git tag v1.7.0.20261213 && git push origin v1.7.0.20261213`
+# (three version parts + the YYYYMMDD build date).
 on:
   push:
     tags:
       - "v*"
 
 permissions:
-  contents: write # needed to create the GitHub Release and upload assets
+  contents: read
 
 jobs:
+  # Gate every release on the test suite: a tag must not publish a build that
+  # does not even compile or whose tests fail.
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go vet -unsafeptr=false ./...
+      - run: go test -count=1 ./...
+
+  # ---------------------------------------------------------------------------
+  # Flutter desktop shell. Flutter cannot cross-compile, so each target is
+  # built on a native runner and uploaded as ui-<goos>-<goarch>.tar.gz.
+  # `flutter-arch` is the SDK architecture, not the package one: Flutter
+  # publishes no arm64 SDK for Windows or Linux, so those runners use x64.
+  # Windows ARM64 reuses the x64 shell (Windows emulates it); the Linux ARM64
+  # package carries no shell and falls back to the embedded page. macOS is
+  # built for Apple Silicon only, and the Intel package has no shell either.
+  # ---------------------------------------------------------------------------
+  flutter:
+    name: Flutter (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, goos: windows, goarch: amd64, flutter-arch: x64 }
+          - { os: ubuntu-latest, goos: linux, goarch: amd64, flutter-arch: x64 }
+          - { os: macos-latest, goos: darwin, goarch: arm64, flutter-arch: arm64 }
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Linux build dependencies
+        if: matrix.goos == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      # Read the pin ourselves: flutter-action's `flutter-version-file` goes
+      # through yq and falls back to `any` when yq is unavailable on the
+      # runner. `any` then resolves to null for an architecture with no
+      # matching release, which is exactly the ARM-runner failure.
+      - name: Read Flutter version
+        id: flutter_version
+        shell: bash
+        run: |
+          version=$(tr -d '\r\n ' < "$GITHUB_WORKSPACE/app/.flutter-version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ steps.flutter_version.outputs.version }}
+          architecture: ${{ matrix.flutter-arch }}
+          cache: true
+
+      # A tag must not publish Dart that does not analyze or whose tests fail;
+      # ci.yml only runs on main/PR, so the release workflow gates itself.
+      - name: Analyze and test
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Build shell
+        shell: bash
+        working-directory: app
+        run: |
+          case "${{ matrix.goos }}" in
+            windows) flutter build windows --release ;;
+            linux)   flutter build linux --release ;;
+            darwin)  flutter build macos --release ;;
+          esac
+
+      - name: Stage ui-<tag>/
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          UI="stage/ui-${TAG}"
+          mkdir -p "$UI"
+          case "$GOOS" in
+            windows)
+              cp -r app/build/windows/x64/runner/Release/. "$UI/"
+              ;;
+            linux)
+              cp -r app/build/linux/*/release/bundle/. "$UI/"
+              ;;
+            darwin)
+              cp -R "app/build/macos/Build/Products/Release/meowflix_ui.app" "$UI/"
+              ;;
+          esac
+          # upload-artifact does not preserve the executable bit or symlinks
+          # (its README says so). Ship a tar so the modes and the macOS
+          # framework links survive the artifact hop.
+          tar -C stage -czf "ui-${GOOS}-${GOARCH}.tar.gz" "ui-${TAG}"
+          ls -la "$UI" "ui-${GOOS}-${GOARCH}.tar.gz"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ui-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ui-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
+          retention-days: 1
+
   # ---------------------------------------------------------------------------
   # Pure-Go binaries: cross-compiled for every OS/arch on a single runner
   # (CGO disabled, so no per-platform toolchain needed).
   # ---------------------------------------------------------------------------
   binaries:
+    needs: [test, flutter]
     name: Binaries (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ubuntu-latest
     strategy:
@@ -36,26 +154,55 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # One artifact per Flutter build; its content is ui-<tag>/.
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: ui-*
+          path: ui
+
       - name: Build binary
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
           VERSION: ${{ github.ref_name }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
         run: |
-          COMMIT=$(git rev-parse --short HEAD)
-          BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          LDFLAGS="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}"
-          OUT="meowflix${{ matrix.ext }}"
-          go build -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/meowflix
+          # Reuse the one build script so release builds carry the same flags
+          # as local ones (notably -H=windowsgui for the console-less daemon).
+          # Run it through bash as well: the exec bit is set in git, but this
+          # keeps a checkout that loses file modes from failing the release.
+          bash scripts/build.sh
+          cp "dist/meowflix-${GOOS}-${GOARCH}${{ matrix.ext }}" "meowflix${{ matrix.ext }}"
 
       - name: Package
         id: pkg
+        env:
+          TAG: ${{ github.ref_name }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: |
-          NAME="meowflix_${{ github.ref_name }}_${{ matrix.goos }}_${{ matrix.goarch }}"
+          set -euo pipefail
+          NAME="meowflix_${TAG}_${GOOS}_${GOARCH}"
           STAGE="stage/${NAME}"
           mkdir -p "$STAGE"
           cp "meowflix${{ matrix.ext }}" "$STAGE/"
+          # The Flutter shell built by the `flutter` job, when this target has
+          # one. Windows ARM64 reuses the x64 build (emulated by Windows).
+          # Flutter publishes no Linux arm64 SDK, so linux/arm64 has no shell
+          # and falls back to the embedded page, like macOS/Intel.
+          UI_ART="ui-${GOOS}-${GOARCH}"
+          case "${GOOS}/${GOARCH}" in
+            windows/arm64) UI_ART="ui-windows-amd64" ;;
+          esac
+          UI_TAR="ui/${UI_ART}/${UI_ART}.tar.gz"
+          if [ -f "$UI_TAR" ]; then
+            # The tar keeps the executable bit and symlinks that the artifact
+            # upload strips.
+            tar -xzf "$UI_TAR" -C "$STAGE"
+          else
+            echo "::warning::no Flutter shell for ${GOOS}/${GOARCH}; this package uses the browser UI"
+          fi
           cp configs/meowflix.example.yaml "$STAGE/"
           cp README.md CHANGELOG.md "$STAGE/"
           # Bundle the platform-relevant autostart assets.
@@ -97,6 +244,7 @@ jobs:
   # ---------------------------------------------------------------------------
   ffi:
     name: FFI (${{ matrix.os }})
+    needs: test
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -185,8 +333,11 @@ jobs:
           unzip -q "dl/${NAME}.zip" -d stage
           SRC="$PWD/stage/${NAME}"
           cp internal/tray/icons/classic.ico "$SRC/meowflix.ico"
-          # VIProductVersion needs exactly four numeric parts: v1.0.2.0725 -> 1.0.2.725
-          NUMVER=$(echo "${TAG#v}" | sed 's/[-+].*//' | awk -F. '{for(i=1;i<=4;i++) printf "%s%d", (i>1?".":""), $i+0}')
+          # VIProductVersion takes four 16-bit fields, so the YYYYMMDD build
+          # date cannot be used as-is (20261213 > 65535). Keep the three
+          # version parts and use MMDD for the fourth:
+          # v1.7.0.20261213 -> 1.7.0.1213, a three-part tag -> 1.7.0.0.
+          NUMVER=$(echo "${TAG#v}" | sed 's/[-+].*//' | awk -F. '{p4=$4+0; if (p4>65535) p4=substr($4,5)+0; printf "%s.%s.%s.%d", $1+0, $2+0, $3+0, p4}')
           mkdir -p out
           makensis -INPUTCHARSET UTF8 \
             -DVERSION="$TAG" -DNUMVERSION="$NUMVER" -DARCH="$ARCH" \
@@ -238,10 +389,17 @@ jobs:
           TAG: ${{ github.ref_name }}
           ARCH: ${{ matrix.goarch }}
         run: |
+          set -euo pipefail
           NAME="meowflix_${TAG}_linux_${ARCH}"
           mkdir -p stage out
           tar -xzf "dl/${NAME}.tar.gz" -C stage
           mkdir -p dist/nfpm && cp "stage/${NAME}/meowflix" dist/nfpm/meowflix
+          # The package installs the shell to /usr/lib/meowflix/ui-<tag>/
+          # (migration plan 6.4); nfpm copies the tree as-is.
+          mkdir -p dist/nfpm/ui
+          if [ -d "stage/${NAME}/ui-${TAG}" ]; then
+            cp -R "stage/${NAME}/ui-${TAG}" dist/nfpm/ui/
+          fi
           export PKG_ARCH="$ARCH"
           # dpkg/rpm versions: drop the "v"; "~" marks a pre-release (sorts first).
           export PKG_VERSION=$(echo "${TAG#v}" | tr '-' '~')
@@ -256,7 +414,9 @@ jobs:
           retention-days: 1
 
   # macOS .pkg (pkgbuild/productbuild only exist on macOS). One universal
-  # package: lipo merges the amd64 and arm64 binaries, so users need not pick.
+  # package: lipo merges the amd64 and arm64 daemon binaries. The Flutter shell
+  # inside is Apple Silicon only; postinstall removes it on Intel Macs so the
+  # browser fallback is explicit.
   installer-macos:
     name: Installer (darwin/universal)
     needs: binaries
@@ -283,6 +443,13 @@ jobs:
             "stage/meowflix_${TAG}_darwin_arm64/meowflix"
           lipo -info root/usr/local/bin/meowflix
           chmod 0755 root/usr/local/bin/meowflix
+          # Shell directory from the (universal) macOS Flutter build.
+          for d in stage/meowflix_${TAG}_darwin_*/ui-${TAG}; do
+            [ -d "$d" ] || continue
+            mkdir -p root/usr/local/lib/meowflix
+            cp -R "$d" root/usr/local/lib/meowflix/
+            break
+          done
           cp configs/meowflix.example.yaml README.md CHANGELOG.md LICENSE \
              deploy/launchd/com.easytidy.meowflix.plist \
              packaging/macos/README-macOS.txt \
@@ -312,6 +479,9 @@ jobs:
     name: Publish release
     needs: [binaries, ffi, installer-windows, installer-linux, installer-macos]
     runs-on: ubuntu-latest
+    # Only this job publishes; the build jobs keep the read-only default.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v6
 
@@ -327,6 +497,23 @@ jobs:
             -o -name '*_setup.exe' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg' \) -exec cp {} release/ \;
           (cd release && sha256sum * > SHA256SUMS.txt)
           ls -la release
+
+      # Sign the checksum file so a compromised mirror cannot replace it.
+      # Configure the UPDATE_SIGNING_KEY secret (PEM Ed25519 private key) to
+      # enable; builds without it still verify the checksums only.
+      - name: Sign checksums (optional)
+        env:
+          SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -n "${SIGNING_KEY:-}" ]; then
+            printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/signing_key.pem"
+            openssl pkeyutl -sign -inkey "$RUNNER_TEMP/signing_key.pem" -rawin \
+              -in release/SHA256SUMS.txt | base64 -w0 > release/SHA256SUMS.txt.sig
+            rm -f "$RUNNER_TEMP/signing_key.pem"
+            echo "signed checksums"
+          else
+            echo "UPDATE_SIGNING_KEY not set; skipping signature"
+          fi
 
       - name: Create release
         uses: softprops/action-gh-release@v3

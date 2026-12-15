@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
@@ -51,14 +52,13 @@ func (d *Daemon) InstallAction(ctx context.Context, action, lang string) (string
 }
 
 // joinMsg concatenates sentences, each translated when rendered.
-func joinMsg(parts []string) i18n.Msg {
-	format := ""
+func joinMsg(parts []i18n.Key) i18n.Msg {
+	format := strings.Repeat("%s", len(parts))
 	args := make([]any, len(parts))
 	for i, p := range parts {
-		format += "%s"
 		args[i] = i18n.M(p)
 	}
-	return i18n.M(format, args...)
+	return i18n.M(i18n.Key(format), args...)
 }
 
 func (d *Daemon) installAction(ctx context.Context, action string) (i18n.Msg, error) {
@@ -71,27 +71,27 @@ func (d *Daemon) installAction(ctx context.Context, action string) (i18n.Msg, er
 	switch action {
 	case "autostart-install":
 		if st.Service.Installed {
-			return i18n.Msg{}, i18n.Errorf("已安装 Windows 服务。开机自启和服务二选一，请先卸载服务")
+			return i18n.Msg{}, i18n.Errorf(i18n.KeyStartServiceBothInstalled)
 		}
 		if err := install.InstallAutostart(o); err != nil {
 			return i18n.Msg{}, err
 		}
-		return i18n.M("已添加开机自启：登录 Windows 后在后台自动运行（无控制台窗口）。"), nil
+		return i18n.M(i18n.KeyStartAutostartAdded), nil
 	case "autostart-uninstall":
 		if err := install.UninstallAutostart(o); err != nil {
 			return i18n.Msg{}, err
 		}
-		return i18n.M("已移除开机自启。"), nil
+		return i18n.M(i18n.KeyStartAutostartRemoved), nil
 	case "shortcut-create":
 		if err := install.CreateShortcut(o); err != nil {
 			return i18n.Msg{}, err
 		}
-		return i18n.M("已在桌面创建快捷方式「MeowFlixEmby」：双击打开设置页（未运行时会先启动）。"), nil
+		return i18n.M(i18n.KeyStartShortcutCreated), nil
 	case "shortcut-remove":
 		if err := install.RemoveShortcut(o); err != nil {
 			return i18n.Msg{}, err
 		}
-		return i18n.M("已删除桌面快捷方式。"), nil
+		return i18n.M(i18n.KeyStartShortcutDeleted), nil
 	case "service-install", "service-start":
 		return d.handOverToService(o, st, action == "service-install")
 	case "service-stop", "service-uninstall":
@@ -105,13 +105,13 @@ func (d *Daemon) installAction(ctx context.Context, action string) (i18n.Msg, er
 // reopens the settings page once the service is up.
 func (d *Daemon) handOverToService(o install.Options, st install.Status, installIt bool) (i18n.Msg, error) {
 	if d.IsService() {
-		return i18n.Msg{}, i18n.Errorf("当前已经以 Windows 服务运行")
+		return i18n.Msg{}, i18n.Errorf(i18n.KeyStartServiceAlreadyRunning)
 	}
 	if installIt && st.Service.Installed {
-		return i18n.Msg{}, i18n.Errorf("Windows 服务已安装")
+		return i18n.Msg{}, i18n.Errorf(i18n.KeyStartServiceAlreadyInstalled)
 	}
 	if !installIt && !st.Service.Installed {
-		return i18n.Msg{}, i18n.Errorf("Windows 服务尚未安装")
+		return i18n.Msg{}, i18n.Errorf(i18n.KeyStartServiceNotInstalled)
 	}
 	steps := "start"
 	if installIt {
@@ -119,17 +119,17 @@ func (d *Daemon) handOverToService(o install.Options, st install.Status, install
 	}
 	if err := install.RunElevated(o.Exe, []string{"-service", steps, "-config", o.Config}); err != nil {
 		if errors.Is(err, install.ErrCancelled) {
-			return i18n.Msg{}, i18n.Errorf("已取消：需要管理员权限才能安装或启动服务")
+			return i18n.Msg{}, i18n.Errorf(i18n.KeyStartCancelledAdminStart)
 		}
 		return i18n.Msg{}, err
 	}
-	parts := []string{"Windows 服务已启动。"}
+	parts := []i18n.Key{i18n.KeyStartServiceStarted}
 	if installIt {
-		parts[0] = "已安装并启动 Windows 服务（开机自动运行，无需登录）。"
+		parts[0] = i18n.KeyStartServiceInstalledStarted
 	}
 	if st.Autostart.Installed && st.Autostart.PointsHere {
 		if err := install.UninstallAutostart(o); err == nil {
-			parts = append(parts, "开机自启已移除（与服务二选一）。")
+			parts = append(parts, i18n.KeyStartAutostartRemovedForService)
 		}
 	}
 	// Hand over: the service waits until this process exits.
@@ -141,7 +141,7 @@ func (d *Daemon) handOverToService(o install.Options, st install.Status, install
 		d.log.Info("handing over to the Windows service")
 		d.Quit()
 	}()
-	parts = append(parts, "当前进程即将退出，设置页会在服务就绪后重新打开。")
+	parts = append(parts, i18n.KeyStartExitingForService)
 	return joinMsg(parts), nil
 }
 
@@ -162,9 +162,9 @@ func (d *Daemon) stopService(o install.Options, uninstallIt bool) (i18n.Msg, err
 			}
 		}()
 		if uninstallIt {
-			return i18n.M("服务正在卸载，MeowFlix 即将停止。之后双击 meowflix.exe 可以普通方式运行，或在设置中添加开机自启。"), nil
+			return i18n.M(i18n.KeyStartUninstalling), nil
 		}
-		return i18n.M("服务即将停止，设置页会断开。双击 meowflix.exe 可重新打开（会以普通方式运行）。"), nil
+		return i18n.M(i18n.KeyStartStopping), nil
 	}
 	steps := "stop"
 	if uninstallIt {
@@ -172,12 +172,12 @@ func (d *Daemon) stopService(o install.Options, uninstallIt bool) (i18n.Msg, err
 	}
 	if err := install.RunElevated(o.Exe, []string{"-service", steps, "-config", o.Config}); err != nil {
 		if errors.Is(err, install.ErrCancelled) {
-			return i18n.Msg{}, i18n.Errorf("已取消：需要管理员权限")
+			return i18n.Msg{}, i18n.Errorf(i18n.KeyStartCancelledAdmin)
 		}
 		return i18n.Msg{}, err
 	}
 	if uninstallIt {
-		return i18n.M("Windows 服务已卸载。"), nil
+		return i18n.M(i18n.KeyStartServiceUninstalled), nil
 	}
-	return i18n.M("Windows 服务已停止。"), nil
+	return i18n.M(i18n.KeyStartServiceStopped), nil
 }

@@ -4,11 +4,17 @@
 # 敏感字段可用环境变量覆盖：
 #   MEOWFLIX_SERVER_ADDRESS / MEOWFLIX_USERNAME / MEOWFLIX_PASSWORD / MEOWFLIX_API_KEY
 
+# 这里的 server 是「默认服务器」；设置页 → Emby 插件 可再添加多个服务器
+# （保存在 SQLite 中），并选择当前使用的一个。
+#
+# 模板默认关闭投放：填好 address 和 username/password（或 api_key）之后，
+# 再把 enabled 改成 true。这样复制模板后可以直接启动，不会因为占位账号报配置错误。
 server:
+  enabled: false                          # 填好下面的地址和账号后改成 true；关闭时本地媒体库与本地播放照常使用
   type: emby                              # emby | jellyfin | plex
-  address: https://emby.example.com       # 必填，含 http(s):// 前缀
-  username: alice                         # 用户名+密码 或 api_key 二选一
-  password: ""
+  address: ""                             # 必填，含 http(s):// 前缀，如 https://emby.example.com
+  username: ""                            # 用户名+密码 或 api_key 二选一，如 alice
+  password: ""                            # 与 username 成对填写；写在英文引号 "" 中间
   api_key: ""                             # 注意：纯 api_key 不能作为投放目标，需用户名密码
   device_name: "MeowFlix (Living Room PC)"
   skip_tls_verify: false                  # 自签名证书时才开
@@ -26,6 +32,12 @@ playback:
   direct_url_hosts: []
   path_check: false                       # 路径转换后校验文件存在 + NFC/NFD
   one_instance: false                     # 是否限制播放器单实例
+  # 片头 / 片尾自动跳过（缺省开启；关闭后仍可在播放条手动跳过）
+  skip:
+    auto_intro: true                      # 自动跳过片头
+    auto_outro: true                      # 自动跳过片尾
+    external_lookup: true                 # 查询在线片头库（IntroDB），失败静默回退
+    external_url: ""                      # 留空用默认 https://api.introdb.app
 
 # openlist（兼容 AList）网盘直连。留空 host 即关闭。
 # 策略优先级：本地挂载磁盘（校验文件存在）→ openlist 直连 → 服务器 HTTP 串流。
@@ -78,8 +90,13 @@ log:
 ui:
   enabled: true
   listen: 127.0.0.1:18096
-  theme: auto                             # 界面风格：auto 跟随系统 | light 明亮 | dark 暗色
+  theme: dark_gold                        # 界面风格：dark_gold 曜石金（默认）| dark_warm 暖夜金 | light_full 素白靛 | light_warm 暖沙靛 | oled 纯黑金
   language: auto                          # 界面语言（设置页 + 托盘菜单）：auto 跟随系统 | zh 中文 | en English
+  nav: top                                # 导航栏：top 顶部（默认）| side 侧边（侧边含「媒体库设置」入口）
+  shell: auto                             # 桌面界面：auto 有 Flutter 界面就用 | flutter | web 始终用网页
+  backdrop: off                           # 窗口材质：off 纯色（默认）| mica 云母（仅 Windows 11 22H2+）
+  image_cache: true                       # 图片缓存：海报与剧照缓存到本地，减少重复网络请求
+  image_cache_days: 30                    # 缓存有效期（天）：快到期时自动静默续期，过期后下次打开重新缓存
 
 # 本地媒体库刮削：扫描媒体目录，解析片名/季集，按 TMDB 匹配后写入 SQLite。
 # 目录既可以是本地磁盘，也可以是已挂载的网盘路径。
@@ -109,6 +126,9 @@ scrape:
 library:
   genre_shelves: true                     # 显示「按类型」胶囊和类型货架
   genre_rows: []                          # 指定类型；留空自动选最常见的，如 [动作, 剧情]
+  ambient: follow                         # 首页封面渐变底色：follow 跟随海报主色 | dark 深色 | light 浅色
+  nav_genres: []                          # 侧边栏类型快捷入口；留空不显示，如 [剧情, 动作]
+  top_fade: true                          # 顶部渐变：true 顶栏向海报渐变过渡 | false 纯色顶栏
 
 # 系统托盘图标（仅 Windows；以服务方式运行时不显示）。
 # 菜单：打开设置 / 检查更新 / 重新加载配置 / 打开日志 / 退出。

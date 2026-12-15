@@ -7,8 +7,10 @@
 </h1>
 
 <p align="center"><sub>Formerly <b>MeowFlixEmby</b>. The executable (<code>meowflix.exe</code>), config file
-(<code>meowflix.yaml</code>), release assets, the Windows service name and the install folder keep the
-old names, so existing installs and auto-updates need no migration.</sub></p>
+(<code>meowflix.yaml</code>) and release assets keep their names. The Windows install folder, shortcuts,
+autostart entry and service are now <b>MeowFlix</b>: the installer moves an existing per-user install
+(config and database included), and a pre-rename Windows service is uninstalled/reinstalled from the
+settings page (needs administrator rights).</sub></p>
 
 <p align="center">
   <strong>An Emby / Jellyfin casting bridge with a local media library companion.</strong>
@@ -40,6 +42,7 @@ old names, so existing installs and auto-updates need no migration.</sub></p>
 
 - [How It Works](#how-it-works)
 - [Features](#features)
+- [Screenshots](#screenshots)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
 - [Media Library & Scraping](#media-library--scraping)
@@ -49,6 +52,20 @@ old names, so existing installs and auto-updates need no migration.</sub></p>
 - [Advanced](#advanced)
 - [Design Docs](#design-docs)
 - [License](#license)
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/images/home.jpg" alt="Home: featured billboard with resume, genre chips and continue watching" width="100%">
+</p>
+<p align="center">
+  <img src="docs/images/tv.jpg" alt="TV library poster grid" width="49%">
+  <img src="docs/images/detail.jpg" alt="Series detail page with seasons and episodes" width="49%">
+</p>
+<p align="center">
+  <img src="docs/images/search.jpg" alt="Search page with type filters" width="49%">
+  <img src="docs/images/settings.jpg" alt="WinUI-style settings hub" width="49%">
+</p>
 
 ## How It Works
 
@@ -117,8 +134,9 @@ installer and a plain archive:
 | Linux x64 / ARM64 | `meowflix_<version>_linux_<arch>.deb` / `.rpm` | `meowflix_<version>_linux_<arch>.tar.gz` |
 | macOS (Intel + Apple silicon) | `meowflix_<version>_darwin_universal.pkg` | `meowflix_<version>_darwin_<arch>.tar.gz` |
 
-- **Windows installer**: per-user install under `%LOCALAPPDATA%\Programs\MeowFlixEmby`, no admin,
-  optional desktop shortcut; uninstalling keeps the config.
+- **Windows installer**: per-user install under `%LOCALAPPDATA%\Programs\MeowFlix`, no admin,
+  optional desktop shortcut; uninstalling keeps the config. Upgrading from a MeowFlixEmby install
+  moves the old folder and its config/database automatically.
 - **Linux / macOS installers** are system-wide (`/usr/bin`, `/usr/local/bin`); the in-app updater
   cannot replace them, so upgrade by installing the new package.
 - Installers are unsigned: Windows shows SmartScreen ("More info → Run anyway"); on macOS
@@ -137,9 +155,23 @@ cd MeowFlix
 go build ./cmd/meowflix
 ```
 
+### Local development deployment
+
+A development build (a version that is not a release tag, or contains `-local` / `-dev`) uses the
+separate `MeowFlixDev` identity: default config `meowflix-dev.yaml`, settings port
+`127.0.0.1:18197`, data folder `%LOCALAPPDATA%\MeowFlixDev`, service/autostart/shortcut names,
+auto-update off, and a green dev icon. Running it does not replace, stop or modify any file,
+registry entry or data of the installed release.
+
+```bash
+./scripts/dev.sh --ui        # build Go + Flutter shell (dev icon) and run
+./scripts/dev.sh --no-ui     # rebuild only the Go daemon
+./scripts/dev.sh --build-only
+```
+
 ## Quick Start
 
-1. **Prepare the config** (at minimum: server address, username, password):
+1. **Prepare the config**. The template ships with Emby casting disabled, so it starts cleanly as-is. To enable casting, fill in the server address, username and password, then set `server.enabled` to `true`:
 
 ```bash
 cp configs/meowflix.example.yaml meowflix.yaml
@@ -147,6 +179,7 @@ cp configs/meowflix.example.yaml meowflix.yaml
 
 ```yaml
 server:
+  enabled: true              # turn on after filling in the address and account
   type: emby                 # emby | jellyfin
   address: http://192.168.1.10:8096
   username: your-user
@@ -261,6 +294,8 @@ scripts/build-shared.sh   # C shared library + header
 ```
 
 Version info is injected with `-ldflags`; `meowflix -version` prints it.
+Release tags use `v<major>.<minor>.<patch>.<YYYYMMDD>`: the first three
+parts are the version, the fourth is the build date.
 
 ### GitHub Actions Release
 
@@ -348,6 +383,14 @@ scripts/build-shared.sh   # dist/{meowflix.dll,libmeowflix.so,libmeowflix.dylib}
 | 4 | [Go Project Layering & Conventions](docs/04-go-project-structure.md) | [Go 工程分层与规范](docs/zh-CN/04-go-project-structure.md) |
 | 5 | [Implementation Plan](docs/05-implementation-plan.md) | [实施计划](docs/zh-CN/05-implementation-plan.md) |
 |     | [Configuration Guide](docs/Configuration.md) | [配置指南](docs/zh-CN/Configuration.md) |
+
+## Translations
+
+Interface copy lives in `app/lib/core/i18n/translations/`, one plain Dart map
+per language. Adding a language is a new file plus one line in the registry;
+untranslated keys fall back to English per key, so a work-in-progress table can
+be merged safely. Key rules and the lookup order are in
+[09-i18n.md](docs/zh-CN/09-i18n.md).
 
 ## License
 

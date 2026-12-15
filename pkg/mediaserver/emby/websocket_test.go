@@ -181,3 +181,13 @@ func TestSessionEndToEnd(t *testing.T) {
 		t.Fatal("never received Play command")
 	}
 }
+
+// TestRedactToken: a failed dial must never log the access token (it used to
+// be part of the WebSocket URL in a WARN line on every reconnect).
+func TestRedactToken(t *testing.T) {
+	msg := `dial ws://host/embywebsocket?api_key=SECRET123&deviceId=x: 401 for SECRET123`
+	got := redactToken(msg, "SECRET123")
+	if strings.Contains(got, "SECRET123") || !strings.Contains(got, "api_key=***") {
+		t.Fatalf("token not redacted: %q", got)
+	}
+}

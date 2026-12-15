@@ -74,7 +74,9 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 	if err != nil {
 		return nil, fmt.Errorf("mpc: pick port: %w", err)
 	}
-	args := []string{req.MediaPath, "/play", "/new", "/webport", strconv.Itoa(port)}
+	// /close makes MPC-HC exit when playback stops, which next-episode
+	// chaining relies on (it waits for the process to end).
+	args := []string{req.MediaPath, "/play", "/new", "/close", "/webport", strconv.Itoa(port)}
 	if req.StartSec > 0 {
 		// MPC-HC /start takes milliseconds.
 		args = append(args, "/start", strconv.FormatInt(int64(req.StartSec*1000), 10))
@@ -86,7 +88,7 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 
 	cmd := exec.CommandContext(ctx, p.exePath, args...)
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("launch mpc-hc: %w", err)
+		return nil, player.WrapLaunchError("mpc-hc", err)
 	}
 	h := &handle{
 		cmd:  cmd,
@@ -201,6 +203,10 @@ func (h *handle) Progress() (posSec, durSec float64, ok bool) {
 	defer h.mu.RUnlock()
 	return h.posSec, h.durSec, true
 }
+
+// Paused reports ok=false: this launch-only integration cannot read the
+// player's transport state.
+func (h *handle) Paused() (paused, ok bool) { return false, false }
 
 // Wait blocks until MPC-HC exits and returns the last observed position.
 func (h *handle) Wait() (stopSec float64, err error) {

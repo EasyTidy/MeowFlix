@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -246,5 +247,21 @@ func TestHandleProgressIgnoresNull(t *testing.T) {
 	h.onEvent(ipcEvent{Event: "property-change", ID: obsTimePos, Name: "time-pos", Data: json.RawMessage("null")})
 	if pos, _, _ := h.Progress(); pos != 0 {
 		t.Fatalf("null should not set pos, got %v", pos)
+	}
+}
+
+// TestTailBufferKeepsTheEnd: a player that dies during startup is explained by
+// the last lines it wrote, not by the first ones.
+func TestTailBufferKeepsTheEnd(t *testing.T) {
+	t.Parallel()
+	var b tailBuffer
+	b.Write([]byte(strings.Repeat("x", tailLimit)))
+	b.Write([]byte("\nFailed to open y.\n"))
+	got := b.String()
+	if len(got) > tailLimit {
+		t.Fatalf("kept %d bytes, want at most %d", len(got), tailLimit)
+	}
+	if !strings.HasSuffix(got, "Failed to open y.") {
+		t.Fatalf("tail = %q", got[len(got)-40:])
 	}
 }

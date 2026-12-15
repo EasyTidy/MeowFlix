@@ -13,6 +13,8 @@ type SubtitleChoice struct {
 	// InnerIndex is the 1-based index among internal subtitle tracks to force
 	// (mpv --sid). 0 means none / let the player decide.
 	InnerIndex int
+	// EmbyIndex is the absolute MediaStream index of the chosen track.
+	EmbyIndex int
 }
 
 // SelectSubtitle chooses a subtitle track for a source.
@@ -39,7 +41,7 @@ func SelectSubtitle(streams []mediaserver.MediaStream, priority []string, mountD
 
 	if !mountDisk {
 		if pick := bestByPriority(external, priority); pick != nil {
-			return SubtitleChoice{External: pick}
+			return SubtitleChoice{External: pick, EmbyIndex: pick.Index}
 		}
 	}
 
@@ -47,7 +49,7 @@ func SelectSubtitle(streams []mediaserver.MediaStream, priority []string, mountD
 	if pick := bestByPriority(internal, priority); pick != nil {
 		for i := range internal {
 			if internal[i].Index == pick.Index {
-				return SubtitleChoice{InnerIndex: i + 1}
+				return SubtitleChoice{InnerIndex: i + 1, EmbyIndex: pick.Index}
 			}
 		}
 	}
