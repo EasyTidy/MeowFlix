@@ -202,6 +202,8 @@ class LibSource implements MediaSource {
   Future<void> play(
     String id, {
     bool fromStart = false,
+    bool fromHere = false,
+    String? playlistId,
     String? path,
     int audio = 0,
   }) async {
@@ -260,6 +262,10 @@ class LibSource implements MediaSource {
       body: {'item_id': id, 'favorite': favorite},
     );
   }
+
+  @override
+  Future<void> deleteItem(String id) async =>
+      throw UnsupportedError('a connected media server does not remove items here');
 
   @override
   Uri imageUrl(ImageRef ref, {int? width}) {

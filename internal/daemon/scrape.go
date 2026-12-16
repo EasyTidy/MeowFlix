@@ -287,7 +287,9 @@ func (d *Daemon) ScrapeSearch(ctx context.Context, query, kind string) ([]ui.Scr
 }
 
 // LocalItemImages lists the poster and backdrop paths TMDB offers for a
-// matched item, with the item's current choice first. The UI turns each path
+// matched item, with the item's current choice first. For an episode the
+// candidates are its still images (stored in the item's poster path) from the
+// parent series' TMDB id, season and episode number. The UI turns each path
 // into a proxied URL; saving writes one back through SetLocalItemImages.
 func (d *Daemon) LocalItemImages(ctx context.Context, itemID int64) (posters, backdrops []string, err error) {
 	st := d.local.Load()
@@ -298,8 +300,36 @@ func (d *Daemon) LocalItemImages(ctx context.Context, itemID int64) (posters, ba
 	if err != nil {
 		return nil, nil, err
 	}
+	if it.Kind == scrape.KindEpisode {
+		if it.SeriesKey == "" || it.Season <= 0 || it.Episode <= 0 {
+			return nil, nil, i18n.Errorf(i18n.KeyLibraryImagesNotMatched)
+		}
+		series, serr := st.ItemByKey(scrape.KindSeries, it.SeriesKey)
+		if serr != nil {
+			return nil, nil, serr
+		}
+		if series == nil || series.TMDBID <= 0 {
+			return nil, nil, i18n.Errorf(i18n.KeyLibraryImagesNotMatched)
+		}
+		m, merr := d.newMatcher()
+		if merr != nil {
+			return nil, nil, merr
+		}
+		if m == nil {
+			return nil, nil, i18n.Errorf(i18n.KeyScrapeNoAPIKey)
+		}
+		tm, ok := m.(*scrape.TMDB)
+		if !ok {
+			return nil, nil, errors.New("unexpected matcher")
+		}
+		stills, eerr := tm.EpisodeImages(ctx, series.TMDBID, it.Season, it.Episode)
+		if eerr != nil {
+			return nil, nil, eerr
+		}
+		return imagePaths(stills, it.Poster), nil, nil
+	}
 	if it.TMDBID <= 0 {
-		return nil, nil, i18n.Errorf(i18n.KeyLibraryNotMatched)
+		return nil, nil, i18n.Errorf(i18n.KeyLibraryImagesNotMatched)
 	}
 	m, err := d.newMatcher()
 	if err != nil {
@@ -313,7 +343,7 @@ func (d *Daemon) LocalItemImages(ctx context.Context, itemID int64) (posters, ba
 		return nil, nil, errors.New("unexpected matcher")
 	}
 	var images scrape.Images
-	if it.Kind == scrape.KindSeries || it.Kind == scrape.KindEpisode {
+	if it.Kind == scrape.KindSeries {
 		detail, derr := tm.TV(ctx, it.TMDBID)
 		if derr != nil {
 			return nil, nil, derr
@@ -354,9 +384,9 @@ func imagePaths(list []scrape.Image, current string) []string {
 	return out
 }
 
-// EditLocalItem saves the user-edited title, year and overview of a local
-// item and publishes the change so open grids and the detail page reload.
-func (d *Daemon) EditLocalItem(itemID int64, title string, year int, overview string) error {
+// EditLocalItem saves the user-edited metadata of a local item and publishes
+// the change so open grids and the detail page reload.
+func (d *Daemon) EditLocalItem(itemID int64, meta scrape.ItemMetadata) error {
 	st := d.local.Load()
 	if st == nil {
 		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
@@ -364,7 +394,7 @@ func (d *Daemon) EditLocalItem(itemID int64, title string, year int, overview st
 	if _, err := st.GetItem(itemID); err != nil {
 		return err
 	}
-	if err := st.SetItemMetadata(itemID, title, year, overview); err != nil {
+	if err := st.SetItemMetadata(itemID, meta); err != nil {
 		return err
 	}
 	d.publishLibrary(itemID)
@@ -372,6 +402,7 @@ func (d *Daemon) EditLocalItem(itemID int64, title string, year int, overview st
 }
 
 // SetLocalItemImages writes the chosen poster/backdrop paths of a local item.
+// Episodes keep their selected still in the poster column.
 func (d *Daemon) SetLocalItemImages(itemID int64, poster, backdrop string) error {
 	st := d.local.Load()
 	if st == nil {

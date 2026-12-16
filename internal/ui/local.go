@@ -49,7 +49,7 @@ type LocalLibrary interface {
 	SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error
 	RandomItem(scrape.Query) (*scrape.Item, error)
 	Certifications(libraryID int64, kind scrape.Kind) ([]string, error)
-	SetItemMetadata(id int64, title string, year int, overview string) error
+	SetItemMetadata(id int64, meta scrape.ItemMetadata) error
 	SetItemImages(id int64, poster, backdrop string) error
 	Settings() (map[string]string, error)
 	SetSettings(map[string]string) error
@@ -64,37 +64,50 @@ type LocalLibrary interface {
 	DeleteCollection(id int64) error
 	AddToCollection(id, itemID int64) error
 	RemoveFromCollection(id, itemID int64) error
+
+	// Playlists: named, ordered lists of library items.
+	Playlists() ([]scrape.Playlist, error)
+	Playlist(id int64) (*scrape.Playlist, error)
+	PlaylistItems(id int64) ([]scrape.Item, error)
+	CreatePlaylist(name string) (scrape.Playlist, error)
+	RenamePlaylist(id int64, name string) error
+	DeletePlaylist(id int64) error
+	AddToPlaylist(id, itemID int64) (bool, error)
+	RemoveFromPlaylist(id, itemID int64) error
+	ReorderPlaylist(id int64, itemIDs []int64) error
+	LatestPlaylistContaining(itemID int64) (int64, error)
 }
 
 // localItem is the JSON shape the library page already understands, with
 // ready-made image URLs so the front end does not need to know the source.
 type localItem struct {
-	ID           int64         `json:"id"`
-	Type         string        `json:"type"` // Movie | Series | Episode
-	Name         string        `json:"name"`
-	Overview     string        `json:"overview,omitempty"`
-	Year         int           `json:"year,omitempty"`
-	YearEnd      int           `json:"year_end,omitempty"`
-	Status       string        `json:"status,omitempty"`
-	Rating       float64       `json:"rating,omitempty"`
-	Season       int           `json:"season,omitempty"`
-	Episode      int           `json:"episode,omitempty"`
-	SeriesKey    string        `json:"series_key,omitempty"`
-	TMDBID       int64         `json:"tmdb_id,omitempty"`
-	RuntimeTicks int64         `json:"runtime_ticks,omitempty"`
-	MatchState   string        `json:"match_state,omitempty"`
-	Genres       []string      `json:"genres,omitempty"`
-	SeriesID     int64         `json:"series_id,omitempty"`
-	SeriesName   string        `json:"series_name,omitempty"`
-	Position     float64       `json:"position,omitempty"`
-	Duration     float64       `json:"duration,omitempty"`
-	Progress     float64       `json:"played_percentage,omitempty"`
-	Played       bool          `json:"played,omitempty"`
-	PrimaryURL   string        `json:"primary_url,omitempty"`
-	BackdropURL  string        `json:"backdrop_url,omitempty"`
-	ThumbURL     string        `json:"thumb_url,omitempty"`
-	LogoURL      string        `json:"logo_url,omitempty"`
-	People       []localPerson `json:"people,omitempty"`
+	ID            int64         `json:"id"`
+	Type          string        `json:"type"` // Movie | Series | Episode
+	Name          string        `json:"name"`
+	Overview      string        `json:"overview,omitempty"`
+	Year          int           `json:"year,omitempty"`
+	YearEnd       int           `json:"year_end,omitempty"`
+	Status        string        `json:"status,omitempty"`
+	Certification string        `json:"certification,omitempty"`
+	Rating        float64       `json:"rating,omitempty"`
+	Season        int           `json:"season,omitempty"`
+	Episode       int           `json:"episode,omitempty"`
+	SeriesKey     string        `json:"series_key,omitempty"`
+	TMDBID        int64         `json:"tmdb_id,omitempty"`
+	RuntimeTicks  int64         `json:"runtime_ticks,omitempty"`
+	MatchState    string        `json:"match_state,omitempty"`
+	Genres        []string      `json:"genres,omitempty"`
+	SeriesID      int64         `json:"series_id,omitempty"`
+	SeriesName    string        `json:"series_name,omitempty"`
+	Position      float64       `json:"position,omitempty"`
+	Duration      float64       `json:"duration,omitempty"`
+	Progress      float64       `json:"played_percentage,omitempty"`
+	Played        bool          `json:"played,omitempty"`
+	PrimaryURL    string        `json:"primary_url,omitempty"`
+	BackdropURL   string        `json:"backdrop_url,omitempty"`
+	ThumbURL      string        `json:"thumb_url,omitempty"`
+	LogoURL       string        `json:"logo_url,omitempty"`
+	People        []localPerson `json:"people,omitempty"`
 	// Movie collections. Type "Collection" items are pseudo entries for the
 	// home shelf and the collection grid; ItemCount is then set.
 	CollectionID   int64  `json:"collection_id,omitempty"`
@@ -135,6 +148,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/continue", h.localContinue)
 	mux.HandleFunc("GET /api/local/items", h.localItems)
 	mux.HandleFunc("GET /api/local/item/{id}", h.localItemByID)
+	mux.HandleFunc("DELETE /api/local/item/{id}", h.localItemDelete)
 	mux.HandleFunc("POST /api/local/item/metadata", h.localItemMetadata)
 	mux.HandleFunc("GET /api/local/item/{id}/images", h.localItemImages)
 	mux.HandleFunc("POST /api/local/item/images", h.localItemImagesSave)
@@ -157,6 +171,14 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/split", h.localSplit)
 	mux.HandleFunc("POST /api/local/combine", h.localCombine)
+	mux.HandleFunc("GET /api/local/playlists", h.localPlaylists)
+	mux.HandleFunc("POST /api/local/playlists", h.localPlaylistCreate)
+	mux.HandleFunc("GET /api/local/playlists/{id}", h.localPlaylist)
+	mux.HandleFunc("PUT /api/local/playlists/{id}", h.localPlaylistRename)
+	mux.HandleFunc("DELETE /api/local/playlists/{id}", h.localPlaylistDelete)
+	mux.HandleFunc("POST /api/local/playlists/{id}/items", h.localPlaylistAdd)
+	mux.HandleFunc("DELETE /api/local/playlists/{id}/items/{item}", h.localPlaylistRemove)
+	mux.HandleFunc("PUT /api/local/playlists/{id}/order", h.localPlaylistReorder)
 	mux.HandleFunc("POST /api/local/play", h.localPlay)
 	mux.HandleFunc("POST /api/local/playstate", h.localPlaystate)
 	mux.HandleFunc("POST /api/local/stop", h.localStop)
@@ -181,7 +203,8 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 	d := localItem{
 		ID: it.ID, LibraryID: it.LibraryID, Name: cleanDisplayName(it.Title), Overview: it.Overview,
 		Year: it.Year, YearEnd: it.EndYear, Status: it.Status,
-		Rating: it.Rating, Season: it.Season, Episode: it.Episode,
+		Rating: it.Rating, Certification: it.Certification,
+		Season: it.Season, Episode: it.Episode,
 		SeriesKey: it.SeriesKey, TMDBID: it.TMDBID, MatchState: string(it.State),
 		Favorite:       it.Favorite,
 		Paths:          it.Paths,
@@ -189,6 +212,14 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		CollectionID:   it.CollectionID,
 		CollectionName: it.CollectionName,
 		RuntimeTicks:   int64(it.Runtime) * 60 * 10_000_000,
+	}
+	if (it.Kind == scrape.KindMovie || it.Kind == scrape.KindSeries) && len(it.People) > 0 {
+		d.People = make([]localPerson, 0, len(it.People))
+		for _, p := range it.People {
+			d.People = append(d.People, localPerson{
+				Name: p.Name, Role: p.Role, ProfileURL: h.localImageURL(p.Profile, "w185"),
+			})
+		}
 	}
 	d.added = it.CreatedAt
 	if d.added.IsZero() {
@@ -210,6 +241,9 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 	case scrape.KindEpisode:
 		d.Type = "Episode"
 		d.PrimaryURL = h.localImageURL(it.Poster, "w300")
+		// Episodes store their TMDB still in Poster; expose it as thumb_url so
+		// the detail page's 16:9 episode tiles show the episode's own still.
+		d.ThumbURL = h.localImageURL(it.Poster, "w300")
 	}
 	return d
 }
@@ -1245,6 +1279,23 @@ func (h *handler) localItemImages(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusNotFound, err)
 		return
 	}
+	if it.Kind == scrape.KindEpisode {
+		var series *scrape.Item
+		if it.SeriesKey != "" {
+			series, err = st.ItemByKey(scrape.KindSeries, it.SeriesKey)
+			if err != nil {
+				writeErr(w, r, http.StatusInternalServerError, err)
+				return
+			}
+		}
+		if series == nil || series.TMDBID <= 0 {
+			writeErrCode(w, r, http.StatusUnprocessableEntity, "not_matched", i18n.Errorf(i18n.KeyLibraryImagesNotMatched))
+			return
+		}
+	} else if it.TMDBID <= 0 {
+		writeErrCode(w, r, http.StatusUnprocessableEntity, "not_matched", i18n.Errorf(i18n.KeyLibraryImagesNotMatched))
+		return
+	}
 	posters, backdrops, err := h.b.LocalItemImages(r.Context(), id)
 	if err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
@@ -1266,13 +1317,41 @@ func (h *handler) localItemImages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, choices)
 }
 
-// localItemMetadata saves the user-edited title, year and overview.
+// localItemDelete removes a local item from the library index (a series also
+// removes its episodes). The media files themselves are left untouched.
+func (h *handler) localItemDelete(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	if err := h.b.DeleteLocalItem(id); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "deleted", "id": id})
+}
+
+// localItemMetadata saves all user-editable metadata fields of a local item.
 func (h *handler) localItemMetadata(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID       int64  `json:"id"`
-		Title    string `json:"title"`
-		Year     int    `json:"year"`
-		Overview string `json:"overview"`
+		ID            int64           `json:"id"`
+		Title         string          `json:"title"`
+		Year          int             `json:"year"`
+		EndYear       int             `json:"end_year"`
+		Status        string          `json:"status"`
+		Rating        float64         `json:"rating"`
+		Runtime       int             `json:"runtime"`
+		Certification string          `json:"certification"`
+		Overview      string          `json:"overview"`
+		TMDBID        int64           `json:"tmdb_id"`
+		Genres        []string        `json:"genres"`
+		People        []scrape.Person `json:"people"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, errInvalidID)
@@ -1283,11 +1362,49 @@ func (h *handler) localItemMetadata(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("title is required"))
 		return
 	}
-	if req.Year < 0 || req.Year > 3000 {
-		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid year %d", req.Year))
+	if req.Year < 0 || req.Year > 3000 || req.EndYear < 0 || req.EndYear > 3000 {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid year"))
 		return
 	}
-	if err := h.b.EditLocalItem(req.ID, title, req.Year, strings.TrimSpace(req.Overview)); err != nil {
+	if req.Rating < 0 || req.Rating > 10 {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("rating must be between 0 and 10"))
+		return
+	}
+	if req.Runtime < 0 || req.Runtime > 100000 {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid runtime"))
+		return
+	}
+	if req.TMDBID < 0 {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid TMDB id"))
+		return
+	}
+	genres := make([]string, 0, len(req.Genres))
+	seen := map[string]bool{}
+	for _, g := range req.Genres {
+		g = strings.TrimSpace(g)
+		if g == "" || seen[g] {
+			continue
+		}
+		seen[g] = true
+		genres = append(genres, g)
+	}
+	people := make([]scrape.Person, 0, len(req.People))
+	for _, p := range req.People {
+		p.Name = strings.TrimSpace(p.Name)
+		p.Role = strings.TrimSpace(p.Role)
+		if p.Name == "" {
+			continue
+		}
+		people = append(people, scrape.Person{Name: p.Name, Role: p.Role})
+	}
+	meta := scrape.ItemMetadata{
+		Title: title, Year: req.Year, EndYear: req.EndYear,
+		Status: strings.TrimSpace(req.Status), Overview: strings.TrimSpace(req.Overview),
+		Rating: req.Rating, Runtime: req.Runtime,
+		Certification: strings.TrimSpace(req.Certification), TMDBID: req.TMDBID,
+		Genres: genres, People: people,
+	}
+	if err := h.b.EditLocalItem(req.ID, meta); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
@@ -1416,16 +1533,21 @@ func (h *handler) localCertifications(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID        int64  `json:"id"`
-		FromStart bool   `json:"from_start"`
-		Path      string `json:"path"`
-		Audio     int    `json:"audio"`
+		ID         int64  `json:"id"`
+		FromStart  bool   `json:"from_start"`
+		FromHere   bool   `json:"from_here"`
+		PlaylistID int64  `json:"playlist_id"`
+		Path       string `json:"path"`
+		Audio      int    `json:"audio"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, errInvalidID)
 		return
 	}
-	if err := h.b.LocalPlay(req.ID, LocalPlayOptions{FromStart: req.FromStart, Path: req.Path, Audio: req.Audio}); err != nil {
+	if err := h.b.LocalPlay(req.ID, LocalPlayOptions{
+		FromStart: req.FromStart, FromHere: req.FromHere, PlaylistID: req.PlaylistID,
+		Path: req.Path, Audio: req.Audio,
+	}); err != nil {
 		// Playback failures are actionable (player not configured, no file,
 		// ...), not server errors; answer 422 so the shell shows the message.
 		writeErr(w, r, http.StatusUnprocessableEntity, err)

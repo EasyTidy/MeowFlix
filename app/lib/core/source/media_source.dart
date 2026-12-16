@@ -58,11 +58,14 @@ abstract class MediaSource {
     Set<String> kinds = allMediaKinds,
   });
 
-  /// Plays [id]. [path] picks a file version and [audio] a 1-based audio
-  /// ordinal (0 = player default).
+  /// Plays [id]. [fromHere] queues the following episodes of a series;
+  /// [playlistId] plays that playlist from this item onward; [path] picks a
+  /// file version and [audio] a 1-based audio ordinal (0 = player default).
   Future<void> play(
     String id, {
     bool fromStart = false,
+    bool fromHere = false,
+    String? playlistId,
     String? path,
     int audio = 0,
   });
@@ -76,6 +79,10 @@ abstract class MediaSource {
 
   /// Toggles the favorite flag of one item.
   Future<void> setFavorite(String id, bool favorite);
+
+  /// Removes one item (a series removes its episodes) from the local library
+  /// index. Source files on disk are not touched.
+  Future<void> deleteItem(String id);
 
   /// Absolute URL for [ref], including the auth header needed to fetch it.
   Uri imageUrl(ImageRef ref, {int? width});
@@ -148,6 +155,8 @@ class EmptyMediaSource implements MediaSource {
   Future<void> play(
     String id, {
     bool fromStart = false,
+    bool fromHere = false,
+    String? playlistId,
     String? path,
     int audio = 0,
   }) async {}
@@ -160,6 +169,9 @@ class EmptyMediaSource implements MediaSource {
 
   @override
   Future<void> setFavorite(String id, bool favorite) async {}
+
+  @override
+  Future<void> deleteItem(String id) async {}
 
   @override
   Uri imageUrl(ImageRef ref, {int? width}) => Uri.parse(

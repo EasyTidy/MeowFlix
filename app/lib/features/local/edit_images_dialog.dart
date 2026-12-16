@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/image/image_cache.dart';
+import '../../core/models/api_error.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
@@ -46,6 +47,7 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
   String? _poster;
   String? _backdrop;
   bool _saving = false;
+  bool _canSave = false;
   String? _error;
 
   @override
@@ -58,6 +60,7 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
     setState(() {
       _future = _fetch();
       _error = null;
+      _canSave = false;
     });
     _future.then(
       (choices) {
@@ -65,6 +68,7 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
         setState(() {
           _poster ??= choices.poster;
           _backdrop ??= choices.backdrop;
+          _canSave = true;
         });
       },
       onError: (_) {
@@ -103,7 +107,7 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
   }
 
   Future<void> _save() async {
-    if (_saving) return;
+    if (_saving || !_canSave) return;
     setState(() {
       _saving = true;
       _error = null;
@@ -128,7 +132,7 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = i18n.t('editImages.failed', {'msg': '$error'});
+          _error = i18n.t('editImages.failed', {'msg': friendlyError(error)});
         });
       }
     }
@@ -150,103 +154,119 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            FutureBuilder<_Choices>(
-              future: _future,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const SizedBox(
-                    height: 220,
-                    child: Center(
-                      child: SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+            Flexible(
+              child: FutureBuilder<_Choices>(
+                future: _future,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const SizedBox(
+                      height: 220,
+                      child: Center(
+                        child: SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    );
+                  }
+                  if (snapshot.hasError) {
+                    final error = snapshot.error!;
+                    final permanent =
+                        error is ApiException && error.code == 'not_matched';
+                    return SizedBox(
+                      height: 220,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            friendlyError(error),
+                            textAlign: TextAlign.center,
+                            style: LumenType.body.copyWith(color: p.danger),
+                          ),
+                          if (!permanent) ...[
+                            const SizedBox(height: LumenSpace.md),
+                            LumenButton(
+                              label: i18n.t('common.reload'),
+                              variant: LumenButtonVariant.secondary,
+                              size: LumenButtonSize.medium,
+                              onPressed: _reload,
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  }
+                  final choices = snapshot.data!;
+                  if (choices.isEmpty) {
+                    return SizedBox(
+                      height: 160,
+                      child: Center(
+                        child: Text(
+                          i18n.t('editImages.empty'),
+                          style: LumenType.body.copyWith(
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  final episode = widget.item.isEpisode;
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 520),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (choices.posters.isNotEmpty) ...[
+                            _SectionTitle(
+                              i18n.t(
+                                episode
+                                    ? 'editImages.stills'
+                                    : 'editImages.posters',
+                              ),
+                            ),
+                            Wrap(
+                              spacing: LumenSpace.sm,
+                              runSpacing: LumenSpace.sm,
+                              children: [
+                                for (final choice in choices.posters)
+                                  _ImageTile(
+                                    choice: choice,
+                                    width: episode ? 224 : 92,
+                                    height: episode ? 126 : 138,
+                                    selected: _poster == choice.path,
+                                    onTap: () =>
+                                        setState(() => _poster = choice.path),
+                                  ),
+                              ],
+                            ),
+                          ],
+                          if (!episode && choices.backdrops.isNotEmpty) ...[
+                            const SizedBox(height: LumenSpace.xl),
+                            _SectionTitle(i18n.t('editImages.backdrops')),
+                            Wrap(
+                              spacing: LumenSpace.sm,
+                              runSpacing: LumenSpace.sm,
+                              children: [
+                                for (final choice in choices.backdrops)
+                                  _ImageTile(
+                                    choice: choice,
+                                    width: 224,
+                                    height: 126,
+                                    selected: _backdrop == choice.path,
+                                    onTap: () =>
+                                        setState(() => _backdrop = choice.path),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   );
-                }
-                if (snapshot.hasError) {
-                  return SizedBox(
-                    height: 220,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          '${snapshot.error}',
-                          textAlign: TextAlign.center,
-                          style: LumenType.body.copyWith(color: p.danger),
-                        ),
-                        const SizedBox(height: LumenSpace.md),
-                        LumenButton(
-                          label: i18n.t('common.reload'),
-                          variant: LumenButtonVariant.secondary,
-                          size: LumenButtonSize.medium,
-                          onPressed: _reload,
-                        ),
-                      ],
-                    ),
-                  );
-                }
-                final choices = snapshot.data!;
-                if (choices.isEmpty) {
-                  return SizedBox(
-                    height: 160,
-                    child: Center(
-                      child: Text(
-                        i18n.t('editImages.empty'),
-                        style: LumenType.body.copyWith(color: p.textSecondary),
-                      ),
-                    ),
-                  );
-                }
-                return ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 520),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (choices.posters.isNotEmpty) ...[
-                          _SectionTitle(i18n.t('editImages.posters')),
-                          Wrap(
-                            spacing: LumenSpace.sm,
-                            runSpacing: LumenSpace.sm,
-                            children: [
-                              for (final choice in choices.posters)
-                                _ImageTile(
-                                  choice: choice,
-                                  width: 92,
-                                  height: 138,
-                                  selected: _poster == choice.path,
-                                  onTap: () =>
-                                      setState(() => _poster = choice.path),
-                                ),
-                            ],
-                          ),
-                        ],
-                        if (choices.backdrops.isNotEmpty) ...[
-                          const SizedBox(height: LumenSpace.xl),
-                          _SectionTitle(i18n.t('editImages.backdrops')),
-                          Wrap(
-                            spacing: LumenSpace.sm,
-                            runSpacing: LumenSpace.sm,
-                            children: [
-                              for (final choice in choices.backdrops)
-                                _ImageTile(
-                                  choice: choice,
-                                  width: 224,
-                                  height: 126,
-                                  selected: _backdrop == choice.path,
-                                  onTap: () =>
-                                      setState(() => _backdrop = choice.path),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                );
-              },
+                },
+              ),
             ),
             if (_error case final error?) ...[
               const SizedBox(height: LumenSpace.md),
@@ -266,7 +286,7 @@ class _EditImagesDialogState extends ConsumerState<_EditImagesDialog> {
           label: i18n.t('editMetadata.save'),
           size: LumenButtonSize.medium,
           loading: _saving,
-          onPressed: _save,
+          onPressed: _saving || !_canSave ? null : _save,
         ),
       ],
     );

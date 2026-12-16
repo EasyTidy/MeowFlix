@@ -317,6 +317,11 @@ class EventStreamController {
             }
           }
         }
+        // The home feed keeps its cached value while the home page is
+        // unmounted. Invalidate it here too, so returning to Home after
+        // playback/library changes shows the new continue-watching state
+        // without restarting the app.
+        _ref.invalidate(homeFeedProvider);
       case 'resync':
         // The daemon is about to resend the snapshot; its library event
         // carries the authoritative revision, so only cached config is stale.

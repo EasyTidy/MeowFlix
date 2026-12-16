@@ -97,6 +97,18 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	} else if len(overrides) > 0 {
 		stripOverriddenPaths(scanRes, overrides)
 	}
+	// Items removed from the library stay out until the library is deleted,
+	// even though their files are still on disk.
+	hidden, herr := e.Store.HiddenKeys(lib.ID)
+	if herr != nil {
+		run.Status, run.Message = "failed", herr.Error()
+		_ = e.Store.FinishRun(run)
+		return nil, herr
+	}
+	scanned := len(scanRes.All())
+	if len(hidden) > 0 {
+		stripHiddenItems(scanRes, hidden)
+	}
 	all := scanRes.All()
 	total := len(all)
 	progress(Progress{LibraryID: lib.ID, Phase: "scan", Total: total,
@@ -137,7 +149,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			applyNFO(it)
 		}
 	}
-	if complete && len(all) == 0 && hadItems {
+	if complete && len(all) == 0 && hadItems && scanned == 0 {
 		return failRun(fmt.Errorf("scrape: scan found no media files; kept the existing library (delete it explicitly if the folder is really empty)"))
 	}
 
@@ -313,6 +325,34 @@ func stripOverriddenPaths(res *ScanResult, overrides map[string]struct{}) {
 			}
 			it.Paths = kept
 			if len(it.Paths) > 0 {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	res.Movies = filter(res.Movies)
+	res.Series = filter(res.Series)
+	res.Episodes = filter(res.Episodes)
+}
+
+// stripHiddenItems drops entries the user removed from the library. A hidden
+// series key also hides any episode carrying it, including newly added files.
+func stripHiddenItems(res *ScanResult, hidden map[string]struct{}) {
+	drop := func(it *Item) bool {
+		if _, ok := hidden[it.Key]; ok {
+			return true
+		}
+		if it.Kind == KindEpisode && it.SeriesKey != "" {
+			if _, ok := hidden[it.SeriesKey]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	filter := func(items []*Item) []*Item {
+		out := items[:0]
+		for _, it := range items {
+			if !drop(it) {
 				out = append(out, it)
 			}
 		}

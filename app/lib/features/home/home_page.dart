@@ -790,6 +790,7 @@ class _ShelfState extends ConsumerState<_Shelf> {
                               item: item,
                               imageWidth: cellWidth,
                               wide: wide,
+                              continueWatching: shelf.kind == 'continue',
                               onPlay: toCollections
                                   ? null
                                   : () => playMedia(context, ref, item),

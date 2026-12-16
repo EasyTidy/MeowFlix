@@ -69,6 +69,12 @@ List<NavItem> navItems(WidgetRef ref) {
         path: '/collections',
         icon: Icons.collections_bookmark_outlined,
       ),
+    if (caps.libraryManage)
+      const NavItem(
+        labelKey: 'nav.playlists',
+        path: '/playlists',
+        icon: Icons.queue_music,
+      ),
     const NavItem(labelKey: 'nav.recent', path: '/recent', icon: Icons.history),
     // The top bar shows these two as icons on the right; the side bar has no
     // toolbar of its own, so it keeps them as entries.

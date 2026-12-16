@@ -661,7 +661,8 @@ func TestStoreSetItemMetadataAndImages(t *testing.T) {
 	if err := st.ReplaceItems(lib.ID, []*Item{{
 		Key: "m:a", Kind: KindMovie, Title: "Old title", Year: 1999,
 		Overview: "old", Poster: "/old.jpg", Backdrop: "/old-bd.jpg",
-		Paths: []string{"/media/a.mkv"}, State: MatchAuto, TMDBID: 42,
+		People: []Person{{Name: "Old", Role: "Hero", Profile: "/p.jpg"}},
+		Paths:  []string{"/media/a.mkv"}, State: MatchAuto, TMDBID: 42,
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -670,7 +671,14 @@ func TestStoreSetItemMetadataAndImages(t *testing.T) {
 		t.Fatalf("movies: %+v %v", movies, err)
 	}
 	id := movies[0].ID
-	if err := st.SetItemMetadata(id, "New title", 2001, "new overview"); err != nil {
+	meta := ItemMetadata{
+		Title: "New title", Year: 2001, EndYear: 2002, Status: "Ended",
+		Overview: "new overview", Rating: 8.5, Runtime: 120,
+		Certification: "PG-13", TMDBID: 42,
+		Genres: []string{"Drama", "Drama", " Action "},
+		People: []Person{{Name: "Old", Role: "Lead"}, {Name: "New", Role: "Writer"}},
+	}
+	if err := st.SetItemMetadata(id, meta); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetItemImages(id, "/new.jpg", "/new-bd.jpg"); err != nil {
@@ -680,13 +688,21 @@ func TestStoreSetItemMetadataAndImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Title != "New title" || got.Year != 2001 || got.Overview != "new overview" {
-		t.Fatalf("metadata = %q %d %q", got.Title, got.Year, got.Overview)
+	if got.Title != "New title" || got.Year != 2001 || got.EndYear != 2002 ||
+		got.Status != "Ended" || got.Overview != "new overview" || got.Rating != 8.5 ||
+		got.Runtime != 120 || got.Certification != "PG-13" {
+		t.Fatalf("metadata = %+v", got)
+	}
+	if len(got.Genres) != 2 || got.Genres[0] != "Drama" || got.Genres[1] != "Action" {
+		t.Fatalf("genres = %v", got.Genres)
+	}
+	if len(got.People) != 2 || got.People[0].Profile != "/p.jpg" || got.People[1].Profile != "" {
+		t.Fatalf("people = %+v", got.People)
 	}
 	if got.Poster != "/new.jpg" || got.Backdrop != "/new-bd.jpg" {
 		t.Fatalf("images = %q %q", got.Poster, got.Backdrop)
 	}
-	// The TMDB identity and match state must survive a text edit.
+	// The TMDB identity and match state must survive a metadata edit.
 	if got.TMDBID != 42 || got.State != MatchAuto {
 		t.Fatalf("match changed: %+v", got)
 	}

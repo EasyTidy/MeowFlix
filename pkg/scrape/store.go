@@ -18,7 +18,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 13
+const schemaVersion = 15
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -105,6 +105,26 @@ CREATE TABLE IF NOT EXISTS path_overrides (
 	item_id    INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
 	library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS hidden_items (
+	library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+	key        TEXT NOT NULL,
+	hidden_at  INTEGER NOT NULL,
+	PRIMARY KEY (library_id, key)
+);
+CREATE TABLE IF NOT EXISTS playlists (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	name       TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS playlist_items (
+	playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+	item_id     INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+	position    INTEGER NOT NULL,
+	added_at    INTEGER NOT NULL,
+	PRIMARY KEY (playlist_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_playlist_items_item ON playlist_items (item_id);
 CREATE TABLE IF NOT EXISTS scrape_runs (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
 	library_id  INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
@@ -1931,13 +1951,48 @@ func (s *Store) SetItemFavorite(id int64, favorite bool) error {
 	return err
 }
 
-// SetItemMetadata replaces the user-editable text fields of one item. The
-// match state is left alone: an edited title is a user preference, and the
-// next manual refresh can still overwrite it from TMDB.
-func (s *Store) SetItemMetadata(id int64, title string, year int, overview string) error {
-	_, err := s.db.Exec(
-		`UPDATE items SET title=?, year=?, overview=?, updated_at=? WHERE id=?`,
-		title, year, overview, time.Now().Unix(), id,
+// SetItemMetadata replaces the user-editable metadata of one item. The match
+// state is left alone: an edited title is a user preference, and the next
+// manual refresh can still overwrite it from TMDB. Existing people keep their
+// profile image path when the editor sends only name/role.
+func (s *Store) SetItemMetadata(id int64, meta ItemMetadata) error {
+	existing, err := s.GetItem(id)
+	if err != nil {
+		return err
+	}
+	profiles := map[string]string{}
+	for _, p := range existing.People {
+		if p.Name != "" && p.Profile != "" {
+			profiles[p.Name] = p.Profile
+		}
+	}
+	people := make([]Person, 0, len(meta.People))
+	for _, p := range meta.People {
+		p.Name = strings.TrimSpace(p.Name)
+		p.Role = strings.TrimSpace(p.Role)
+		if p.Name == "" {
+			continue
+		}
+		if p.Profile == "" {
+			p.Profile = profiles[p.Name]
+		}
+		people = append(people, p)
+	}
+	genres := make([]string, 0, len(meta.Genres))
+	seen := map[string]bool{}
+	for _, g := range meta.Genres {
+		g = strings.TrimSpace(g)
+		if g == "" || seen[g] {
+			continue
+		}
+		seen[g] = true
+		genres = append(genres, g)
+	}
+	_, err = s.db.Exec(
+		`UPDATE items SET title=?, year=?, end_year=?, status=?, overview=?, rating=?, runtime=?,
+			certification=?, tmdb_id=?, genres=?, people=?, updated_at=? WHERE id=?`,
+		meta.Title, meta.Year, meta.EndYear, meta.Status, meta.Overview, meta.Rating, meta.Runtime,
+		meta.Certification, meta.TMDBID, jsonString(genres), jsonString(people), time.Now().Unix(), id,
 	)
 	return err
 }
@@ -2124,6 +2179,80 @@ func (s *Store) SetItemCollection(id, collectionID int64, name, poster, backdrop
 func (s *Store) ClearProgress(itemID int64) error {
 	_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID)
 	return err
+}
+
+// DeleteItem removes one item from the local index (a series also removes all
+// of its episodes). Files on disk are never touched. The deleted keys are
+// remembered in hidden_items so a later scan does not add the same files back.
+func (s *Store) DeleteItem(id int64) error {
+	it, err := s.GetItem(id)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	type rowRef struct {
+		id        int64
+		libraryID int64
+		key       string
+	}
+	refs := []rowRef{{it.ID, it.LibraryID, it.Key}}
+	if it.Kind == KindSeries && it.SeriesKey != "" {
+		rows, err := tx.Query(`SELECT id, library_id, key FROM items WHERE kind = 'episode' AND series_key = ?`, it.SeriesKey)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var r rowRef
+			if err := rows.Scan(&r.id, &r.libraryID, &r.key); err != nil {
+				rows.Close()
+				return err
+			}
+			refs = append(refs, r)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+	}
+	now := time.Now().Unix()
+	for _, r := range refs {
+		if _, err := tx.Exec(`INSERT INTO hidden_items (library_id, key, hidden_at) VALUES (?, ?, ?)
+			ON CONFLICT(library_id, key) DO UPDATE SET hidden_at = excluded.hidden_at`,
+			r.libraryID, r.key, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM items WHERE id = ?`, r.id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// HiddenKeys lists the item keys removed from a library by DeleteItem. The
+// scanner skips them so deleted entries stay out of the library until the
+// library itself is removed.
+func (s *Store) HiddenKeys(libraryID int64) (map[string]struct{}, error) {
+	rows, err := s.db.Query(`SELECT key FROM hidden_items WHERE library_id = ?`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]struct{}{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		out[key] = struct{}{}
+	}
+	return out, rows.Err()
 }
 
 // MatchUpdate writes the metadata of a manual/automatic match.

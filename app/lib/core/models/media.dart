@@ -10,6 +10,7 @@ class SourceCapabilities {
     this.libraryFilter = false,
     this.peopleSearch = false,
     this.collectionEdit = false,
+    this.libraryManage = false,
   });
 
   final bool collections;
@@ -22,6 +23,9 @@ class SourceCapabilities {
 
   /// Hand-built collections can be renamed, emptied and deleted.
   final bool collectionEdit;
+
+  /// Items in this source can be removed from the local library index.
+  final bool libraryManage;
 }
 
 /// A poster/backdrop reference the source resolves to a URL.
@@ -69,6 +73,7 @@ class MediaItem {
     required this.id,
     required this.title,
     this.year,
+    this.endYear,
     this.type,
     this.overview,
     this.poster,
@@ -83,6 +88,8 @@ class MediaItem {
     this.rating,
     this.status,
     this.runtimeMinutes,
+    this.certification,
+    this.tmdbId,
     this.people = const [],
     this.paths = const [],
     this.played = false,
@@ -93,6 +100,9 @@ class MediaItem {
   final String id;
   final String title;
   final int? year;
+
+  /// Final release year of a series (null for movies / unknown).
+  final int? endYear;
   final String? type; // movie | series | episode
   final String? overview;
   final ImageRef? poster;
@@ -113,6 +123,12 @@ class MediaItem {
   /// Series status (Continuing / Ended), already displayed as-is.
   final String? status;
   final int? runtimeMinutes;
+
+  /// US film/TV certification (PG-13, TV-14, ...).
+  final String? certification;
+
+  /// TMDB id of the matched movie/series (null/0 when unmatched).
+  final int? tmdbId;
   final List<MediaPerson> people;
 
   /// Files behind a movie, episode or series; detail endpoint only.

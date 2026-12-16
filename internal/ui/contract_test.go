@@ -52,7 +52,7 @@ func (fixtureLib) Counts(int64) (map[scrape.Kind]int, error)           { return 
 func (fixtureLib) SetItemFavorite(int64, bool) error                   { return nil }
 func (fixtureLib) SetItemWatched(int64, bool) error                    { return nil }
 func (fixtureLib) SetSeriesWatched(int64, string, bool) error          { return nil }
-func (fixtureLib) SetItemMetadata(int64, string, int, string) error    { return nil }
+func (fixtureLib) SetItemMetadata(int64, scrape.ItemMetadata) error    { return nil }
 func (fixtureLib) SetItemImages(int64, string, string) error           { return nil }
 func (fixtureLib) RandomItem(scrape.Query) (*scrape.Item, error)       { return nil, nil }
 func (fixtureLib) Certifications(int64, scrape.Kind) ([]string, error) { return nil, nil }

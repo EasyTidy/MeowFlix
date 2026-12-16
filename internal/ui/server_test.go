@@ -49,6 +49,8 @@ type fakeBackend struct {
 	savedTarget  string
 	localSkipV   string
 	localSkipErr error
+	deletedID    int64
+	editMeta     scrape.ItemMetadata
 }
 
 func (f *fakeBackend) Status(string) Status {
@@ -104,10 +106,17 @@ func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
 func (f *fakeBackend) LogTail(int) (string, error)     { return "line1\nline2", nil }
 func (f *fakeBackend) LocalWatched(int64, bool) error  { return nil }
 func (f *fakeBackend) LocalFavorite(int64, bool) error { return nil }
+func (f *fakeBackend) DeleteLocalItem(id int64) error {
+	f.deletedID = id
+	return nil
+}
 func (f *fakeBackend) LocalItemImages(context.Context, int64) ([]string, []string, error) {
 	return nil, nil, nil
 }
-func (f *fakeBackend) EditLocalItem(int64, string, int, string) error { return nil }
+func (f *fakeBackend) EditLocalItem(_ int64, meta scrape.ItemMetadata) error {
+	f.editMeta = meta
+	return nil
+}
 func (f *fakeBackend) SetLocalItemImages(int64, string, string) error { return nil }
 func (f *fakeBackend) TraktStatus() TraktStatus                       { return TraktStatus{} }
 func (f *fakeBackend) TraktSaveSettings(string, string) error         { return nil }

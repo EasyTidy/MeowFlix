@@ -25,6 +25,7 @@ const defaultNavEntries = <NavEntry>[
   NavEntry(path: '/movies', on: true),
   NavEntry(path: '/tv', on: true),
   NavEntry(path: '/collections', on: true),
+  NavEntry(path: '/playlists', on: true),
 ];
 
 /// Daemon state as reported by `GET /api/status` and the `status` event.

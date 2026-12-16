@@ -152,9 +152,11 @@ type EmbyServersStatus struct {
 
 // LocalPlayOptions selects where and how local playback starts.
 type LocalPlayOptions struct {
-	FromStart bool   // ignore saved progress
-	Path      string // chosen file version (must belong to the item)
-	Audio     int    // 1-based audio track ordinal, 0 = player default
+	FromStart  bool   // ignore saved progress
+	FromHere   bool   // play this item and queue the following episodes
+	PlaylistID int64  // play from this playlist starting at the item
+	Path       string // chosen file version (must belong to the item)
+	Audio      int    // 1-based audio track ordinal, 0 = player default
 }
 
 // Backend is what the page controls; the daemon implements it.
@@ -204,10 +206,13 @@ type Backend interface {
 	LocalWatched(itemID int64, watched bool) error
 	// LocalFavorite sets the favorite flag of a local item.
 	LocalFavorite(itemID int64, favorite bool) error
+	// DeleteLocalItem removes an item from the local index without deleting
+	// its files.
+	DeleteLocalItem(itemID int64) error
 	// LocalItemImages lists the TMDB poster/backdrop paths for a matched item.
 	LocalItemImages(ctx context.Context, itemID int64) (posters, backdrops []string, err error)
-	// EditLocalItem saves user-edited title/year/overview for a local item.
-	EditLocalItem(itemID int64, title string, year int, overview string) error
+	// EditLocalItem saves user-edited metadata for a local item.
+	EditLocalItem(itemID int64, meta scrape.ItemMetadata) error
 	// SetLocalItemImages writes the chosen poster/backdrop TMDB paths.
 	SetLocalItemImages(itemID int64, poster, backdrop string) error
 	// Trakt integration (local library -> Trakt, one way).
@@ -642,6 +647,13 @@ type errorBody struct {
 
 func writeErr(w http.ResponseWriter, r *http.Request, code int, err error) {
 	writeJSON(w, code, errorBody{Error: i18n.ErrorIn(err, reqLang(r)), Code: errorCode(code)})
+}
+
+// writeErrCode is writeErr with a finer machine-readable code for handlers
+// whose condition the shell must distinguish from other errors of the same
+// HTTP status.
+func writeErrCode(w http.ResponseWriter, r *http.Request, code int, errCode string, err error) {
+	writeJSON(w, code, errorBody{Error: i18n.ErrorIn(err, reqLang(r)), Code: errCode})
 }
 
 // errorCode maps an HTTP status to the machine-readable code the shell
