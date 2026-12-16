@@ -334,6 +334,18 @@ func (t *TMDB) Season(ctx context.Context, tvID int64, season int) ([]EpisodeInf
 	return out.Episodes, nil
 }
 
+// EpisodeImages loads the still images TMDB offers for one episode.
+func (t *TMDB) EpisodeImages(ctx context.Context, tvID int64, season, episode int) ([]Image, error) {
+	var out struct {
+		Stills []Image `json:"stills"`
+	}
+	path := fmt.Sprintf("/tv/%d/season/%d/episode/%d/images", tvID, season, episode)
+	if err := t.get(ctx, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Stills, nil
+}
+
 func (t *TMDB) langOnly() url.Values { return url.Values{"language": {t.language}} }
 
 // detailQuery asks for the title logos plus one extra block (release_dates

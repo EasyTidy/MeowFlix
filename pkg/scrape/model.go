@@ -152,6 +152,21 @@ type Person struct {
 	Profile string `json:"profile,omitempty"` // TMDB profile path
 }
 
+// ItemMetadata is the editable metadata saved from the metadata editor.
+type ItemMetadata struct {
+	Title         string
+	Year          int
+	EndYear       int
+	Status        string
+	Overview      string
+	Rating        float64
+	Runtime       int
+	Certification string
+	TMDBID        int64
+	Genres        []string
+	People        []Person
+}
+
 // Query filters ListItems.
 type Query struct {
 	LibraryID    int64

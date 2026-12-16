@@ -123,6 +123,9 @@ type Daemon struct {
 	libCfg          atomic.Value                 // config.LibraryConfig for the UI
 	scrapeCfg       atomic.Value                 // config.ScrapeConfig for the scraper UI
 
+	localPlayMu   sync.Mutex
+	localPlaySess *localPlaySession
+
 	scrapeMu      sync.Mutex
 	scrapeRunning bool
 	scrapePhase   string
@@ -1086,31 +1089,139 @@ func (d *Daemon) LocalLibrary() ui.LocalLibrary {
 	return nil
 }
 
-// LocalPlay implements ui.Backend: play a local-library item on this PC and
-// record its progress in SQLite.
-func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
-	st := d.local.Load()
-	if st == nil {
-		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+// localPlaySession is one local playback queue: the item ids to play in order
+// (playlist entries or the episodes from a "play from here") and the cursor.
+type localPlaySession struct {
+	ids        []int64
+	startIndex int
+	index      int
+	opts       ui.LocalPlayOptions
+	stopped    bool
+}
+
+// localPlayQueue resolves which ordered item ids LocalPlay should run. A
+// playlist context wins; otherwise "play from here" queues a series' following
+// episodes, and a plain play follows the latest playlist that contains the
+// item (or plays just the item).
+func (d *Daemon) localPlayQueue(st *scrape.Store, itemID int64, opts ui.LocalPlayOptions) ([]int64, int, error) {
+	if opts.PlaylistID > 0 {
+		return localPlaylistQueue(st, opts.PlaylistID, itemID)
 	}
+	if opts.FromHere {
+		ids, err := localFromHereQueue(st, itemID)
+		return ids, 0, err
+	}
+	pid, err := st.LatestPlaylistContaining(itemID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if pid > 0 {
+		if ids, start, qerr := localPlaylistQueue(st, pid, itemID); qerr == nil && start >= 0 {
+			return ids, start, nil
+		}
+	}
+	return []int64{itemID}, 0, nil
+}
+
+func localPlaylistQueue(st *scrape.Store, playlistID, itemID int64) ([]int64, int, error) {
+	p, err := st.Playlist(playlistID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if p == nil {
+		return nil, 0, i18n.Errorf(i18n.KeyLibraryPlaylistNotFound)
+	}
+	items, err := st.PlaylistItems(playlistID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(items) == 0 {
+		return nil, 0, i18n.Errorf(i18n.KeyLibraryPlaylistEmpty)
+	}
+	ids := make([]int64, 0, len(items))
+	start := -1
+	for _, it := range items {
+		ids = append(ids, it.ID)
+		if it.ID == itemID {
+			start = len(ids) - 1
+		}
+	}
+	if start < 0 {
+		return nil, 0, i18n.Errorf(i18n.KeyLibraryNotFound)
+	}
+	return ids, start, nil
+}
+
+func localFromHereQueue(st *scrape.Store, itemID int64) ([]int64, error) {
 	it, err := st.GetItem(itemID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	// A series row points at the folder (and often its cover image). Playing
-	// it must resolve to a concrete episode file, otherwise the player opens
-	// the artwork instead of the video.
-	target := it
-	title := it.Title
+	switch it.Kind {
+	case scrape.KindEpisode:
+		eps, _, err := st.ListItems(scrape.Query{
+			Kind: scrape.KindEpisode, SeriesKey: it.SeriesKey, Sort: scrape.SortSeasonEp, Limit: 500,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for i := range eps {
+			if eps[i].ID == it.ID {
+				ids := make([]int64, 0, len(eps)-i)
+				for _, ep := range eps[i:] {
+					ids = append(ids, ep.ID)
+				}
+				return ids, nil
+			}
+		}
+		return []int64{it.ID}, nil
+	case scrape.KindSeries:
+		eps, _, err := st.ListItems(scrape.Query{
+			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if len(eps) == 0 {
+			return nil, i18n.Errorf(i18n.KeyLibrarySeriesNoEpisodes)
+		}
+		start := 0
+		if ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
+			for i := range eps {
+				if eps[i].ID == ep.ID {
+					start = i
+					break
+				}
+			}
+		}
+		ids := make([]int64, 0, len(eps)-start)
+		for _, ep := range eps[start:] {
+			ids = append(ids, ep.ID)
+		}
+		return ids, nil
+	default:
+		return []int64{it.ID}, nil
+	}
+}
+
+// resolveLocalPlayTarget turns a library row into the concrete item/file to
+// play: a series resolves to its resume episode (or first episode), while a
+// movie or episode plays itself.
+func resolveLocalPlayTarget(st *scrape.Store, itemID int64) (target *scrape.Item, title string, err error) {
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return nil, "", err
+	}
+	target, title = it, it.Title
 	if it.Kind == scrape.KindSeries {
 		eps, _, err := st.ListItems(scrape.Query{
 			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 5000,
 		})
 		if err != nil {
-			return err
+			return nil, "", err
 		}
 		if len(eps) == 0 {
-			return i18n.Errorf(i18n.KeyLibrarySeriesNoEpisodes)
+			return nil, "", i18n.Errorf(i18n.KeyLibrarySeriesNoEpisodes)
 		}
 		target = &eps[0]
 		if ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
@@ -1120,15 +1231,31 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 			title = it.Title + " · " + target.Title
 		}
 	}
+	return target, title, nil
+}
+
+func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
+	if index < 0 || index >= len(sess.ids) {
+		return i18n.Errorf(i18n.KeyLibraryNoFile)
+	}
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	target, title, err := resolveLocalPlayTarget(st, sess.ids[index])
+	if err != nil {
+		return err
+	}
 	paths := scrape.SortedPaths(target.Paths)
 	if len(paths) == 0 {
 		return i18n.Errorf(i18n.KeyLibraryNoFile)
 	}
+	first := index == sess.startIndex
 	// A version picked on the detail page must be one of this item's files.
-	if opts.Path != "" {
+	if first && sess.opts.Path != "" {
 		for _, p := range target.Paths {
-			if p == opts.Path {
-				paths = []string{opts.Path}
+			if p == sess.opts.Path {
+				paths = []string{sess.opts.Path}
 				break
 			}
 		}
@@ -1138,10 +1265,14 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 		return app.ErrNotConnected
 	}
 	start := 0.0
-	if !opts.FromStart {
+	if first && !sess.opts.FromStart {
 		if pos, dur, ok := st.Progress(target.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
 			start = pos
 		}
+	}
+	audio := 0
+	if first {
+		audio = sess.opts.Audio
 	}
 	scr := d.startTraktScrobble(st, target, start)
 	d.setScrobble(scr)
@@ -1158,13 +1289,19 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	}
 	rcancel()
 	last := time.Now()
-	err = a.PlayLocalWithOptions(fmt.Sprint(target.ID), paths, title, start, opts.Audio, playOpts, func(pos, dur float64) {
+	progressPublished := false
+	err = a.PlayLocalWithOptions(fmt.Sprint(target.ID), paths, title, start, audio, playOpts, func(pos, dur float64) {
 		if scr != nil {
 			scr.progress(pos, dur)
 		}
 		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
-			_ = st.SetProgress(target.ID, pos, dur)
-			last = time.Now()
+			if st.SetProgress(target.ID, pos, dur) == nil {
+				last = time.Now()
+				if !progressPublished {
+					progressPublished = true
+					d.publishLibrary(target.ID)
+				}
+			}
 			d.publishNowPlaying()
 		}
 	}, func(pos, dur float64) {
@@ -1172,16 +1309,96 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 			scr.progress(pos, dur)
 			scr.finish()
 		}
+		// Save the final position too: stopping between two progress ticks
+		// otherwise lost the last few seconds, and no library event was sent
+		// so the home page kept showing the old continue-watching shelf.
+		if pos > 0 || dur > 0 {
+			_ = st.SetProgress(target.ID, pos, dur)
+			progressPublished = true
+		}
+		if progressPublished {
+			d.publishLibrary(target.ID)
+		}
+		next := index + 1
+		if next < len(sess.ids) && d.localSessionCurrent(sess) && dur > 0 && pos >= dur*0.9 {
+			d.advanceLocalQueue(sess, next)
+			return
+		}
+		d.clearLocalSession(sess)
 		// The session is already cleared, so this tells the bar to hide.
 		d.publishNowPlaying()
 	})
 	if err != nil {
 		d.stopScrobble()
-		err = localPlayError(err)
-	} else {
-		d.publishNowPlaying()
+		return localPlayError(err)
 	}
-	return err
+	d.publishNowPlaying()
+	return nil
+}
+
+func (d *Daemon) localSessionCurrent(sess *localPlaySession) bool {
+	d.localPlayMu.Lock()
+	defer d.localPlayMu.Unlock()
+	return d.localPlaySess == sess && !sess.stopped
+}
+
+func (d *Daemon) markLocalSessionStopped() {
+	d.localPlayMu.Lock()
+	if d.localPlaySess != nil {
+		d.localPlaySess.stopped = true
+	}
+	d.localPlayMu.Unlock()
+}
+
+func (d *Daemon) clearLocalSession(sess *localPlaySession) {
+	d.localPlayMu.Lock()
+	if d.localPlaySess == sess {
+		d.localPlaySess = nil
+	}
+	d.localPlayMu.Unlock()
+}
+
+func (d *Daemon) advanceLocalQueue(sess *localPlaySession, next int) {
+	for next < len(sess.ids) {
+		d.localPlayMu.Lock()
+		if d.localPlaySess != sess || sess.stopped {
+			d.localPlayMu.Unlock()
+			return
+		}
+		sess.index = next
+		d.localPlayMu.Unlock()
+		if err := d.startLocalQueueItem(sess, next); err == nil {
+			return
+		} else {
+			d.log.Warn("local queue item failed to start", slog.Int("index", next), slog.String("err", err.Error()))
+		}
+		next++
+	}
+	d.clearLocalSession(sess)
+	d.publishNowPlaying()
+}
+
+// LocalPlay implements ui.Backend: play a local-library item on this PC and
+// record its progress in SQLite. A playlist or "play from here" queues the
+// following items and auto-advances when one finishes.
+func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	ids, start, err := d.localPlayQueue(st, itemID, opts)
+	if err != nil {
+		return err
+	}
+	sess := &localPlaySession{ids: ids, startIndex: start, index: start, opts: opts}
+	d.localPlayMu.Lock()
+	d.localPlaySess = sess
+	d.localPlayMu.Unlock()
+	if err := d.startLocalQueueItem(sess, start); err != nil {
+		d.clearLocalSession(sess)
+		return err
+	}
+	return nil
 }
 
 // LocalPlaystate implements ui.Backend: transport controls for local playback
@@ -1190,6 +1407,9 @@ func (d *Daemon) LocalPlaystate(command string, position float64) error {
 	a := d.curApp.Load()
 	if a == nil {
 		return app.ErrNotConnected
+	}
+	if command == "Stop" {
+		d.markLocalSessionStopped()
 	}
 	err := a.LocalPlaystate(command, position)
 	d.publishNowPlaying()
@@ -1237,8 +1457,23 @@ func (d *Daemon) LocalFavorite(itemID int64, favorite bool) error {
 	return nil
 }
 
+// DeleteLocalItem implements ui.Backend: remove an item (and a series'
+// episodes) from the local index without touching the files on disk.
+func (d *Daemon) DeleteLocalItem(itemID int64) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if err := st.DeleteItem(itemID); err != nil {
+		return err
+	}
+	d.publishLibrary()
+	return nil
+}
+
 // LocalStop implements ui.Backend.
 func (d *Daemon) LocalStop() error {
+	d.markLocalSessionStopped()
 	d.stopScrobble()
 	if a := d.curApp.Load(); a != nil {
 		a.StopLocal()

@@ -94,7 +94,7 @@ func TestSaveSkipMarkerUpsertReplaces(t *testing.T) {
 	}
 }
 
-func TestSkipMarkersSchemaVersion13(t *testing.T) {
+func TestSchemaVersionMatchesConstant(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "skip.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestSkipMarkersSchemaVersion13(t *testing.T) {
 	if err := st.DB().QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
 		t.Fatal(err)
 	}
-	if v != 13 {
-		t.Fatalf("user_version = %d, want 13", v)
+	if v != schemaVersion {
+		t.Fatalf("user_version = %d, want %d", v, schemaVersion)
 	}
 }

@@ -1529,6 +1529,7 @@ class LumenCardActions extends StatelessWidget {
         ),
       if (onMenu != null)
         LumenMenuAnchor(
+          width: 320,
           trigger: (open) => _CardActionButton(
             icon: Icons.more_horiz,
             active: false,

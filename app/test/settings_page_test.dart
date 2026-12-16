@@ -289,8 +289,8 @@ void main() {
 
     await pump(const NavSettingsPage());
     expect(find.byIcon(Icons.keyboard_arrow_up), findsNothing);
-    // Four entries reorder; home and search stay pinned.
-    expect(find.byIcon(Icons.drag_indicator), findsNWidgets(4));
+    // Five entries reorder (including playlists); home and search stay pinned.
+    expect(find.byIcon(Icons.drag_indicator), findsNWidgets(5));
 
     await pump(const LibrarySettingsPage());
     expect(find.byIcon(Icons.keyboard_arrow_up), findsNothing);

@@ -6,6 +6,7 @@ import 'features/browse/browse_page.dart';
 import 'features/collections/collection_page.dart';
 import 'features/detail/detail_page.dart';
 import 'features/home/home_page.dart';
+import 'features/playlists/playlists_page.dart';
 import 'features/search/search_page.dart';
 import 'features/settings/settings_page.dart';
 import 'core/providers.dart';
@@ -127,6 +128,13 @@ final routerProvider = Provider<GoRouter>((ref) {
                 titleKey: 'page.collections',
                 kind: 'collections',
               ),
+            ),
+          ),
+          GoRoute(
+            path: '/playlists',
+            pageBuilder: (_, state) => _fadePage(
+              state,
+              const PlaylistsPage(),
             ),
           ),
           GoRoute(

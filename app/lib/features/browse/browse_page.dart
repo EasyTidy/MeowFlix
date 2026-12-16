@@ -466,6 +466,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
         return MediaCard(
           item: item,
           wide: _wideView,
+          continueWatching: widget.kind == 'continue',
           onPlay: () => playMedia(context, ref, item),
         );
       },

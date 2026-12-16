@@ -90,6 +90,8 @@ class _FakeSource implements MediaSource {
   Future<void> play(
     String id, {
     bool fromStart = false,
+    bool fromHere = false,
+    String? playlistId,
     String? path,
     int audio = 0,
   }) async {}
@@ -102,6 +104,9 @@ class _FakeSource implements MediaSource {
 
   @override
   Future<void> setFavorite(String id, bool favorite) async {}
+
+  @override
+  Future<void> deleteItem(String id) async {}
 
   @override
   Uri imageUrl(ImageRef ref, {int? width}) => Uri.parse('http://localhost/x');

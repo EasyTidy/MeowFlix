@@ -64,6 +64,8 @@ class _DetailSource extends EmptyMediaSource {
   Future<void> play(
     String id, {
     bool fromStart = false,
+    bool fromHere = false,
+    String? playlistId,
     String? path,
     int audio = 0,
   }) async {

@@ -21,6 +21,7 @@ class LocalSource implements MediaSource {
     libraryFilter: true,
     peopleSearch: true,
     collectionEdit: true,
+    libraryManage: true,
   );
 
   @override
@@ -198,6 +199,8 @@ class LocalSource implements MediaSource {
   Future<void> play(
     String id, {
     bool fromStart = false,
+    bool fromHere = false,
+    String? playlistId,
     String? path,
     int audio = 0,
   }) async {
@@ -206,6 +209,9 @@ class LocalSource implements MediaSource {
       body: {
         'id': _requireId(id),
         'from_start': fromStart,
+        if (fromHere) 'from_here': true,
+        if (playlistId != null && playlistId.isNotEmpty)
+          'playlist_id': _requireId(playlistId),
         if (path != null && path.isNotEmpty) 'path': path,
         if (audio > 0) 'audio': audio,
       },
@@ -237,6 +243,11 @@ class LocalSource implements MediaSource {
   }
 
   @override
+  Future<void> deleteItem(String id) async {
+    await _client.delete<void>('api/local/item/${_requireId(id)}');
+  }
+
+  @override
   Uri imageUrl(ImageRef ref, {int? width}) {
     final path = ref.path;
     // The daemon already hands out a ready proxy URL for posters and
@@ -262,6 +273,7 @@ class LocalSource implements MediaSource {
           '',
       title: json['name'] as String? ?? json['title'] as String? ?? '',
       year: year,
+      endYear: _positive(json['year_end']),
       type: _type(json['type'] as String?),
       overview: json['overview'] as String?,
       poster: _image(json['primary_url']),
@@ -276,6 +288,8 @@ class LocalSource implements MediaSource {
       rating: rating == null || rating <= 0 ? null : rating,
       status: json['status'] as String?,
       runtimeMinutes: _minutes(json['runtime_ticks']),
+      certification: _nonEmpty(json['certification']),
+      tmdbId: _positive(json['tmdb_id']),
       people: _people(json['people']),
       paths: _strings(json['paths']),
       played: json['played'] as bool? ?? false,
@@ -405,6 +419,11 @@ class LocalSource implements MediaSource {
   static int? _positive(Object? raw) {
     final v = (raw as num?)?.toInt();
     return v == null || v <= 0 ? null : v;
+  }
+
+  static String? _nonEmpty(Object? raw) {
+    final s = raw as String?;
+    return s == null || s.isEmpty ? null : s;
   }
 
   /// The daemon sends .NET style 100ns ticks (10,000,000 per second).

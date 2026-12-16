@@ -331,7 +331,7 @@ var NavStarts = []string{"expanded", "collapsed"}
 // NavItemPaths are the entries nav.items may hold, in their default order.
 // Home is always first and Settings always last, so neither is listed; the
 // search entry follows nav.search instead of the list.
-var NavItemPaths = []string{"/recent", "/movies", "/tv", "/collections"}
+var NavItemPaths = []string{"/recent", "/movies", "/tv", "/collections", "/playlists"}
 
 // DefaultNavItems is the rail order used when nav.items is empty.
 func DefaultNavItems() []NavItemConfig {

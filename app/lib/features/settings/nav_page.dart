@@ -23,7 +23,7 @@ class NavSettingsPage extends SettingsTab {
 
 /// The entries `nav.items` may hold, in their default order. Home and Settings
 /// are pinned to the ends and never listed.
-const _paths = ['/recent', '/movies', '/tv', '/collections'];
+const _paths = ['/recent', '/movies', '/tv', '/collections', '/playlists'];
 
 /// The most genre shortcuts the rail can show without scrolling past its
 /// comfortable height. The web sidebar allows 10; the Flutter rail is 42px a
@@ -55,6 +55,7 @@ String _pathLabelKey(String path) => switch (path) {
       '/movies' => 'nav.movies',
       '/tv' => 'nav.tv',
       '/collections' => 'nav.collections',
+      '/playlists' => 'nav.playlists',
       _ => 'nav.home',
     };
 
@@ -63,6 +64,7 @@ IconData _pathIcon(String path) => switch (path) {
       '/movies' => Icons.movie_outlined,
       '/tv' => Icons.live_tv_outlined,
       '/collections' => Icons.collections_bookmark_outlined,
+      '/playlists' => Icons.queue_music,
       _ => Icons.home_outlined,
     };
 

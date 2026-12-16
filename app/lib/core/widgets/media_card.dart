@@ -4,7 +4,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../features/local/edit_images_dialog.dart';
 import '../../features/local/edit_metadata_dialog.dart';
+import '../../features/playlists/playlist_dialogs.dart';
 import '../../features/settings/scrape_match_dialog.dart';
+import '../i18n/i18n.dart';
+import '../image/image_cache.dart';
+import '../models/api_error.dart';
 import '../models/media.dart';
 import '../providers.dart';
 import '../theme/lumen.dart';
@@ -22,6 +26,7 @@ class MediaCard extends ConsumerStatefulWidget {
     required this.item,
     this.imageWidth = 180,
     this.wide = false,
+    this.continueWatching = false,
     this.onTap,
     this.onPlay,
   });
@@ -33,6 +38,10 @@ class MediaCard extends ConsumerStatefulWidget {
 
   /// 16:9 instead of 2:3; used by the continue-watching shelf.
   final bool wide;
+
+  /// True when this card sits in a continue-watching shelf/list, which adds
+  /// the "remove from continue watching" entry to its menu.
+  final bool continueWatching;
 
   /// Defaults to opening the detail page.
   final VoidCallback? onTap;
@@ -77,12 +86,10 @@ class _MediaCardState extends ConsumerState<MediaCard> {
       _busy = true;
     });
     try {
-      await ref
-          .read(mediaSourceProvider)
-          .setWatched(widget.item.id, next);
+      await ref.read(mediaSourceProvider).setWatched(widget.item.id, next);
     } on Object catch (error) {
       if (mounted) setState(() => _played = !next);
-      _toast('$error');
+      _toast(friendlyError(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -96,12 +103,92 @@ class _MediaCardState extends ConsumerState<MediaCard> {
       _busy = true;
     });
     try {
-      await ref
-          .read(mediaSourceProvider)
-          .setFavorite(widget.item.id, next);
+      await ref.read(mediaSourceProvider).setFavorite(widget.item.id, next);
     } on Object catch (error) {
       if (mounted) setState(() => _favorite = !next);
-      _toast('$error');
+      _toast(friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _play({bool fromHere = false}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await ref
+          .read(mediaSourceProvider)
+          .play(
+            widget.item.id,
+            fromStart: !widget.item.resumable,
+            fromHere: fromHere,
+          );
+    } on Object catch (error) {
+      _toast(friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _addToPlaylist() async {
+    if (_busy) return;
+    final i18n = ref.read(i18nProvider);
+    final name = await showAddToPlaylistDialog(context, widget.item);
+    if (name == null || !mounted) return;
+    _toast(i18n.t('playlists.added', {'name': name}));
+  }
+
+  Future<void> _removeFromContinue() async {
+    if (_busy) return;
+    final i18n = ref.read(i18nProvider);
+    setState(() => _busy = true);
+    try {
+      // Clearing progress is the same store operation as marking unplayed.
+      await ref.read(mediaSourceProvider).setWatched(widget.item.id, false);
+      if (mounted) setState(() => _played = false);
+      _toast(i18n.t('card.removedFromContinue'));
+    } on Object catch (error) {
+      _toast(friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteFromLibrary() async {
+    if (_busy) return;
+    final i18n = ref.read(i18nProvider);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final p = LumenPalette.of(dialogContext);
+        return AlertDialog(
+          title: Text(i18n.t('card.deleteFromLibrary')),
+          content: Text(
+            i18n.t('card.deleteConfirm', {'name': widget.item.title}),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(i18n.t('common.cancel')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(
+                i18n.t('card.deleteAction'),
+                style: TextStyle(color: p.danger),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(mediaSourceProvider).deleteItem(widget.item.id);
+      _toast(i18n.t('card.deleted'));
+    } on Object catch (error) {
+      _toast(i18n.t('card.deleteFailed', {'msg': friendlyError(error)}));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -128,23 +215,23 @@ class _MediaCardState extends ConsumerState<MediaCard> {
   Future<void> _identify() async {
     final id = _localId;
     if (id == null || !mounted) return;
-    final tmdbId = await showScrapeMatchDialog(context, title: widget.item.title);
-    if (tmdbId == null || !mounted) return;
-    await _postScrape(
-      'api/scrape/match',
-      {'id': id, 'tmdb_id': tmdbId},
-      ref.read(i18nProvider).t('settings.matchQueued'),
+    final tmdbId = await showScrapeMatchDialog(
+      context,
+      title: widget.item.title,
     );
+    if (tmdbId == null || !mounted) return;
+    await _postScrape('api/scrape/match', {
+      'id': id,
+      'tmdb_id': tmdbId,
+    }, ref.read(i18nProvider).t('settings.matchQueued'));
   }
 
   Future<void> _refreshMetadata() async {
     final id = _localId;
     if (id == null) return;
-    await _postScrape(
-      'api/scrape/refresh',
-      {'id': id},
-      ref.read(i18nProvider).t('settings.refreshQueued'),
-    );
+    await _postScrape('api/scrape/refresh', {
+      'id': id,
+    }, ref.read(i18nProvider).t('settings.refreshQueued'));
   }
 
   Future<void> _addTo(MediaItem collection) async {
@@ -199,20 +286,52 @@ class _MediaCardState extends ConsumerState<MediaCard> {
     await showEditImagesDialog(context, widget.item);
   }
 
+  String _subtitleText(I18n i18n) =>
+      widget.item.itemCount != null && widget.item.type == 'collection'
+      ? i18n.t('card.itemCount', {'n': widget.item.itemCount})
+      : [
+          if (widget.item.year != null) '${widget.item.year}',
+          if (widget.item.season != null && widget.item.episode != null)
+            i18n.t('detail.seasonEpisode', {
+              's': widget.item.season,
+              'e': widget.item.episode,
+            }),
+        ].join(' · ');
+
   /// The ⋯ menu, shown anchored to the button (Emby-style).
-  Widget _menu(VoidCallback close) => _CardMenu(
-        title: widget.item.title,
-        close: close,
-        canScrape: _localId != null,
-        onOpenDetail: () => context.go('/item/${widget.item.id}'),
-        onMultiSelect: () =>
-            ref.read(multiSelectProvider.notifier).start(widget.item.id),
-        onIdentify: _identify,
-        onRefreshMetadata: _refreshMetadata,
-        onEditMetadata: _editMetadata,
-        onEditImages: _editImages,
-        onAddToCollection: _pickCollection,
-      );
+  Widget _menu(VoidCallback close) {
+    final playable = widget.item.type != 'collection';
+    final manage =
+        ref.read(mediaSourceProvider).caps.libraryManage &&
+        _localId != null &&
+        playable;
+    final i18n = ref.read(i18nProvider);
+    final subtitle = _subtitleText(i18n);
+    return _CardMenu(
+      title: widget.item.title,
+      subtitle: subtitle.isEmpty ? null : subtitle,
+      thumb: widget.item.poster,
+      close: close,
+      played: _played,
+      canScrape: _localId != null,
+      onPlay: playable ? () => _play() : null,
+      onPlayFromHere: playable ? () => _play(fromHere: true) : null,
+      onToggleWatched: _toggleWatched,
+      onRemoveContinue: widget.continueWatching && playable
+          ? _removeFromContinue
+          : null,
+      onAddToPlaylist: manage ? _addToPlaylist : null,
+      onDelete: manage ? _deleteFromLibrary : null,
+      onOpenDetail: () => context.go('/item/${widget.item.id}'),
+      onMultiSelect: () =>
+          ref.read(multiSelectProvider.notifier).start(widget.item.id),
+      onIdentify: _identify,
+      onRefreshMetadata: _refreshMetadata,
+      onEditMetadata: _editMetadata,
+      onEditImages: _editImages,
+      onAddToCollection: _pickCollection,
+    );
+  }
 
   void _onMenuOpenChanged(bool open) {
     if (_menuOpen == open) return;
@@ -222,17 +341,7 @@ class _MediaCardState extends ConsumerState<MediaCard> {
   @override
   Widget build(BuildContext context) {
     final i18n = ref.watch(i18nProvider);
-    final subtitle = widget.item.itemCount != null &&
-            widget.item.type == 'collection'
-        ? i18n.t('card.itemCount', {'n': widget.item.itemCount})
-        : [
-            if (widget.item.year != null) '${widget.item.year}',
-            if (widget.item.season != null && widget.item.episode != null)
-              i18n.t('detail.seasonEpisode', {
-                's': widget.item.season,
-                'e': widget.item.episode,
-              }),
-          ].join(' · ');
+    final subtitle = _subtitleText(i18n);
 
     final open = widget.onTap ?? () => context.go('/item/${widget.item.id}');
     final selection = ref.watch(multiSelectProvider);
@@ -315,8 +424,7 @@ class _MediaCardState extends ConsumerState<MediaCard> {
               height: 22,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color:
-                    selected ? p.accent : p.surface.withValues(alpha: 0.86),
+                color: selected ? p.accent : p.surface.withValues(alpha: 0.86),
                 border: Border.all(
                   color: selected ? p.accent : p.hairlineStrong,
                 ),
@@ -354,8 +462,17 @@ class _MediaCardState extends ConsumerState<MediaCard> {
 class _CardMenu extends ConsumerWidget {
   const _CardMenu({
     required this.title,
+    required this.subtitle,
+    required this.thumb,
     required this.close,
+    required this.played,
     required this.canScrape,
+    required this.onPlay,
+    required this.onPlayFromHere,
+    required this.onToggleWatched,
+    required this.onRemoveContinue,
+    required this.onAddToPlaylist,
+    required this.onDelete,
     required this.onOpenDetail,
     required this.onMultiSelect,
     required this.onIdentify,
@@ -366,8 +483,17 @@ class _CardMenu extends ConsumerWidget {
   });
 
   final String title;
+  final String? subtitle;
+  final ImageRef? thumb;
   final VoidCallback close;
+  final bool played;
   final bool canScrape;
+  final VoidCallback? onPlay;
+  final VoidCallback? onPlayFromHere;
+  final VoidCallback? onToggleWatched;
+  final VoidCallback? onRemoveContinue;
+  final VoidCallback? onAddToPlaylist;
+  final VoidCallback? onDelete;
   final VoidCallback onOpenDetail;
   final VoidCallback onMultiSelect;
   final VoidCallback onIdentify;
@@ -380,99 +506,231 @@ class _CardMenu extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final i18n = ref.watch(i18nProvider);
     final p = LumenPalette.of(context);
+    final hasPlayRows = onPlay != null || onPlayFromHere != null;
     return Padding(
-      padding: const EdgeInsets.all(LumenSpace.lg),
+      padding: const EdgeInsets.fromLTRB(
+        LumenSpace.lg,
+        LumenSpace.lg,
+        LumenSpace.lg,
+        LumenSpace.md,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: LumenType.title.copyWith(color: p.textPrimary),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (thumb == null)
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: p.raised,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.movie_outlined,
+                    size: 28,
+                    color: p.textSecondary,
+                  ),
+                )
+              else
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 64,
+                    height: 96,
+                    child: MeowImage(
+                      ref: thumb,
+                      width: 128,
+                      fit: BoxFit.cover,
+                      icon: Icons.movie_outlined,
+                    ),
+                  ),
+                ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: LumenType.title.copyWith(
+                        color: p.textPrimary,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: LumenType.caption.copyWith(
+                          color: p.textSecondary,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: LumenSpace.md),
+          const SizedBox(height: LumenSpace.lg),
+          if (onPlay != null)
+            _MenuRow(
+              label: i18n.t('common.play'),
+              trailing: Icons.play_arrow_rounded,
+              onTap: () {
+                close();
+                onPlay!();
+              },
+            ),
+          if (onPlayFromHere != null)
+            _MenuRow(
+              label: i18n.t('card.playFromHere'),
+              trailing: Icons.play_arrow_rounded,
+              onTap: () {
+                close();
+                onPlayFromHere!();
+              },
+            ),
+          if (hasPlayRows) const _MenuDivider(),
+          if (onToggleWatched != null)
+            _MenuRow(
+              label: i18n.t(played ? 'card.markUnplayed' : 'card.markPlayed'),
+              trailing: played
+                  ? Icons.remove_done
+                  : Icons.check_circle_outline,
+              onTap: () {
+                close();
+                onToggleWatched!();
+              },
+            ),
+          if (onRemoveContinue != null)
+            _MenuRow(
+              label: i18n.t('card.removeFromContinue'),
+              trailing: Icons.playlist_remove,
+              onTap: () {
+                close();
+                onRemoveContinue!();
+              },
+            ),
+          if (onAddToPlaylist != null)
+            _MenuRow(
+              label: i18n.t('playlists.addToPlaylist'),
+              trailing: Icons.queue_music,
+              onTap: () {
+                close();
+                onAddToPlaylist!();
+              },
+            ),
           _MenuRow(
-            icon: Icons.info_outline,
             label: i18n.t('page.detail'),
+            trailing: Icons.info_outline,
             onTap: () {
               close();
               onOpenDetail();
             },
           ),
-          const SizedBox(height: LumenSpace.sm),
           _MenuRow(
-            icon: Icons.checklist,
             label: i18n.t('card.multiSelect'),
+            trailing: Icons.checklist,
             onTap: () {
               close();
               onMultiSelect();
             },
           ),
           if (canScrape) ...[
-            const SizedBox(height: LumenSpace.sm),
             _MenuRow(
-              icon: Icons.travel_explore_outlined,
               label: i18n.t('card.identify'),
+              trailing: Icons.travel_explore_outlined,
               onTap: () {
                 close();
                 onIdentify();
               },
             ),
-            const SizedBox(height: LumenSpace.sm),
             _MenuRow(
-              icon: Icons.autorenew_outlined,
               label: i18n.t('card.refreshMetadata'),
+              trailing: Icons.autorenew_outlined,
               onTap: () {
                 close();
                 onRefreshMetadata();
               },
             ),
-            const SizedBox(height: LumenSpace.sm),
             _MenuRow(
-              icon: Icons.edit_outlined,
               label: i18n.t('card.editMetadata'),
+              trailing: Icons.edit_outlined,
               onTap: () {
                 close();
                 onEditMetadata();
               },
             ),
-            const SizedBox(height: LumenSpace.sm),
             _MenuRow(
-              icon: Icons.image_outlined,
               label: i18n.t('card.editImages'),
+              trailing: Icons.image_outlined,
               onTap: () {
                 close();
                 onEditImages();
               },
             ),
           ],
-          const SizedBox(height: LumenSpace.lg),
           _MenuRow(
-            icon: Icons.playlist_add,
             label: i18n.t('card.addToCollection'),
+            trailing: Icons.playlist_add,
             onTap: () {
               close();
               onAddToCollection();
             },
           ),
+          if (onDelete != null) ...[
+            const _MenuDivider(),
+            _MenuRow(
+              label: i18n.t('card.deleteFromLibrary'),
+              trailing: Icons.delete_outline,
+              danger: true,
+              onTap: () {
+                close();
+                onDelete!();
+              },
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
+class _MenuDivider extends StatelessWidget {
+  const _MenuDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: LumenSpace.sm),
+      child: Divider(height: 1, thickness: 1, color: p.hairline),
+    );
+  }
+}
+
 class _MenuRow extends StatefulWidget {
   const _MenuRow({
-    required this.icon,
     required this.label,
+    required this.trailing,
     required this.onTap,
+    this.danger = false,
   });
 
-  final IconData icon;
   final String label;
+  final IconData trailing;
   final VoidCallback onTap;
+  final bool danger;
 
   @override
   State<_MenuRow> createState() => _MenuRowState();
@@ -484,6 +742,7 @@ class _MenuRowState extends State<_MenuRow> {
   @override
   Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
+    final color = widget.danger ? p.danger : p.textPrimary;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -491,27 +750,28 @@ class _MenuRowState extends State<_MenuRow> {
       child: GestureDetector(
         onTap: widget.onTap,
         child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 2),
-          padding: const EdgeInsets.symmetric(
-            horizontal: LumenSpace.sm,
-            vertical: LumenSpace.sm,
-          ),
+          margin: const EdgeInsets.symmetric(vertical: 1),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
           decoration: BoxDecoration(
             color: _hover ? p.hairline : Colors.transparent,
             borderRadius: LumenRadius.rSm,
           ),
           child: Row(
             children: [
-              Icon(widget.icon, size: 18, color: p.textSecondary),
-              const SizedBox(width: LumenSpace.sm),
               Expanded(
                 child: Text(
                   widget.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: LumenType.label.copyWith(color: p.textPrimary),
+                  style: LumenType.body.copyWith(
+                    color: color,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
+              const SizedBox(width: LumenSpace.sm),
+              Icon(widget.trailing, size: 22, color: color),
             ],
           ),
         ),
