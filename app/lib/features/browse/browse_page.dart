@@ -52,9 +52,15 @@ class _Filters {
 
   bool get active => count > 0;
 
-  /// The Emby source does not implement the local-only filters.
-  _Filters get withoutLocalOnly =>
-      _Filters(genre: genre, year: year, rating: rating, favorite: favorite);
+  /// Emby supports genre/year/rating/favorite/play-status; certification is
+  /// local-only.
+  _Filters get withoutLocalOnly => _Filters(
+        genre: genre,
+        year: year,
+        rating: rating,
+        favorite: favorite,
+        playStatus: playStatus,
+      );
 }
 
 /// Grid pages: recently added, movies, TV, genre and collections. Items load
@@ -326,7 +332,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
 
     final state = ref.watch(browseGridProvider(_query));
     final genres = _filterable
-        ? ref.watch(localGenresProvider).asData?.value ?? const <String>[]
+        ? ref.watch(sourceGenresProvider).asData?.value ?? const <String>[]
         : const <String>[];
     final certifications = _filterable
         ? ref.watch(localCertificationsProvider(widget.kind)).asData?.value ??
@@ -1053,8 +1059,7 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
                         ),
                       ),
                     ),
-                    if (widget.local)
-                      SizedBox(
+                    SizedBox(
                       width: 230,
                       child: _Field(
                         label: i18n.t('filter.playStatus'),

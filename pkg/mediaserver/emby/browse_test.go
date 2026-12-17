@@ -23,6 +23,7 @@ const (
 		"ImageTags":{"Primary":"aa","Logo":"bb"},"BackdropImageTags":["cc"]}]`
 	seasonJSON = `{"Items":[{"Id":"82876","Name":"第 1 季","Type":"Season","IndexNumber":1,"ImageTags":{"Primary":"3969"},
 		"UserData":{"UnplayedItemCount":10}}]}`
+	genresJSON = `{"Items":[{"Name":"动作"},{"Name":"剧情"},{"Name":"动作"},{"Name":" "}],"TotalRecordCount":4}`
 )
 
 func newBrowseServer(t *testing.T) (*Client, *[]string) {
@@ -39,6 +40,10 @@ func newBrowseServer(t *testing.T) (*Client, *[]string) {
 			io.WriteString(w, latestJSON)
 		case r.URL.Path == "/Shows/82827/Seasons":
 			io.WriteString(w, seasonJSON)
+		case r.URL.Path == "/Genres":
+			io.WriteString(w, genresJSON)
+		case r.URL.Path == "/Users/u1/Items":
+			io.WriteString(w, `{"Items":[],"TotalRecordCount":0}`)
 		case strings.HasPrefix(r.URL.Path, "/Items/85439/Images/Primary"):
 			if r.Header.Get("X-Emby-Token") != "tok" {
 				http.Error(w, "no token", 401)
@@ -94,6 +99,61 @@ func TestLatestBareArrayAndSeasons(t *testing.T) {
 	seasons, err := c.Seasons(context.Background(), "82827")
 	if err != nil || len(seasons) != 1 || seasons[0].SeasonNumber != 1 || seasons[0].UnplayedCount != 10 {
 		t.Fatalf("seasons: %+v %v", seasons, err)
+	}
+}
+
+func TestResumePage(t *testing.T) {
+	c, paths := newBrowseServer(t)
+	page, err := c.ResumePage(context.Background(), 20, 10)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != "83372" || page.Total != 21 {
+		t.Fatalf("resume page: %+v %v", page, err)
+	}
+	last := (*paths)[len(*paths)-1]
+	if !strings.Contains(last, "StartIndex=20") || !strings.Contains(last, "Limit=10") {
+		t.Fatalf("resume page query = %q", last)
+	}
+}
+
+func TestGenres(t *testing.T) {
+	c, paths := newBrowseServer(t)
+	genres, err := c.Genres(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(genres) != 2 || genres[0] != "动作" || genres[1] != "剧情" {
+		t.Fatalf("genres = %v", genres)
+	}
+	last := (*paths)[len(*paths)-1]
+	if !strings.Contains(last, "/Genres?") || !strings.Contains(last, "UserId=u1") ||
+		!strings.Contains(last, "IncludeItemTypes=Movie%2CSeries") {
+		t.Fatalf("genres query = %q", last)
+	}
+}
+
+func TestItemsFilters(t *testing.T) {
+	c, paths := newBrowseServer(t)
+	played, favorite, resumable := false, true, true
+	_, err := c.Items(context.Background(), mediaserver.ItemQuery{
+		Played:    &played,
+		Favorite:  &favorite,
+		Resumable: &resumable,
+		YearFrom:  2000,
+		YearTo:    2010,
+		RatingMin: 7.5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := (*paths)[len(*paths)-1]
+	for _, want := range []string{
+		"Filters=IsUnplayed%2CIsFavorite%2CIsResumable",
+		"MinPremiereDate=2000-01-01",
+		"MaxPremiereDate=2010-12-31",
+		"MinCommunityRating=7.5",
+	} {
+		if !strings.Contains(last, want) {
+			t.Fatalf("items query %q missing %q", last, want)
+		}
 	}
 }
 

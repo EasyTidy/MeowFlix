@@ -26,6 +26,38 @@ function trackHeaderOffset(node) {
   };
 }
 
+function heroSlider(items) {
+  const wrap = el("section", { class: "hero-slide" });
+  const dots = el("div", { class: "dots" });
+  let current = -1;
+  let timer = 0;
+  const show = (n) => {
+    if (n === current) return;
+    current = n;
+    const slide = hero(items[n]);
+    slide.classList.add("local-hero");
+    wrap.querySelectorAll(".hero").forEach((x) => x.remove());
+    wrap.prepend(slide);
+    if (!dots.isConnected) wrap.append(dots);
+    dots.querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === n));
+  };
+  const start = () => {
+    clearInterval(timer);
+    if (items.length < 2) return;
+    timer = setInterval(() => {
+      if (!wrap.isConnected) { clearInterval(timer); return; }
+      if (!document.hidden) show((current + 1) % items.length);
+    }, 7000);
+  };
+  items.forEach((_, i) => dots.append(el("i", {
+    class: i === 0 ? "on" : "",
+    onclick: () => { show(i); start(); },
+  })));
+  show(0);
+  start();
+  return wrap;
+}
+
 async function viewHome() {
   if (source === "local") return viewLocalHome();
   message([el("p", {}, t("正在加载媒体库…"))]);
@@ -34,13 +66,33 @@ async function viewHome() {
   homeCache = doc;
   const rows = doc.rows || [];
   const nodes = [];
-  const featured = rows.find((r) => r.kind === "resume")?.items?.[0]
-    || rows.find((r) => r.kind === "latest")?.items?.find((i) => i.backdrop);
-  if (featured) nodes.push(hero(featured));
+  if (doc.featured?.length) {
+    nodes.push(heroSlider(doc.featured));
+  } else {
+    const featured = rows.find((r) => r.kind === "continue" || r.kind === "resume")?.items?.[0]
+      || rows.find((r) => r.kind === "latest")?.items?.find((i) => i.backdrop);
+    if (featured) nodes.push(hero(featured));
+  }
+  renderSideGenres(doc.nav_genres || []);
+
+  const hasGenreRows = rows.some((r) => r.kind === "genre");
+  if (hasGenreRows && doc.genres?.length) {
+    const chips = el("div", { class: "genres-bar" });
+    chips.append(el("button", { type: "button", class: "on" }, t("全部")));
+    for (const g of doc.genres.slice(0, 8)) {
+      chips.append(el("button", {
+        type: "button",
+        onclick: () => { location.hash = `#/genre/${encodeURIComponent(g)}`; },
+      }, g));
+    }
+    nodes.push(chips);
+  }
   for (const r of rows) {
-    const wide = r.kind === "resume" || r.kind === "nextup";
+    const wide = r.kind === "continue" || r.kind === "resume" || r.kind === "nextup";
     let more;
     if (r.view) more = r.view.collection_type === "tvshows" ? `#/tv?parent=${r.view.id}` : `#/movies?parent=${r.view.id}`;
+    else if (r.kind === "genre") more = `#/genre/${encodeURIComponent(r.genre || r.title)}`;
+    else if (r.kind === "collections") more = "#/collections";
     nodes.push(row(r.title, r.items, wide, more));
   }
   if (!nodes.length) return message([el("p", {}, t("媒体库里还没有电影或剧集。"))]);
@@ -60,7 +112,7 @@ async function viewRecent() {
       try { doc = await api("GET", "api/library/home"); } catch (e) { return notConnected(e); }
       homeCache = doc;
     }
-    row = (doc.rows || []).find((r) => r.kind === "resume");
+    row = (doc.rows || []).find((r) => r.kind === "continue" || r.kind === "resume");
   }
   const items = row?.items || [];
   if (!items.length) return message([el("p", {}, t("还没有最近观看记录。"))]);
@@ -387,6 +439,23 @@ async function viewLocalHome() {
 
 async function viewGenre(name) {
   message([el("p", {}, t("正在加载…"))]);
+  if (source !== "local") {
+    let page;
+    try {
+      page = await api("GET", "api/library/items?" + new URLSearchParams({
+        type: "Movie,Series", genre: name, sort: "CommunityRating", order: "Descending", limit: 500,
+      }));
+    } catch (e) { return notConnected(e); }
+    const items = page.items || [];
+    if (!items.length) return message([el("p", {}, t("没有找到「{0}」相关的内容。", name))]);
+    lib.replaceChildren(
+      el("div", { class: "grid-head" },
+        el("h1", {}, t("类型：{0}", name)),
+        el("span", { class: "muted small" }, t("共 {0} 部", page.total || items.length))),
+      el("div", { class: "grid" }, ...items.map((it) => card(it, false))));
+    window.scrollTo(0, 0);
+    return;
+  }
   const items = [];
   let total = 0;
   for (const kind of ["movie", "series"]) {
@@ -407,6 +476,23 @@ async function viewGenre(name) {
 
 async function viewLocalCollections() {
   message([el("p", {}, t("正在加载…"))]);
+  if (source !== "local") {
+    let page;
+    try {
+      page = await api("GET", "api/library/items?" + new URLSearchParams({
+        type: "BoxSet", sort: "SortName", order: "Ascending", limit: 500,
+      }));
+    } catch (e) { return notConnected(e); }
+    const items = page.items || [];
+    if (!items.length) return message([el("p", {}, t("还没有合集。"))]);
+    lib.replaceChildren(
+      el("div", { class: "grid-head" },
+        el("h1", {}, t("合集")),
+        el("span", { class: "muted small" }, t("共 {0} 个合集", page.total || items.length))),
+      el("div", { class: "grid" }, ...items.map((it) => card(it, false))));
+    window.scrollTo(0, 0);
+    return;
+  }
   let page;
   try { page = await api("GET", "api/local/collections"); } catch (e) { return localError(e); }
   if (!page.items.length) return message([el("p", {}, t("还没有合集。"))]);
@@ -421,6 +507,42 @@ async function viewLocalCollections() {
 async function viewLocalCollection(id) {
   message([el("p", {}, t("正在加载…"))]);
   let doc;
+  if (source !== "local") {
+    let itemDoc, children;
+    try {
+      [itemDoc, children] = await Promise.all([
+        api("GET", "api/library/item/" + encodeURIComponent(id)),
+        api("GET", "api/library/items?" + new URLSearchParams({ parent: id, limit: 500, sort: "ProductionYear", order: "Ascending" })),
+      ]);
+    } catch (e) { return notConnected(e); }
+    const c = itemDoc.item;
+    const items = children.items || [];
+    setTitle(c.name);
+    const back = el("button", { type: "button", class: "collection-back", title: t("返回"), "aria-label": t("返回") });
+    back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
+    back.addEventListener("click", () => {
+      if (history.length > 1) history.back();
+      else location.hash = "#/collections";
+    });
+    const head = el("div", { class: "grid-head collection-head" });
+    head.append(back);
+    const posterURL = img(c.primary, 400);
+    if (posterURL) {
+      const poster = el("img", { class: "collection-poster", src: posterURL, alt: "" });
+      poster.onerror = () => poster.remove();
+      head.append(poster);
+    }
+    head.append(
+      el("h1", {}, c.name),
+      el("span", { class: "muted small" },
+        [yearText(c), t("共 {0} 部", c.child_count || items.length)].filter(Boolean).join(" · ")));
+    const body = items.length
+      ? el("div", { class: "grid" }, ...items.map((it) => card(it, false)))
+      : el("p", { class: "muted small", style: "padding: 0 28px" }, t("这个合集里还没有已入库的影片。"));
+    lib.replaceChildren(head, body);
+    window.scrollTo(0, 0);
+    return;
+  }
   try { doc = await api("GET", "api/local/collection/" + encodeURIComponent(id)); } catch (e) { return localError(e); }
   const c = doc.collection;
   setTitle(c.name);

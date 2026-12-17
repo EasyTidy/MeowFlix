@@ -45,7 +45,7 @@ type baseItem struct {
 		Name string `json:"Name"`
 	} `json:"Studios"`
 	ProviderIds map[string]string `json:"ProviderIds"`
-	People []struct {
+	People      []struct {
 		ID              string `json:"Id"`
 		Name            string `json:"Name"`
 		Role            string `json:"Role"`
@@ -195,16 +195,62 @@ func (c *Client) Views(ctx context.Context) ([]mediaserver.LibraryView, error) {
 
 // Resume lists partially watched items ("continue watching").
 func (c *Client) Resume(ctx context.Context, limit int) ([]mediaserver.LibraryItem, error) {
+	page, err := c.ResumePage(ctx, 0, limit)
+	if err != nil {
+		return nil, err
+	}
+	return page.Items, nil
+}
+
+// ResumePage lists one page of partially watched items plus the total count.
+func (c *Client) ResumePage(ctx context.Context, start, limit int) (*mediaserver.ItemPage, error) {
 	u, err := c.user()
 	if err != nil {
 		return nil, err
 	}
-	q := url.Values{"Limit": {strconv.Itoa(limit)}, "MediaTypes": {"Video"}, "Fields": {listFields}}
+	q := url.Values{
+		"StartIndex": {strconv.Itoa(max(start, 0))},
+		"Limit":      {strconv.Itoa(clampLimit(limit))},
+		"MediaTypes": {"Video"},
+		"Fields":     {listFields},
+	}
 	var res itemsResult
 	if err := c.doJSON(ctx, "GET", "/Users/"+u+"/Items/Resume?"+q.Encode(), nil, &res); err != nil {
 		return nil, fmt.Errorf("resume: %w", err)
 	}
-	return toDomainList(res.Items), nil
+	total := res.TotalRecordCount
+	if total < start+len(res.Items) {
+		total = start + len(res.Items)
+	}
+	return &mediaserver.ItemPage{Items: toDomainList(res.Items), Total: total}, nil
+}
+
+// Genres lists the distinct movie/series genres on the server.
+func (c *Client) Genres(ctx context.Context) ([]string, error) {
+	if _, err := c.user(); err != nil {
+		return nil, err
+	}
+	q := url.Values{
+		"UserId":           {c.userID},
+		"IncludeItemTypes": {"Movie,Series"},
+		"SortBy":           {"SortName"},
+		"Limit":            {"500"},
+	}
+	var res itemsResult
+	if err := c.doJSON(ctx, "GET", "/Genres?"+q.Encode(), nil, &res); err != nil {
+		return nil, fmt.Errorf("genres: %w", err)
+	}
+	out := make([]string, 0, len(res.Items))
+	seen := map[string]bool{}
+	for _, it := range res.Items {
+		name := strings.TrimSpace(it.Name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out, nil
 }
 
 // NextUp lists the next unwatched episode of series in progress.
@@ -277,6 +323,9 @@ func (c *Client) Items(ctx context.Context, iq mediaserver.ItemQuery) (*mediaser
 	}
 	if iq.Favorite != nil {
 		filters = append(filters, "IsFavorite")
+	}
+	if iq.Resumable != nil && *iq.Resumable {
+		filters = append(filters, "IsResumable")
 	}
 	if len(filters) > 0 {
 		q.Set("Filters", strings.Join(filters, ","))

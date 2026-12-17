@@ -55,10 +55,6 @@ function renderSourceButtons() {
     b.classList.toggle("active", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
   });
-  // Collections are built from TMDB data in the local index; Emby has its own
-  // box sets and no matching endpoint here.
-  const collections = document.getElementById("nav-collections");
-  if (collections) collections.hidden = source !== "local";
 }
 
 function setSource(next) {
@@ -67,7 +63,7 @@ function setSource(next) {
   source = next;
   sourceChosen = true;
   localStorage.setItem("meowflix-source", next);
-  // Genres belong to the local library; the local home repopulates the rail.
+  // Genres belong to the active source; its home repopulates the rail.
   const genres = document.getElementById("side-genres");
   if (genres) genres.replaceChildren();
   renderSourceButtons();
@@ -263,7 +259,7 @@ async function play(itemId, fromStart, useChoice) {
 
 // card renders a poster (portrait) or wide (landscape) card.
 function card(it, wide) {
-  const isCollection = it.type === "Collection";
+  const isCollection = it.type === "Collection" || it.type === "BoxSet";
   const art = el("div", { class: "art" });
   let url;
   if (wide) {
@@ -319,7 +315,7 @@ function card(it, wide) {
 
   let title = it.name, sub = yearText(it);
   if (isCollection) {
-    sub = [yearText(it), t("共 {0} 部", it.item_count || 0)].filter(Boolean).join(" · ");
+    sub = [yearText(it), t("共 {0} 部", it.item_count || it.child_count || 0)].filter(Boolean).join(" · ");
   } else if (it.type === "Episode") {
     title = it.series_name || it.name;
     sub = seasonEpLabel(it);

@@ -33,15 +33,43 @@ class _RouteAdapter implements HttpClientAdapter {
         'total': 37,
       });
     }
+    if (path == '/api/library/continue') {
+      return _json({
+        'items': [
+          {
+            'id': 'c1',
+            'name': '继续',
+            'type': 'Episode',
+            'position_ticks': 600000000,
+            'runtime_ticks': 27000000000,
+          },
+        ],
+        'total': 21,
+      });
+    }
     if (path == '/api/library/home') {
       return _json({
         'views': [
           {'id': 'v1', 'name': '电影', 'collection_type': 'movies'},
         ],
+        'featured': [
+          {
+            'id': 'f1',
+            'name': '推荐',
+            'type': 'Movie',
+            'overview': '简介',
+            'backdrop': {'item_id': 'f1', 'kind': 'Backdrop'},
+          },
+        ],
+        'genres': ['动作', '剧情'],
+        'nav_genres': ['动作'],
+        'ambient': 'theme',
+        'top_fade': false,
         'rows': [
           {
-            'kind': 'resume',
+            'kind': 'continue',
             'title': '继续观看',
+            'total': 2,
             'items': [
               {
                 'id': 'e1',
@@ -53,6 +81,16 @@ class _RouteAdapter implements HttpClientAdapter {
                 'runtime_ticks': 27000000000,
                 'backdrop': {'item_id': 'e1', 'kind': 'Backdrop'},
               },
+            ],
+          },
+          {
+            'kind': 'genre',
+            'title': '动作',
+            'genre': '动作',
+            'rule': '按最新',
+            'total': 9,
+            'items': [
+              {'id': 'g1', 'name': '动作片', 'type': 'Movie'},
             ],
           },
           {'kind': 'nextup', 'title': '接下来', 'items': []},
@@ -191,13 +229,65 @@ void main() {
       expect(q['limit'], '10');
     });
 
-    test('uses resume row as the hero and keeps non-empty shelves', () async {
+    test('maps filters and genres for Emby', () async {
+      final adapter = _RouteAdapter();
+      final source = _source(adapter);
+      expect(source.caps.genres, isTrue);
+      await source.items(const ItemQuery(
+        kind: 'all',
+        sort: 'updated',
+        yearFrom: 2000,
+        yearTo: 2010,
+        ratingMin: 7.5,
+        favorite: true,
+        playStatus: 'progress',
+      ));
+      final q = adapter.requests.single.uri.queryParameters;
+      expect(q['type'], 'Movie,Series');
+      expect(q['year_from'], '2000');
+      expect(q['year_to'], '2010');
+      expect(q['rating_min'], '7.5');
+      expect(q['favorite'], '1');
+      expect(q['play'], 'progress');
+    });
+
+    test('maps the persisted title sort to SortName', () async {
+      final adapter = _RouteAdapter();
+      await _source(adapter).items(const ItemQuery(kind: 'tv', sort: 'title'));
+      final q = adapter.requests.single.uri.queryParameters;
+      expect(q['type'], 'Series');
+      expect(q['sort'], 'SortName');
+      expect(q['order'], 'Descending');
+    });
+
+    test('continue lists from the library continue endpoint', () async {
+      final adapter = _RouteAdapter();
+      final page = await _source(adapter).items(
+        const ItemQuery(kind: 'continue', offset: 20, limit: 10),
+      );
+      expect(page.total, 21);
+      expect(page.items.single.id, 'c1');
+      final req = adapter.requests.single;
+      expect(req.uri.path, '/api/library/continue');
+      expect(req.uri.queryParameters['start'], '20');
+      expect(req.uri.queryParameters['limit'], '10');
+    });
+
+    test('parses the home feed billboard, genres and shelf metadata', () async {
       final feed = await _source(_RouteAdapter()).home();
-      expect(feed.featured.single.id, 'e1');
-      expect(feed.featured.single.positionSeconds, 60);
-      expect(feed.featured.single.durationSeconds, 2700);
-      expect(feed.shelves.length, 1);
-      expect(feed.shelves.single.kind, 'resume');
+      expect(feed.featured.single.id, 'f1');
+      expect(feed.featured.single.overview, '简介');
+      expect(feed.genres, ['动作', '剧情']);
+      expect(feed.navGenres, ['动作']);
+      expect(feed.ambient, 'theme');
+      expect(feed.topFade, isFalse);
+      expect(feed.shelves.length, 2);
+      expect(feed.shelves.first.kind, 'continue');
+      expect(feed.shelves.first.total, 2);
+      expect(feed.shelves.last.kind, 'genre');
+      expect(feed.shelves.last.genre, '动作');
+      expect(feed.shelves.last.rule, '按最新');
+      expect(feed.shelves.last.total, 9);
     });
 
     test('episodes pass the season id', () async {

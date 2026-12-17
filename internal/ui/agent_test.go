@@ -67,6 +67,12 @@ func (b agentBrowser) Views(context.Context) ([]mediaserver.LibraryView, error) 
 func (b agentBrowser) Resume(context.Context, int) ([]mediaserver.LibraryItem, error) {
 	return nil, nil
 }
+func (b agentBrowser) ResumePage(context.Context, int, int) (*mediaserver.ItemPage, error) {
+	return &mediaserver.ItemPage{}, nil
+}
+func (b agentBrowser) Genres(context.Context) ([]string, error) {
+	return nil, nil
+}
 func (b agentBrowser) NextUp(context.Context, int) ([]mediaserver.LibraryItem, error) {
 	return nil, nil
 }

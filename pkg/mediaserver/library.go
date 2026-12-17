@@ -40,8 +40,8 @@ type LibraryItem struct {
 	// used to align Trakt history with library items.
 	ProviderIDs map[string]string `json:"provider_ids,omitempty"`
 	People      []Person          `json:"people,omitempty"`
-	Status         string   `json:"status,omitempty"` // series: Continuing | Ended
-	ChildCount     int      `json:"child_count,omitempty"`
+	Status      string            `json:"status,omitempty"` // series: Continuing | Ended
+	ChildCount  int               `json:"child_count,omitempty"`
 
 	SeriesID      string `json:"series_id,omitempty"`
 	SeriesName    string `json:"series_name,omitempty"`
@@ -93,6 +93,8 @@ type ItemQuery struct {
 	// nil means "no filter".
 	Played   *bool
 	Favorite *bool
+	// Resumable keeps in-progress items (partially watched) when true.
+	Resumable *bool
 	// YearFrom / YearTo bound the production year (0 = no bound).
 	YearFrom int
 	YearTo   int
@@ -111,8 +113,11 @@ type Image struct {
 type Browser interface {
 	Views(ctx context.Context) ([]LibraryView, error)
 	Resume(ctx context.Context, limit int) ([]LibraryItem, error)
+	ResumePage(ctx context.Context, start, limit int) (*ItemPage, error)
 	NextUp(ctx context.Context, limit int) ([]LibraryItem, error)
 	Latest(ctx context.Context, parentID string, limit int) ([]LibraryItem, error)
+	// Genres lists the movie/series genres present on the server.
+	Genres(ctx context.Context) ([]string, error)
 	Items(ctx context.Context, q ItemQuery) (*ItemPage, error)
 	// Persons resolves cast/crew names to people the server indexes, so a name
 	// can be turned into a PersonID for Items.

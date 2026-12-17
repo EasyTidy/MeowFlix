@@ -63,8 +63,14 @@ func (d *Daemon) EmbyServers() (ui.EmbyServersStatus, error) {
 		out.ConfigName = d.EmbyServerName(0)
 	}
 	for _, s := range list {
+		name := s.Name
+		if s.NameAuto {
+			if friendly := d.EmbyServerName(s.ID); friendly != "" {
+				name = friendly
+			}
+		}
 		out.Servers = append(out.Servers, ui.EmbyServerInfo{
-			ID: s.ID, Name: s.Name, Type: s.Type, Address: s.Address, Username: s.Username,
+			ID: s.ID, Name: name, Type: s.Type, Address: s.Address, Username: s.Username,
 			PasswordSet: s.Password != "", APIKeySet: s.APIKey != "",
 			DeviceName: s.DeviceName, SkipTLSVerify: s.SkipTLSVerify,
 		})
@@ -98,11 +104,13 @@ func (d *Daemon) SaveEmbyServer(id int64, in ui.EmbyServerInput) (int64, error) 
 	if st == nil {
 		return 0, errNoLocalDB
 	}
+	requestedName := strings.TrimSpace(in.Name)
 	if err := normalizeServer(&in); err != nil {
 		return 0, err
 	}
+	autoName := requestedName == "" || requestedName == in.Address
 	e := scrape.EmbyServer{
-		ID: id, Name: in.Name, Type: in.Type, Address: in.Address, Username: in.Username,
+		ID: id, Name: in.Name, NameAuto: autoName, Type: in.Type, Address: in.Address, Username: in.Username,
 		Password: in.Password, APIKey: in.APIKey, DeviceName: in.DeviceName, SkipTLSVerify: in.SkipTLSVerify,
 	}
 	if id == 0 {
@@ -138,6 +146,11 @@ func (d *Daemon) SaveEmbyServer(id int64, in ui.EmbyServerInput) (int64, error) 
 	}
 	if old == nil {
 		return 0, i18n.Errorf(i18n.KeyLibraryServerNotFound)
+	}
+	// Saving the dialog back without changing an auto-filled name keeps it
+	// automatic, so a later server-name refresh can still update it.
+	if old.NameAuto && requestedName == old.Name {
+		e.NameAuto = true
 	}
 	// Empty secrets mean "keep the stored one" (the page never receives them).
 	if e.Password == "" {
@@ -467,6 +480,28 @@ var embyNameCache = struct {
 
 const serverNameTTL = 10 * time.Minute
 
+// refreshEmbyServerNames fetches friendly names for the config server and
+// every saved server whose name is still automatic; EmbyServerName persists
+// them when they arrive.
+func (d *Daemon) refreshEmbyServerNames() {
+	if cfg := d.config(); cfg != nil && cfg.Server.Address != "" {
+		_ = d.EmbyServerName(0)
+	}
+	st := d.local.Load()
+	if st == nil {
+		return
+	}
+	list, err := st.EmbyServers()
+	if err != nil {
+		return
+	}
+	for _, s := range list {
+		if s.NameAuto {
+			_ = d.EmbyServerName(s.ID)
+		}
+	}
+}
+
 // EmbyServerName returns the friendly server name from /System/Info/Public,
 // cached per server for a few minutes. It returns "" when the server cannot
 // be reached; callers then fall back to the address.
@@ -501,6 +536,11 @@ func (d *Daemon) EmbyServerName(id int64) string {
 		embyNameCache.Lock()
 		embyNameCache.m[id] = serverNameEntry{name: name, address: address, at: time.Now()}
 		embyNameCache.Unlock()
+		if id > 0 && name != "" {
+			if st := d.local.Load(); st != nil {
+				_ = st.UpdateEmbyServerAutoName(id, name)
+			}
+		}
 		return name
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(address, "/")+"/System/Info/Public", nil)

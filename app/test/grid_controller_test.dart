@@ -210,6 +210,35 @@ void main() {
     expect(container.read(provider).items.single.id, 'new');
   });
 
+  test('reloads when the active media source changes', () async {
+    final local = _FakeSource(0);
+    final server = _FakeSource(3);
+    final second = NotifierProvider<_SwapNotifier, bool>(_SwapNotifier.new);
+    final container = ProviderContainer(
+      overrides: [
+        mediaSourceProvider.overrideWith(
+          (ref) => ref.watch(second) ? server : local,
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final provider = browseGridProvider(query);
+    final sub = container.listen(provider, (_, _) {});
+    addTearDown(sub.close);
+    container.read(provider);
+    await pumpEventQueue();
+    expect(container.read(provider).items, isEmpty);
+    expect(local.calls, 1);
+
+    container.read(second.notifier).toggle();
+    await pumpEventQueue();
+
+    final state = container.read(provider);
+    expect(state.items, hasLength(3));
+    expect(server.calls, 1);
+  });
+
   test('keeps items and reports the error when a page fails', () async {
     final source = _FailingSource();
     final container = containerFor(source);
@@ -221,6 +250,13 @@ void main() {
     expect(state.items, isEmpty);
     expect(state.error, contains('boom'));
   });
+}
+
+class _SwapNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void toggle() => state = !state;
 }
 
 class _SlowSource extends _FakeSource {
