@@ -18,7 +18,7 @@ class LibSource implements MediaSource {
   static const SourceCapabilities _caps = SourceCapabilities(
     collections: true,
     favorites: true,
-    genres: false,
+    genres: true,
     versions: false,
     seasons: true,
     libraryFilter: true,
@@ -30,6 +30,17 @@ class LibSource implements MediaSource {
 
   @override
   Future<Page<MediaItem>> items(ItemQuery query) async {
+    if (query.kind == 'continue') {
+      final json = await _client.get<Map<String, dynamic>>(
+        'api/library/continue',
+        query: {'start': query.offset, 'limit': query.limit},
+      );
+      return Page(
+        items: _items(json['items']),
+        total: (json['total'] as num?)?.toInt(),
+        offset: query.offset,
+      );
+    }
     final json = await _client.get<Map<String, dynamic>>(
       'api/library/items',
       query: _query(query),
@@ -50,12 +61,18 @@ class LibSource implements MediaSource {
         'start': q.offset,
         'limit': q.limit,
         if (q.search != null && q.search!.isNotEmpty) 'search': q.search,
+        if (q.yearFrom != null) 'year_from': q.yearFrom,
+        if (q.yearTo != null) 'year_to': q.yearTo,
+        if (q.ratingMin != null) 'rating_min': q.ratingMin,
+        if (q.favorite) 'favorite': '1',
+        if (q.playStatus != null && q.playStatus!.isNotEmpty) 'play': q.playStatus,
       };
 
   static String? kindOf(String? kind) => switch (kind) {
         'movies' || 'movie' => 'Movie',
         'tv' || 'series' => 'Series',
         'collections' => 'BoxSet',
+        'all' => 'Movie,Series',
         _ => null,
       };
 
@@ -63,7 +80,7 @@ class LibSource implements MediaSource {
   /// does not whitelist is dropped instead of producing a 400.
   static String? sortOf(String? sort) => switch (sort) {
         'updated' || 'DateCreated' => 'DateCreated',
-        'name' || 'SortName' => 'SortName',
+        'name' || 'title' || 'SortName' => 'SortName',
         'year' || 'ProductionYear' => 'ProductionYear',
         'rating' || 'CommunityRating' => 'CommunityRating',
         _ => null,
@@ -135,17 +152,30 @@ class LibSource implements MediaSource {
         shelves.add(HomeShelf(
           kind: row['kind'] as String? ?? '',
           title: row['title'] as String? ?? '',
+          genre: row['genre'] as String?,
+          rule: row['rule'] as String?,
+          total: (row['total'] as num?)?.toInt(),
           items: items,
         ));
       }
     }
-    // The library home has no dedicated billboard; the continue-watching row
-    // is the closest thing and gives the hero real artwork when present.
-    final featured = shelves
-        .where((s) => s.kind == 'resume')
-        .map((s) => s.items)
-        .firstOrNull ?? const <MediaItem>[];
-    return HomeFeed(featured: featured, shelves: shelves, ambient: 'follow');
+    // Older daemons omit `featured`; fall back to the continue row.
+    final featuredRaw = json['featured'];
+    final featured = featuredRaw is List
+        ? _items(featuredRaw)
+        : shelves
+                .where((s) => s.kind == 'continue' || s.kind == 'resume')
+                .map((s) => s.items)
+                .firstOrNull ??
+            const <MediaItem>[];
+    return HomeFeed(
+      featured: featured,
+      shelves: shelves,
+      genres: _strings(json['genres']),
+      navGenres: _strings(json['nav_genres']),
+      ambient: json['ambient'] as String? ?? 'follow',
+      topFade: json['top_fade'] as bool? ?? true,
+    );
   }
 
   @override

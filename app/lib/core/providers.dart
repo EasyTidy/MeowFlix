@@ -573,18 +573,23 @@ final useLibSourceProvider = Provider<bool>((ref) {
   return switch (ref.watch(sourceModeProvider)) {
     SourceMode.local => false,
     SourceMode.lib => true,
-    SourceMode.auto => status != null && status.connected && !status.local,
+    SourceMode.auto => status != null &&
+        status.connected &&
+        (!status.local || status.localItems == 0),
   };
 }, dependencies: [statusProvider, sourceModeProvider, sessionProvider]);
 
 /// The media source for the active library. Both backends implement the same
 /// [MediaSource] contract, so pages never branch on which one is in use.
 final mediaSourceProvider = Provider<MediaSource>((ref) {
+  // Rebuild (and notify pages watching the source) when the server connects
+  // or drops, so a page loaded while disconnected reloads once it is back.
+  ref.watch(statusProvider.select((s) => s?.connected ?? false));
   final client = ref.watch(apiClientProvider);
   return ref.watch(useLibSourceProvider)
       ? LibSource(client)
       : LocalSource(client);
-}, dependencies: [apiClientProvider, useLibSourceProvider, sessionProvider]);
+}, dependencies: [apiClientProvider, useLibSourceProvider, statusProvider, sessionProvider]);
 
 /// The source a search runs against. Unlike [mediaSourceProvider] this follows
 /// the search bar's own scope: the local index by default, the media server
@@ -648,6 +653,21 @@ final localGenresProvider = FutureProvider.autoDispose<List<String>>((
   final list = json['genres'];
   return list is List ? list.whereType<String>().toList() : const [];
 }, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Distinct genres for the active source (local index or media server), used
+/// by the Movies/TV filter bar.
+final sourceGenresProvider = FutureProvider.autoDispose<List<String>>((
+  ref,
+) async {
+  final fromServer = ref.watch(useLibSourceProvider);
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>(
+        fromServer ? 'api/library/genres' : 'api/local/genres',
+      );
+  final list = json['genres'];
+  return list is List ? list.whereType<String>().toList() : const [];
+}, dependencies: [apiClientProvider, useLibSourceProvider, sessionProvider]);
 
 /// Genre names with the title totals the home shelves report. Order is the
 /// daemon's (most common first), so the nav picker lists promising genres

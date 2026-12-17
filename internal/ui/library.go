@@ -41,6 +41,8 @@ func (h *handler) library() (mediaserver.Browser, error) {
 
 func (h *handler) libraryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/library/home", h.libHome)
+	mux.HandleFunc("GET /api/library/genres", h.libGenres)
+	mux.HandleFunc("GET /api/library/continue", h.libContinue)
 	mux.HandleFunc("GET /api/library/items", h.libItems)
 	mux.HandleFunc("GET /api/library/item/{id}", h.libItem)
 	mux.HandleFunc("GET /api/library/episodes/{series}", h.libEpisodes)
@@ -57,18 +59,36 @@ func (h *handler) libraryRoutes(mux *http.ServeMux) {
 type homeRow struct {
 	ID    string                    `json:"id"`
 	Title string                    `json:"title"`
-	Kind  string                    `json:"kind"` // resume | nextup | latest
+	Kind  string                    `json:"kind"` // continue | nextup | recent | favorites | collections | genre | top | latest
 	View  *mediaserver.LibraryView  `json:"view,omitempty"`
+	Genre string                    `json:"genre,omitempty"`
+	Rule  string                    `json:"rule,omitempty"`
+	Total int                       `json:"total,omitempty"`
 	Items []mediaserver.LibraryItem `json:"items"`
 }
 
 type homeDoc struct {
-	Views []mediaserver.LibraryView `json:"views"`
-	Rows  []homeRow                 `json:"rows"`
+	Views     []mediaserver.LibraryView `json:"views"`
+	Featured  []mediaserver.LibraryItem `json:"featured"`
+	Genres    []string                  `json:"genres"`
+	NavGenres []string                  `json:"nav_genres"`
+	Ambient   string                    `json:"ambient"`
+	TopFade   bool                      `json:"top_fade"`
+	Rows      []homeRow                 `json:"rows"`
 }
 
-// libHome assembles the home page: continue watching, next up, and the
-// latest additions of each movie / TV library, fetched concurrently.
+func boolPtr(v bool) *bool { return &v }
+
+func limitOrDefault(v, def int) int {
+	if v > 0 {
+		return v
+	}
+	return def
+}
+
+// libHome assembles the Emby/Jellyfin home page with the same feed shape as
+// the local library: a billboard, configurable shelves, genres and the
+// Emby-specific "next up" row.
 func (h *handler) libHome(w http.ResponseWriter, r *http.Request) {
 	lib, err := h.library()
 	if err != nil {
@@ -83,43 +103,263 @@ func (h *handler) libHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lang := reqLang(r)
-	rows := []homeRow{{ID: "resume", Title: i18n.T(lang, i18n.KeyLibraryContinueWatching), Kind: "resume"}, {ID: "nextup", Title: i18n.T(lang, i18n.KeyLibraryNextUp), Kind: "nextup"}}
-	for i := range views {
-		v := &views[i]
-		if v.CollectionType == "movies" || v.CollectionType == "tvshows" {
-			rows = append(rows, homeRow{ID: "latest-" + v.ID, Title: i18n.T(lang, i18n.KeyLibraryLatest, v.Name), Kind: "latest", View: v})
-		}
-	}
+	settings := h.b.LocalSettings()
+	navGenres := h.b.NavSettings().Genres
+
+	var featured []mediaserver.LibraryItem
+	var genreList []string
+	var genreErr, featuredErr error
 	var wg sync.WaitGroup
-	for i := range rows {
-		wg.Add(1)
-		go func(row *homeRow) {
-			defer wg.Done()
-			var items []mediaserver.LibraryItem
-			var err error
-			switch row.Kind {
-			case "resume":
-				items, err = lib.Resume(ctx, 16)
-			case "nextup":
-				items, err = lib.NextUp(ctx, 16)
-			default:
-				items, err = lib.Latest(ctx, row.View.ID, 20)
-			}
-			if err != nil {
-				h.log.Warn("home row failed", "row", row.ID, "err", err.Error())
-			}
-			row.Items = items
-		}(&rows[i])
-	}
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		genreList, genreErr = lib.Genres(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		featured, featuredErr = h.libFeatured(ctx, lib)
+	}()
 	wg.Wait()
-	out := homeDoc{Views: nonNil(views)}
-	for _, row := range rows {
-		if len(row.Items) > 0 {
-			out.Rows = append(out.Rows, row)
+	if genreErr != nil {
+		h.log.Warn("library genres failed", "err", genreErr.Error())
+	}
+	if featuredErr != nil {
+		h.log.Warn("library featured failed", "err", featuredErr.Error())
+	}
+	if genreErr != nil {
+		genreList = nil
+	}
+	genreList = nonNil(genreList)
+
+	type shelfTask struct {
+		kind, id, title, rule, genre string
+		limit                        int
+	}
+	tasks := []shelfTask{}
+	for _, s := range homeShelves(settings, genreList) {
+		if !s.enabled {
+			continue
+		}
+		t := shelfTask{kind: s.kind, genre: s.genre, limit: limitOrDefault(s.limit, 12)}
+		switch s.kind {
+		case "continue":
+			t.id, t.title, t.limit = "continue", i18n.T(lang, i18n.KeyLibraryContinueWatching), limitOrDefault(s.limit, 12)
+		case "recent":
+			t.id, t.title, t.rule = "recent", i18n.T(lang, i18n.KeyLibraryRecentlyAdded), i18n.T(lang, i18n.KeyLibraryRuleByAdded)
+		case "favorites":
+			t.id, t.title = "favorites", i18n.T(lang, i18n.KeyLibraryFavorites)
+		case "collections":
+			t.id, t.title = "collections", i18n.T(lang, i18n.KeyLibraryCollections)
+		case "genre":
+			if s.genre == "" {
+				continue
+			}
+			t.id, t.title, t.genre, t.rule = "genre:"+s.genre, s.genre, s.genre, i18n.T(lang, i18n.KeyLibraryRuleGenreNewest)
+		case "top":
+			t.id, t.title = "top", i18n.T(lang, i18n.KeyLibraryTopRated)
+		default:
+			continue
+		}
+		tasks = append(tasks, t)
+	}
+
+	type shelfResult struct {
+		row homeRow
+		err error
+	}
+	results := make([]shelfResult, len(tasks))
+	var nextup []mediaserver.LibraryItem
+	var nextupErr error
+	var wg2 sync.WaitGroup
+	for i := range tasks {
+		wg2.Add(1)
+		go func(i int) {
+			defer wg2.Done()
+			t := tasks[i]
+			row := homeRow{ID: t.id, Title: t.title, Kind: t.kind, Genre: t.genre, Rule: t.rule}
+			types := []string{"Movie", "Series"}
+			switch t.kind {
+			case "continue":
+				page, err := lib.ResumePage(ctx, 0, t.limit)
+				if err != nil {
+					results[i].err = err
+					return
+				}
+				row.Items, row.Total = page.Items, page.Total
+			case "recent":
+				page, err := lib.Items(ctx, mediaserver.ItemQuery{Types: types, SortBy: "DateCreated", SortOrder: "Descending", Limit: t.limit})
+				if err != nil {
+					results[i].err = err
+					return
+				}
+				row.Items, row.Total = page.Items, page.Total
+			case "favorites":
+				page, err := lib.Items(ctx, mediaserver.ItemQuery{Types: types, Favorite: boolPtr(true), SortBy: "DateCreated", SortOrder: "Descending", Limit: t.limit})
+				if err != nil {
+					results[i].err = err
+					return
+				}
+				row.Items, row.Total = page.Items, page.Total
+			case "collections":
+				page, err := lib.Items(ctx, mediaserver.ItemQuery{Types: []string{"BoxSet"}, SortBy: "SortName", SortOrder: "Ascending", Limit: t.limit})
+				if err != nil {
+					results[i].err = err
+					return
+				}
+				row.Items, row.Total = page.Items, page.Total
+			case "genre":
+				page, err := lib.Items(ctx, mediaserver.ItemQuery{Types: types, Genre: t.genre, SortBy: "DateCreated", SortOrder: "Descending", Limit: t.limit})
+				if err != nil {
+					results[i].err = err
+					return
+				}
+				row.Items, row.Total = page.Items, page.Total
+			case "top":
+				page, err := lib.Items(ctx, mediaserver.ItemQuery{Types: types, SortBy: "CommunityRating", SortOrder: "Descending", Limit: t.limit})
+				if err != nil {
+					results[i].err = err
+					return
+				}
+				row.Items, row.Total = page.Items, page.Total
+			}
+			results[i].row = row
+		}(i)
+	}
+	wg2.Add(1)
+	go func() {
+		defer wg2.Done()
+		nextup, nextupErr = lib.NextUp(ctx, 16)
+	}()
+	wg2.Wait()
+
+	seen := map[string]bool{}
+	claim := func(items []mediaserver.LibraryItem) []mediaserver.LibraryItem {
+		out := make([]mediaserver.LibraryItem, 0, len(items))
+		for _, it := range items {
+			if it.ID != "" && seen[it.ID] {
+				continue
+			}
+			if it.SeriesID != "" && seen[it.SeriesID] {
+				continue
+			}
+			out = append(out, it)
+		}
+		for _, it := range out {
+			if it.ID != "" {
+				seen[it.ID] = true
+			}
+			if it.SeriesID != "" {
+				seen[it.SeriesID] = true
+			}
+		}
+		return out
+	}
+
+	nextupRow := homeRow{ID: "nextup", Title: i18n.T(lang, i18n.KeyLibraryNextUp), Kind: "nextup", Items: nonNil(nextup)}
+	if nextupErr != nil {
+		h.log.Warn("home row failed", "row", "nextup", "err", nextupErr.Error())
+		nextupRow.Items = []mediaserver.LibraryItem{}
+	}
+	rows := make([]homeRow, 0, len(results)+1)
+	insertedNextup := false
+	for i := range results {
+		if results[i].err != nil {
+			h.log.Warn("home row failed", "row", tasks[i].kind, "err", results[i].err.Error())
+			continue
+		}
+		row := results[i].row
+		row.Items = claim(row.Items)
+		if len(row.Items) == 0 {
+			continue
+		}
+		if row.Total < len(row.Items) {
+			row.Total = len(row.Items)
+		}
+		rows = append(rows, row)
+		if row.Kind == "continue" && len(nextupRow.Items) > 0 {
+			rows = append(rows, nextupRow)
+			insertedNextup = true
 		}
 	}
-	out.Rows = nonNil(out.Rows)
+	if !insertedNextup && len(nextupRow.Items) > 0 {
+		rows = append([]homeRow{nextupRow}, rows...)
+	}
+
+	ambient := settings.Ambient
+	if ambient == "" {
+		ambient = "follow"
+	}
+	out := homeDoc{
+		Views:     nonNil(views),
+		Featured:  nonNil(featured),
+		Genres:    genreList,
+		NavGenres: nonNil(navGenres),
+		Ambient:   ambient,
+		TopFade:   settings.TopFade,
+		Rows:      nonNil(rows),
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// libFeatured picks high-rated movies/series that have both a backdrop and an
+// overview for the billboard.
+func (h *handler) libFeatured(ctx context.Context, lib mediaserver.Browser) ([]mediaserver.LibraryItem, error) {
+	page, err := lib.Items(ctx, mediaserver.ItemQuery{
+		Types: []string{"Movie", "Series"}, SortBy: "CommunityRating", SortOrder: "Descending", Limit: 24,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]mediaserver.LibraryItem, 0, 10)
+	for _, it := range page.Items {
+		if it.Backdrop == nil || strings.TrimSpace(it.Overview) == "" {
+			continue
+		}
+		out = append(out, it)
+		if len(out) >= 10 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// libGenres lists the movie/series genres on the server.
+func (h *handler) libGenres(w http.ResponseWriter, r *http.Request) {
+	lib, err := h.library()
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	genres, err := lib.Genres(ctx)
+	if err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"genres": nonNil(genres)})
+}
+
+// libContinue lists one page of the media server's continue-watching items.
+func (h *handler) libContinue(w http.ResponseWriter, r *http.Request) {
+	lib, err := h.library()
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	start, _ := strconv.Atoi(r.URL.Query().Get("start"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 {
+		limit = 60
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	page, err := lib.ResumePage(ctx, start, limit)
+	if err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": nonNil(page.Items), "total": page.Total})
 }
 
 var allowedTypes = map[string]bool{"Movie": true, "Series": true, "BoxSet": true, "Episode": true, "Video": true}
@@ -142,6 +382,31 @@ func (h *handler) libItems(w http.ResponseWriter, r *http.Request) {
 	}
 	iq.Start, _ = strconv.Atoi(q.Get("start"))
 	iq.Limit, _ = strconv.Atoi(q.Get("limit"))
+	iq.YearFrom, _ = strconv.Atoi(q.Get("year_from"))
+	iq.YearTo, _ = strconv.Atoi(q.Get("year_to"))
+	iq.RatingMin, _ = strconv.ParseFloat(q.Get("rating_min"), 64)
+	if q.Get("favorite") == "1" || q.Get("favorite") == "true" {
+		iq.Favorite = boolPtr(true)
+	}
+	play := q.Get("play")
+	if play == "" {
+		switch q.Get("watch") {
+		case "unwatched":
+			play = "unplayed"
+		case "inprogress":
+			play = "progress"
+		case "watched":
+			play = "played"
+		}
+	}
+	switch play {
+	case "unplayed":
+		iq.Played = boolPtr(false)
+	case "played":
+		iq.Played = boolPtr(true)
+	case "progress":
+		iq.Resumable = boolPtr(true)
+	}
 	for _, t := range strings.Split(q.Get("type"), ",") {
 		if allowedTypes[t] {
 			iq.Types = append(iq.Types, t)

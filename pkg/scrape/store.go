@@ -18,7 +18,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 15
+const schemaVersion = 16
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS play_history (
 CREATE TABLE IF NOT EXISTS emby_servers (
 	id              INTEGER PRIMARY KEY AUTOINCREMENT,
 	name            TEXT NOT NULL DEFAULT '',
+	name_auto       INTEGER NOT NULL DEFAULT 0,
 	type            TEXT NOT NULL DEFAULT 'emby',
 	address         TEXT NOT NULL DEFAULT '',
 	username        TEXT NOT NULL DEFAULT '',
@@ -152,8 +153,11 @@ CREATE TABLE IF NOT EXISTS skip_markers (
 
 // EmbyServer is one saved media-server connection.
 type EmbyServer struct {
-	ID            int64
-	Name          string
+	ID   int64
+	Name string
+	// NameAuto marks a name that was not typed by the user (empty input fell
+	// back to the address). A fetched server name may replace it.
+	NameAuto      bool
 	Type          string
 	Address       string
 	Username      string
@@ -166,7 +170,7 @@ type EmbyServer struct {
 
 // EmbyServers lists saved servers in creation order.
 func (s *Store) EmbyServers() ([]EmbyServer, error) {
-	rows, err := s.db.Query(`SELECT id, name, type, address, username, password, api_key, device_name, skip_tls_verify, created_at
+	rows, err := s.db.Query(`SELECT id, name, name_auto, type, address, username, password, api_key, device_name, skip_tls_verify, created_at
 		FROM emby_servers ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -175,12 +179,13 @@ func (s *Store) EmbyServers() ([]EmbyServer, error) {
 	var out []EmbyServer
 	for rows.Next() {
 		var e EmbyServer
-		var skip int
+		var auto, skip int
 		var created int64
-		if err := rows.Scan(&e.ID, &e.Name, &e.Type, &e.Address, &e.Username, &e.Password, &e.APIKey,
+		if err := rows.Scan(&e.ID, &e.Name, &auto, &e.Type, &e.Address, &e.Username, &e.Password, &e.APIKey,
 			&e.DeviceName, &skip, &created); err != nil {
 			return nil, err
 		}
+		e.NameAuto = auto != 0
 		e.SkipTLSVerify = skip != 0
 		e.CreatedAt = time.Unix(created, 0)
 		out = append(out, e)
@@ -191,10 +196,10 @@ func (s *Store) EmbyServers() ([]EmbyServer, error) {
 // EmbyServerByID returns one saved server, or nil when it does not exist.
 func (s *Store) EmbyServerByID(id int64) (*EmbyServer, error) {
 	var e EmbyServer
-	var skip int
+	var auto, skip int
 	var created int64
-	err := s.db.QueryRow(`SELECT id, name, type, address, username, password, api_key, device_name, skip_tls_verify, created_at
-		FROM emby_servers WHERE id = ?`, id).Scan(&e.ID, &e.Name, &e.Type, &e.Address, &e.Username,
+	err := s.db.QueryRow(`SELECT id, name, name_auto, type, address, username, password, api_key, device_name, skip_tls_verify, created_at
+		FROM emby_servers WHERE id = ?`, id).Scan(&e.ID, &e.Name, &auto, &e.Type, &e.Address, &e.Username,
 		&e.Password, &e.APIKey, &e.DeviceName, &skip, &created)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -202,6 +207,7 @@ func (s *Store) EmbyServerByID(id int64) (*EmbyServer, error) {
 	if err != nil {
 		return nil, err
 	}
+	e.NameAuto = auto != 0
 	e.SkipTLSVerify = skip != 0
 	e.CreatedAt = time.Unix(created, 0)
 	return &e, nil
@@ -210,9 +216,9 @@ func (s *Store) EmbyServerByID(id int64) (*EmbyServer, error) {
 // AddEmbyServer inserts a server and returns its id.
 func (s *Store) AddEmbyServer(e EmbyServer) (int64, error) {
 	res, err := s.db.Exec(`INSERT INTO emby_servers
-		(name, type, address, username, password, api_key, device_name, skip_tls_verify, created_at)
-		VALUES (?,?,?,?,?,?,?,?,?)`,
-		e.Name, e.Type, e.Address, e.Username, e.Password, e.APIKey, e.DeviceName, boolInt(e.SkipTLSVerify), time.Now().Unix())
+		(name, name_auto, type, address, username, password, api_key, device_name, skip_tls_verify, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		e.Name, boolInt(e.NameAuto), e.Type, e.Address, e.Username, e.Password, e.APIKey, e.DeviceName, boolInt(e.SkipTLSVerify), time.Now().Unix())
 	if err != nil {
 		return 0, err
 	}
@@ -221,9 +227,16 @@ func (s *Store) AddEmbyServer(e EmbyServer) (int64, error) {
 
 // UpdateEmbyServer replaces a saved server's fields.
 func (s *Store) UpdateEmbyServer(e EmbyServer) error {
-	_, err := s.db.Exec(`UPDATE emby_servers SET name=?, type=?, address=?, username=?, password=?, api_key=?,
+	_, err := s.db.Exec(`UPDATE emby_servers SET name=?, name_auto=?, type=?, address=?, username=?, password=?, api_key=?,
 		device_name=?, skip_tls_verify=? WHERE id=?`,
-		e.Name, e.Type, e.Address, e.Username, e.Password, e.APIKey, e.DeviceName, boolInt(e.SkipTLSVerify), e.ID)
+		e.Name, boolInt(e.NameAuto), e.Type, e.Address, e.Username, e.Password, e.APIKey, e.DeviceName, boolInt(e.SkipTLSVerify), e.ID)
+	return err
+}
+
+// UpdateEmbyServerAutoName replaces the stored name only when it is still an
+// automatic one; a name the user typed is never overwritten.
+func (s *Store) UpdateEmbyServerAutoName(id int64, name string) error {
+	_, err := s.db.Exec(`UPDATE emby_servers SET name=? WHERE id=? AND name_auto=1`, name, id)
 	return err
 }
 
@@ -359,6 +372,15 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_items_collection ON items (collection_id)`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("scrape: migrate collection index: %w", err)
+	}
+	if _, err := db.Exec(`ALTER TABLE emby_servers ADD COLUMN name_auto INTEGER NOT NULL DEFAULT 0`); err != nil {
+		if !strings.Contains(err.Error(), "duplicate column") {
+			db.Close()
+			return nil, fmt.Errorf("scrape: migrate emby server name_auto: %w", err)
+		}
+	} else if _, err := db.Exec(`UPDATE emby_servers SET name_auto=1 WHERE name='' OR name=address`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("scrape: migrate emby server auto names: %w", err)
 	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
 		db.Close()

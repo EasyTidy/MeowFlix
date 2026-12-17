@@ -19,6 +19,7 @@ void main() {
         "nav": "side",
         "notes": ["a", "b"],
         "local": true,
+        "local_items": 42,
         "connected": false,
         "image_cache": false,
         "image_cache_days": 90
@@ -31,6 +32,7 @@ void main() {
       expect(status.nav, 'side');
       expect(status.notes, ['a', 'b']);
       expect(status.local, isTrue);
+      expect(status.localItems, 42);
       expect(status.connected, isFalse);
       expect(status.imageCache, isFalse);
       expect(status.imageCacheDays, 90);

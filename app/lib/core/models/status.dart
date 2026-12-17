@@ -55,6 +55,7 @@ class DaemonStatus {
     this.notes = const [],
     this.playing = false,
     this.local = false,
+    this.localItems = 0,
     this.connected = false,
     this.raw = const {},
   });
@@ -110,6 +111,7 @@ class DaemonStatus {
   final List<String> notes;
   final bool playing;
   final bool local;
+  final int localItems;
   final bool connected;
   final Map<String, dynamic> raw;
 
@@ -147,6 +149,7 @@ class DaemonStatus {
       notes: (json['notes'] as List?)?.cast<String>() ?? const [],
       playing: json['playing'] as bool? ?? false,
       local: json['local'] as bool? ?? false,
+      localItems: (json['local_items'] as num?)?.toInt() ?? 0,
       connected: json['connected'] as bool? ?? false,
       raw: json,
     );

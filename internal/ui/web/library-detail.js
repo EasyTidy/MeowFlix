@@ -322,7 +322,7 @@ async function viewItem(id) {
   }
   const genres = it.genres || [];
   if (genres.length) {
-    nodes.push(el("section", { class: "row style-row" }, el("h2", {}, t("风格")), genreChips(genres, false)));
+    nodes.push(el("section", { class: "row style-row" }, el("h2", {}, t("风格")), genreChips(genres, true)));
   }
   if (it.studios?.length) nodes.push(el("p", { class: "lib-pad muted small" }, t("出品：") + it.studios.join(" / ")));
   lib.replaceChildren(...nodes);

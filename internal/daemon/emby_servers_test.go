@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
@@ -271,5 +272,106 @@ func TestEmbyServerImageBlankAlphaICO(t *testing.T) {
 	_, _, _, a := img.At(0, 0).RGBA()
 	if a == 0 {
 		t.Fatal("fully transparent output")
+	}
+}
+
+func TestEmbyServersFetchesAutoName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/System/Info/Public" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(`{"ServerName":"Living Room"}`))
+	}))
+	defer srv.Close()
+	st, err := scrape.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	d := &Daemon{}
+	d.local.Store(st)
+	autoID, err := st.AddEmbyServer(scrape.EmbyServer{
+		Name: srv.URL, Type: "emby", Address: srv.URL, NameAuto: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	customID, err := st.AddEmbyServer(scrape.EmbyServer{
+		Name: "My Server", Type: "emby", Address: srv.URL, NameAuto: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Fresh cache so the test does not depend on earlier tests.
+	embyNameCache.Lock()
+	embyNameCache.m = map[int64]serverNameEntry{}
+	embyNameCache.Unlock()
+
+	out, err := d.EmbyServers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Servers) != 2 {
+		t.Fatalf("servers = %+v", out.Servers)
+	}
+	if out.Servers[0].Name != "Living Room" {
+		t.Fatalf("auto server name = %q, want Living Room", out.Servers[0].Name)
+	}
+	if out.Servers[1].Name != "My Server" {
+		t.Fatalf("custom server name = %q, want My Server", out.Servers[1].Name)
+	}
+	stored, err := st.EmbyServerByID(autoID)
+	if err != nil || stored == nil || stored.Name != "Living Room" || !stored.NameAuto {
+		t.Fatalf("stored auto server = %+v %v", stored, err)
+	}
+	custom, err := st.EmbyServerByID(customID)
+	if err != nil || custom == nil || custom.Name != "My Server" || custom.NameAuto {
+		t.Fatalf("stored custom server = %+v %v", custom, err)
+	}
+}
+
+func TestSaveEmbyServerKeepsAutoNameFlag(t *testing.T) {
+	st, err := scrape.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	d := &Daemon{opts: Options{ConfigPath: filepath.Join(t.TempDir(), "meowflix.yaml")}}
+	d.local.Store(st)
+
+	id, err := d.SaveEmbyServer(0, ui.EmbyServerInput{
+		Type: "emby", Address: "http://192.168.1.10:8096", Username: "rick",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, _ := st.EmbyServerByID(id)
+	if row == nil || !row.NameAuto || row.Name != "http://192.168.1.10:8096" {
+		t.Fatalf("new auto server = %+v", row)
+	}
+	if err := st.UpdateEmbyServerAutoName(id, "Living Room"); err != nil {
+		t.Fatal(err)
+	}
+	// Saving the dialog back with the fetched name must keep it automatic.
+	if _, err := d.SaveEmbyServer(id, ui.EmbyServerInput{
+		Name: "Living Room", Type: "emby", Address: "http://192.168.1.10:8096", Username: "rick",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	row, _ = st.EmbyServerByID(id)
+	if row == nil || !row.NameAuto || row.Name != "Living Room" {
+		t.Fatalf("auto server after save = %+v", row)
+	}
+	// An explicit user-entered name turns automatic renaming off.
+	if _, err := d.SaveEmbyServer(id, ui.EmbyServerInput{
+		Name: "Cinema", Type: "emby", Address: "http://192.168.1.10:8096", Username: "rick",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	row, _ = st.EmbyServerByID(id)
+	if row == nil || row.NameAuto || row.Name != "Cinema" {
+		t.Fatalf("custom server after save = %+v", row)
 	}
 }

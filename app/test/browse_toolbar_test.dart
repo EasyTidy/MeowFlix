@@ -83,6 +83,7 @@ Future<(ProviderContainer, _FakeSource)> _pump(
       app.imageCacheProvider.overrideWithValue(_NullCache()),
       browseSortProvider.overrideWith(() => _FakeSort()),
       localGenresProvider.overrideWith((ref) async => ['动作']),
+      sourceGenresProvider.overrideWith((ref) async => ['动作']),
       localCertificationsProvider.overrideWith((ref, kind) async => ['PG-13']),
       browseTotalProvider.overrideWith((ref, kind) async => 2),
     ],
@@ -127,7 +128,7 @@ void main() {
     expect(find.text('任何'), findsOneWidget);
   });
 
-  testWidgets('media-server mode hides local-only sorts and filters',
+  testWidgets('media-server mode hides only the local-only sort and filter',
       (tester) async {
     await _pump(tester, mode: SourceMode.lib);
     await tester.tap(find.text('标题'));
@@ -139,7 +140,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('筛选'));
     await tester.pumpAndSettle();
-    expect(find.text('播放状态'), findsNothing);
+    expect(find.text('播放状态'), findsOneWidget);
     expect(find.text('分级'), findsNothing);
   });
 

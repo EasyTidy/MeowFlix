@@ -1133,3 +1133,46 @@ func titles(items []Item) []string {
 	}
 	return out
 }
+
+func TestEmbyServerAutoName(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	autoID, err := st.AddEmbyServer(EmbyServer{
+		Name: "http://192.168.1.10:8096", Type: "emby",
+		Address: "http://192.168.1.10:8096", NameAuto: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateEmbyServerAutoName(autoID, "Living Room"); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := st.EmbyServerByID(autoID)
+	if err != nil || srv == nil {
+		t.Fatalf("auto server: %+v %v", srv, err)
+	}
+	if srv.Name != "Living Room" || !srv.NameAuto {
+		t.Fatalf("auto name = %q auto=%v", srv.Name, srv.NameAuto)
+	}
+
+	customID, err := st.AddEmbyServer(EmbyServer{
+		Name: "My Server", Type: "emby", Address: "http://192.168.1.20:8096", NameAuto: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateEmbyServerAutoName(customID, "Other"); err != nil {
+		t.Fatal(err)
+	}
+	custom, err := st.EmbyServerByID(customID)
+	if err != nil || custom == nil {
+		t.Fatalf("custom server: %+v %v", custom, err)
+	}
+	if custom.Name != "My Server" || custom.NameAuto {
+		t.Fatalf("custom name = %q auto=%v", custom.Name, custom.NameAuto)
+	}
+}

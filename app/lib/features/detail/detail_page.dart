@@ -309,6 +309,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                         onMediaChoice: _onMediaChoice,
                         onToggleWatched: () => _toggleWatched(item),
                         onToggleFavorite: () => _toggleFavorite(item),
+                        genresClickable: ref.watch(sourceCapsProvider).genres,
                         onEditSkip: item.type == mediaKindEpisode
                             ? null
                             : () => showSkipMarkersDialog(
@@ -427,6 +428,7 @@ class _Info extends StatelessWidget {
     required this.onMediaChoice,
     required this.onToggleWatched,
     required this.onToggleFavorite,
+    required this.genresClickable,
     this.onEditSkip,
   });
 
@@ -440,6 +442,7 @@ class _Info extends StatelessWidget {
   final void Function(String? path, int audio) onMediaChoice;
   final VoidCallback onToggleWatched;
   final VoidCallback onToggleFavorite;
+  final bool genresClickable;
   final VoidCallback? onEditSkip;
 
   @override
@@ -489,7 +492,17 @@ class _Info extends StatelessWidget {
           Wrap(
             spacing: MeowTokens.spaceXs,
             runSpacing: MeowTokens.spaceXs,
-            children: [for (final genre in item.genres) _GenreChip(text: genre)],
+            children: [
+              for (final genre in item.genres)
+                _GenreChip(
+                  text: genre,
+                  onTap: genresClickable
+                      ? () => context.go(
+                            '/genre/${Uri.encodeComponent(genre)}',
+                          )
+                      : null,
+                ),
+            ],
           ),
         ],
         const SizedBox(height: MeowTokens.spaceLg),
@@ -1005,16 +1018,17 @@ class _ChapterArrowState extends State<_ChapterArrow> {
 }
 
 class _GenreChip extends StatelessWidget {
-  const _GenreChip({required this.text});
+  const _GenreChip({required this.text, this.onTap});
 
   final String text;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     // No alignment here: a Container with alignment expands to the loose
     // constraints a Wrap hands it, which turned every chip into a full row.
-    return Container(
+    final chip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: tokens.chip,
@@ -1024,6 +1038,12 @@ class _GenreChip extends StatelessWidget {
         text,
         style: TextStyle(color: tokens.muted, fontSize: MeowTokens.textXs),
       ),
+    );
+    final onTap = this.onTap;
+    if (onTap == null) return chip;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(onTap: onTap, child: chip),
     );
   }
 }

@@ -149,6 +149,10 @@ class GridNotifier extends Notifier<GridState> {
 
   @override
   GridState build() {
+    // Watch the active source: switching between local and the media server
+    // (or reconnecting) must rebuild the grid and reload its first page
+    // instead of keeping the previous source's empty or stale state.
+    ref.watch(mediaSourceProvider);
     Future.microtask(loadMore);
     return const GridState(loading: true);
   }
@@ -165,6 +169,7 @@ class GridNotifier extends Notifier<GridState> {
       final page = await source.items(
         arg.itemQuery.copyWith(offset: current.items.length, limit: pageSize),
       );
+      if (!ref.mounted) return;
       final items = [...current.items, ...page.items];
       final exhausted =
           page.items.isEmpty || (page.total != null && items.length >= page.total!);
@@ -176,13 +181,14 @@ class GridNotifier extends Notifier<GridState> {
         clearError: true,
       );
     } catch (e) {
+      if (!ref.mounted) return;
       state = state.copyWith(
         loading: false,
         error: e.toString(),
       );
     } finally {
       _busy = false;
-      if (_pendingRefresh) {
+      if (_pendingRefresh && ref.mounted) {
         _pendingRefresh = false;
         // The queued refresh must run after the in-flight request has written
         // its (now stale) result, so it starts from a clean state.
