@@ -4,11 +4,24 @@
 
 ## [Unreleased]
 
+### AI 功能开关控制本地 CLI
+
+#### Changed
+- 关闭「开启 AI 功能」（`agent.skills.enabled`）时，本地 `meowflix lib` 命令返回 `skills_disabled`（退出码 3），并提示 AI 先向用户确认、告知开启路径（设置 → AI 接入 → 连接 AI 助手（Agent Skills）→ 开启 AI 功能 → 确认开启 → 保存），不再静默可用；`/api/status` 新增 `agent_skills_enabled`，内置技能文档同步补充该错误的处理。远程 MCP / `--remote` 仍由局域网监听开关控制。
+- `skills_disabled` 错误信息附带设置直达链接（`http://127.0.0.1:<端口>/open-settings/agent`）：点击后打开 Flutter 设置窗口的「AI 接入」页；没有桌面壳时跳转到内置网页设置的 AI 页（网页设置同步补充「开启 AI 功能」开关）。
+
+### Windows 可执行文件图标
+
+#### Added
+- Windows 版 `meowflix.exe` 嵌入 MeowFlix 应用图标（windows/amd64 与 windows/arm64），资源管理器、任务管理器与快捷方式不再显示系统默认图标。
+
 ### 播放结束判定与导航设置修复
 
 #### Fixed
 - 连播与播放结束：mpv 以 `end-file` 事件判定播放结束并传入 `--idle=no`，结束后主动退出播放器，修复播放列表不自动推进、播放条不消失与残留播放器窗口。
 - 导航设置：`nav.items` 的入口开关与排序在顶部导航同样生效（此前仅侧边栏）；`nav.search` 与 `nav.genres` 仍只作用于侧边栏。
+- 更新错误提示：检查更新与安装更新失败时按原因显示本地化提示（连接超时、DNS、连接被拒、网络中断、TLS、HTTP 状态、校验/签名失败、磁盘写入），不再直接暴露下载地址与 TCP 原始错误；设置页改为提示条展示，未知错误保留原始详情。
+- 命令行 `meowflix lib` 的 stdout/stderr 被重定向或通过管道捕获时保留调用方的句柄，不再被控制台句柄覆盖，脚本可以正常读取 JSON 输出。
 
 ### Emby 媒体库与本地功能对齐
 

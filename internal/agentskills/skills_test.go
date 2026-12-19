@@ -149,4 +149,7 @@ func TestBundledSkillIsShippable(t *testing.T) {
 	if !strings.Contains(text, "问用户") {
 		t.Fatal("SKILL.md must tell the model to ask the user when the path is wrong")
 	}
+	if !strings.Contains(text, "skills_disabled") || !strings.Contains(text, "开启 AI 功能") {
+		t.Fatal("SKILL.md must explain the skills_disabled error and how to enable AI features")
+	}
 }

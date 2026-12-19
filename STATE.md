@@ -15,6 +15,10 @@
 - [x] 2026-12-19：四份接力文档同步到 HEAD（本轮）
 - [x] 2026-12-19：mpv 连播结束判定修复提交（`70b61d5`）
 - [x] 2026-12-19：顶部导航遵循 `nav.items` 入口开关与排序（`088d829`）；`nav.search` / `nav.genres` 仅作用于侧边栏
+- [x] 2026-12-19：更新失败提示改为本地化友好文案（`ae208bf`）
+- [x] 2026-12-19：Windows `meowflix.exe` 嵌入应用图标（`cmd/meowflix/rsrc_windows_{amd64,arm64}.syso`）
+- [x] 2026-12-19：`meowflix lib` 重定向/管道输出保留调用方句柄（`cmd/meowflix/console_windows.go`）
+- [x] 2026-12-19：关闭「开启 AI 功能」时本地 `meowflix lib` 返回 `skills_disabled` 并提示 AI 先向用户确认、告知开启路径；错误信息附 `/open-settings/agent` 直达链接，点击打开 Flutter 设置窗口的 AI 接入页（无桌面壳回退到网页 AI 页；远程 MCP 仍由局域网开关控制）
 - [x] 跳过片头片尾核心实现（分支 `feat/skip-intro-outro`，3 个提交 `1bc0ac4` / `fd54401` / `86fa439`）
   - `pkg/scrape`：schema v13 新增 `skip_markers` 表，`SkipMarkers/SaveSkipMarker/DeleteSkipMarker`；`TMDB.ExternalIMDB` 走 `/external_ids` 解析 IMDb。
   - `pkg/skip`：目标键（`tmdb:` / `imdb:` / `item:`）、按字段合并与校验（`Validate` 丢弃负值/`start>=end`/超 runtime）、`Tracker`（锁存、自适应 `FastPoll`、`Manual`、`Active`、`Status`）、章节标题匹配（`intro/opening/片头`、`outro/ending/credits/片尾`，intro 优先）、`IntroDBClient`（`GET /segments?imdb_id=...`，剧集附 `season/episode`，电影附 `is_movie=true`，5s 超时）、Provider 链（`manual > chapters > external`，chapters 缓存、external 7 天 TTL 负缓存、失败不缓存）。
@@ -36,7 +40,7 @@
 
 ## 下一步
 
-1. PR #37（`SaboZhang:fix/playback-nav`）已开，包含本地领先 `upstream/main` 的 4 个提交（`77964e4`、`70b61d5`、`088d829`、`20086de`）；等待 CI 并合入 `EasyTidy/MeowFlix`。
+1. PR #37 已合入 `upstream/main`（`4a44e54`）并发布 `v1.8.0.20261219`；PR 合入后追加的更新错误提示、Windows exe 图标、CLI 输出修复与 AI 开关控制 CLI 已整理到 PR #38（`SaboZhang:fix/post-release-fixes`），等待合入后重新发版。
 2. 切版本发 Release：建议 `v1.8.0.20261219`（格式 `v<major>.<minor>.<patch>.<YYYYMMDD>`）；`CHANGELOG.md` 的 `[Unreleased]` 落成该版本号并补日期，推 `v*` tag 触发 `.github/workflows/release.yml`。
 3. 打包/CI 通过后在真实（生产）环境更新并冒烟验证。
 4. 发版后再评估：补高风险包测试、在线字幕、跳过片头增强。

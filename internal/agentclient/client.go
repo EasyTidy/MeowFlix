@@ -154,6 +154,24 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 	return data, nil
 }
 
+// SkillsEnabled reports whether the daemon's "Enable AI features" switch
+// (agent.skills.enabled) is on. It reads /api/status; an older daemon that
+// does not report the field is treated as enabled so the CLI keeps its old
+// behaviour until the daemon is updated.
+func (c *Client) SkillsEnabled(ctx context.Context) (bool, error) {
+	raw, err := c.Get(ctx, "api/status", nil)
+	if err != nil {
+		return false, err
+	}
+	var doc struct {
+		Enabled *bool `json:"agent_skills_enabled"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || doc.Enabled == nil {
+		return true, nil
+	}
+	return *doc.Enabled, nil
+}
+
 // CodeExit maps a daemon error code to the CLI exit code from the spec.
 func CodeExit(code string) int {
 	switch code {
@@ -163,7 +181,7 @@ func CodeExit(code string) int {
 		return 2
 	case "bad_request", "not_playable", "unsupported_protocol_version":
 		return 1
-	case "unauthorized", "forbidden_origin", "rate_limited", "playback_disabled", "playback_busy", "nothing_playing":
+	case "unauthorized", "forbidden_origin", "rate_limited", "playback_disabled", "playback_busy", "nothing_playing", "skills_disabled":
 		return 3
 	case "local_disabled", "emby_not_connected", "emby_no_user", "trakt_not_connected", "upstream_failed":
 		return 4

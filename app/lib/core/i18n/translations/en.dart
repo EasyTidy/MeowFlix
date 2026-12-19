@@ -309,7 +309,8 @@ const Map<String, String> enMessages = {
   'settings.agentUsage': 'CLI and MCP usage',
   'settings.agentSkillsSection': 'Connect an AI assistant (Agent Skills)',
   'settings.agentSkills': 'Enable AI features',
-  'settings.agentSkillsHint': 'Reads the skills configuration of the coding agents in your home directory',
+  'settings.agentSkillsHint':
+      'Lets AI access the library through the meowflix CLI and read the coding agents\' skills configuration; when off, the CLI asks you to enable it first',
   'settings.agentSkillsConfirmTitle': 'Enable AI features',
   'settings.agentSkillsConfirmBody': 'Once enabled, the app can read the Agent Skills configuration available on this machine and use it in AI conversations.',
   'settings.agentSkillsConfirmOk': 'Enable',

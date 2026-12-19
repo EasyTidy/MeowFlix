@@ -63,6 +63,41 @@ func TestDaemonNotRunning(t *testing.T) {
 	}
 }
 
+func TestSkillsEnabledReadsStatus(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"on", `{"version":"v1","agent_skills_enabled":true}`, true},
+		{"off", `{"version":"v1","agent_skills_enabled":false}`, false},
+		{"older daemon", `{"version":"v1"}`, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/status" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Write([]byte(c.body))
+			}))
+			defer srv.Close()
+			client := NewRemote(srv.URL, "tok")
+			got, err := client.SkillsEnabled(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != c.want {
+				t.Fatalf("SkillsEnabled = %v, want %v", got, c.want)
+			}
+		})
+	}
+	if CodeExit("skills_disabled") != 3 {
+		t.Fatalf("skills_disabled exit = %d, want 3", CodeExit("skills_disabled"))
+	}
+}
+
 func TestErrorCodeMapping(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

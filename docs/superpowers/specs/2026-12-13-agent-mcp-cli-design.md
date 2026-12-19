@@ -495,3 +495,9 @@ message 为英文、稳定、可直接给模型读；不夹带本地化文案。
 - **token 泄露等于开放媒体库**：拿到 token 的设备可读全部片库与观看历史，双开关打开时还能触发播放。缓解：独立 token（非 launch key）、失败限速、可随时关闭 LAN。
 - **Origin 默认全拒**：浏览器端 MCP 客户端会被挡，需要显式填 `allowed_origins`；这是规范 MUST 与防 DNS rebinding 的代价。
 - **MCP 规范会演进**：streamable HTTP 的细节（会话、版本头）随修订版变化；实现前复核，握手与传输行为用单测锁定。
+
+## 14. 2026-12-19 变更：AI 功能开关控制本地 CLI
+
+- 设置 → AI 接入 →「开启 AI 功能」（`agent.skills.enabled`）关闭时，本地 `meowflix lib` 命令返回 `skills_disabled`（退出码 3），错误信息提示 AI 先向用户确认是否开启，并告知开启路径：MeowFlix → 设置 → AI 接入 → 连接 AI 助手（Agent Skills）→ 打开「开启 AI 功能」→ 确认开启 → 保存。
+- `/api/status` 增加 `agent_skills_enabled`（旧 daemon 无此字段时 CLI 按可用处理）。
+- 远程访问（局域网 MCP 与 `--remote`）不受此开关影响，仍由 `agent.lan.enabled` 控制。
