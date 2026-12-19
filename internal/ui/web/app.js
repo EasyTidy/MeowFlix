@@ -1078,6 +1078,7 @@ function selectValue(sel, value) {
 function renderTraktSync() {
   const s = (traktStatus && traktStatus.sync) || null;
   const cfg = traktSyncSettings;
+  const loaded = !!cfg && !traktSyncLoadError;
   if (cfg && !traktSyncTouched) {
     const enabled = $("#trakt-sync-enabled");
     if (enabled) enabled.checked = !!cfg.enabled;
@@ -1085,6 +1086,13 @@ function renderTraktSync() {
     selectValue("#trakt-sync-progress", cfg.progress_policy || "farthest");
     selectValue("#trakt-sync-watched", cfg.watched_policy || "watched_wins");
     selectValue("#trakt-sync-rating", cfg.rating_policy || "latest");
+  }
+  // Until GET /api/trakt/sync succeeds the form must not be editable or
+  // savable: writing HTML/default placeholder values would silently overwrite
+  // the user's stored settings.
+  for (const sel of ["#trakt-sync-enabled", "#trakt-sync-interval", "#trakt-sync-progress", "#trakt-sync-watched", "#trakt-sync-rating"]) {
+    const node = $(sel);
+    if (node) node.disabled = !loaded;
   }
   const state = $("#trakt-sync-state");
   if (state) {
@@ -1111,7 +1119,10 @@ function renderTraktSync() {
   if (backfill) backfill.textContent = s ? t("待补齐：{0}", s.backfill_candidates || 0) : "";
   const err = $("#trakt-sync-error");
   if (err) {
-    const msg = (s && s.last_error) || traktSyncLoadError || "";
+    let msg = (s && s.last_error) || "";
+    if (traktSyncLoadError) {
+      msg = t("同步设置加载失败，请重试") + "：" + traktSyncLoadError;
+    }
     err.textContent = msg;
     err.hidden = !msg;
   }
@@ -1119,10 +1130,14 @@ function renderTraktSync() {
   if (confirm) {
     const needs = !!(s && s.needs_initial_sync);
     confirm.hidden = !needs;
-    confirm.disabled = !needs;
+    confirm.disabled = !needs || !loaded;
   }
   const run = $("#trakt-sync-run");
-  if (run) run.disabled = !s || !!s.syncing;
+  if (run) run.disabled = !loaded || !s || !!s.syncing;
+  const save = $("#trakt-sync-save");
+  if (save) save.disabled = !loaded;
+  const retry = $("#trakt-sync-retry");
+  if (retry) retry.hidden = !traktSyncLoadError;
 }
 
 async function refreshTraktStatus() {
@@ -1143,15 +1158,8 @@ async function refreshTraktStatus() {
 }
 
 function readTraktSyncForm() {
-  const base = traktSyncSettings || {
-    enabled: true,
-    interval_minutes: 15,
-    progress_policy: "farthest",
-    watched_policy: "watched_wins",
-    rating_policy: "latest",
-    allow_reset: true,
-    series_backfill: "ask",
-  };
+  const base = traktSyncSettings;
+  if (!base) throw new Error(t("同步设置尚未加载，请重试"));
   return {
     enabled: !!($("#trakt-sync-enabled")?.checked ?? base.enabled),
     interval_minutes: Number($("#trakt-sync-interval")?.value ?? base.interval_minutes),
@@ -1164,6 +1172,7 @@ function readTraktSyncForm() {
 }
 
 async function saveTraktSyncSettings() {
+  if (!traktSyncSettings) throw new Error(t("同步设置尚未加载，请重试"));
   const saved = await api("PUT", "api/trakt/sync", readTraktSyncForm());
   traktSyncSettings = saved;
   traktSyncTouched = false;
@@ -1659,6 +1668,7 @@ $("#trakt-sync-save")?.addEventListener("click", (ev) => busy(ev.target, async (
 }));
 $("#trakt-sync-run")?.addEventListener("click", (ev) => busy(ev.target, runTraktSync));
 $("#trakt-sync-confirm")?.addEventListener("click", (ev) => busy(ev.target, confirmTraktInitialSync));
+$("#trakt-sync-retry")?.addEventListener("click", (ev) => busy(ev.target, loadTrakt));
 
 $("#scrape-repair")?.addEventListener("click", (ev) => busy(ev.target, async () => {
   try {

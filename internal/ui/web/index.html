@@ -456,20 +456,20 @@ args: ["mcp"]
         </p>
         <p class="err" id="trakt-sync-error" hidden></p>
         <div class="row-actions trakt-fields">
-          <label class="muted small"><input type="checkbox" id="trakt-sync-enabled"> 启用双向同步</label>
+          <label class="muted small"><input type="checkbox" id="trakt-sync-enabled" checked disabled> 启用双向同步</label>
         </div>
         <div class="row-actions trakt-fields">
           <label class="muted small">同步间隔
-            <select id="trakt-sync-interval">
+            <select id="trakt-sync-interval" disabled>
               <option value="5">5 分钟</option>
-              <option value="15">15 分钟</option>
+              <option value="15" selected>15 分钟</option>
               <option value="30">30 分钟</option>
               <option value="60">60 分钟</option>
               <option value="0">仅手动</option>
             </select>
           </label>
           <label class="muted small">进度策略
-            <select id="trakt-sync-progress">
+            <select id="trakt-sync-progress" disabled>
               <option value="farthest">保留进度最远</option>
               <option value="latest">取最新</option>
               <option value="local">以本机为准</option>
@@ -478,7 +478,7 @@ args: ["mcp"]
             </select>
           </label>
           <label class="muted small">已看策略
-            <select id="trakt-sync-watched">
+            <select id="trakt-sync-watched" disabled>
               <option value="watched_wins">已看优先</option>
               <option value="latest">取最新</option>
               <option value="local">以本机为准</option>
@@ -487,7 +487,7 @@ args: ["mcp"]
             </select>
           </label>
           <label class="muted small">评分策略
-            <select id="trakt-sync-rating">
+            <select id="trakt-sync-rating" disabled>
               <option value="latest">取最新</option>
               <option value="local">以本机为准</option>
               <option value="remote">以 Trakt 为准</option>
@@ -496,9 +496,10 @@ args: ["mcp"]
           </label>
         </div>
         <div class="row-actions trakt-actions">
-          <button type="button" id="trakt-sync-save" class="small">保存同步设置</button>
-          <button type="button" id="trakt-sync-run">立即同步</button>
-          <button type="button" id="trakt-sync-confirm" class="primary" hidden>确认首次同步</button>
+          <button type="button" id="trakt-sync-save" class="small" disabled>保存同步设置</button>
+          <button type="button" id="trakt-sync-run" disabled>立即同步</button>
+          <button type="button" id="trakt-sync-confirm" class="primary" hidden disabled>确认首次同步</button>
+          <button type="button" id="trakt-sync-retry" hidden>重试加载同步设置</button>
         </div>
         <div id="trakt-sync-msg"></div>
       </div>
