@@ -1001,6 +1001,9 @@ async function loadYAML() {
 
 let traktStatus = { configured: false, connected: false };
 let traktPolling = null;
+let traktCustomTouched = false;
+
+const TRAKT_DEFAULT_REDIRECT_URI = "https://auth.meowflix.easytidy.net/oauth/trakt/callback";
 
 async function loadTrakt() {
   try {
@@ -1023,24 +1026,41 @@ function renderTrakt() {
     badge.textContent = text;
     badge.title = s.error || "";
   }
+  const toggle = $("#trakt-custom-toggle");
+  const builtin = !!s.builtin_available;
+  if (toggle) {
+    if (!builtin) toggle.checked = true;
+    else if (!traktCustomTouched) toggle.checked = !!s.client_id;
+    toggle.disabled = !builtin;
+  }
+  const custom = toggle ? toggle.checked : true;
+  const fields = $("#trakt-custom-fields");
+  if (fields) fields.hidden = !custom;
   const idEl = $("#trakt-client-id");
   if (idEl && !idEl.value) idEl.value = s.client_id || "";
   const secret = $("#trakt-client-secret");
-  if (secret) {
-    secret.placeholder = t(s.client_secret_set ? "已保存（留空不修改）" : "Trakt Client Secret");
-  }
+  if (secret) secret.placeholder = t(s.client_secret_set ? "已保存（留空不修改）" : "Client Secret（可选，旧应用）");
+  const redirect = $("#trakt-redirect-uri");
+  if (redirect) redirect.textContent = s.redirect_uri || TRAKT_DEFAULT_REDIRECT_URI;
   const connect = $("#trakt-connect");
   const disconnect = $("#trakt-disconnect");
   if (connect) connect.hidden = !!s.connected;
   if (disconnect) disconnect.hidden = !s.connected;
+  if (s.connected) {
+    const wait = $("#trakt-wait");
+    if (wait) wait.hidden = true;
+  }
 }
 
 async function saveTraktSettings() {
-  const clientID = ($("#trakt-client-id")?.value || "").trim();
-  const clientSecret = $("#trakt-client-secret")?.value || "";
+  const toggle = $("#trakt-custom-toggle");
+  const custom = toggle ? toggle.checked : true;
+  const clientID = custom ? ($("#trakt-client-id")?.value || "").trim() : "";
+  const clientSecret = custom ? ($("#trakt-client-secret")?.value || "") : "";
   traktStatus = await api("POST", "api/trakt/settings", { client_id: clientID, client_secret: clientSecret });
   const secret = $("#trakt-client-secret");
   if (secret) secret.value = "";
+  traktCustomTouched = false;
   renderTrakt();
   return traktStatus;
 }
@@ -1048,32 +1068,43 @@ async function saveTraktSettings() {
 async function connectTrakt() {
   const msg = $("#trakt-msg");
   try {
+    if (msg) { msg.textContent = ""; msg.className = ""; }
     await saveTraktSettings();
-    const dev = await api("POST", "api/trakt/device", {});
-    $("#trakt-device").hidden = false;
-    $("#trakt-code").textContent = dev.user_code || "";
-    const link = $("#trakt-verify");
-    if (link && dev.verification_url) link.href = dev.verification_url;
-    const note = $("#trakt-device-msg");
-    if (note) note.textContent = t("等待授权…");
+    const start = await api("POST", "api/trakt/auth/start", {});
+    const url = start.url || "";
+    if (!url) throw new Error(t("未返回授权地址"));
+    const wait = $("#trakt-wait");
+    const waitMsg = $("#trakt-wait-msg");
+    if (wait) wait.hidden = false;
+    if (waitMsg) waitMsg.textContent = t("等待浏览器授权…");
+    let opened = null;
+    try {
+      opened = window.open(url, "_blank");
+      if (opened) opened.opener = null;
+    } catch {
+      opened = null;
+    }
+    if (!opened) location.href = url;
     clearTimeout(traktPolling);
-    const interval = Math.max(2, dev.interval || 5) * 1000;
+    let attempts = 0;
     const poll = async () => {
+      attempts += 1;
       try {
-        const r = await api("POST", "api/trakt/device/poll", { device_code: dev.device_code });
-        if (r.status === "connected") {
-          $("#trakt-device").hidden = true;
-          await loadTrakt();
+        const s = await api("GET", "api/trakt/status");
+        traktStatus = s;
+        renderTrakt();
+        if (s.connected) {
+          if (wait) wait.hidden = true;
           toast(t("Trakt 已连接"));
           return;
         }
-        if (note) note.textContent = r.status === "slow_down" ? t("请稍候…") : t("等待授权…");
-        traktPolling = setTimeout(poll, interval);
-      } catch (e) {
-        if (note) note.textContent = e.message;
+      } catch {
+        // Keep waiting for the browser authorization to finish.
       }
+      if (attempts < 150) traktPolling = setTimeout(poll, 2000);
+      else if (waitMsg) waitMsg.textContent = t("授权等待超时，请重试");
     };
-    traktPolling = setTimeout(poll, interval);
+    traktPolling = setTimeout(poll, 2000);
   } catch (e) {
     if (msg) { msg.textContent = e.message; msg.className = "err"; }
   }
@@ -1083,7 +1114,9 @@ async function disconnectTrakt() {
   try {
     traktStatus = await api("POST", "api/trakt/disconnect", {});
     clearTimeout(traktPolling);
-    $("#trakt-device").hidden = true;
+    const wait = $("#trakt-wait");
+    if (wait) wait.hidden = true;
+    traktCustomTouched = false;
     renderTrakt();
     toast(t("已断开 Trakt"));
   } catch (e) {
@@ -1453,6 +1486,15 @@ $("#trakt-save")?.addEventListener("click", (ev) => busy(ev.target, async () => 
 }));
 $("#trakt-connect")?.addEventListener("click", (ev) => busy(ev.target, connectTrakt));
 $("#trakt-disconnect")?.addEventListener("click", (ev) => busy(ev.target, disconnectTrakt));
+$("#trakt-custom-toggle")?.addEventListener("change", () => {
+  traktCustomTouched = true;
+  renderTrakt();
+});
+$("#trakt-copy-redirect")?.addEventListener("click", async () => {
+  const text = $("#trakt-redirect-uri")?.textContent || TRAKT_DEFAULT_REDIRECT_URI;
+  try { await navigator.clipboard?.writeText(text); } catch { /* clipboard unavailable */ }
+  toast(t("已复制"));
+});
 
 $("#scrape-repair")?.addEventListener("click", (ev) => busy(ev.target, async () => {
   try {

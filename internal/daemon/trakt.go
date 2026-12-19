@@ -22,11 +22,12 @@ import (
 )
 
 const (
-	keyTraktClientID = "trakt.client_id"
-	keyTraktSecret   = "trakt.client_secret"
-	keyTraktAccess   = "trakt.access_token"
-	keyTraktRefresh  = "trakt.refresh_token"
-	keyTraktExpires  = "trakt.expires_at"
+	keyTraktClientID  = "trakt.client_id"
+	keyTraktSecret    = "trakt.client_secret"
+	keyTraktAccess    = "trakt.access_token"
+	keyTraktRefresh   = "trakt.refresh_token"
+	keyTraktExpires   = "trakt.expires_at"
+	keyTraktAccountID = "trakt.account_id" // synced account identifier (meta)
 )
 
 // traktClient builds a client from the stored settings. The save callback
@@ -45,7 +46,7 @@ func (d *Daemon) traktClient(st *scrape.Store) *trakt.Client {
 			expires = time.Unix(n, 0)
 		}
 	}
-	return trakt.New(kv[keyTraktClientID], kv[keyTraktSecret], trakt.Tokens{
+	c := trakt.New(kv[keyTraktClientID], kv[keyTraktSecret], trakt.Tokens{
 		AccessToken: kv[keyTraktAccess], RefreshToken: kv[keyTraktRefresh], ExpiresAt: expires,
 	}, func(t trakt.Tokens) {
 		err := st.SetSettings(map[string]string{
@@ -57,6 +58,13 @@ func (d *Daemon) traktClient(st *scrape.Store) *trakt.Client {
 			d.setTraktError(err)
 		}
 	})
+	if d.traktAPIBase != "" {
+		c.SetBase(d.traktAPIBase)
+	}
+	if d.traktAuthBase != "" {
+		c.SetAuthBase(d.traktAuthBase)
+	}
+	return c
 }
 
 // TraktStatus implements ui.Backend.
@@ -71,11 +79,16 @@ func (d *Daemon) TraktStatus() ui.TraktStatus {
 	dev := d.traktDevice
 	d.traktMu.Unlock()
 	cid, sec := kv[keyTraktClientID], kv[keyTraktSecret]
+	builtin := strings.TrimSpace(trakt.DefaultClientID) != ""
 	status := ui.TraktStatus{
-		Configured: cid != "" && sec != "",
-		Connected:  kv[keyTraktAccess] != "",
-		ClientID:   cid, ClientSecretSet: sec != "",
-		Error: lastErr,
+		Configured:       trakt.ResolveClientID(cid) != "",
+		Connected:        kv[keyTraktAccess] != "",
+		ClientID:         cid,
+		ClientSecretSet:  sec != "",
+		BuiltinAvailable: builtin,
+		UsingBuiltin:     strings.TrimSpace(cid) == "" && builtin,
+		RedirectURI:      trakt.DefaultRedirectURI,
+		Error:            lastErr,
 	}
 	if dev != nil {
 		status.DeviceCode = dev.DeviceCode
@@ -85,8 +98,10 @@ func (d *Daemon) TraktStatus() ui.TraktStatus {
 	return status
 }
 
-// TraktSaveSettings stores the API application credentials. Passing an empty
-// secret keeps the existing one. Changing the credentials drops the tokens.
+// TraktSaveSettings stores the Trakt application credentials. An empty
+// clientID selects the built-in application when one is available; the Client
+// Secret is optional (PKCE needs none). Changing the credentials drops the
+// tokens and any pending authorization.
 func (d *Daemon) TraktSaveSettings(clientID, clientSecret string) error {
 	st := d.local.Load()
 	if st == nil {
@@ -99,22 +114,23 @@ func (d *Daemon) TraktSaveSettings(clientID, clientSecret string) error {
 	clientID = strings.TrimSpace(clientID)
 	clientSecret = strings.TrimSpace(clientSecret)
 	oldID, oldSecret := kv[keyTraktClientID], kv[keyTraktSecret]
-	if clientID == "" {
-		clientID = oldID
-	}
-	if clientSecret == "" {
-		clientSecret = oldSecret
-	}
-	if clientID == "" || clientSecret == "" {
+	if clientID == "" && strings.TrimSpace(trakt.DefaultClientID) == "" {
 		return i18n.Errorf(i18n.KeyTraktMissingCredentials)
+	}
+	// A blank secret keeps the saved one for the same Client ID (the secret
+	// field is never pre-filled), but never carries over to a different app.
+	if clientSecret == "" && clientID == oldID {
+		clientSecret = oldSecret
 	}
 	updates := map[string]string{keyTraktClientID: clientID, keyTraktSecret: clientSecret}
 	if clientID != oldID || clientSecret != oldSecret {
 		updates[keyTraktAccess] = ""
 		updates[keyTraktRefresh] = ""
 		updates[keyTraktExpires] = ""
+		updates[keyTraktAccountID] = ""
 		d.traktMu.Lock()
-		d.traktDevice = nil // a pending challenge used the old client
+		d.traktDevice = nil  // a pending challenge used the old client
+		d.traktPending = nil // a pending PKCE authorization used the old client
 		d.traktMu.Unlock()
 	}
 	if err := st.SetSettings(updates); err != nil {
@@ -234,7 +250,8 @@ func (d *Daemon) TraktPollDevice(deviceCode string) (ui.TraktPoll, error) {
 	return ui.TraktPoll{Status: status}, nil
 }
 
-// TraktDisconnect forgets the tokens but keeps the application credentials.
+// TraktDisconnect forgets the tokens and synced account metadata but keeps
+// the application credentials.
 func (d *Daemon) TraktDisconnect() error {
 	st := d.local.Load()
 	if st == nil {
@@ -243,11 +260,13 @@ func (d *Daemon) TraktDisconnect() error {
 	d.stopScrobble()
 	if err := st.SetSettings(map[string]string{
 		keyTraktAccess: "", keyTraktRefresh: "", keyTraktExpires: "",
+		keyTraktAccountID: "",
 	}); err != nil {
 		return err
 	}
 	d.traktMu.Lock()
 	d.traktDevice = nil
+	d.traktPending = nil
 	d.traktMu.Unlock()
 	d.publishTrakt()
 	return nil

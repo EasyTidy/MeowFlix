@@ -70,9 +70,9 @@ type Season struct {
 
 // Client is a Trakt API client. It is safe for concurrent use.
 type Client struct {
-	id, secret, base string
-	hc               *http.Client
-	save             func(Tokens)
+	id, secret, base, authBase string
+	hc                         *http.Client
+	save                       func(Tokens)
 
 	mu     sync.Mutex
 	tokens Tokens
@@ -84,13 +84,21 @@ type Client struct {
 func New(clientID, clientSecret string, tokens Tokens, save func(Tokens)) *Client {
 	return &Client{
 		id: strings.TrimSpace(clientID), secret: strings.TrimSpace(clientSecret),
-		base: DefaultBase, hc: &http.Client{Timeout: 20 * time.Second},
+		base: DefaultBase, authBase: AuthBase, hc: &http.Client{Timeout: 20 * time.Second},
 		tokens: tokens, save: save, now: time.Now,
 	}
 }
 
-// Configured reports whether client credentials are present.
-func (c *Client) Configured() bool { return c.id != "" && c.secret != "" }
+// clientID is the Client ID actually sent to Trakt: the custom one when
+// configured, otherwise the built-in DefaultClientID.
+func (c *Client) clientID() string { return ResolveClientID(c.id) }
+
+// ClientID reports the selected Client ID (custom or built-in).
+func (c *Client) ClientID() string { return c.clientID() }
+
+// Configured reports whether a Client ID (custom or built-in) is present.
+// PKCE applications need no Client Secret.
+func (c *Client) Configured() bool { return c.clientID() != "" }
 
 // Connected reports whether an access token is stored.
 func (c *Client) Connected() bool {
@@ -106,8 +114,16 @@ func (c *Client) Tokens() Tokens {
 	return c.tokens
 }
 
-// SetBase overrides the API base (tests).
-func (c *Client) SetBase(base string) { c.base = strings.TrimRight(base, "/") }
+// SetBase overrides the API base (tests). It also points the OAuth base at the
+// same server; use SetAuthBase afterwards to keep them separate.
+func (c *Client) SetBase(base string) {
+	c.base = strings.TrimRight(base, "/")
+	c.authBase = c.base
+}
+
+// SetAuthBase overrides the OAuth base (authorize/token/device) without
+// changing the API base.
+func (c *Client) SetAuthBase(base string) { c.authBase = strings.TrimRight(base, "/") }
 
 func (c *Client) setTokens(t Tokens) {
 	c.mu.Lock()
@@ -121,9 +137,9 @@ func (c *Client) setTokens(t Tokens) {
 // StartDevice begins the OAuth device flow.
 func (c *Client) StartDevice(ctx context.Context) (*DeviceCode, error) {
 	if !c.Configured() {
-		return nil, errors.New("trakt: client id/secret not configured")
+		return nil, errors.New("trakt: client id not configured")
 	}
-	status, data, err := c.send(ctx, http.MethodPost, "/oauth/device/code", map[string]any{"client_id": c.id}, false)
+	status, data, err := c.sendAuth(ctx, http.MethodPost, "/oauth/device/code", map[string]any{"client_id": c.clientID()})
 	if err != nil {
 		return nil, err
 	}
@@ -143,9 +159,9 @@ func (c *Client) StartDevice(ctx context.Context) (*DeviceCode, error) {
 // PollDevice checks a device code. The returned status is "connected" once the
 // user approved, or "authorization_pending"/"slow_down" while waiting.
 func (c *Client) PollDevice(ctx context.Context, deviceCode string) (string, error) {
-	status, data, err := c.send(ctx, http.MethodPost, "/oauth/device/token", map[string]any{
-		"code": deviceCode, "client_id": c.id, "client_secret": c.secret,
-	}, false)
+	status, data, err := c.sendAuth(ctx, http.MethodPost, "/oauth/device/token", c.oauthBody(map[string]any{
+		"code": deviceCode,
+	}))
 	if err != nil {
 		return "", err
 	}
@@ -257,29 +273,34 @@ func (h History) body() map[string]any {
 	return out
 }
 
-// send performs one HTTP request. When auth is true it attaches the access
-// token, refreshing it first when it is about to expire and retrying once on
-// 401. Status and body are returned for callers that interpret API errors
-// themselves (the device poll).
+// send performs one API request against base. When auth is true it attaches
+// the access token, refreshing it first when it is about to expire and
+// retrying once on 401. Status and body are returned for callers that
+// interpret API errors themselves (the device poll).
 func (c *Client) send(ctx context.Context, method, path string, body any, auth bool) (int, []byte, error) {
 	if auth {
 		if err := c.ensureToken(ctx); err != nil {
 			return 0, nil, err
 		}
 	}
-	status, data, err := c.roundTrip(ctx, method, path, body, auth)
+	status, data, err := c.roundTrip(ctx, c.base, method, path, body, auth)
 	if err != nil {
 		return 0, nil, err
 	}
 	if auth && status == http.StatusUnauthorized {
 		if rerr := c.refresh(ctx); rerr == nil {
-			return c.roundTrip(ctx, method, path, body, auth)
+			return c.roundTrip(ctx, c.base, method, path, body, auth)
 		}
 	}
 	return status, data, nil
 }
 
-func (c *Client) roundTrip(ctx context.Context, method, path string, body any, auth bool) (int, []byte, error) {
+// sendAuth performs one OAuth request against authBase (no bearer token).
+func (c *Client) sendAuth(ctx context.Context, method, path string, body any) (int, []byte, error) {
+	return c.roundTrip(ctx, c.authBase, method, path, body, false)
+}
+
+func (c *Client) roundTrip(ctx context.Context, base, method, path string, body any, auth bool) (int, []byte, error) {
 	var rdr io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -288,14 +309,14 @@ func (c *Client) roundTrip(ctx context.Context, method, path string, body any, a
 		}
 		rdr = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rdr)
+	req, err := http.NewRequestWithContext(ctx, method, base+path, rdr)
 	if err != nil {
 		return 0, nil, fmt.Errorf("trakt: request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "MeowFlix")
 	req.Header.Set("trakt-api-version", "2")
-	req.Header.Set("trakt-api-key", c.id)
+	req.Header.Set("trakt-api-key", c.clientID())
 	if auth {
 		c.mu.Lock()
 		token := c.tokens.AccessToken
@@ -334,13 +355,11 @@ func (c *Client) refresh(ctx context.Context) error {
 	if t.RefreshToken == "" {
 		return errors.New("trakt: no refresh token; reconnect the account")
 	}
-	status, data, err := c.send(ctx, http.MethodPost, "/oauth/token", map[string]any{
+	status, data, err := c.sendAuth(ctx, http.MethodPost, "/oauth/token", c.oauthBody(map[string]any{
 		"refresh_token": t.RefreshToken,
-		"client_id":     c.id,
-		"client_secret": c.secret,
-		"redirect_uri":  "urn:ietf:wg:oauth:2.0:oob",
+		"redirect_uri":  DefaultRedirectURI,
 		"grant_type":    "refresh_token",
-	}, false)
+	}))
 	if err != nil {
 		return err
 	}

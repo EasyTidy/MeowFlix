@@ -264,7 +264,7 @@ const Map<String, String> enMessages = {
   'settings.serverDesc':
       'The Emby, Jellyfin or Plex server the casting plugin connects to',
   'settings.scrapeDesc': 'TMDB, library folders, scanning and manual matching',
-  'settings.traktDesc': 'Trakt app credentials and account authorization',
+  'settings.traktDesc': 'Trakt account authorization and sync',
   'settings.libraryDesc': 'Home shelves, genres and artwork ambience',
   'settings.updateDesc': 'Check for and install new versions',
   'settings.agentDesc': 'MCP / CLI access and local playback control',
@@ -517,19 +517,35 @@ const Map<String, String> enMessages = {
   'shell.viewScanProgress': 'View scan progress',
   'settings.trakt': 'Trakt',
   'settings.traktHint':
-      'Create an API app on trakt.tv, then paste its Client ID / Secret',
+      'Connect with the built-in MeowFlix app, or switch to a custom Client ID',
+  'settings.traktUseCustom': 'Use a custom Client ID',
+  'settings.traktUseCustomHint':
+      'Advanced / self-hosted apps: register the Redirect URI below in your Trakt app',
+  'settings.traktCustomRequired':
+      'This build has no built-in Trakt app; enter a custom Client ID',
+  'settings.traktBuiltinActive':
+      'Using the built-in MeowFlix app; no Client ID needed',
   'settings.traktClientId': 'Client ID',
   'settings.traktClientSecret': 'Client Secret',
-  'settings.traktSecretSet': 'Secret set',
+  'settings.traktClientSecretOptional': 'Client Secret (optional, legacy apps)',
+  'settings.traktSecretOptionalHint':
+      'PKCE authorization does not need a Client Secret; leave it empty',
+  'settings.traktSecretSet': 'Secret set (leave empty to keep)',
   'settings.traktConfigured': 'Credentials configured',
-  'settings.traktConnect': 'Authorize',
+  'settings.traktRedirectUri': 'Redirect URI',
+  'settings.traktCopy': 'Copy',
+  'settings.traktCopied': 'Copied',
+  'settings.traktConnect': 'Connect Trakt',
   'settings.traktDisconnect': 'Disconnect',
   'settings.traktWaiting': 'Waiting for authorization in the browser…',
+  'settings.traktWaitingBrowser': 'Waiting for authorization in the browser…',
+  'settings.traktWaitingHint':
+      'Finish authorizing Trakt in the browser, then come back here.',
   'settings.traktUserCode': 'User code',
   'settings.traktOpen': 'Open authorization page',
   'settings.traktConnected': 'Connected',
   'settings.traktNotConnected': 'Not connected',
-  'settings.traktSaveFirst': 'Save the Client ID / Secret first',
+  'settings.traktSaveFirst': 'Save the Client ID first',
   'settings.tmdb': 'TMDB',
   'settings.tmdbKey': 'API key',
   'settings.tmdbApi': 'API base',

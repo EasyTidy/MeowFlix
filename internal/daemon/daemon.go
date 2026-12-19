@@ -161,10 +161,13 @@ type Daemon struct {
 	repairFinished int
 
 	// Trakt integration state.
-	traktMu      sync.Mutex
-	traktErr     string
-	traktCurrent *traktScrobble
-	traktDevice  *trakt.DeviceCode // pending OAuth device challenge
+	traktMu       sync.Mutex
+	traktErr      string
+	traktCurrent  *traktScrobble
+	traktDevice   *trakt.DeviceCode // pending OAuth device challenge
+	traktPending  *pendingAuth      // pending PKCE authorization
+	traktAPIBase  string            // test override for the Trakt API base
+	traktAuthBase string            // test override for the Trakt OAuth base
 
 	// Owned by the Run goroutine.
 	cfg        *config.Config                // last valid config (env applied)

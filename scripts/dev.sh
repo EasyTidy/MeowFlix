@@ -42,6 +42,10 @@ echo "==> daemon $VERSION"
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo local)"
 BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 LDFLAGS="-s -w -X main.version=$VERSION -X main.commit=$COMMIT -X main.buildDate=$BUILD_DATE"
+# Optional: embed the public Client ID of the bundled Trakt application.
+if [ -n "${TRAKT_CLIENT_ID:-}" ]; then
+  LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=${TRAKT_CLIENT_ID}"
+fi
 # GUI subsystem: shortcut/double-click starts must never open a console window.
 if [ "$(go env GOOS)" = "windows" ]; then
   LDFLAGS="$LDFLAGS -H=windowsgui"

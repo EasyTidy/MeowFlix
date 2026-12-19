@@ -223,6 +223,8 @@ type Backend interface {
 	TraktSaveSettings(clientID, clientSecret string) error
 	TraktStartDevice() (*TraktDevice, error)
 	TraktPollDevice(deviceCode string) (TraktPoll, error)
+	TraktStartAuth() (*TraktAuthStart, error)
+	TraktCompleteAuth(ctx context.Context, code, state string) error
 	TraktDisconnect() error
 	// Agent read side (see internal/ui/agent.go).
 	TraktHistory(ctx context.Context, page, limit int, fresh bool) ([]trakt.HistoryItem, error)
@@ -456,7 +458,7 @@ func (h *handler) recoverer(next http.Handler) http.Handler {
 // "/icons/%2e%2e/app.js" is not treated as a public icon.
 func public(p string) bool {
 	p = cleanPath(p)
-	return p == "/login" || p == "/api/launch" || p == "/api/session" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/") ||
+	return p == "/login" || p == "/api/launch" || p == "/api/session" || p == "/oauth/trakt/callback" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/") ||
 		strings.HasPrefix(p, "/open-settings/")
 }
 

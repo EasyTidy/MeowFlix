@@ -129,8 +129,8 @@ var enMessages = map[Key]string{
 	KeyScrapeProxyURLRequired: "proxy address is required",
 	KeyScrapeProxyURLInvalid:  "invalid proxy address: %s",
 
-	KeyTraktMissingCredentials: "fill in the Trakt Client ID and Client Secret",
-	KeyTraktSaveCredentials:    "fill in and save the Trakt Client ID and Client Secret first",
+	KeyTraktMissingCredentials: "fill in a Trakt Client ID (or use the built-in app)",
+	KeyTraktSaveCredentials:    "fill in and save a Trakt Client ID first",
 
 	KeySkipSection:        "Skip intro & outro",
 	KeySkipIntro:          "Skip intro",

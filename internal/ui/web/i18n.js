@@ -143,6 +143,13 @@ Object.assign(window.meowLang.EN, {
   "已保存（留空不修改）": "Saved (leave empty to keep)", "连接 Trakt": "Connect Trakt", "断开连接": "Disconnect",
   "等待授权…": "Waiting for authorization…", "请稍候…": "Please wait…", "Trakt 已连接": "Trakt connected",
   "已断开 Trakt": "Trakt disconnected",
+  "使用自定义 Client ID": "Use a custom Client ID",
+  "Client Secret（可选，旧应用）": "Client Secret (optional, legacy apps)",
+  "回调地址 Redirect URI": "Redirect URI",
+  "回调地址 Redirect URI：": "Redirect URI: ",
+  "等待浏览器授权…": "Waiting for authorization in the browser…",
+  "未返回授权地址": "No authorization URL returned",
+  "授权等待超时，请重试": "Authorization timed out; try again",
   "本地库的播放进度与已看记录同步到 Trakt（单向，仅本地库；投屏由 Emby 服务器自行同步）":
     "Sync local-library playback progress and watched history to Trakt (one-way, local library only; casting is synced by the Emby server itself)",
   "扫描缺失数据": "Scan missing metadata",

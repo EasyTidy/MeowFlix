@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -8,9 +9,11 @@ import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
 import 'settings_widgets.dart';
 
-/// Trakt application credentials and the OAuth device flow. The daemon polls
-/// the token endpoint; this page only shows the pending code and waits for the
-/// `trakt` event, so closing the page does not cancel the authorization.
+/// Trakt authorization. The default is the built-in MeowFlix Trakt
+/// application (PKCE, no Client Secret); advanced users can switch to a
+/// custom Client ID. The daemon keeps the PKCE verifier and state, so this
+/// page only opens the browser authorization URL and waits for the `trakt`
+/// event.
 class TraktSettingsPage extends ConsumerStatefulWidget {
   const TraktSettingsPage({super.key});
 
@@ -22,12 +25,10 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
   bool _loaded = false;
   bool _saving = false;
   bool _starting = false;
+  bool _useCustom = false;
+  bool _waiting = false;
   String _clientId = '';
   String _clientSecret = '';
-
-  // The response of the start call, used until the daemon's event lands.
-  String _challengeCode = '';
-  String _challengeURL = '';
 
   @override
   void initState() {
@@ -52,6 +53,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
     if (_loaded) return;
     _loaded = true;
     _clientId = status.clientId;
+    _useCustom = !status.builtinAvailable || status.clientId.isNotEmpty;
   }
 
   void _toast(String text) {
@@ -59,20 +61,35 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  bool _customSelected(TraktStatus? status) =>
+      status == null ? _useCustom : (!status.builtinAvailable || _useCustom);
+
+  Future<TraktStatus> _saveSettings({bool notify = true}) async {
+    final status = ref.read(traktStatusProvider);
+    final custom = _customSelected(status);
+    final json = await ref.read(apiClientProvider).post<Map<String, dynamic>>(
+          'api/trakt/settings',
+          body: {
+            'client_id': custom ? _clientId.trim() : '',
+            'client_secret': custom ? _clientSecret.trim() : '',
+          },
+        );
+    final saved = TraktStatus.fromJson(json);
+    ref.read(traktStatusProvider.notifier).apply(saved);
+    _clientSecret = '';
+    if (mounted && saved.builtinAvailable) {
+      setState(() => _useCustom = saved.clientId.isNotEmpty);
+    }
+    if (notify) {
+      _toast(ref.read(i18nProvider).t('common.saved'));
+    }
+    return saved;
+  }
+
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
-      final json = await ref.read(apiClientProvider).post<Map<String, dynamic>>(
-            'api/trakt/settings',
-            body: {
-              'client_id': _clientId.trim(),
-              'client_secret': _clientSecret.trim(),
-            },
-          );
-      ref.read(traktStatusProvider.notifier).apply(TraktStatus.fromJson(json));
-      _clientSecret = '';
-      _loaded = false;
-      _toast(ref.read(i18nProvider).t('common.saved'));
+      await _saveSettings();
     } on Object catch (error) {
       _toast('$error');
     } finally {
@@ -81,16 +98,22 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
   }
 
   Future<void> _authorize() async {
-    setState(() => _starting = true);
+    setState(() {
+      _starting = true;
+      _waiting = false;
+    });
     try {
+      await _saveSettings(notify: false);
       final json = await ref
           .read(apiClientProvider)
-          .post<Map<String, dynamic>>('api/trakt/device');
+          .post<Map<String, dynamic>>('api/trakt/auth/start');
       if (!mounted) return;
-      setState(() {
-        _challengeCode = json['user_code'] as String? ?? '';
-        _challengeURL = json['verification_url'] as String? ?? '';
-      });
+      final start = TraktAuthStart.fromJson(json);
+      setState(() => _waiting = true);
+      if (start.url.isNotEmpty) {
+        final opened = await _open(start.url);
+        if (mounted && !opened) setState(() => _waiting = false);
+      }
     } on Object catch (error) {
       _toast('$error');
     } finally {
@@ -103,17 +126,29 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
       final json = await ref
           .read(apiClientProvider)
           .post<Map<String, dynamic>>('api/trakt/disconnect');
+      if (!mounted) return;
+      setState(() => _waiting = false);
       ref.read(traktStatusProvider.notifier).apply(TraktStatus.fromJson(json));
     } on Object catch (error) {
       _toast('$error');
     }
   }
 
-  Future<void> _open(String url) async {
-    if (url.isEmpty) return;
+  Future<bool> _open(String url) async {
+    if (url.isEmpty) return false;
     final uri = Uri.tryParse(url);
-    if (uri == null) return;
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (uri == null) return false;
+    try {
+      return await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<void> _copy(String text, String done) async {
+    if (text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    _toast(done);
   }
 
   @override
@@ -133,12 +168,11 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
     _init(status);
 
     final connected = status.connected;
-    final pending = !connected && (status.pending || _challengeCode.isNotEmpty);
-    final userCode =
-        status.userCode.isNotEmpty ? status.userCode : _challengeCode;
-    final url = status.verificationUrl.isNotEmpty
-        ? status.verificationUrl
-        : _challengeURL;
+    final useCustom = !status.builtinAvailable || _useCustom;
+    final waiting = !connected && _waiting;
+    final redirectUri = status.redirectUri.isNotEmpty
+        ? status.redirectUri
+        : defaultTraktRedirectUri;
 
     Widget stateIcon(IconData icon, Color color) =>
         Icon(icon, size: 16, color: color);
@@ -182,71 +216,76 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
                 ],
               )
             else ...[
-              if (status.configured)
+              if (status.builtinAvailable)
+                SettingsToggle(
+                  label: i18n.t('settings.traktUseCustom'),
+                  helper: useCustom
+                      ? i18n.t('settings.traktUseCustomHint')
+                      : i18n.t('settings.traktHint'),
+                  value: _useCustom,
+                  onChanged: (v) => setState(() {
+                    _useCustom = v;
+                    _waiting = false;
+                  }),
+                )
+              else
                 SettingsRow(
-                  label: i18n.t('settings.traktConfigured'),
-                  child: stateIcon(Icons.check_circle, p.success),
-                ),
-              SettingsField(
-                label: i18n.t('settings.traktClientId'),
-                child: SettingsTextField(
-                  value: _clientId,
-                  onChanged: (v) => setState(() => _clientId = v),
-                ),
-              ),
-              SettingsField(
-                label: i18n.t('settings.traktClientSecret'),
-                helper: status.clientSecretSet
-                    ? i18n.t('settings.traktSecretSet')
-                    : null,
-                helperColor: status.clientSecretSet ? p.success : null,
-                child: SettingsTextField(
-                  value: _clientSecret,
-                  obscure: true,
-                  onChanged: (v) => setState(() => _clientSecret = v),
-                ),
-              ),
-              if (!status.configured)
-                SettingsRow(
-                  label: i18n.t('settings.traktSaveFirst'),
+                  label: i18n.t('settings.traktCustomRequired'),
                   labelColor: p.warning,
                 ),
-              if (status.configured && pending)
+              if (!useCustom)
+                SettingsRow(
+                  label: i18n.t('settings.traktBuiltinActive'),
+                  child: stateIcon(
+                    Icons.verified_user_outlined,
+                    p.success,
+                  ),
+                ),
+              if (useCustom) ...[
+                SettingsField(
+                  label: i18n.t('settings.traktClientId'),
+                  child: SettingsTextField(
+                    value: _clientId,
+                    onChanged: (v) => setState(() => _clientId = v),
+                  ),
+                ),
+                SettingsField(
+                  label: i18n.t('settings.traktClientSecretOptional'),
+                  helper: status.clientSecretSet
+                      ? i18n.t('settings.traktSecretSet')
+                      : i18n.t('settings.traktSecretOptionalHint'),
+                  helperColor: status.clientSecretSet ? p.success : null,
+                  child: SettingsTextField(
+                    value: _clientSecret,
+                    obscure: true,
+                    onChanged: (v) => setState(() => _clientSecret = v),
+                  ),
+                ),
+              ],
+              SettingsRow(
+                label: i18n.t('settings.traktRedirectUri'),
+                helper: redirectUri,
+                child: LumenButton(
+                  label: i18n.t('settings.traktCopy'),
+                  variant: LumenButtonVariant.secondary,
+                  size: LumenButtonSize.medium,
+                  icon: Icons.copy,
+                  onPressed: () =>
+                      _copy(redirectUri, i18n.t('settings.traktCopied')),
+                ),
+              ),
+              if (waiting)
                 SettingsBlock(
                   children: [
                     Text(
-                      i18n.t('settings.traktWaiting'),
+                      i18n.t('settings.traktWaitingBrowser'),
                       style: SettingsText.body(context),
                     ),
-                    if (userCode.isNotEmpty) ...[
-                      const SizedBox(height: LumenSpace.sm),
-                      Text(
-                        userCode,
-                        style: LumenType.title.copyWith(
-                          color: p.accent,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 2,
-                        ),
-                      ),
-                      const SizedBox(height: LumenSpace.xxs),
-                      Text(
-                        i18n.t('settings.traktUserCode'),
-                        style: SettingsText.secondary(context),
-                      ),
-                    ],
-                    if (url.isNotEmpty) ...[
-                      const SizedBox(height: LumenSpace.md),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: LumenButton(
-                          label: i18n.t('settings.traktOpen'),
-                          variant: LumenButtonVariant.secondary,
-                          size: LumenButtonSize.medium,
-                          icon: Icons.open_in_new,
-                          onPressed: () => _open(url),
-                        ),
-                      ),
-                    ],
+                    const SizedBox(height: LumenSpace.xxs),
+                    Text(
+                      i18n.t('settings.traktWaitingHint'),
+                      style: SettingsText.secondary(context),
+                    ),
                   ],
                 ),
               if (status.error.isNotEmpty)
@@ -256,19 +295,19 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
                 ),
               SettingsActions(
                 children: [
-                  if (status.configured && !pending)
+                  if (useCustom)
                     LumenButton(
-                      label: i18n.t('settings.traktConnect'),
-                      icon: Icons.link,
+                      label: i18n.t('common.save'),
                       size: LumenButtonSize.medium,
-                      loading: _starting,
-                      onPressed: _starting ? null : _authorize,
+                      loading: _saving,
+                      onPressed: _saving ? null : _save,
                     ),
                   LumenButton(
-                    label: i18n.t('common.save'),
+                    label: i18n.t('settings.traktConnect'),
+                    icon: Icons.link,
                     size: LumenButtonSize.medium,
-                    loading: _saving,
-                    onPressed: _saving ? null : _save,
+                    loading: _starting,
+                    onPressed: _starting ? null : _authorize,
                   ),
                 ],
               ),

@@ -53,6 +53,13 @@ type fakeBackend struct {
 	localSkipErr error
 	deletedID    int64
 	editMeta     scrape.ItemMetadata
+
+	traktStart         *TraktAuthStart
+	traktStartErr      error
+	traktSaveErr       error
+	traktCallbackErr   error
+	traktCallbackCode  string
+	traktCallbackState string
 }
 
 func (f *fakeBackend) Status(string) Status {
@@ -123,10 +130,25 @@ func (f *fakeBackend) EditLocalItem(_ int64, meta scrape.ItemMetadata) error {
 }
 func (f *fakeBackend) SetLocalItemImages(int64, string, string) error { return nil }
 func (f *fakeBackend) TraktStatus() TraktStatus                       { return TraktStatus{} }
-func (f *fakeBackend) TraktSaveSettings(string, string) error         { return nil }
-func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error)        { return &TraktDevice{}, nil }
+func (f *fakeBackend) TraktSaveSettings(string, string) error         { return f.traktSaveErr }
+func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error) {
+	return &TraktDevice{}, nil
+}
 func (f *fakeBackend) TraktPollDevice(string) (TraktPoll, error) {
 	return TraktPoll{}, nil
+}
+func (f *fakeBackend) TraktStartAuth() (*TraktAuthStart, error) {
+	if f.traktStartErr != nil {
+		return nil, f.traktStartErr
+	}
+	if f.traktStart == nil {
+		return &TraktAuthStart{}, nil
+	}
+	return f.traktStart, nil
+}
+func (f *fakeBackend) TraktCompleteAuth(_ context.Context, code, state string) error {
+	f.traktCallbackCode, f.traktCallbackState = code, state
+	return f.traktCallbackErr
 }
 func (f *fakeBackend) TraktDisconnect() error { return nil }
 func (f *fakeBackend) TraktHistory(context.Context, int, int, bool) ([]trakt.HistoryItem, error) {

@@ -430,19 +430,20 @@ args: ["mcp"]
         <span id="trakt-state" class="badge">未配置</span>
       </div>
       <div class="row-actions trakt-fields">
+        <label class="muted small"><input type="checkbox" id="trakt-custom-toggle"> 使用自定义 Client ID</label>
+      </div>
+      <div class="row-actions trakt-fields" id="trakt-custom-fields" hidden>
         <input id="trakt-client-id" type="text" placeholder="Trakt Client ID" autocomplete="off">
-        <input id="trakt-client-secret" type="password" placeholder="Trakt Client Secret" autocomplete="new-password">
+        <input id="trakt-client-secret" type="password" placeholder="Client Secret（可选，旧应用）" autocomplete="new-password">
         <button type="button" id="trakt-save" class="small">保存</button>
       </div>
+      <p class="muted small">回调地址 Redirect URI：<code id="trakt-redirect-uri">https://auth.meowflix.easytidy.net/oauth/trakt/callback</code>
+        <button type="button" id="trakt-copy-redirect" class="small">复制</button></p>
       <div class="row-actions trakt-actions">
         <button type="button" id="trakt-connect" class="primary">连接 Trakt</button>
         <button type="button" id="trakt-disconnect" hidden>断开连接</button>
       </div>
-      <div id="trakt-device" hidden>
-        <p class="muted small">在 <a id="trakt-verify" href="https://trakt.tv/activate" target="_blank" rel="noopener">trakt.tv/activate</a> 输入代码：</p>
-        <p><b id="trakt-code" class="trakt-code"></b></p>
-        <p id="trakt-device-msg" class="muted small"></p>
-      </div>
+      <div id="trakt-wait" hidden><p class="muted small" id="trakt-wait-msg"></p></div>
       <div id="trakt-msg"></div>
     </div>
     <div class="card">

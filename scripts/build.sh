@@ -31,6 +31,13 @@ if [ -n "${UPDATE_PUBLIC_KEY:-}" ]; then
   LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/internal/update.TrustedPublicKeyHex=${UPDATE_PUBLIC_KEY}"
 fi
 
+# Optional: embed the public Client ID of the bundled Trakt application
+# (never a secret). Without it users can still enter a custom Client ID in
+# settings.
+if [ -n "${TRAKT_CLIENT_ID:-}" ]; then
+  LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=${TRAKT_CLIENT_ID}"
+fi
+
 build_one() {
   local goos="$1" goarch="$2"
   local ext=""
