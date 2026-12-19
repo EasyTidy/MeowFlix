@@ -118,6 +118,24 @@ func New(opts Options) *Engine {
 	return e
 }
 
+// acquire marks a sync operation in flight. It reports false when another
+// operation is already running.
+func (e *Engine) acquire() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.syncing {
+		return false
+	}
+	e.syncing = true
+	return true
+}
+
+func (e *Engine) release() {
+	e.mu.Lock()
+	e.syncing = false
+	e.mu.Unlock()
+}
+
 // RunOnce executes one incremental sync round: pull remote changes, merge,
 // apply locally, push pending local changes and update the cursor/baseline.
 //
@@ -127,18 +145,10 @@ func (e *Engine) RunOnce(ctx context.Context, s Settings) (Summary, error) {
 	if e == nil || e.store == nil || e.remote == nil {
 		return Summary{}, errors.New("trakt sync: engine not configured")
 	}
-	e.mu.Lock()
-	if e.syncing {
-		e.mu.Unlock()
+	if !e.acquire() {
 		return Summary{Skipped: 1}, nil
 	}
-	e.syncing = true
-	e.mu.Unlock()
-	defer func() {
-		e.mu.Lock()
-		e.syncing = false
-		e.mu.Unlock()
-	}()
+	defer e.release()
 
 	if waiting, next := e.inBackoff(); waiting {
 		if e.log != nil {
@@ -232,6 +242,16 @@ func addSummary(dst *Summary, src Summary) {
 }
 
 func (e *Engine) checkAccount(ctx context.Context) error {
+	return e.checkAccountMode(ctx, true)
+}
+
+// checkAccountReadOnly validates the account without writing a missing
+// account id, so Preview stays write-free for a fresh connection.
+func (e *Engine) checkAccountReadOnly(ctx context.Context) error {
+	return e.checkAccountMode(ctx, false)
+}
+
+func (e *Engine) checkAccountMode(ctx context.Context, writeMissing bool) error {
 	remoteID, err := e.remote.AccountID(ctx)
 	if err != nil {
 		return fmt.Errorf("trakt sync: account id: %w", err)
@@ -243,8 +263,10 @@ func (e *Engine) checkAccount(ctx context.Context) error {
 	localID := kv[settingTraktAccountID]
 	switch {
 	case localID == "":
-		if err := e.store.SetSettings(map[string]string{settingTraktAccountID: remoteID}); err != nil {
-			return err
+		if writeMissing {
+			if err := e.store.SetSettings(map[string]string{settingTraktAccountID: remoteID}); err != nil {
+				return err
+			}
 		}
 	case localID != remoteID:
 		if err := e.store.ResetTraktSyncState(); err != nil {
@@ -422,6 +444,869 @@ func (e *Engine) Status() SyncStatus {
 		st.PendingConflicts = len(list)
 	}
 	return st
+}
+
+// ---- initial sync (preview / confirm) --------------------------------------
+
+// Preview summarizes the first-sync merge without modifying local or remote
+// state. Backfill counts are populated by the series-backfill stage.
+type Preview struct {
+	WatchedRemote, WatchedLocal, ProgressConflicts, RatingConflicts int
+	Unmatched, BackfillSeries, BackfillEpisodes                     int
+	Examples                                                        []string
+}
+
+// Preview pulls the remote state and compares it with the local library to
+// report what the first sync would merge. It performs no writes; a changed
+// Trakt account is the sole exception (the old sync state is reset and
+// ErrInitialSyncPending is returned so the caller can preview again).
+func (e *Engine) Preview(ctx context.Context, s Settings) (*Preview, error) {
+	if e == nil || e.store == nil || e.remote == nil {
+		return nil, errors.New("trakt sync: engine not configured")
+	}
+	if err := e.checkAccountReadOnly(ctx); err != nil {
+		return nil, err
+	}
+	now := e.now().Unix()
+	histEvents, err := e.fetchHistory(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("trakt sync: preview history: %w", err)
+	}
+	hist, err := e.historySnapshot(histEvents, now)
+	if err != nil {
+		return nil, err
+	}
+	pbEntries, err := e.fetchPlayback(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("trakt sync: preview playback: %w", err)
+	}
+	pb := playbackSnapshot(pbEntries, now)
+	ratItems, err := e.fetchRatings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("trakt sync: preview ratings: %w", err)
+	}
+	ratings := ratingsSnapshot(ratItems, now)
+	locals, unmatched, err := e.localSyncState()
+	if err != nil {
+		return nil, err
+	}
+
+	pv := &Preview{WatchedRemote: len(hist), Unmatched: unmatched}
+	for _, entity := range sortedKeys(locals) {
+		ls := locals[entity]
+		if ls.watched {
+			pv.WatchedLocal++
+		}
+		if ls.progress > progressEpsilon {
+			if r, ok := pb[entity]; ok && r.progress > progressEpsilon && math.Abs(ls.progress-r.progress) > progressEpsilon {
+				pv.ProgressConflicts++
+				pv.Examples = append(pv.Examples, fmt.Sprintf("%s progress: local %s vs trakt %s",
+					entity, formatPercent(ls.progress), formatPercent(r.progress)))
+			}
+		}
+		if ls.rating > 0 {
+			if r, ok := ratings[entity]; ok && r.rating > 0 && ls.rating != r.rating {
+				pv.RatingConflicts++
+				pv.Examples = append(pv.Examples, fmt.Sprintf("%s rating: local %s vs trakt %s",
+					entity, formatRating(ls.rating), formatRating(r.rating)))
+			}
+		}
+	}
+	return pv, nil
+}
+
+type localEntityState struct {
+	entity    string
+	watched   bool
+	watchedAt int64
+	progress  float64
+	rating    int
+	itemIDs   []int64
+}
+
+// localSyncState reads the current watched/progress/rating state of every
+// locally mapped movie and episode. Local media items without a usable TMDB
+// mapping are counted as unmatched instead.
+func (e *Engine) localSyncState() (map[string]*localEntityState, int, error) {
+	libs, err := e.store.Libraries()
+	if err != nil {
+		return nil, 0, err
+	}
+	out := map[string]*localEntityState{}
+	unmatched := 0
+	for _, lib := range libs {
+		items, err := e.store.ItemsByLibrary(lib.ID)
+		if err != nil {
+			return nil, 0, err
+		}
+		seriesTMDB := map[string]int64{}
+		for _, it := range items {
+			if it != nil && it.Kind == scrape.KindSeries && it.TMDBID > 0 {
+				seriesTMDB[it.Key] = it.TMDBID
+			}
+		}
+		keys := make([]string, 0, len(items))
+		for k := range items {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var media []*scrape.Item
+		var ids []int64
+		for _, k := range keys {
+			it := items[k]
+			if it == nil || (it.Kind != scrape.KindMovie && it.Kind != scrape.KindEpisode) {
+				continue
+			}
+			media = append(media, it)
+			ids = append(ids, it.ID)
+		}
+		watchInfo, err := e.store.ProgressBatch(ids)
+		if err != nil {
+			return nil, 0, err
+		}
+		ratings, err := e.store.UserRatings(ids)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, it := range media {
+			var entity string
+			switch it.Kind {
+			case scrape.KindMovie:
+				if it.TMDBID <= 0 {
+					unmatched++
+					continue
+				}
+				entity = MovieEntity(it.TMDBID)
+			case scrape.KindEpisode:
+				if it.SeriesKey == "" || it.Season < 0 || it.Episode <= 0 {
+					unmatched++
+					continue
+				}
+				tmdb := seriesTMDB[it.SeriesKey]
+				if tmdb <= 0 {
+					ser, serr := e.store.ItemByKey(scrape.KindSeries, it.SeriesKey)
+					if serr != nil {
+						return nil, 0, serr
+					}
+					if ser != nil {
+						tmdb = ser.TMDBID
+					}
+				}
+				if tmdb <= 0 {
+					unmatched++
+					continue
+				}
+				entity = EpisodeEntity(tmdb, it.Season, it.Episode)
+			}
+			st := out[entity]
+			if st == nil {
+				st = &localEntityState{entity: entity}
+				out[entity] = st
+			}
+			st.itemIDs = append(st.itemIDs, it.ID)
+			w := watchInfo[it.ID]
+			if w.Watched {
+				st.watched = true
+				if w.WatchedAt > st.watchedAt {
+					st.watchedAt = w.WatchedAt
+				}
+			}
+			if w.Duration > 0 && w.Position > 0 {
+				pct := clampPercent(w.Position / w.Duration * 100)
+				if pct > st.progress {
+					st.progress = pct
+				}
+			}
+			if r := ratings[it.ID]; r > 0 && st.rating == 0 {
+				st.rating = r
+			}
+		}
+	}
+	return out, unmatched, nil
+}
+
+type initialPlan struct {
+	it  *scrape.SyncItem
+	ids []int64
+
+	localApply LocalApply
+
+	baseWatched   bool
+	baseWatchedAt int64
+	remWatched    bool
+	remWatchedAt  int64
+	pushWatched   bool
+
+	baseProgress    float64
+	remProgress     float64
+	remProgressAt   int64
+	traktID         int64
+	pushProgress    bool
+	pushProgressVal float64
+	pendingProgress bool
+
+	baseRating    int
+	remRating     int
+	remRatedAt    int64
+	pushRating    bool
+	pushRatingVal int
+	pendingRating bool
+
+	localProgress float64
+	localRating   int
+
+	conflicts []scrape.ConflictRecord
+}
+
+// ConfirmInitial merges the current local state with Trakt for the first time
+// and records the resulting baseline: watched is a union, progress follows the
+// progress policy, rating follows the rating policy, and only local-only
+// fields are pushed to Trakt (existing Trakt history is never removed).
+// Pending "ask" conflicts are recorded and their field stays untouched.
+func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
+	if e == nil || e.store == nil || e.remote == nil {
+		return errors.New("trakt sync: engine not configured")
+	}
+	if !e.acquire() {
+		return errors.New("trakt sync: sync already in progress")
+	}
+	defer e.release()
+	if err := e.checkAccount(ctx); err != nil {
+		return err
+	}
+	if done, err := e.store.SyncMeta(metaFirstSyncDone); err != nil {
+		return err
+	} else if done == "1" {
+		return nil
+	}
+	s = normalizeSyncPolicies(s)
+	now := e.now().Unix()
+
+	histEvents, err := e.fetchHistory(ctx)
+	if err != nil {
+		return fmt.Errorf("trakt sync: initial history: %w", err)
+	}
+	hist, err := e.historySnapshot(histEvents, now)
+	if err != nil {
+		return err
+	}
+	pbEntries, err := e.fetchPlayback(ctx)
+	if err != nil {
+		return fmt.Errorf("trakt sync: initial playback: %w", err)
+	}
+	pb := playbackSnapshot(pbEntries, now)
+	ratItems, err := e.fetchRatings(ctx)
+	if err != nil {
+		return fmt.Errorf("trakt sync: initial ratings: %w", err)
+	}
+	ratings := ratingsSnapshot(ratItems, now)
+	locals, _, err := e.localSyncState()
+	if err != nil {
+		return err
+	}
+	lastActs, err := e.remote.LastActivities(ctx)
+	if err != nil {
+		return fmt.Errorf("trakt sync: last activities: %w", err)
+	}
+	if lastActs == nil {
+		lastActs = &trakt.LastActivities{}
+	}
+
+	// Start the initial baseline from a clean sync state; local media state
+	// and credentials are untouched.
+	if err := e.store.ResetTraktSyncState(); err != nil {
+		return err
+	}
+
+	entitySet := map[string]bool{}
+	for ent := range locals {
+		entitySet[ent] = true
+	}
+	for ent := range hist {
+		entitySet[ent] = true
+	}
+	for ent := range pb {
+		entitySet[ent] = true
+	}
+	for ent := range ratings {
+		entitySet[ent] = true
+	}
+
+	var plans []*initialPlan
+	for _, entity := range sortedKeys(entitySet) {
+		ids, err := e.store.LocalItemsForEntity(entity)
+		if err != nil {
+			return err
+		}
+		loc := locals[entity]
+		if len(ids) == 0 {
+			if loc == nil || len(loc.itemIDs) == 0 {
+				continue
+			}
+			ids = append([]int64(nil), loc.itemIDs...)
+		}
+		it, ok := newSyncItem(entity, ids)
+		if !ok {
+			continue
+		}
+		lw, lwat, lp, lr := false, int64(0), 0.0, 0
+		if loc != nil {
+			lw, lwat = loc.watched, loc.watchedAt
+			lp, lr = clampPercent(loc.progress), clampRating(loc.rating)
+		}
+		rw, rwat := false, int64(0)
+		if ts, ok := hist[entity]; ok {
+			rw, rwat = true, ts
+		}
+		rp, rpat, traktID := 0.0, int64(0), int64(0)
+		if entry, ok := pb[entity]; ok {
+			rp, rpat, traktID = clampPercent(entry.progress), entry.at, entry.id
+		}
+		rr, rrat := 0, int64(0)
+		if entry, ok := ratings[entity]; ok {
+			rr, rrat = clampRating(entry.rating), entry.at
+		}
+		if !lw && lp <= progressEpsilon && lr == 0 && !rw && rp <= progressEpsilon && rr == 0 {
+			continue
+		}
+		p := &initialPlan{
+			it: it, ids: ids, traktID: traktID,
+			remWatched: rw, remWatchedAt: rwat,
+			remProgress: rp, remProgressAt: rpat,
+			remRating: rr, remRatedAt: rrat,
+			localProgress: lp, localRating: lr,
+		}
+
+		// Watched: first-sync union. Local-only watched is pushed; remote-only
+		// watched is applied locally; agreeing watched needs no write.
+		switch {
+		case lw && rw:
+			if rwat == 0 {
+				rwat = lwat
+			}
+			p.baseWatched = true
+			p.baseWatchedAt = rwat
+			p.remWatchedAt = rwat
+		case lw && !rw:
+			at := now
+			if lwat > at {
+				at = lwat
+			}
+			p.pushWatched = true
+			p.baseWatched = true
+			p.baseWatchedAt = at
+			p.remWatched = true
+			p.remWatchedAt = at
+		case !lw && rw:
+			p.localApply.Watched = boolPtr(true)
+			p.baseWatched = true
+			p.baseWatchedAt = rwat
+		}
+
+		// Progress: both sides present and different is a policy conflict.
+		switch {
+		case lp <= progressEpsilon && rp <= progressEpsilon:
+		case lp > progressEpsilon && rp <= progressEpsilon:
+			p.pushProgress = true
+			p.pushProgressVal = lp
+			p.baseProgress = lp
+			p.remProgress = lp
+			p.remProgressAt = now
+		case lp <= progressEpsilon && rp > progressEpsilon:
+			pct := rp
+			p.localApply.ProgressPercent = &pct
+			p.baseProgress = rp
+		case math.Abs(lp-rp) <= progressEpsilon:
+			p.baseProgress = rp
+		default:
+			if s.Progress == ProgressAsk {
+				p.pendingProgress = true
+				p.baseProgress = 0
+				p.conflicts = append(p.conflicts, scrape.ConflictRecord{
+					Entity: entity, Field: "progress",
+					LocalValue: formatPercent(lp), RemoteValue: formatPercent(rp),
+					LocalAt: now, RemoteAt: rpat, Resolution: "pending", CreatedAt: now,
+				})
+			} else {
+				winnerLocal := false
+				switch s.Progress {
+				case ProgressFarthest:
+					if math.Abs(lp-rp) > progressEpsilon {
+						winnerLocal = lp > rp
+					} else {
+						winnerLocal = now >= rpat
+					}
+				case ProgressLatest:
+					winnerLocal = now >= rpat
+				case ProgressLocal:
+					winnerLocal = true
+				}
+				rec := scrape.ConflictRecord{
+					Entity: entity, Field: "progress",
+					LocalValue: formatPercent(lp), RemoteValue: formatPercent(rp),
+					LocalAt: now, RemoteAt: rpat,
+					Resolution: "auto:" + string(s.Progress), CreatedAt: now, ResolvedAt: now,
+				}
+				if winnerLocal {
+					rec.ResolvedValue = formatPercent(lp)
+					p.pushProgress = true
+					p.pushProgressVal = lp
+					p.baseProgress = lp
+					p.remProgress = lp
+					p.remProgressAt = now
+				} else {
+					rec.ResolvedValue = formatPercent(rp)
+					pct := rp
+					p.localApply.ProgressPercent = &pct
+					p.baseProgress = rp
+				}
+				p.conflicts = append(p.conflicts, rec)
+			}
+		}
+
+		// Rating: both sides rated differently is a policy conflict.
+		switch {
+		case lr == 0 && rr == 0:
+		case lr > 0 && rr == 0:
+			p.pushRating = true
+			p.pushRatingVal = lr
+			p.baseRating = lr
+			p.remRating = lr
+			p.remRatedAt = now
+		case lr == 0 && rr > 0:
+			rating := rr
+			p.localApply.Rating = &rating
+			p.baseRating = rr
+		case lr == rr:
+			p.baseRating = rr
+		default:
+			if s.Rating == RatingAsk {
+				p.pendingRating = true
+				p.baseRating = 0
+				p.conflicts = append(p.conflicts, scrape.ConflictRecord{
+					Entity: entity, Field: "rating",
+					LocalValue: formatRating(lr), RemoteValue: formatRating(rr),
+					LocalAt: now, RemoteAt: rrat, Resolution: "pending", CreatedAt: now,
+				})
+			} else {
+				winnerLocal := false
+				switch s.Rating {
+				case RatingLatest:
+					winnerLocal = now >= rrat
+				case RatingLocal:
+					winnerLocal = true
+				}
+				rec := scrape.ConflictRecord{
+					Entity: entity, Field: "rating",
+					LocalValue: formatRating(lr), RemoteValue: formatRating(rr),
+					LocalAt: now, RemoteAt: rrat,
+					Resolution: "auto:" + string(s.Rating), CreatedAt: now, ResolvedAt: now,
+				}
+				if winnerLocal {
+					rec.ResolvedValue = formatRating(lr)
+					p.pushRating = true
+					p.pushRatingVal = lr
+					p.baseRating = lr
+					p.remRating = lr
+					p.remRatedAt = now
+				} else {
+					rec.ResolvedValue = formatRating(rr)
+					rating := rr
+					p.localApply.Rating = &rating
+					p.baseRating = rr
+				}
+				p.conflicts = append(p.conflicts, rec)
+			}
+		}
+		plans = append(plans, p)
+	}
+
+	for _, p := range plans {
+		if _, err := e.applyLocal(p.it, p.ids, p.localApply, false); err != nil {
+			return err
+		}
+	}
+
+	var watchedPlans []*entityPlan
+	for _, p := range plans {
+		if p.pushWatched {
+			watchedPlans = append(watchedPlans, &entityPlan{entity: p.it.Entity})
+		}
+	}
+	if len(watchedPlans) > 0 {
+		if err := e.remote.AddHistory(ctx, buildHistory(watchedPlans)); err != nil {
+			return fmt.Errorf("trakt sync: initial push watched: %w", err)
+		}
+	}
+
+	var pushErrs []error
+	for _, p := range plans {
+		if !p.pushProgress || p.pushProgressVal <= progressEpsilon {
+			continue
+		}
+		media, ok := mediaForEntity(p.it.Entity)
+		if !ok {
+			return fmt.Errorf("trakt sync: invalid entity %q", p.it.Entity)
+		}
+		if err := e.remote.Scrobble(ctx, media, "pause", p.pushProgressVal); err != nil {
+			pushErrs = append(pushErrs, fmt.Errorf("%s: %w", p.it.Entity, err))
+		}
+	}
+	if len(pushErrs) > 0 {
+		return fmt.Errorf("trakt sync: initial push progress: %w", errors.Join(pushErrs...))
+	}
+
+	var ratingUpdates []trakt.RatingUpdate
+	for _, p := range plans {
+		if !p.pushRating {
+			continue
+		}
+		u, ok := ratingUpdateForEntity(p.it.Entity, float64(p.pushRatingVal))
+		if !ok {
+			return fmt.Errorf("trakt sync: invalid entity %q", p.it.Entity)
+		}
+		ratingUpdates = append(ratingUpdates, u)
+	}
+	if len(ratingUpdates) > 0 {
+		if err := e.remote.SetRatings(ctx, ratingUpdates); err != nil {
+			return fmt.Errorf("trakt sync: initial push ratings: %w", err)
+		}
+	}
+
+	for _, p := range plans {
+		it := p.it
+		if len(p.ids) > 0 {
+			it.LocalItemID = p.ids[0]
+		}
+		it.TraktID = p.traktID
+		it.BaseWatched = p.baseWatched
+		it.BaseWatchedAt = p.baseWatchedAt
+		it.BaseProgress = p.baseProgress
+		it.BaseRating = p.baseRating
+		it.BaseSyncedAt = now
+		it.RemoteWatched = p.remWatched
+		it.RemoteWatchedAt = p.remWatchedAt
+		it.RemoteProgress = p.remProgress
+		it.RemoteProgressAt = p.remProgressAt
+		it.RemoteRating = p.remRating
+		it.RemoteRatedAt = p.remRatedAt
+		it.UpdatedAt = now
+		if err := e.store.UpsertSyncItem(*it); err != nil {
+			return err
+		}
+		for _, rec := range p.conflicts {
+			if _, err := e.store.AddConflict(rec); err != nil {
+				return err
+			}
+		}
+		localItemID := int64(0)
+		if len(p.ids) > 0 {
+			localItemID = p.ids[0]
+		}
+		if p.pendingProgress {
+			if err := e.store.EnqueueOutbox(it.Entity, "progress", "set", p.localProgress, now, localItemID); err != nil {
+				return err
+			}
+		}
+		if p.pendingRating {
+			if err := e.store.EnqueueOutbox(it.Entity, "rating", "set", float64(p.localRating), now, localItemID); err != nil {
+				return err
+			}
+		}
+	}
+
+	if err := e.store.SetSyncMeta(metaFirstSyncDone, "1"); err != nil {
+		return err
+	}
+	return e.saveSuccess(lastActs)
+}
+
+// ResetAll clears every piece of Trakt sync state while keeping the local
+// library, ratings and stored credentials. Callers use it when disconnecting.
+func (e *Engine) ResetAll() error {
+	if e == nil || e.store == nil {
+		return errors.New("trakt sync: engine not configured")
+	}
+	return e.store.ResetTraktSyncState()
+}
+
+// ---- pending conflict resolution -------------------------------------------
+
+type conflictValue struct {
+	watched  bool
+	progress float64
+	rating   int
+}
+
+func parseConflictValue(field, raw string) (conflictValue, error) {
+	var v conflictValue
+	switch field {
+	case "watched":
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return v, fmt.Errorf("trakt sync: invalid watched conflict value %q: %w", raw, err)
+		}
+		v.watched = b
+	case "progress":
+		f, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return v, fmt.Errorf("trakt sync: invalid progress conflict value %q: %w", raw, err)
+		}
+		v.progress = clampPercent(f)
+	case "rating":
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return v, fmt.Errorf("trakt sync: invalid rating conflict value %q: %w", raw, err)
+		}
+		v.rating = clampRating(n)
+	default:
+		return v, fmt.Errorf("trakt sync: unknown conflict field %q", field)
+	}
+	return v, nil
+}
+
+func pickConflictWinner(rec scrape.ConflictRecord, lv, rv conflictValue, mode string) (bool, error) {
+	switch rec.Field {
+	case "watched":
+		switch mode {
+		case "farthest":
+			if lv.watched != rv.watched {
+				return lv.watched, nil
+			}
+			return rec.LocalAt >= rec.RemoteAt, nil
+		case "latest":
+			return rec.LocalAt >= rec.RemoteAt, nil
+		}
+	case "progress":
+		switch mode {
+		case "farthest":
+			if math.Abs(lv.progress-rv.progress) > progressEpsilon {
+				return lv.progress > rv.progress, nil
+			}
+			return rec.LocalAt >= rec.RemoteAt, nil
+		case "latest":
+			return rec.LocalAt >= rec.RemoteAt, nil
+		}
+	case "rating":
+		switch mode {
+		case "farthest":
+			if lv.rating != rv.rating {
+				return lv.rating > rv.rating, nil
+			}
+			return rec.LocalAt >= rec.RemoteAt, nil
+		case "latest":
+			return rec.LocalAt >= rec.RemoteAt, nil
+		}
+	default:
+		return false, fmt.Errorf("trakt sync: unknown conflict field %q", rec.Field)
+	}
+	return false, fmt.Errorf("trakt sync: unsupported conflict choice %q", mode)
+}
+
+// ResolveConflict applies the user's choice to a pending conflict. Choosing
+// local pushes the local value to Trakt; choosing remote applies the remote
+// value locally; farthest/latest pick a side according to the field. The
+// chosen value is written into the baseline/remote snapshot and the outbox row
+// is cleared, so the next sync round converges without recreating the conflict.
+func (e *Engine) ResolveConflict(ctx context.Context, id int64, choice string) error {
+	if e == nil || e.store == nil || e.remote == nil {
+		return errors.New("trakt sync: engine not configured")
+	}
+	switch choice {
+	case "local", "remote", "farthest", "latest":
+	default:
+		return fmt.Errorf("trakt sync: invalid conflict choice %q (expected local, remote, farthest or latest)", choice)
+	}
+	if !e.acquire() {
+		return errors.New("trakt sync: sync already in progress")
+	}
+	defer e.release()
+
+	pending, err := e.store.PendingConflicts()
+	if err != nil {
+		return err
+	}
+	var rec *scrape.ConflictRecord
+	for i := range pending {
+		if pending[i].ID == id {
+			rec = &pending[i]
+			break
+		}
+	}
+	if rec == nil {
+		return fmt.Errorf("trakt sync: conflict %d not pending or not found", id)
+	}
+	lv, err := parseConflictValue(rec.Field, rec.LocalValue)
+	if err != nil {
+		return err
+	}
+	rv, err := parseConflictValue(rec.Field, rec.RemoteValue)
+	if err != nil {
+		return err
+	}
+	winner := choice
+	if choice == "farthest" || choice == "latest" {
+		localWins, werr := pickConflictWinner(*rec, lv, rv, choice)
+		if werr != nil {
+			return werr
+		}
+		winner = "remote"
+		if localWins {
+			winner = "local"
+		}
+	}
+
+	ids, err := e.store.LocalItemsForEntity(rec.Entity)
+	if err != nil {
+		return err
+	}
+	it, err := e.store.GetSyncItem(rec.Entity)
+	if err != nil {
+		return err
+	}
+	if it == nil {
+		created, ok := newSyncItem(rec.Entity, ids)
+		if !ok {
+			return fmt.Errorf("trakt sync: invalid conflict entity %q", rec.Entity)
+		}
+		it = created
+	} else if it.LocalItemID == 0 && len(ids) > 0 {
+		it.LocalItemID = ids[0]
+	}
+
+	now := e.now().Unix()
+	at := rec.RemoteAt
+	if at <= 0 {
+		at = now
+	}
+	var resolvedVal string
+
+	if winner == "local" {
+		switch rec.Field {
+		case "watched":
+			h := buildHistory([]*entityPlan{{entity: rec.Entity}})
+			var pushErr error
+			if lv.watched {
+				pushErr = e.remote.AddHistory(ctx, h)
+			} else {
+				pushErr = e.remote.RemoveHistory(ctx, h)
+			}
+			if pushErr != nil {
+				return fmt.Errorf("trakt sync: resolve watched: %w", pushErr)
+			}
+			wAt := now
+			if lv.watched && rec.LocalAt > wAt {
+				wAt = rec.LocalAt
+			}
+			it.BaseWatched = lv.watched
+			if lv.watched {
+				it.BaseWatchedAt = wAt
+			} else {
+				it.BaseWatchedAt = 0
+			}
+			it.RemoteWatched = lv.watched
+			it.RemoteWatchedAt = wAt
+			resolvedVal = formatBool(lv.watched)
+		case "progress":
+			if lv.progress <= progressEpsilon {
+				if it.TraktID > 0 {
+					if derr := e.remote.DeletePlayback(ctx, it.TraktID); derr != nil && !isNotFound(derr) {
+						return fmt.Errorf("trakt sync: resolve progress clear: %w", derr)
+					}
+				}
+				it.BaseProgress = 0
+				it.RemoteProgress = 0
+				it.RemoteProgressAt = now
+				it.TraktID = 0
+			} else {
+				media, ok := mediaForEntity(rec.Entity)
+				if !ok {
+					return fmt.Errorf("trakt sync: invalid conflict entity %q", rec.Entity)
+				}
+				if serr := e.remote.Scrobble(ctx, media, "pause", lv.progress); serr != nil {
+					return fmt.Errorf("trakt sync: resolve progress: %w", serr)
+				}
+				it.BaseProgress = lv.progress
+				it.RemoteProgress = lv.progress
+				it.RemoteProgressAt = now
+			}
+			resolvedVal = formatPercent(lv.progress)
+		case "rating":
+			u, ok := ratingUpdateForEntity(rec.Entity, float64(lv.rating))
+			if !ok {
+				return fmt.Errorf("trakt sync: invalid conflict entity %q", rec.Entity)
+			}
+			if lv.rating <= 0 {
+				if rerr := e.remote.RemoveRatings(ctx, []trakt.RatingUpdate{u}); rerr != nil {
+					return fmt.Errorf("trakt sync: resolve rating clear: %w", rerr)
+				}
+			} else {
+				if rerr := e.remote.SetRatings(ctx, []trakt.RatingUpdate{u}); rerr != nil {
+					return fmt.Errorf("trakt sync: resolve rating: %w", rerr)
+				}
+			}
+			it.BaseRating = lv.rating
+			it.RemoteRating = lv.rating
+			it.RemoteRatedAt = now
+			resolvedVal = formatRating(lv.rating)
+		default:
+			return fmt.Errorf("trakt sync: unknown conflict field %q", rec.Field)
+		}
+	} else {
+		var apply LocalApply
+		switch rec.Field {
+		case "watched":
+			apply.Watched = boolPtr(rv.watched)
+			apply.WatchedAt = at
+			it.BaseWatched = rv.watched
+			if rv.watched {
+				it.BaseWatchedAt = at
+			} else {
+				it.BaseWatchedAt = 0
+			}
+			it.RemoteWatched = rv.watched
+			it.RemoteWatchedAt = at
+			resolvedVal = formatBool(rv.watched)
+		case "progress":
+			pct := rv.progress
+			if pct <= progressEpsilon {
+				apply.ClearProgress = true
+				it.BaseProgress = 0
+				it.RemoteProgress = 0
+				it.RemoteProgressAt = at
+				it.TraktID = 0
+			} else {
+				apply.ProgressPercent = &pct
+				apply.ProgressAt = at
+				it.BaseProgress = pct
+				it.RemoteProgress = pct
+				it.RemoteProgressAt = at
+			}
+			resolvedVal = formatPercent(pct)
+		case "rating":
+			r := rv.rating
+			apply.Rating = &r
+			apply.RatingAt = at
+			it.BaseRating = r
+			it.RemoteRating = r
+			it.RemoteRatedAt = at
+			resolvedVal = formatRating(r)
+		default:
+			return fmt.Errorf("trakt sync: unknown conflict field %q", rec.Field)
+		}
+		if _, err := e.applyLocal(it, ids, apply, false); err != nil {
+			return err
+		}
+	}
+	it.BaseSyncedAt = now
+	it.UpdatedAt = now
+	if err := e.store.UpsertSyncItem(*it); err != nil {
+		return err
+	}
+	if err := e.store.DeleteOutbox(rec.Entity, rec.Field); err != nil {
+		return err
+	}
+	return e.store.ResolveConflict(id, choice, resolvedVal, now)
 }
 
 // ---- one round -------------------------------------------------------------
