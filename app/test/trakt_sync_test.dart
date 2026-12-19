@@ -44,6 +44,15 @@ class _FakeSyncClient extends ApiClient {
   /// can observe the button's loading/disabled state.
   Completer<void>? runGate;
 
+  /// When set, `GET /api/trakt/sync` waits for the completer (loading state).
+  Completer<void>? syncGetGate;
+
+  /// Number of upcoming `GET /api/trakt/sync` calls that fail.
+  int syncGetFailuresRemaining = 0;
+
+  /// Total `GET /api/trakt/sync` calls (successful or failed).
+  int syncGetCount = 0;
+
   /// When set, `POST /api/trakt/sync/run` throws it.
   Object? runError;
 
@@ -112,7 +121,20 @@ class _FakeSyncClient extends ApiClient {
   Future<T> get<T>(String path, {Map<String, dynamic>? query}) async {
     gets.add((path, query));
     if (path == 'api/trakt/status') return status.toJson() as T;
-    if (path == 'api/trakt/sync') return settings.toJson() as T;
+    if (path == 'api/trakt/sync') {
+      syncGetCount++;
+      final gate = syncGetGate;
+      if (gate != null) await gate.future;
+      if (syncGetFailuresRemaining > 0) {
+        syncGetFailuresRemaining--;
+        throw ApiException(
+          statusCode: 503,
+          code: 'unavailable',
+          message: 'sync settings unavailable',
+        );
+      }
+      return settings.toJson() as T;
+    }
     if (path == 'api/trakt/sync/preview') return preview.toJson() as T;
     if (path == 'api/trakt/sync/conflicts') {
       final Map<String, dynamic> out = {
@@ -252,7 +274,7 @@ TraktStatus _connectedStatus({
       ),
     );
 
-Future<void> _pump(
+Future<ProviderContainer> _pump(
   WidgetTester tester,
   TraktStatus status,
   _FakeSyncClient client,
@@ -261,13 +283,17 @@ Future<void> _pump(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  final container = ProviderContainer(
+    overrides: [
+      traktStatusProvider.overrideWith(() => _FixedTraktStatus(status)),
+      apiClientProvider.overrideWithValue(client),
+      i18nProvider.overrideWithValue(I18n('zh')),
+    ],
+  );
+  addTearDown(container.dispose);
   await tester.pumpWidget(
-    ProviderScope(
-      overrides: [
-        traktStatusProvider.overrideWith(() => _FixedTraktStatus(status)),
-        apiClientProvider.overrideWithValue(client),
-        i18nProvider.overrideWithValue(I18n('zh')),
-      ],
+    UncontrolledProviderScope(
+      container: container,
       child: MaterialApp(
         theme: meowTheme(MeowTheme.darkWarm),
         home: const Scaffold(body: TraktSettingsPage()),
@@ -276,6 +302,7 @@ Future<void> _pump(
   );
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 50));
+  return container;
 }
 
 void main() {
@@ -556,6 +583,161 @@ void main() {
         contains('api/trakt/sync/confirm'),
       );
       expect(client.puts.length, 1);
+    },
+  );
+
+  testWidgets(
+    'settings loading disables the sync toggle and preview button until loaded',
+    (tester) async {
+      final status = _connectedStatus(needsInitialSync: true);
+      final client = _FakeSyncClient(status: status);
+      client.syncGetGate = Completer<void>();
+      await _pump(tester, status, client);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('正在加载同步设置…'), findsOneWidget);
+      final guard = find.byKey(const Key('traktSyncEnableGuard'));
+      expect(tester.widget<IgnorePointer>(guard).ignoring, isTrue);
+      final enableSwitch = find.descendant(
+        of: find.byKey(const Key('traktSyncEnabled')),
+        matching: find.byType(LumenSwitch),
+      );
+      final preview = find.byKey(const Key('traktSyncPreviewButton'));
+      expect(preview, findsOneWidget);
+      expect(tester.widget<LumenButton>(preview).onPressed, isNull);
+
+      // Both controls ignore taps while the settings are still loading.
+      await tester.tap(enableSwitch, warnIfMissed: false);
+      await tester.tap(preview, warnIfMissed: false);
+      await tester.pump();
+      expect(
+        client.gets.where((g) => g.$1 == 'api/trakt/sync/preview'),
+        isEmpty,
+      );
+      expect(client.puts, isEmpty);
+      expect(client.posts, isEmpty);
+
+      client.syncGetGate!.complete();
+      await tester.pumpAndSettle();
+      // Settings arrived; the pending initial sync opens its preview.
+      expect(find.text('首次同步预览'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<IgnorePointer>(guard).ignoring, isFalse);
+      expect(tester.widget<LumenButton>(preview).onPressed, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'settings load failure disables controls and retry recovers',
+    (tester) async {
+      final status = _connectedStatus(needsInitialSync: true);
+      final client = _FakeSyncClient(status: status);
+      client.syncGetFailuresRemaining = 1;
+      await _pump(tester, status, client);
+      await tester.pumpAndSettle();
+
+      expect(find.text('加载失败'), findsOneWidget);
+      expect(find.byKey(const Key('traktSyncRetry')), findsOneWidget);
+      final guard = find.byKey(const Key('traktSyncEnableGuard'));
+      expect(tester.widget<IgnorePointer>(guard).ignoring, isTrue);
+      final preview = find.byKey(const Key('traktSyncPreviewButton'));
+      expect(tester.widget<LumenButton>(preview).onPressed, isNull);
+
+      final previewGets =
+          client.gets.where((g) => g.$1 == 'api/trakt/sync/preview').length;
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('traktSyncEnabled')),
+          matching: find.byType(LumenSwitch),
+        ),
+        warnIfMissed: false,
+      );
+      await tester.tap(preview, warnIfMissed: false);
+      await tester.pump();
+      expect(
+        client.gets.where((g) => g.$1 == 'api/trakt/sync/preview').length,
+        previewGets,
+      );
+      expect(client.puts, isEmpty);
+      expect(client.posts, isEmpty);
+
+      await tester.tap(find.byKey(const Key('traktSyncRetry')));
+      await tester.pumpAndSettle();
+      expect(client.syncGetCount, 2);
+      // Retry loaded the settings and the pending initial sync previews.
+      expect(find.text('首次同步预览'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<IgnorePointer>(guard).ignoring, isFalse);
+      expect(tester.widget<LumenButton>(preview).onPressed, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'confirming preview refetches settings when the cache was cleared',
+    (tester) async {
+      final status = _connectedStatus(needsInitialSync: true);
+      final client = _FakeSyncClient(status: status);
+      final container = await _pump(tester, status, client);
+      await tester.pumpAndSettle();
+      expect(find.text('首次同步预览'), findsOneWidget);
+
+      // A disconnect event clears the cached sync settings while the preview
+      // dialog is still open; the server-side settings may be disabled.
+      container.read(traktStatusProvider.notifier).apply(
+            const TraktStatus(connected: false),
+          );
+      await tester.pumpAndSettle();
+      client.settings = const TraktSyncSettings(
+        enabled: false,
+        intervalMinutes: 30,
+        progressPolicy: 'local',
+      );
+      final getsBefore = client.syncGetCount;
+
+      await tester.tap(find.text('确认'));
+      await tester.pumpAndSettle();
+
+      expect(client.syncGetCount, getsBefore + 1);
+      final put = client.puts.single;
+      expect(put.$1, 'api/trakt/sync');
+      final body = Map<String, dynamic>.from(put.$2 as Map);
+      expect(body['enabled'], isTrue);
+      expect(body['interval_minutes'], 30);
+      expect(body['progress_policy'], 'local');
+      expect(
+        client.posts.map((p) => p.$1),
+        contains('api/trakt/sync/confirm'),
+      );
+    },
+  );
+
+  testWidgets(
+    'confirming preview aborts when refetching settings fails',
+    (tester) async {
+      final status = _connectedStatus(needsInitialSync: true);
+      final client = _FakeSyncClient(status: status);
+      final container = await _pump(tester, status, client);
+      await tester.pumpAndSettle();
+      expect(find.text('首次同步预览'), findsOneWidget);
+
+      container.read(traktStatusProvider.notifier).apply(
+            const TraktStatus(connected: false),
+          );
+      await tester.pumpAndSettle();
+      client.syncGetFailuresRemaining = 1;
+      final getsBefore = client.syncGetCount;
+
+      await tester.tap(find.text('确认'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(client.syncGetCount, getsBefore + 1);
+      expect(client.puts, isEmpty);
+      expect(client.posts, isEmpty);
+      expect(find.text('sync settings unavailable'), findsOneWidget);
     },
   );
 

@@ -325,7 +325,23 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
       );
       if (confirmed != true || !mounted) return;
 
-      final current = _settings ?? const TraktSyncSettings();
+      var current = _settings;
+      if (current == null) {
+        // The cache can be cleared while the dialog is open (e.g. a
+        // disconnect event); re-read the stored settings instead of falling
+        // back to defaults, so a disabled server-side setting is still
+        // written back as enabled on confirm.
+        final freshJson = await api.get<Map<String, dynamic>>(
+          'api/trakt/sync',
+        );
+        if (!mounted) return;
+        current = TraktSyncSettings.fromJson(freshJson);
+        setState(() {
+          _settings = current;
+          _syncLoaded = true;
+          _syncLoadFailed = false;
+        });
+      }
       final next = current.copyWith(enabled: true);
       if (enableOnConfirm || current.enabled != true) {
         final putJson = await api.put<Map<String, dynamic>>(
@@ -655,14 +671,22 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
         );
 
     final syncChildren = <Widget>[
-      SettingsToggle(
-        key: const Key('traktSyncEnabled'),
-        label: i18n.t('settings.traktSyncEnable'),
-        helper: i18n.t('settings.traktSyncEnableHint'),
-        value: settings?.enabled ?? sync.enabled,
-        onChanged: (value) {
-          if (!_savingSync) _toggleEnabled(value);
-        },
+      IgnorePointer(
+        key: const Key('traktSyncEnableGuard'),
+        ignoring: settings == null,
+        child: Opacity(
+          opacity: settings == null ? 0.55 : 1,
+          child: SettingsToggle(
+            key: const Key('traktSyncEnabled'),
+            label: i18n.t('settings.traktSyncEnable'),
+            helper: i18n.t('settings.traktSyncEnableHint'),
+            value: settings?.enabled ?? sync.enabled,
+            onChanged: (value) {
+              if (settings == null || _savingSync) return;
+              _toggleEnabled(value);
+            },
+          ),
+        ),
       ),
       if (settings == null)
         SettingsBlock(
@@ -678,6 +702,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: LumenButton(
+                  key: const Key('traktSyncRetry'),
                   label: i18n.t('common.retry'),
                   variant: LumenButtonVariant.secondary,
                   size: LumenButtonSize.medium,
@@ -817,7 +842,9 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
                   label: i18n.t('settings.traktSyncPreviewButton'),
                   variant: LumenButtonVariant.secondary,
                   size: LumenButtonSize.medium,
-                  onPressed: _runningSync ? null : _openInitialPreview,
+                  onPressed: settings == null || _runningSync
+                      ? null
+                      : _openInitialPreview,
                 ),
             ],
           ),
