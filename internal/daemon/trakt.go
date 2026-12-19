@@ -95,6 +95,7 @@ func (d *Daemon) TraktStatus() ui.TraktStatus {
 		status.UserCode = dev.UserCode
 		status.VerificationURL = dev.VerificationURL
 	}
+	status.Sync = d.traktSyncSummary(st)
 	return status
 }
 
@@ -123,7 +124,8 @@ func (d *Daemon) TraktSaveSettings(clientID, clientSecret string) error {
 		clientSecret = oldSecret
 	}
 	updates := map[string]string{keyTraktClientID: clientID, keyTraktSecret: clientSecret}
-	if clientID != oldID || clientSecret != oldSecret {
+	credentialsChanged := clientID != oldID || clientSecret != oldSecret
+	if credentialsChanged {
 		updates[keyTraktAccess] = ""
 		updates[keyTraktRefresh] = ""
 		updates[keyTraktExpires] = ""
@@ -135,6 +137,14 @@ func (d *Daemon) TraktSaveSettings(clientID, clientSecret string) error {
 	}
 	if err := st.SetSettings(updates); err != nil {
 		return err
+	}
+	if credentialsChanged {
+		// Dropping the tokens also drops sync state: a new app/account starts
+		// again from the first-sync preview (design §6.8).
+		if err := d.resetTraktSyncState(st); err != nil {
+			return err
+		}
+		d.configureTraktSync()
 	}
 	d.publishTrakt()
 	return nil
@@ -226,6 +236,9 @@ func (d *Daemon) finishTraktDevice(err error) {
 		d.traktErr = ""
 	}
 	d.traktMu.Unlock()
+	if err == nil {
+		d.reconnectTraktSync()
+	}
 	d.publishTrakt()
 }
 
@@ -244,6 +257,7 @@ func (d *Daemon) TraktPollDevice(deviceCode string) (ui.TraktPoll, error) {
 	}
 	if status == "connected" {
 		d.clearTraktError()
+		d.reconnectTraktSync()
 	}
 	// The shell no longer polls: it waits for this event instead.
 	d.publishTrakt()
@@ -264,10 +278,16 @@ func (d *Daemon) TraktDisconnect() error {
 	}); err != nil {
 		return err
 	}
+	// Disconnect stops the scheduler and clears all sync metadata (outbox,
+	// conflicts, baselines, backfill) while keeping local media and ratings.
+	if err := d.resetTraktSyncState(st); err != nil {
+		return err
+	}
 	d.traktMu.Lock()
 	d.traktDevice = nil
 	d.traktPending = nil
 	d.traktMu.Unlock()
+	d.configureTraktSync()
 	d.publishTrakt()
 	return nil
 }

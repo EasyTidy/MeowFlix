@@ -182,6 +182,7 @@ func (d *Daemon) TraktAuthCallback(ctx context.Context, code, state string) erro
 	}
 	d.clearTraktError()
 	d.fetchTraktAccountID(ctx, st, c)
+	d.reconnectTraktSync()
 	d.publishTrakt()
 	return nil
 }

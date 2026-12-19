@@ -5,11 +5,17 @@ package daemon
 // real-time scrobble/direct watched push to the sync engine.
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/traktsync"
+	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
@@ -43,7 +49,8 @@ func (d *Daemon) syncEnabled(st *scrape.Store) bool {
 	return d.syncSettings(st).Enabled
 }
 
-// TraktSaveSyncSettings validates and stores the trakt.sync.* settings.
+// TraktSaveSyncSettings validates and stores the trakt.sync.* settings and
+// reconfigures the scheduler (enable switch / interval).
 func (d *Daemon) TraktSaveSyncSettings(s traktsync.Settings) error {
 	st := d.local.Load()
 	if st == nil {
@@ -52,7 +59,17 @@ func (d *Daemon) TraktSaveSyncSettings(s traktsync.Settings) error {
 	if err := traktsync.ValidateSettings(s); err != nil {
 		return err
 	}
-	return st.SetSettings(traktsync.FormatSettings(s))
+	if err := st.SetSettings(traktsync.FormatSettings(s)); err != nil {
+		return err
+	}
+	d.configureTraktSync()
+	d.publishTrakt()
+	return nil
+}
+
+// SaveTraktSyncSettings implements ui.Backend.
+func (d *Daemon) SaveTraktSyncSettings(s traktsync.Settings) error {
+	return d.TraktSaveSyncSettings(s)
 }
 
 // traktEntityFor maps a local item to its Trakt sync entity key. Movies use
@@ -169,13 +186,17 @@ func (d *Daemon) detectBackfillOnWatched(st *scrape.Store, itemID int64) {
 		}
 		return
 	}
-	if cand != nil && cand.Skipped > 0 {
+	if cand == nil {
+		return
+	}
+	if cand.Skipped > 0 {
 		total := d.backfillSkipped.Add(int64(cand.Skipped))
 		if d.log != nil {
 			d.log.Info("trakt sync: backfill skipped unmatched episodes",
 				slog.Int64("item_id", itemID), slog.Int("skipped", cand.Skipped), slog.Int64("total_skipped", total))
 		}
 	}
+	d.publishTrakt()
 }
 
 // TraktBackfillSkipped reports how many automatically backfilled episodes could
@@ -225,6 +246,7 @@ func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur f
 			state.resetPending = false
 		}
 		d.detectBackfillOnWatched(st, it.ID)
+		d.requestTraktSync()
 		return true
 	}
 	if dur <= 0 {
@@ -243,6 +265,582 @@ func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur f
 		if reset {
 			state.resetSent = true
 		}
+		// Pauses/stops flush immediately (debounced); in-playback ticks wait for
+		// the interval trigger so Trakt is not hit on every throttle window.
+		if final {
+			d.requestTraktSync()
+		}
 	}
 	return true
+}
+
+// ---- sync scheduler lifecycle (design §5.1, §8.3) --------------------------
+
+const (
+	defaultTraktSyncDebounce = 4 * time.Second
+	traktSyncRunTimeout      = 5 * time.Minute
+)
+
+// traktSyncScheduler is one running sync scheduler goroutine. halt cancels its
+// context and closes stop; the goroutine also exits when its context, derived
+// from the daemon's Run context, is cancelled.
+type traktSyncScheduler struct {
+	stop    chan struct{}
+	trigger chan struct{}
+	done    chan struct{}
+	cancel  context.CancelFunc
+	once    sync.Once
+}
+
+func (s *traktSyncScheduler) halt() {
+	s.once.Do(func() {
+		close(s.stop)
+		if s.cancel != nil {
+			s.cancel()
+		}
+	})
+}
+
+// syncBaseContext is the daemon Run context, or Background for daemons that
+// were not started through Run (unit tests exercise individual methods).
+func (d *Daemon) syncBaseContext() context.Context {
+	if d.ctx != nil {
+		return d.ctx
+	}
+	return context.Background()
+}
+
+// traktConnected reports whether a Trakt access token is stored.
+func (d *Daemon) traktConnected(st *scrape.Store) bool {
+	if st == nil {
+		return false
+	}
+	kv, err := st.Settings()
+	if err != nil {
+		return false
+	}
+	return kv[keyTraktAccess] != ""
+}
+
+// configureTraktSync starts, restarts or stops the sync scheduler based on the
+// local library, Trakt connection and sync settings. It is called after daemon
+// startup/config reload and whenever Trakt credentials or sync settings change.
+func (d *Daemon) configureTraktSync() {
+	d.traktSyncOpsMu.Lock()
+	defer d.traktSyncOpsMu.Unlock()
+	d.configureTraktSyncLocked()
+}
+
+func (d *Daemon) configureTraktSyncLocked() {
+	st := d.local.Load()
+	settings := d.syncSettings(st)
+	shouldRun := st != nil && d.ctx != nil && settings.Enabled && d.traktConnected(st)
+	if !shouldRun {
+		d.stopTraktSyncScheduler()
+		return
+	}
+	engine := d.syncEngineFor(st)
+	if engine == nil {
+		d.stopTraktSyncScheduler()
+		return
+	}
+	var interval time.Duration
+	if settings.IntervalMinutes > 0 {
+		interval = time.Duration(settings.IntervalMinutes) * time.Minute
+	}
+
+	d.traktSyncMu.Lock()
+	same := d.traktSyncSched != nil && d.traktSyncSchedEngine == engine && d.traktSyncSchedInterval == interval
+	if same {
+		d.traktSyncMu.Unlock()
+		// A hot reload / settings change is still a sync trigger (design §5.1).
+		d.requestTraktSync()
+		return
+	}
+	old := d.traktSyncSched
+	d.traktSyncSched = nil
+	d.traktSyncMu.Unlock()
+	if old != nil {
+		old.halt()
+	}
+
+	ctx, cancel := context.WithCancel(d.ctx)
+	s := &traktSyncScheduler{
+		stop:    make(chan struct{}),
+		trigger: make(chan struct{}, 1),
+		done:    make(chan struct{}),
+		cancel:  cancel,
+	}
+	d.traktSyncMu.Lock()
+	d.traktSyncSched = s
+	d.traktSyncSchedEngine = engine
+	d.traktSyncSchedInterval = interval
+	d.traktSyncMu.Unlock()
+	// Trading/daemon start, connection and config reload are sync triggers
+	// (design §5.1); the debounce coalesces them with immediate local changes.
+	d.requestTraktSync()
+	d.safeGo("trakt sync scheduler", func() {
+		d.runTraktSyncScheduler(ctx, s, engine, interval)
+	})
+}
+
+// stopTraktSyncScheduler stops the scheduler goroutine and drops any pending
+// debounce timer. It is safe to call when no scheduler is running.
+func (d *Daemon) stopTraktSyncScheduler() {
+	d.traktSyncMu.Lock()
+	s := d.traktSyncSched
+	d.traktSyncSched = nil
+	d.traktSyncSchedEngine = nil
+	d.traktSyncSchedInterval = 0
+	d.traktSyncMu.Unlock()
+	if s != nil {
+		s.halt()
+	}
+}
+
+// syncEngineFor returns the cached sync engine, building it when the local
+// library changed or it was invalidated (credentials/disconnect).
+func (d *Daemon) syncEngineFor(st *scrape.Store) *traktsync.Engine {
+	if st == nil {
+		return nil
+	}
+	d.traktSyncMu.Lock()
+	defer d.traktSyncMu.Unlock()
+	if d.traktSyncEngine != nil && d.traktSyncEngineStore == st {
+		return d.traktSyncEngine
+	}
+	engine := d.buildTraktSyncEngine(st)
+	d.traktSyncEngine = engine
+	d.traktSyncEngineStore = st
+	return engine
+}
+
+// peekTraktSyncEngine returns the cached engine without building one.
+func (d *Daemon) peekTraktSyncEngine() *traktsync.Engine {
+	d.traktSyncMu.Lock()
+	defer d.traktSyncMu.Unlock()
+	if d.traktSyncEngine != nil && d.traktSyncEngineStore == d.local.Load() {
+		return d.traktSyncEngine
+	}
+	return nil
+}
+
+func (d *Daemon) buildTraktSyncEngine(st *scrape.Store) *traktsync.Engine {
+	if st == nil {
+		return nil
+	}
+	var remote traktsync.Remote
+	if d.traktSyncRemote != nil {
+		remote = d.traktSyncRemote(st)
+	} else if c := d.traktClient(st); c != nil {
+		remote = traktsync.NewRemote(c)
+	}
+	if remote == nil {
+		return nil
+	}
+	opts := traktsync.Options{
+		Store:        st,
+		Remote:       remote,
+		Now:          d.traktSyncNow,
+		Log:          d.log,
+		ActiveEntity: d.traktActiveEntity,
+	}
+	return traktsync.New(opts)
+}
+
+func (d *Daemon) invalidateTraktSyncEngine() {
+	d.traktSyncMu.Lock()
+	d.traktSyncEngine = nil
+	d.traktSyncEngineStore = nil
+	d.traktSyncMu.Unlock()
+}
+
+// reconnectTraktSync rebuilds the engine with fresh credentials and restarts
+// the scheduler after a successful Trakt authorization.
+func (d *Daemon) reconnectTraktSync() {
+	d.traktSyncOpsMu.Lock()
+	defer d.traktSyncOpsMu.Unlock()
+	d.stopTraktSyncScheduler()
+	d.invalidateTraktSyncEngine()
+	d.configureTraktSyncLocked()
+}
+
+// resetTraktSyncState stops the scheduler and clears every piece of Trakt sync
+// state while keeping local media, ratings and settings. It waits for an
+// in-flight sync round before clearing (Engine.ResetAll acquires the
+// single-flight slot).
+func (d *Daemon) resetTraktSyncState(st *scrape.Store) error {
+	d.traktSyncOpsMu.Lock()
+	defer d.traktSyncOpsMu.Unlock()
+	d.stopTraktSyncScheduler()
+	d.traktSyncMu.Lock()
+	engine := d.traktSyncEngine
+	d.traktSyncEngine = nil
+	d.traktSyncEngineStore = nil
+	d.traktSyncMu.Unlock()
+	if engine != nil {
+		return engine.ResetAll()
+	}
+	if st != nil {
+		return st.ResetTraktSyncState()
+	}
+	return nil
+}
+
+// traktActiveEntity returns the sync entity of the item currently playing
+// locally, or "" when nothing is playing. The engine defers applying remote
+// progress to it while playback continues (design §5.2 step 4).
+func (d *Daemon) traktActiveEntity() string {
+	st := d.local.Load()
+	if st == nil {
+		return ""
+	}
+	np := d.LocalNowPlaying()
+	if np == nil || np.ItemID == "" {
+		return ""
+	}
+	id, err := strconv.ParseInt(np.ItemID, 10, 64)
+	if err != nil || id <= 0 {
+		return ""
+	}
+	it, err := st.GetItem(id)
+	if err != nil || it == nil {
+		return ""
+	}
+	entity, ok := traktEntityFor(st, it)
+	if !ok {
+		return ""
+	}
+	return entity
+}
+
+// requestTraktSync notifies the scheduler that a local change was recorded.
+func (d *Daemon) requestTraktSync() {
+	d.traktSyncMu.Lock()
+	s := d.traktSyncSched
+	d.traktSyncMu.Unlock()
+	if s == nil {
+		return
+	}
+	select {
+	case s.trigger <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Daemon) traktSyncDebounceDelay() time.Duration {
+	if d.traktSyncDebounce > 0 {
+		return d.traktSyncDebounce
+	}
+	return defaultTraktSyncDebounce
+}
+
+func (d *Daemon) newTraktSyncTimer(delay time.Duration) (<-chan time.Time, func()) {
+	if d.traktSyncTimerFn != nil {
+		return d.traktSyncTimerFn(delay)
+	}
+	t := time.NewTimer(delay)
+	return t.C, func() {
+		if !t.Stop() {
+			select {
+			case <-t.C:
+			default:
+			}
+		}
+	}
+}
+
+func (d *Daemon) newTraktSyncTicker(interval time.Duration) (<-chan time.Time, func()) {
+	if d.traktSyncTickerFn != nil {
+		return d.traktSyncTickerFn(interval)
+	}
+	t := time.NewTicker(interval)
+	return t.C, t.Stop
+}
+
+// runTraktSyncScheduler coalesces local-change triggers with a debounce window
+// and runs a round on each interval tick (if configured) until stopped or the
+// daemon context is cancelled.
+func (d *Daemon) runTraktSyncScheduler(ctx context.Context, s *traktSyncScheduler, engine *traktsync.Engine, interval time.Duration) {
+	defer close(s.done)
+	var tickerC <-chan time.Time
+	stopTicker := func() {}
+	if interval > 0 {
+		if ch, stop := d.newTraktSyncTicker(interval); stop != nil || ch != nil {
+			tickerC = ch
+			if stop != nil {
+				stopTicker = stop
+			}
+		}
+	}
+	defer stopTicker()
+
+	var debounceC <-chan time.Time
+	var cancelDebounce func()
+	clearDebounce := func() {
+		if debounceC != nil && cancelDebounce != nil {
+			cancelDebounce()
+		}
+		debounceC = nil
+		cancelDebounce = nil
+	}
+	defer clearDebounce()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.stop:
+			return
+		case <-s.trigger:
+			if debounceC != nil {
+				continue // coalesce changes inside the debounce window
+			}
+			debounceC, cancelDebounce = d.newTraktSyncTimer(d.traktSyncDebounceDelay())
+		case <-debounceC:
+			debounceC = nil
+			cancelDebounce = nil
+			d.runScheduledTraktSync(ctx, s, engine, "local change")
+		case <-tickerC:
+			d.runScheduledTraktSync(ctx, s, engine, "interval")
+		}
+	}
+}
+
+func (d *Daemon) runScheduledTraktSync(ctx context.Context, s *traktSyncScheduler, engine *traktsync.Engine, reason string) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-s.stop:
+		return
+	default:
+	}
+	st := d.local.Load()
+	if st == nil || engine == nil {
+		return
+	}
+	settings := d.syncSettings(st)
+	if !settings.Enabled {
+		return
+	}
+	runCtx, cancel := context.WithTimeout(ctx, traktSyncRunTimeout)
+	defer cancel()
+	sum, err := engine.RunOnce(runCtx, settings)
+	switch {
+	case err == nil:
+		if d.log != nil && sum.Skipped != 1 {
+			d.log.Info("trakt sync round completed",
+				slog.String("trigger", reason), slog.Int("pulled", sum.Pulled),
+				slog.Int("applied", sum.Applied), slog.Int("pushed", sum.Pushed),
+				slog.Int("conflicts", sum.Conflicts), slog.Int("skipped", sum.Skipped))
+		}
+	case errors.Is(err, traktsync.ErrBackoff), errors.Is(err, traktsync.ErrInitialSyncPending):
+		// Expected states; the status reflects them (next_retry_at / needs_initial_sync).
+	default:
+		if d.log != nil {
+			d.log.Warn("trakt sync failed", slog.String("trigger", reason), slog.String("err", err.Error()))
+		}
+	}
+	d.publishTrakt()
+	if err == nil && sum.Applied > 0 {
+		d.publishLibrary()
+	}
+	if hook := d.traktSyncAfterRun; hook != nil {
+		hook(sum, err)
+	}
+}
+
+// ---- sync Backend methods ---------------------------------------------------
+
+// requireTraktSyncEngine returns the cached engine for the current local store.
+func (d *Daemon) requireTraktSyncEngine() (*traktsync.Engine, *scrape.Store, error) {
+	st := d.local.Load()
+	if st == nil {
+		return nil, nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	engine := d.syncEngineFor(st)
+	if engine == nil {
+		return nil, nil, errors.New("trakt sync: engine not configured")
+	}
+	return engine, st, nil
+}
+
+// TraktSyncRun implements ui.Backend: run one sync round now. The engine is
+// single-flight; a manual run during an in-flight round is skipped by it.
+func (d *Daemon) TraktSyncRun() error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	settings := d.syncSettings(st)
+	if !settings.Enabled {
+		return errors.New("trakt sync: two-way sync is disabled")
+	}
+	if !d.traktConnected(st) {
+		return errors.New("trakt sync: Trakt is not connected")
+	}
+	engine := d.syncEngineFor(st)
+	if engine == nil {
+		return errors.New("trakt sync: engine not configured")
+	}
+	ctx, cancel := context.WithTimeout(d.syncBaseContext(), traktSyncRunTimeout)
+	defer cancel()
+	sum, err := engine.RunOnce(ctx, settings)
+	d.publishTrakt()
+	if err == nil && sum.Applied > 0 {
+		d.publishLibrary()
+	}
+	return err
+}
+
+// TraktSyncPreview implements ui.Backend: summarize the first-sync merge
+// without writing anything.
+func (d *Daemon) TraktSyncPreview(ctx context.Context) (*traktsync.Preview, error) {
+	st := d.local.Load()
+	if st == nil {
+		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if !d.traktConnected(st) {
+		return nil, errors.New("trakt sync: Trakt is not connected")
+	}
+	engine := d.syncEngineFor(st)
+	if engine == nil {
+		return nil, errors.New("trakt sync: engine not configured")
+	}
+	if ctx == nil {
+		ctx = d.syncBaseContext()
+	}
+	ctx, cancel := context.WithTimeout(ctx, traktSyncRunTimeout)
+	defer cancel()
+	pv, err := engine.Preview(ctx, d.syncSettings(st))
+	d.publishTrakt()
+	return pv, err
+}
+
+// TraktConfirmInitialSync implements ui.Backend.
+func (d *Daemon) TraktConfirmInitialSync(ctx context.Context) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if !d.traktConnected(st) {
+		return errors.New("trakt sync: Trakt is not connected")
+	}
+	engine := d.syncEngineFor(st)
+	if engine == nil {
+		return errors.New("trakt sync: engine not configured")
+	}
+	if ctx == nil {
+		ctx = d.syncBaseContext()
+	}
+	ctx, cancel := context.WithTimeout(ctx, traktSyncRunTimeout)
+	defer cancel()
+	err := engine.ConfirmInitial(ctx, d.syncSettings(st))
+	if err == nil {
+		d.publishLibrary()
+	}
+	d.publishTrakt()
+	return err
+}
+
+// TraktSyncConflicts implements ui.Backend: recent conflicts, pending and
+// resolved.
+func (d *Daemon) TraktSyncConflicts() ([]traktsync.Conflict, error) {
+	engine, _, err := d.requireTraktSyncEngine()
+	if err != nil {
+		return nil, err
+	}
+	return engine.Conflicts(50)
+}
+
+// ResolveTraktSyncConflict implements ui.Backend.
+func (d *Daemon) ResolveTraktSyncConflict(id int64, choice string) error {
+	if id <= 0 {
+		return fmt.Errorf("trakt sync: invalid conflict id %d", id)
+	}
+	switch choice {
+	case "local", "remote", "farthest", "latest":
+	default:
+		return fmt.Errorf("trakt sync: invalid conflict choice %q (expected local, remote, farthest or latest)", choice)
+	}
+	engine, _, err := d.requireTraktSyncEngine()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(d.syncBaseContext(), traktSyncRunTimeout)
+	defer cancel()
+	err = engine.ResolveConflict(ctx, id, choice)
+	if err == nil {
+		d.publishLibrary()
+	}
+	d.publishTrakt()
+	return err
+}
+
+// TraktBackfillCandidates implements ui.Backend.
+func (d *Daemon) TraktBackfillCandidates() ([]traktsync.BackfillCandidate, error) {
+	engine, _, err := d.requireTraktSyncEngine()
+	if err != nil {
+		return nil, err
+	}
+	return engine.BackfillCandidates()
+}
+
+// ResolveTraktBackfill implements ui.Backend.
+func (d *Daemon) ResolveTraktBackfill(libraryID int64, seriesKey, choice string) error {
+	if libraryID < 0 {
+		return fmt.Errorf("trakt sync: invalid library id %d", libraryID)
+	}
+	if seriesKey == "" {
+		return errors.New("trakt sync: series key is required")
+	}
+	switch choice {
+	case "local", "sync", "dismiss":
+	default:
+		return fmt.Errorf("trakt sync: invalid backfill choice %q (expected local, sync or dismiss)", choice)
+	}
+	engine, _, err := d.requireTraktSyncEngine()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(d.syncBaseContext(), traktSyncRunTimeout)
+	defer cancel()
+	err = engine.ResolveBackfill(ctx, libraryID, seriesKey, choice)
+	if err == nil {
+		d.publishLibrary()
+	}
+	d.publishTrakt()
+	return err
+}
+
+// traktSyncSummary builds the sync part of TraktStatus. It reads the cached
+// engine when present (accurate Syncing flag) and otherwise a lightweight
+// store-only engine so status never creates a cached engine or hits the network.
+func (d *Daemon) traktSyncSummary(st *scrape.Store) *ui.SyncSummary {
+	if st == nil {
+		return nil
+	}
+	settings := d.syncSettings(st)
+	engine := d.peekTraktSyncEngine()
+	if engine == nil {
+		engine = traktsync.New(traktsync.Options{Store: st, Log: d.log})
+	}
+	ss := engine.Status()
+	backfill := 0
+	if cands, err := engine.BackfillCandidates(); err == nil {
+		backfill = len(cands)
+	}
+	return &ui.SyncSummary{
+		Enabled:            settings.Enabled,
+		Syncing:            ss.Syncing,
+		LastSyncAt:         ss.LastSyncAt,
+		LastError:          ss.LastError,
+		Pending:            ss.Pending,
+		PendingConflicts:   ss.PendingConflicts,
+		BackfillCandidates: backfill,
+		NeedsInitialSync:   ss.NeedsInitialSync,
+		FirstSyncDone:      ss.FirstSyncDone,
+		NextRetryAt:        ss.NextRetryAt,
+		BackfillSkipped:    d.TraktBackfillSkipped(),
+	}
 }

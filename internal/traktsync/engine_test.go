@@ -1728,3 +1728,52 @@ func TestEngineHistoryPaginationIgnoresMissingTotalPages(t *testing.T) {
 		t.Fatalf("remote write calls = %d, want 0", n)
 	}
 }
+
+func TestEngineConflictsListsRecords(t *testing.T) {
+	env := newEngineEnv(t)
+	firstID, err := env.st.AddConflict(scrape.ConflictRecord{
+		Entity: "movie:101", Field: "progress",
+		LocalValue: "5", RemoteValue: "10", LocalAt: 100, RemoteAt: 200,
+		Resolution: "pending", CreatedAt: 300,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondID, err := env.st.AddConflict(scrape.ConflictRecord{
+		Entity: "episode:202:1:2", Field: "rating",
+		LocalValue: "8", RemoteValue: "6", LocalAt: 50, RemoteAt: 60,
+		Resolution: "auto:latest", ResolvedValue: "8", CreatedAt: 400, ResolvedAt: 400,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := env.eng.Conflicts(10)
+	if err != nil {
+		t.Fatalf("Conflicts: %v", err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("Conflicts = %+v, want 2 records", all)
+	}
+	// Newest first (ListConflicts order).
+	if all[0].ID != secondID || all[1].ID != firstID {
+		t.Fatalf("conflict ids = %d, %d; want newest first %d, %d", all[0].ID, all[1].ID, secondID, firstID)
+	}
+	if all[1].Entity != "movie:101" || all[1].Field != "progress" ||
+		all[1].LocalValue != "5" || all[1].RemoteValue != "10" ||
+		all[1].LocalAt != 100 || all[1].RemoteAt != 200 ||
+		all[1].Resolution != "pending" || all[1].CreatedAt != 300 {
+		t.Fatalf("pending conflict = %+v", all[1])
+	}
+	if all[0].Resolution != "auto:latest" || all[0].ResolvedValue != "8" || all[0].ResolvedAt != 400 {
+		t.Fatalf("resolved conflict = %+v", all[0])
+	}
+
+	limited, err := env.eng.Conflicts(1)
+	if err != nil || len(limited) != 1 || limited[0].ID != secondID {
+		t.Fatalf("limited conflicts = %+v, %v", limited, err)
+	}
+	if _, err := (*Engine)(nil).Conflicts(10); err == nil {
+		t.Fatal("nil engine Conflicts should fail")
+	}
+}

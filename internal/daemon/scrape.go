@@ -422,7 +422,9 @@ func (d *Daemon) EditLocalItem(itemID int64, meta scrape.ItemMetadata) error {
 		if *meta.UserRating > 0 {
 			op, value = "set", float64(*meta.UserRating)
 		}
-		d.enqueueTraktChange(st, it, "rating", op, value, time.Now().Unix())
+		if _, ok := d.enqueueTraktChange(st, it, "rating", op, value, time.Now().Unix()); ok {
+			d.requestTraktSync()
+		}
 	}
 	d.publishLibrary(itemID)
 	return nil

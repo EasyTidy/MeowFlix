@@ -17,6 +17,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
+	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
@@ -60,6 +61,33 @@ type fakeBackend struct {
 	traktCallbackErr   error
 	traktCallbackCode  string
 	traktCallbackState string
+	traktDisconnects   int
+	// traktSyncReset mirrors the daemon clearing sync metadata on disconnect.
+	traktSyncReset int
+	traktStatus    TraktStatus
+
+	syncSettings       traktsync.Settings
+	syncSettingsSet    bool
+	syncSaveErr        error
+	syncSaveCalls      int
+	syncRunCalls       int
+	syncRunErr         error
+	syncPreview        *traktsync.Preview
+	syncPreviewErr     error
+	syncPreviewCtx     context.Context
+	syncConfirmCalls   int
+	syncConfirmErr     error
+	syncConflicts      []traktsync.Conflict
+	syncConflictsErr   error
+	resolveConflictID  int64
+	resolveConflict    string
+	resolveConflictErr error
+	backfillCandidates []traktsync.BackfillCandidate
+	backfillErr        error
+	resolveBackfillLib int64
+	resolveBackfillKey string
+	resolveBackfill    string
+	resolveBackfillErr error
 }
 
 func (f *fakeBackend) Status(string) Status {
@@ -129,7 +157,7 @@ func (f *fakeBackend) EditLocalItem(_ int64, meta scrape.ItemMetadata) error {
 	return nil
 }
 func (f *fakeBackend) SetLocalItemImages(int64, string, string) error { return nil }
-func (f *fakeBackend) TraktStatus() TraktStatus                       { return TraktStatus{} }
+func (f *fakeBackend) TraktStatus() TraktStatus                       { return f.traktStatus }
 func (f *fakeBackend) TraktSaveSettings(string, string) error         { return f.traktSaveErr }
 func (f *fakeBackend) TraktStartDevice() (*TraktDevice, error) {
 	return &TraktDevice{}, nil
@@ -150,7 +178,57 @@ func (f *fakeBackend) TraktCompleteAuth(_ context.Context, code, state string) e
 	f.traktCallbackCode, f.traktCallbackState = code, state
 	return f.traktCallbackErr
 }
-func (f *fakeBackend) TraktDisconnect() error { return nil }
+func (f *fakeBackend) TraktDisconnect() error {
+	f.traktDisconnects++
+	f.traktSyncReset++
+	return nil
+}
+func (f *fakeBackend) TraktSyncSettings() traktsync.Settings {
+	if !f.syncSettingsSet {
+		return traktsync.DefaultSettings()
+	}
+	return f.syncSettings
+}
+func (f *fakeBackend) SaveTraktSyncSettings(s traktsync.Settings) error {
+	f.syncSaveCalls++
+	if f.syncSaveErr != nil {
+		return f.syncSaveErr
+	}
+	f.syncSettings, f.syncSettingsSet = s, true
+	return nil
+}
+func (f *fakeBackend) TraktSyncRun() error {
+	f.syncRunCalls++
+	return f.syncRunErr
+}
+func (f *fakeBackend) TraktSyncPreview(ctx context.Context) (*traktsync.Preview, error) {
+	f.syncPreviewCtx = ctx
+	if f.syncPreviewErr != nil {
+		return nil, f.syncPreviewErr
+	}
+	if f.syncPreview == nil {
+		return &traktsync.Preview{}, nil
+	}
+	return f.syncPreview, nil
+}
+func (f *fakeBackend) TraktConfirmInitialSync(context.Context) error {
+	f.syncConfirmCalls++
+	return f.syncConfirmErr
+}
+func (f *fakeBackend) TraktSyncConflicts() ([]traktsync.Conflict, error) {
+	return f.syncConflicts, f.syncConflictsErr
+}
+func (f *fakeBackend) ResolveTraktSyncConflict(id int64, choice string) error {
+	f.resolveConflictID, f.resolveConflict = id, choice
+	return f.resolveConflictErr
+}
+func (f *fakeBackend) TraktBackfillCandidates() ([]traktsync.BackfillCandidate, error) {
+	return f.backfillCandidates, f.backfillErr
+}
+func (f *fakeBackend) ResolveTraktBackfill(libraryID int64, seriesKey, choice string) error {
+	f.resolveBackfillLib, f.resolveBackfillKey, f.resolveBackfill = libraryID, seriesKey, choice
+	return f.resolveBackfillErr
+}
 func (f *fakeBackend) TraktHistory(context.Context, int, int, bool) ([]trakt.HistoryItem, error) {
 	return f.traktHist, f.traktErr
 }

@@ -475,14 +475,42 @@ func (e *Engine) Status() SyncStatus {
 	return st
 }
 
+// Conflicts returns up to limit recorded conflicts (pending and historical),
+// newest first. A limit <= 0 defaults to 50.
+func (e *Engine) Conflicts(limit int) ([]Conflict, error) {
+	if e == nil || e.store == nil {
+		return nil, errors.New("trakt sync: engine not configured")
+	}
+	recs, err := e.store.ListConflicts(limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Conflict, 0, len(recs))
+	for _, r := range recs {
+		out = append(out, Conflict{
+			ID: r.ID, Entity: r.Entity, Field: r.Field,
+			LocalValue: r.LocalValue, RemoteValue: r.RemoteValue,
+			LocalAt: r.LocalAt, RemoteAt: r.RemoteAt,
+			Resolution: r.Resolution, ResolvedValue: r.ResolvedValue,
+			CreatedAt: r.CreatedAt, ResolvedAt: r.ResolvedAt,
+		})
+	}
+	return out, nil
+}
+
 // ---- initial sync (preview / confirm) --------------------------------------
 
 // Preview summarizes the first-sync merge without modifying local or remote
 // state. Backfill counts are populated by the series-backfill stage.
 type Preview struct {
-	WatchedRemote, WatchedLocal, ProgressConflicts, RatingConflicts int
-	Unmatched, BackfillSeries, BackfillEpisodes                     int
-	Examples                                                        []string
+	WatchedRemote     int      `json:"watched_remote"`
+	WatchedLocal      int      `json:"watched_local"`
+	ProgressConflicts int      `json:"progress_conflicts"`
+	RatingConflicts   int      `json:"rating_conflicts"`
+	Unmatched         int      `json:"unmatched"`
+	BackfillSeries    int      `json:"backfill_series"`
+	BackfillEpisodes  int      `json:"backfill_episodes"`
+	Examples          []string `json:"examples"`
 }
 
 // Preview pulls the remote state and compares it with the local library to

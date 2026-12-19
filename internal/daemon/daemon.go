@@ -31,6 +31,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
+	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 	"github.com/EasyTidy/MeowFlix/internal/tray"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/internal/update"
@@ -171,6 +172,22 @@ type Daemon struct {
 	// Auto-backfilled episodes that could not be mapped to Trakt (no TMDB id)
 	// and were only marked locally since the daemon started.
 	backfillSkipped atomic.Int64
+
+	// Two-way Trakt sync scheduler and engine (see internal/daemon/traktsync.go).
+	traktSyncOpsMu         sync.Mutex // serializes configure / reconnect / reset
+	traktSyncMu            sync.Mutex // guards the fields below
+	traktSyncEngine        *traktsync.Engine
+	traktSyncEngineStore   *scrape.Store
+	traktSyncSched         *traktSyncScheduler
+	traktSyncSchedEngine   *traktsync.Engine
+	traktSyncSchedInterval time.Duration
+	// Test seams for the scheduler and engine (nil in production).
+	traktSyncRemote   func(*scrape.Store) traktsync.Remote
+	traktSyncNow      func() time.Time
+	traktSyncTimerFn  func(time.Duration) (<-chan time.Time, func())
+	traktSyncTickerFn func(time.Duration) (<-chan time.Time, func())
+	traktSyncAfterRun func(traktsync.Summary, error)
+	traktSyncDebounce time.Duration // 0 = defaultTraktSyncDebounce
 
 	// Owned by the Run goroutine.
 	cfg        *config.Config                // last valid config (env applied)
@@ -599,6 +616,7 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	if old == nil || !reflect.DeepEqual(old.Library, cfg.Library) {
 		d.libCfg.Store(cfg.Library)
 	}
+	d.configureTraktSync()
 }
 
 func (d *Daemon) configureLog(c config.LogConfig) {
@@ -819,6 +837,7 @@ func (d *Daemon) shutdown() {
 		d.updTimer.Stop()
 		d.updTimer = nil
 	}
+	d.stopTraktSyncScheduler()
 	d.stopApp()
 	if d.uiSrv != nil {
 		d.uiSrv.Close()
@@ -1447,6 +1466,7 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 			if watched {
 				d.detectBackfillOnWatched(st, itemID)
 			}
+			d.requestTraktSync()
 		} else {
 			d.traktPushWatched(st, it, watched)
 		}

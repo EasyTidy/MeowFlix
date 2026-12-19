@@ -53,13 +53,13 @@ const (
 // Settings holds the user-configurable Trakt two-way sync settings
 // (stored under the trakt.sync.* keys).
 type Settings struct {
-	Enabled         bool
-	IntervalMinutes int
-	Progress        ProgressPolicy
-	Watched         WatchedPolicy
-	Rating          RatingPolicy
-	AllowReset      bool
-	SeriesBackfill  BackfillPolicy
+	Enabled         bool           `json:"enabled"`
+	IntervalMinutes int            `json:"interval_minutes"`
+	Progress        ProgressPolicy `json:"progress_policy"`
+	Watched         WatchedPolicy  `json:"watched_policy"`
+	Rating          RatingPolicy   `json:"rating_policy"`
+	AllowReset      bool           `json:"allow_reset"`
+	SeriesBackfill  BackfillPolicy `json:"series_backfill"`
 }
 
 // Baseline is the last synchronized state of one entity.
@@ -115,13 +115,17 @@ type PushOp struct {
 // for watched, a decimal percentage for progress (e.g. "5", "10") and an
 // integer for rating (e.g. "8", "0").
 type Conflict struct {
-	Entity      string
-	Field       string
-	LocalValue  string
-	RemoteValue string
-	LocalAt     int64
-	RemoteAt    int64
-	Resolution  string
+	ID            int64  `json:"id"`
+	Entity        string `json:"entity"`
+	Field         string `json:"field"`
+	LocalValue    string `json:"local_value"`
+	RemoteValue   string `json:"remote_value"`
+	LocalAt       int64  `json:"local_at"`
+	RemoteAt      int64  `json:"remote_at"`
+	Resolution    string `json:"resolution"`
+	ResolvedValue string `json:"resolved_value"`
+	CreatedAt     int64  `json:"created_at"`
+	ResolvedAt    int64  `json:"resolved_at"`
 }
 
 // Decision is the pure merge result for one entity.

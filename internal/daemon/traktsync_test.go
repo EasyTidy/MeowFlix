@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"math"
@@ -9,9 +10,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
@@ -574,5 +577,572 @@ func TestLocalWatchedAutoBackfillUnmatchedSeriesCountsSkipped(t *testing.T) {
 				t.Fatalf("backfill records = %+v, %v; want one %s S01E03 record", recs, err, wantState)
 			}
 		})
+	}
+}
+
+// ---- sync scheduler lifecycle (task 9) -------------------------------------
+
+// fakeSyncRemote is a minimal in-memory traktsync.Remote that counts sync
+// rounds (one AccountID call per RunOnce round).
+type fakeSyncRemote struct {
+	mu       sync.Mutex
+	accounts int
+}
+
+func (f *fakeSyncRemote) AccountID(context.Context) (string, error) {
+	f.mu.Lock()
+	f.accounts++
+	f.mu.Unlock()
+	return "acct-1", nil
+}
+
+func (f *fakeSyncRemote) counts() (accounts int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.accounts
+}
+
+func (f *fakeSyncRemote) LastActivities(context.Context) (*trakt.LastActivities, error) {
+	return &trakt.LastActivities{}, nil
+}
+func (f *fakeSyncRemote) HistorySince(context.Context, int, int, time.Time) ([]trakt.HistoryEvent, int, error) {
+	return nil, 0, nil
+}
+func (f *fakeSyncRemote) Playback(context.Context, int, int) ([]trakt.PlaybackEntry, int, error) {
+	return nil, 0, nil
+}
+func (f *fakeSyncRemote) DeletePlayback(context.Context, int64) error { return nil }
+func (f *fakeSyncRemote) Ratings(context.Context, int, int) ([]trakt.RatingItem, error) {
+	return nil, nil
+}
+func (f *fakeSyncRemote) AddHistory(context.Context, trakt.History) error    { return nil }
+func (f *fakeSyncRemote) RemoveHistory(context.Context, trakt.History) error { return nil }
+func (f *fakeSyncRemote) SetRatings(context.Context, []trakt.RatingUpdate) error {
+	return nil
+}
+func (f *fakeSyncRemote) RemoveRatings(context.Context, []trakt.RatingUpdate) error {
+	return nil
+}
+func (f *fakeSyncRemote) Scrobble(context.Context, trakt.Media, string, float64) error {
+	return nil
+}
+
+type syncRunResult struct {
+	sum traktsync.Summary
+	err error
+}
+
+type syncTimerRequest struct {
+	delay time.Duration
+	fire  chan time.Time
+}
+
+type syncTestHarness struct {
+	d        *Daemon
+	st       *scrape.Store
+	byKey    map[string]*scrape.Item
+	fake     *fakeSyncRemote
+	afterRun chan syncRunResult
+	timers   chan syncTimerRequest
+	tickers  chan time.Duration
+	tickerCh chan time.Time
+}
+
+// newSyncSchedulerHarness prepares a daemon with a connected Trakt account,
+// a fake remote and injectable debounce timers / interval tickers, so tests
+// never wait for real 15-minute intervals or 4-second debounce windows.
+func newSyncSchedulerHarness(t *testing.T) *syncTestHarness {
+	t.Helper()
+	d, st := newSyncTestDaemon(t)
+	byKey := seedSyncTestItems(t, st)
+	if err := st.SetSettings(map[string]string{
+		keyTraktClientID: "cid",
+		keyTraktAccess:   "at",
+		keyTraktExpires:  strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSyncMeta("first_sync_done", "1"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	d.ctx = ctx
+	h := &syncTestHarness{
+		d:        d,
+		st:       st,
+		byKey:    byKey,
+		fake:     &fakeSyncRemote{},
+		afterRun: make(chan syncRunResult, 16),
+		timers:   make(chan syncTimerRequest, 8),
+		tickers:  make(chan time.Duration, 8),
+		tickerCh: make(chan time.Time, 8),
+	}
+	d.traktSyncRemote = func(*scrape.Store) traktsync.Remote { return h.fake }
+	d.traktSyncAfterRun = func(sum traktsync.Summary, err error) {
+		h.afterRun <- syncRunResult{sum: sum, err: err}
+	}
+	d.traktSyncTimerFn = func(delay time.Duration) (<-chan time.Time, func()) {
+		ch := make(chan time.Time, 1)
+		h.timers <- syncTimerRequest{delay: delay, fire: ch}
+		return ch, func() {}
+	}
+	d.traktSyncTickerFn = func(interval time.Duration) (<-chan time.Time, func()) {
+		h.tickers <- interval
+		return h.tickerCh, func() {}
+	}
+	t.Cleanup(func() {
+		d.stopTraktSyncScheduler()
+		cancel()
+	})
+	return h
+}
+
+func waitSyncTimer(t *testing.T, h *syncTestHarness) syncTimerRequest {
+	t.Helper()
+	select {
+	case req := <-h.timers:
+		return req
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for debounce timer")
+		return syncTimerRequest{}
+	}
+}
+
+func waitSyncResult(t *testing.T, h *syncTestHarness) syncRunResult {
+	t.Helper()
+	select {
+	case res := <-h.afterRun:
+		return res
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for sync run")
+		return syncRunResult{}
+	}
+}
+
+func schedulerRunning(d *Daemon) bool {
+	d.traktSyncMu.Lock()
+	defer d.traktSyncMu.Unlock()
+	return d.traktSyncSched != nil
+}
+
+func TestSyncTriggerDebounceAndInterval(t *testing.T) {
+	t.Run("debounce coalesces local changes", func(t *testing.T) {
+		h := newSyncSchedulerHarness(t)
+		s := traktsync.DefaultSettings()
+		s.IntervalMinutes = 0
+		mustSaveSyncSettings(t, h.d, s)
+		select {
+		case iv := <-h.tickers:
+			t.Fatalf("interval=0 started a %v ticker", iv)
+		case <-time.After(60 * time.Millisecond):
+		}
+		if !schedulerRunning(h.d) {
+			t.Fatal("scheduler not running for enabled connected sync")
+		}
+
+		// Starting the scheduler itself is a trigger (design §5.1).
+		startup := waitSyncTimer(t, h)
+		if startup.delay < 3*time.Second || startup.delay > 5*time.Second {
+			t.Fatalf("startup debounce delay = %v, want 3-5s", startup.delay)
+		}
+		movie := h.byKey["m:movie"]
+		if err := h.d.LocalWatched(movie.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		// Status reflects the pending outbox immediately.
+		if st := h.d.TraktStatus(); st.Sync == nil || st.Sync.Pending != 1 || !st.Sync.Enabled {
+			t.Fatalf("status sync after watched = %+v", st.Sync)
+		}
+		// Further changes inside the debounce window are coalesced.
+		if err := h.d.LocalWatched(movie.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.d.LocalWatched(movie.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case extra := <-h.timers:
+			t.Fatalf("second debounce timer scheduled inside the window: %v", extra.delay)
+		case extra := <-h.afterRun:
+			t.Fatalf("sync ran before the debounce timer fired: %+v", extra)
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		startup.fire <- time.Now()
+		res := waitSyncResult(t, h)
+		if res.err != nil {
+			t.Fatalf("scheduled sync failed: %v", res.err)
+		}
+		if got := h.fake.counts(); got != 1 {
+			t.Fatalf("sync runs = %d, want 1", got)
+		}
+		// No second run follows from the coalesced triggers.
+		select {
+		case extra := <-h.afterRun:
+			t.Fatalf("unexpected extra sync run: %+v", extra)
+		case extra := <-h.timers:
+			t.Fatalf("unexpected extra debounce timer: %v", extra.delay)
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		// A local change after the window schedules one new debounced run.
+		if err := h.d.LocalWatched(movie.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		req := waitSyncTimer(t, h)
+		if req.delay < 3*time.Second || req.delay > 5*time.Second {
+			t.Fatalf("debounce delay = %v, want 3-5s", req.delay)
+		}
+		req.fire <- time.Now()
+		if res := waitSyncResult(t, h); res.err != nil {
+			t.Fatalf("local change sync failed: %v", res.err)
+		}
+		if got := h.fake.counts(); got != 2 {
+			t.Fatalf("sync runs after local change = %d, want 2", got)
+		}
+
+		// Disabling sync stops the scheduler: local changes no longer schedule.
+		disabled := traktsync.DefaultSettings()
+		disabled.Enabled = false
+		mustSaveSyncSettings(t, h.d, disabled)
+		if schedulerRunning(h.d) {
+			t.Fatal("scheduler still running after disabling sync")
+		}
+		r9 := 9
+		meta := scrape.ItemMetadata{Title: "Movie Edited", TMDBID: 101, UserRating: &r9}
+		if err := h.d.EditLocalItem(movie.ID, meta); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case req := <-h.timers:
+			t.Fatalf("disabled sync scheduled a debounce timer %v", req.delay)
+		case <-time.After(80 * time.Millisecond):
+		}
+	})
+
+	t.Run("interval ticks drive scheduled runs", func(t *testing.T) {
+		h := newSyncSchedulerHarness(t)
+		s := traktsync.DefaultSettings()
+		s.IntervalMinutes = 5
+		mustSaveSyncSettings(t, h.d, s)
+		select {
+		case iv := <-h.tickers:
+			if iv != 5*time.Minute {
+				t.Fatalf("ticker interval = %v, want 5m", iv)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("scheduler did not start a ticker")
+		}
+		// Consume the startup debounce timer; it is never fired in this test.
+		_ = waitSyncTimer(t, h)
+		// No local change: each timer tick runs one round.
+		h.tickerCh <- time.Now()
+		res := waitSyncResult(t, h)
+		if res.err != nil {
+			t.Fatalf("first interval sync failed: %v", res.err)
+		}
+		if got := h.fake.counts(); got != 1 {
+			t.Fatalf("sync runs after first tick = %d, want 1", got)
+		}
+		h.tickerCh <- time.Now()
+		res = waitSyncResult(t, h)
+		if res.err != nil {
+			t.Fatalf("second interval sync failed: %v", res.err)
+		}
+		if got := h.fake.counts(); got != 2 {
+			t.Fatalf("sync runs after second tick = %d, want 2", got)
+		}
+		st := h.d.TraktStatus()
+		if st.Sync == nil || st.Sync.LastSyncAt == 0 || !st.Sync.FirstSyncDone || st.Sync.NeedsInitialSync {
+			t.Fatalf("status after interval sync = %+v", st.Sync)
+		}
+	})
+
+	t.Run("interval zero is manual and event driven", func(t *testing.T) {
+		h := newSyncSchedulerHarness(t)
+		s := traktsync.DefaultSettings()
+		s.IntervalMinutes = 0
+		mustSaveSyncSettings(t, h.d, s)
+		select {
+		case iv := <-h.tickers:
+			t.Fatalf("interval=0 started a %v ticker", iv)
+		case <-time.After(80 * time.Millisecond):
+		}
+		// Only the startup trigger's debounce timer exists; nothing runs
+		// until it fires (or a manual run is requested).
+		startup := waitSyncTimer(t, h)
+		select {
+		case res := <-h.afterRun:
+			t.Fatalf("interval=0 ran without firing a trigger: %+v", res)
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		// Manual run works immediately, without waiting for the timer.
+		if err := h.d.TraktSyncRun(); err != nil {
+			t.Fatalf("manual run: %v", err)
+		}
+		if got := h.fake.counts(); got != 1 {
+			t.Fatalf("manual sync runs = %d, want 1", got)
+		}
+		st := h.d.TraktStatus()
+		if st.Sync == nil || st.Sync.LastSyncAt == 0 || st.Sync.Pending != 0 {
+			t.Fatalf("status after manual run = %+v", st.Sync)
+		}
+
+		// A local change inside the pending window coalesces into it.
+		movie := h.byKey["m:movie"]
+		if err := h.d.LocalWatched(movie.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case extra := <-h.timers:
+			t.Fatalf("local change scheduled a second timer inside the window: %v", extra.delay)
+		case <-time.After(80 * time.Millisecond):
+		}
+		startup.fire <- time.Now()
+		if res := waitSyncResult(t, h); res.err != nil {
+			t.Fatalf("event sync failed: %v", res.err)
+		}
+		if got := h.fake.counts(); got != 2 {
+			t.Fatalf("sync runs after event = %d, want 2", got)
+		}
+	})
+
+	t.Run("manual run requires enabled and connected", func(t *testing.T) {
+		h := newSyncSchedulerHarness(t)
+		s := traktsync.DefaultSettings()
+		s.Enabled = false
+		mustSaveSyncSettings(t, h.d, s)
+		if err := h.d.TraktSyncRun(); err == nil {
+			t.Fatal("manual run succeeded with sync disabled")
+		}
+		// Disconnected (tokens gone) also refuses manual runs.
+		s.Enabled = true
+		mustSaveSyncSettings(t, h.d, s)
+		if err := h.st.SetSettings(map[string]string{keyTraktAccess: ""}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.d.TraktSyncRun(); err == nil {
+			t.Fatal("manual run succeeded without Trakt tokens")
+		}
+		if got := h.fake.counts(); got != 0 {
+			t.Fatalf("unexpected remote calls: %d", got)
+		}
+		if err := (&Daemon{}).TraktSyncRun(); err == nil {
+			t.Fatal("manual run succeeded without a local store")
+		}
+	})
+}
+
+func TestTraktDisconnectClearsSync(t *testing.T) {
+	h := newSyncSchedulerHarness(t)
+	s := traktsync.DefaultSettings()
+	s.IntervalMinutes = 30
+	s.Progress = traktsync.ProgressLocal
+	mustSaveSyncSettings(t, h.d, s)
+	select {
+	case iv := <-h.tickers:
+		if iv != 30*time.Minute {
+			t.Fatalf("ticker interval = %v, want 30m", iv)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("scheduler ticker did not start")
+	}
+
+	movie := h.byKey["m:movie"]
+	if err := h.d.LocalWatched(movie.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	r8 := 8
+	meta := scrape.ItemMetadata{Title: "Movie Edited", TMDBID: 101, UserRating: &r8}
+	if err := h.d.EditLocalItem(movie.ID, meta); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.AddConflict(scrape.ConflictRecord{
+		Entity: "movie:101", Field: "rating", LocalValue: "8", RemoteValue: "6",
+		LocalAt: 100, RemoteAt: 200, Resolution: "pending", CreatedAt: 300,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.UpsertBackfill(scrape.BackfillRecord{
+		LibraryID: 1, SeriesKey: "s:show", SeriesTMDB: 202,
+		WatermarkSeason: 1, WatermarkEpisode: 2, State: "pending", UpdatedAt: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.UpsertSyncItem(scrape.SyncItem{Entity: "movie:101", Kind: "movie", TMDBID: 101, BaseWatched: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SetSyncMeta("last_sync_at", "1700"); err != nil {
+		t.Fatal(err)
+	}
+	if !schedulerRunning(h.d) || h.d.peekTraktSyncEngine() == nil {
+		t.Fatal("sync scheduler/engine not running before disconnect")
+	}
+	beforeCalls := h.fake.counts()
+
+	if err := h.d.TraktDisconnect(); err != nil {
+		t.Fatalf("TraktDisconnect: %v", err)
+	}
+
+	// Scheduler and engine are stopped and the in-memory engine is cleared.
+	if schedulerRunning(h.d) {
+		t.Fatal("scheduler still running after disconnect")
+	}
+	if e := h.d.peekTraktSyncEngine(); e != nil {
+		t.Fatalf("engine cached after disconnect: %p", e)
+	}
+	h.d.requestTraktSync()
+	select {
+	case res := <-h.afterRun:
+		t.Fatalf("sync ran after disconnect: %+v", res)
+	case <-time.After(80 * time.Millisecond):
+	}
+	if got := h.fake.counts(); got != beforeCalls {
+		t.Fatalf("remote calls after disconnect = %d, want %d", got, beforeCalls)
+	}
+
+	// Tokens/account are cleared; credentials and sync settings are kept.
+	kv, err := h.st.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kv[keyTraktAccess] != "" || kv[keyTraktRefresh] != "" || kv[keyTraktExpires] != "" || kv[keyTraktAccountID] != "" {
+		t.Fatalf("tokens not cleared: %v", kv)
+	}
+	if kv[keyTraktClientID] != "cid" {
+		t.Fatalf("client id = %q, want cid", kv[keyTraktClientID])
+	}
+	if kv["trakt.sync.interval_minutes"] != "30" || kv["trakt.sync.progress_policy"] != "local" {
+		t.Fatalf("sync settings lost: %v", kv)
+	}
+
+	// Sync metadata, items, outbox, conflicts and backfill are cleared.
+	for name, got := range map[string]int{
+		"outbox":    len(mustSyncOutbox(t, h.st)),
+		"conflicts": len(mustListConflicts(t, h.st)),
+		"backfill":  len(mustListBackfill(t, h.st)),
+		"items":     len(mustSyncItems(t, h.st)),
+	} {
+		if got != 0 {
+			t.Fatalf("%s rows after disconnect = %d, want 0", name, got)
+		}
+	}
+	if pending, err := h.st.PendingConflicts(); err != nil || len(pending) != 0 {
+		t.Fatalf("pending conflicts = %+v, %v", pending, err)
+	}
+	for _, key := range []string{"first_sync_done", "last_sync_at", "last_activities", "last_error", "next_retry_at"} {
+		if v, err := h.st.SyncMeta(key); err != nil || v != "" {
+			t.Fatalf("sync meta %q = %q, %v; want cleared", key, v, err)
+		}
+	}
+
+	// Local media state and ratings are preserved.
+	info, err := h.st.ProgressBatch([]int64{movie.ID})
+	if err != nil || !info[movie.ID].Watched {
+		t.Fatalf("local watched state lost: %+v, %v", info, err)
+	}
+	if r, err := h.st.UserRating(movie.ID); err != nil || r != 8 {
+		t.Fatalf("local rating lost: %d, %v", r, err)
+	}
+	if it, err := h.st.GetItem(movie.ID); err != nil || it == nil {
+		t.Fatalf("local item lost: %+v, %v", it, err)
+	}
+
+	// Status reports the reset state.
+	status := h.d.TraktStatus()
+	if status.Sync == nil || status.Sync.Pending != 0 || status.Sync.PendingConflicts != 0 ||
+		status.Sync.BackfillCandidates != 0 || !status.Sync.NeedsInitialSync || !status.Sync.Enabled {
+		t.Fatalf("status after disconnect = %+v", status.Sync)
+	}
+}
+
+func mustSyncOutbox(t *testing.T, st *scrape.Store) []scrape.OutboxEntry {
+	t.Helper()
+	list, err := st.Outbox()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func mustListConflicts(t *testing.T, st *scrape.Store) []scrape.ConflictRecord {
+	t.Helper()
+	list, err := st.ListConflicts(50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func mustListBackfill(t *testing.T, st *scrape.Store) []scrape.BackfillRecord {
+	t.Helper()
+	list, err := st.ListBackfill()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func mustSyncItems(t *testing.T, st *scrape.Store) []scrape.SyncItem {
+	t.Helper()
+	list, err := st.ListSyncItems()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func TestTraktSaveSettingsCredentialChangeClearsSync(t *testing.T) {
+	h := newSyncSchedulerHarness(t)
+	s := traktsync.DefaultSettings()
+	mustSaveSyncSettings(t, h.d, s)
+	select {
+	case <-h.tickers:
+	case <-time.After(3 * time.Second):
+		t.Fatal("scheduler ticker did not start")
+	}
+	movie := h.byKey["m:movie"]
+	if err := h.d.LocalWatched(movie.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.AddConflict(scrape.ConflictRecord{
+		Entity: "movie:101", Field: "watched", LocalValue: "true", RemoteValue: "false",
+		Resolution: "pending", CreatedAt: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SetSyncMeta("last_sync_at", "1700"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Changing the Trakt application credentials drops tokens and sync state.
+	if err := h.d.TraktSaveSettings("cid-new", "secret"); err != nil {
+		t.Fatalf("TraktSaveSettings: %v", err)
+	}
+	if schedulerRunning(h.d) {
+		t.Fatal("scheduler still running after credential change")
+	}
+	if e := h.d.peekTraktSyncEngine(); e != nil {
+		t.Fatalf("engine cached after credential change: %p", e)
+	}
+	kv, err := h.st.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kv[keyTraktClientID] != "cid-new" || kv[keyTraktAccess] != "" {
+		t.Fatalf("credentials/tokens after change: client=%q token=%q", kv[keyTraktClientID], kv[keyTraktAccess])
+	}
+	if list, err := h.st.ListConflicts(10); err != nil || len(list) != 0 {
+		t.Fatalf("conflicts after credential change = %+v, %v", list, err)
+	}
+	if list, err := h.st.Outbox(); err != nil || len(list) != 0 {
+		t.Fatalf("outbox after credential change = %+v, %v", list, err)
+	}
+	if v, err := h.st.SyncMeta("last_sync_at"); err != nil || v != "" {
+		t.Fatalf("last_sync_at after credential change = %q, %v", v, err)
+	}
+	if info, err := h.st.ProgressBatch([]int64{movie.ID}); err != nil || !info[movie.ID].Watched {
+		t.Fatalf("local watched lost: %+v, %v", info, err)
 	}
 }

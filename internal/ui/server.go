@@ -35,6 +35,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
+	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
@@ -226,6 +227,16 @@ type Backend interface {
 	TraktStartAuth() (*TraktAuthStart, error)
 	TraktCompleteAuth(ctx context.Context, code, state string) error
 	TraktDisconnect() error
+	// Two-way Trakt sync settings, status and conflict/backfill actions.
+	TraktSyncSettings() traktsync.Settings
+	SaveTraktSyncSettings(traktsync.Settings) error
+	TraktSyncRun() error
+	TraktSyncPreview(ctx context.Context) (*traktsync.Preview, error)
+	TraktConfirmInitialSync(ctx context.Context) error
+	TraktSyncConflicts() ([]traktsync.Conflict, error)
+	ResolveTraktSyncConflict(id int64, choice string) error
+	TraktBackfillCandidates() ([]traktsync.BackfillCandidate, error)
+	ResolveTraktBackfill(libraryID int64, seriesKey, choice string) error
 	// Agent read side (see internal/ui/agent.go).
 	TraktHistory(ctx context.Context, page, limit int, fresh bool) ([]trakt.HistoryItem, error)
 	TraktRatings(ctx context.Context, page, limit int, fresh bool) ([]trakt.RatingItem, error)

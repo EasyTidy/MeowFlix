@@ -13,16 +13,16 @@ import (
 // watched (design §9). Earlier holds the local item ids of the unwatched
 // episodes before the watermark, ordered by season and episode.
 type BackfillCandidate struct {
-	LibraryID        int64
-	SeriesKey        string
-	SeriesTMDB       int64
-	WatermarkSeason  int
-	WatermarkEpisode int
-	Earlier          []int64
+	LibraryID        int64   `json:"library_id"`
+	SeriesKey        string  `json:"series_key"`
+	SeriesTMDB       int64   `json:"series_tmdb"`
+	WatermarkSeason  int     `json:"watermark_season"`
+	WatermarkEpisode int     `json:"watermark_episode"`
+	Earlier          []int64 `json:"earlier"`
 	// Skipped counts earlier episodes that were marked watched locally by an
 	// automatic local/sync backfill but have no TMDB mapping and therefore
 	// cannot be pushed to Trakt.
-	Skipped int
+	Skipped int `json:"skipped"`
 }
 
 func normalizeBackfillPolicy(s Settings) BackfillPolicy {
