@@ -157,6 +157,8 @@ type Person struct {
 }
 
 // ItemMetadata is the editable metadata saved from the metadata editor.
+// Rating is the TMDB rating; UserRating is the separate personal rating
+// (nil = leave unchanged, 0 = clear, 1..10 = set).
 type ItemMetadata struct {
 	Title         string
 	Year          int
@@ -169,6 +171,7 @@ type ItemMetadata struct {
 	TMDBID        int64
 	Genres        []string
 	People        []Person
+	UserRating    *int
 }
 
 // Query filters ListItems.

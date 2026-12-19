@@ -1293,12 +1293,15 @@ func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
 	rcancel()
 	last := time.Now()
 	progressPublished := false
+	// An explicit "play from start" records a reset intent that the first
+	// saved progress below the watched threshold writes as reset_progress.
+	syncState := &progressSyncState{resetPending: first && sess.opts.FromStart}
 	err = a.PlayLocalWithOptions(fmt.Sprint(target.ID), paths, title, start, audio, playOpts, func(pos, dur float64) {
 		if scr != nil {
 			scr.progress(pos, dur)
 		}
 		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
-			if st.SetProgress(target.ID, pos, dur) == nil {
+			if d.saveLocalProgress(st, target, pos, dur, syncState, false, time.Now()) {
 				last = time.Now()
 				if !progressPublished {
 					progressPublished = true
@@ -1316,7 +1319,7 @@ func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
 		// otherwise lost the last few seconds, and no library event was sent
 		// so the home page kept showing the old continue-watching shelf.
 		if pos > 0 || dur > 0 {
-			_ = st.SetProgress(target.ID, pos, dur)
+			_ = d.saveLocalProgress(st, target, pos, dur, syncState, true, time.Now())
 			progressPublished = true
 		}
 		if progressPublished {
@@ -1436,7 +1439,11 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 		err = st.SetItemWatched(itemID, watched)
 	}
 	if err == nil {
-		d.traktPushWatched(st, it, watched)
+		if d.syncEnabled(st) {
+			d.enqueueWatchedChange(st, it, watched, time.Now().Unix())
+		} else {
+			d.traktPushWatched(st, it, watched)
+		}
 		if it.Kind == scrape.KindSeries {
 			d.publishLibrary() // all episodes changed
 		} else {

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -385,7 +386,9 @@ func imagePaths(list []scrape.Image, current string) []string {
 }
 
 // EditLocalItem saves the user-edited metadata of a local item and publishes
-// the change so open grids and the detail page reload.
+// the change so open grids and the detail page reload. A non-nil UserRating
+// updates the personal rating separately from the TMDB rating and, when it
+// changed, is recorded in the Trakt sync outbox.
 func (d *Daemon) EditLocalItem(itemID int64, meta scrape.ItemMetadata) error {
 	st := d.local.Load()
 	if st == nil {
@@ -394,8 +397,32 @@ func (d *Daemon) EditLocalItem(itemID int64, meta scrape.ItemMetadata) error {
 	if _, err := st.GetItem(itemID); err != nil {
 		return err
 	}
+	oldRating := 0
+	if meta.UserRating != nil {
+		if r := *meta.UserRating; r < 0 || r > 10 {
+			return fmt.Errorf("scrape: user rating %d out of range (0..10)", r)
+		}
+		var err error
+		if oldRating, err = st.UserRating(itemID); err != nil {
+			return err
+		}
+	}
 	if err := st.SetItemMetadata(itemID, meta); err != nil {
 		return err
+	}
+	if meta.UserRating != nil && *meta.UserRating != oldRating {
+		if err := st.SetUserRating(itemID, *meta.UserRating); err != nil {
+			return err
+		}
+		it, err := st.GetItem(itemID)
+		if err != nil {
+			return err
+		}
+		op, value := "clear", 0.0
+		if *meta.UserRating > 0 {
+			op, value = "set", float64(*meta.UserRating)
+		}
+		d.enqueueTraktChange(st, it, "rating", op, value, time.Now().Unix())
 	}
 	d.publishLibrary(itemID)
 	return nil
