@@ -95,6 +95,20 @@ test("rejects bad state/port/code", async () => {
   assert.match(res.headers.get("content-type") || "", /text\/html/);
 });
 
+test("failure page is human-friendly and omits empty query values", async () => {
+  const res = await call("https://auth.meowflix.easytidy.net/");
+  assert.equal(res.status, 400);
+  const html = await res.text();
+  assert.ok(html.includes("回调地址不正确"), html);
+  assert.ok(html.includes("Trakt authorization failed"), html);
+  assert.ok(html.includes("<summary>技术详情</summary>"), html);
+  assert.ok(html.includes("<code>unknown callback path</code>"), html);
+  assert.ok(!html.includes("code="), "empty code is hidden");
+  assert.ok(!html.includes("state="), "empty state is hidden");
+  assert.match(res.headers.get("content-security-policy") || "", /default-src 'none'/);
+  assert.match(res.headers.get("content-type") || "", /text\/html/);
+});
+
 test("rejects missing port (no implicit default)", async () => {
   const state = encodeState({ n: "n1", h: "127.0.0.1" });
   const res = await call(`${CALLBACK}?code=CODE&state=${state}`);
