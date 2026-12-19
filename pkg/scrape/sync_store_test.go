@@ -496,3 +496,106 @@ func TestEpisodesForShowTMDB(t *testing.T) {
 		t.Fatalf("EpisodesForShowTMDB(0) = %+v, %v; want empty", eps, err)
 	}
 }
+
+func TestDeleteOutboxIfIsConditional(t *testing.T) {
+	st := openSyncStore(t)
+	if err := st.EnqueueOutbox("movie:1", "watched", "set", 1, 100, 1); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.DeleteOutboxIf("movie:1", "watched", "set", 2, 100); err != nil || ok {
+		t.Fatalf("mismatched value deleted = %v, %v; want false", ok, err)
+	}
+	if ok, err := st.DeleteOutboxIf("movie:1", "watched", "set", 1, 101); err != nil || ok {
+		t.Fatalf("mismatched changed_at deleted = %v, %v; want false", ok, err)
+	}
+	if list, err := st.Outbox(); err != nil || len(list) != 1 {
+		t.Fatalf("outbox after mismatches = %+v, %v; want 1", list, err)
+	}
+	if ok, err := st.DeleteOutboxIf("movie:1", "watched", "set", 1, 100); err != nil || !ok {
+		t.Fatalf("matching delete = %v, %v; want true", ok, err)
+	}
+	if list, err := st.Outbox(); err != nil || len(list) != 0 {
+		t.Fatalf("outbox after delete = %+v, %v; want empty", list, err)
+	}
+
+	if err := st.EnqueueOutbox("movie:2", "progress", "set", 20, 100, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnqueueOutbox("movie:2", "progress", "set", 30, 200, 1); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.DeleteOutboxIf("movie:2", "progress", "set", 20, 100); err != nil || ok {
+		t.Fatalf("stale snapshot delete = %v, %v; want false", ok, err)
+	}
+	list, err := st.Outbox()
+	if err != nil || len(list) != 1 || list[0].Value != 30 || list[0].ChangedAt != 200 {
+		t.Fatalf("outbox after stale delete = %+v, %v; want newer edit", list, err)
+	}
+	if ok, err := st.DeleteOutboxIf("movie:2", "progress", "set", 30, 200); err != nil || !ok {
+		t.Fatalf("newer delete = %v, %v; want true", ok, err)
+	}
+}
+
+func TestSetSyncedProgressKeepsWatchedFlag(t *testing.T) {
+	st := openSyncStore(t)
+	lib, err := st.AddLibrary("/media/syncprogress", "movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:1", Kind: KindMovie, Title: "One", TMDBID: 1, Paths: []string{"/1.mkv"}, State: MatchAuto},
+		{Key: "m:2", Kind: KindMovie, Title: "Two", TMDBID: 2, Paths: []string{"/2.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.ItemsByLibrary(lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id1, id2 := items["m:1"].ID, items["m:2"].ID
+
+	if err := st.SetSyncedProgress(id1, 96, 100); err != nil {
+		t.Fatal(err)
+	}
+	info, err := st.ProgressBatch([]int64{id1, id2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := info[id1]
+	if w.Watched || w.Position != 96 || w.Duration != 100 {
+		t.Fatalf("new synced progress = %+v, want unwatched 96/100", w)
+	}
+	if err := st.SetItemWatched(id1, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSyncedProgress(id1, 40, 100); err != nil {
+		t.Fatal(err)
+	}
+	info, err = st.ProgressBatch([]int64{id1, id2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w = info[id1]; !w.Watched || w.Position != 40 || w.Duration != 100 {
+		t.Fatalf("rewatch synced progress = %+v, want watched preserved at 40/100", w)
+	}
+	if err := st.SetSyncedProgress(id1, 99, 100); err != nil {
+		t.Fatal(err)
+	}
+	info, err = st.ProgressBatch([]int64{id1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w = info[id1]; !w.Watched || w.Position != 99 {
+		t.Fatalf("watched synced progress at 99%% = %+v, want watched preserved", w)
+	}
+	if err := st.SetSyncedProgress(id2, 96, 100); err != nil {
+		t.Fatal(err)
+	}
+	info, err = st.ProgressBatch([]int64{id2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w = info[id2]; w.Watched || w.Position != 96 {
+		t.Fatalf("new item synced progress at 96%% = %+v, want unwatched", w)
+	}
+}

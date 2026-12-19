@@ -104,12 +104,12 @@ func (c *Client) ExchangeCode(ctx context.Context, code, verifier, redirectURI s
 // AccountID returns a stable Trakt account identifier from /users/settings
 // (API base). It prefers the account UUID and falls back to username/slug.
 func (c *Client) AccountID(ctx context.Context) (string, error) {
-	status, data, err := c.send(ctx, http.MethodGet, "/users/settings", nil, true)
+	status, data, header, err := c.sendFull(ctx, http.MethodGet, "/users/settings", nil, true)
 	if err != nil {
 		return "", err
 	}
 	if status < 200 || status >= 300 {
-		return "", apiError(status, data)
+		return "", apiErrorH(status, data, header)
 	}
 	var raw struct {
 		User struct {

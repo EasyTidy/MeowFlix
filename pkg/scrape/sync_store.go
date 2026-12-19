@@ -288,6 +288,24 @@ func (s *Store) DeleteOutbox(entity, field string) error {
 	return err
 }
 
+// DeleteOutboxIf removes one pending change only when it still matches the
+// snapshot the engine merged (same op, value and changed_at). It reports
+// whether a row was deleted; false means a newer local edit landed in the
+// meantime and must be kept.
+func (s *Store) DeleteOutboxIf(entity, field, op string, value float64, changedAt int64) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM trakt_outbox
+		WHERE entity = ? AND field = ? AND op = ? AND value = ? AND changed_at = ?`,
+		entity, field, op, value, changedAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // ClearOutbox removes every pending change.
 func (s *Store) ClearOutbox() error {
 	_, err := s.db.Exec(`DELETE FROM trakt_outbox`)

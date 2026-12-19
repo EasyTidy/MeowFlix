@@ -1776,6 +1776,19 @@ func (s *Store) SetProgress(itemID int64, position, duration float64) error {
 	return err
 }
 
+// SetSyncedProgress writes playback progress received from Trakt without
+// changing the watched flag or applying the local 95% auto-watched rule. A
+// missing row is inserted as unwatched.
+func (s *Store) SetSyncedProgress(itemID int64, position, duration float64) error {
+	now := time.Now().Unix()
+	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
+		VALUES (?, ?, ?, 0, 0, ?)
+		ON CONFLICT(item_id) DO UPDATE SET position = excluded.position,
+			duration = excluded.duration, updated_at = excluded.updated_at`,
+		itemID, position, duration, now)
+	return err
+}
+
 // Continue lists episodes with unfinished local playback, newest first.
 func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
 	items, _, err := s.ContinuePage(libraryID, 0, limit)

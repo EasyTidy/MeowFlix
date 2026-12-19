@@ -62,12 +62,12 @@ type RatingUpdate struct {
 
 // LastActivities fetches the user's latest activity timestamps.
 func (c *Client) LastActivities(ctx context.Context) (*LastActivities, error) {
-	status, data, err := c.send(ctx, http.MethodGet, "/sync/last_activities", nil, true)
+	status, data, header, err := c.sendFull(ctx, http.MethodGet, "/sync/last_activities", nil, true)
 	if err != nil {
 		return nil, err
 	}
 	if status < 200 || status >= 300 {
-		return nil, apiError(status, data)
+		return nil, apiErrorH(status, data, header)
 	}
 	var la LastActivities
 	if err := json.Unmarshal(data, &la); err != nil {
@@ -176,12 +176,12 @@ func (c *Client) Playback(ctx context.Context, page, limit int) (entries []Playb
 // DeletePlayback removes a paused playback item. Trakt answers 204; a 404 is
 // returned as an error so callers can tell the item was already gone.
 func (c *Client) DeletePlayback(ctx context.Context, id int64) error {
-	status, data, err := c.send(ctx, http.MethodDelete, "/sync/playback/"+strconv.FormatInt(id, 10), nil, true)
+	status, data, header, err := c.sendFull(ctx, http.MethodDelete, "/sync/playback/"+strconv.FormatInt(id, 10), nil, true)
 	if err != nil {
 		return err
 	}
 	if status < 200 || status >= 300 {
-		return apiError(status, data)
+		return apiErrorH(status, data, header)
 	}
 	return nil
 }
@@ -202,12 +202,12 @@ func (c *Client) ratings(ctx context.Context, path string, updates []RatingUpdat
 	if len(body) == 0 {
 		return nil
 	}
-	status, data, err := c.send(ctx, http.MethodPost, path, body, true)
+	status, data, header, err := c.sendFull(ctx, http.MethodPost, path, body, true)
 	if err != nil {
 		return err
 	}
 	if status < 200 || status >= 300 {
-		return apiError(status, data)
+		return apiErrorH(status, data, header)
 	}
 	return nil
 }
@@ -249,16 +249,17 @@ func (c *Client) getPaged(ctx context.Context, path string) ([]byte, int, error)
 		return nil, 0, err
 	}
 	if status < 200 || status >= 300 {
-		return nil, 0, apiError(status, data)
+		return nil, 0, apiErrorH(status, data, header)
 	}
 	return data, pageCount(header), nil
 }
 
-// pageCount reads X-Pagination-Page-Count. It defaults to 1 when the header is
-// missing or invalid so callers always process at least the returned page.
+// pageCount reads X-Pagination-Page-Count. It returns 0 when the header is
+// missing or invalid so callers never mistreat the first page as the last;
+// callers paginate until a short/empty page.
 func pageCount(header http.Header) int {
 	if n, err := strconv.Atoi(strings.TrimSpace(header.Get("X-Pagination-Page-Count"))); err == nil && n > 0 {
 		return n
 	}
-	return 1
+	return 0
 }

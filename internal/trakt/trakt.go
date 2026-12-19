@@ -196,12 +196,12 @@ func (c *Client) Scrobble(ctx context.Context, media Media, action string, progr
 	}
 	body := media.body()
 	body["progress"] = progress
-	status, data, err := c.send(ctx, http.MethodPost, "/scrobble/"+action, body, true)
+	status, data, header, err := c.sendFull(ctx, http.MethodPost, "/scrobble/"+action, body, true)
 	if err != nil {
 		return err
 	}
 	if status < 200 || status >= 300 {
-		return apiError(status, data)
+		return apiErrorH(status, data, header)
 	}
 	return nil
 }
@@ -221,12 +221,12 @@ func (c *Client) history(ctx context.Context, path string, h History) error {
 	if len(body) == 0 {
 		return nil
 	}
-	status, data, err := c.send(ctx, http.MethodPost, path, body, true)
+	status, data, header, err := c.sendFull(ctx, http.MethodPost, path, body, true)
 	if err != nil {
 		return err
 	}
 	if status < 200 || status >= 300 {
-		return apiError(status, data)
+		return apiErrorH(status, data, header)
 	}
 	return nil
 }
@@ -393,15 +393,69 @@ func parseTokens(data []byte) Tokens {
 	return Tokens{AccessToken: tr.AccessToken, RefreshToken: tr.RefreshToken, ExpiresAt: expires}
 }
 
-func apiError(status int, data []byte) error {
+// APIError is a non-2xx Trakt API response. Callers can inspect Status (or
+// StatusCode) to distinguish e.g. 404 from transient failures, and RetryAfter
+// to honor the Retry-After header on 429 responses.
+type APIError struct {
+	Status int
+	Body   string
+	retry  time.Duration
+}
+
+// Error implements error with the historical "trakt: HTTP <status>: <body>"
+// format.
+func (e *APIError) Error() string {
+	msg := e.Body
+	if msg == "" {
+		msg = "HTTP " + strconv.Itoa(e.Status)
+	}
+	return "trakt: HTTP " + strconv.Itoa(e.Status) + ": " + msg
+}
+
+// StatusCode reports the HTTP status code.
+func (e *APIError) StatusCode() int { return e.Status }
+
+// RetryAfter reports the delay requested by a Retry-After response header, or
+// 0 when the response carried none.
+func (e *APIError) RetryAfter() time.Duration { return e.retry }
+
+func newAPIError(status int, data []byte, retryAfter time.Duration) error {
 	msg := strings.TrimSpace(string(data))
 	if len(msg) > 300 {
 		msg = msg[:300]
 	}
-	if msg == "" {
-		msg = "HTTP " + strconv.Itoa(status)
+	return &APIError{Status: status, Body: msg, retry: retryAfter}
+}
+
+func apiError(status int, data []byte) error {
+	return newAPIError(status, data, 0)
+}
+
+// apiErrorH builds an APIError that also captures a Retry-After header.
+func apiErrorH(status int, data []byte, header http.Header) error {
+	return newAPIError(status, data, parseRetryAfter(header))
+}
+
+func parseRetryAfter(header http.Header) time.Duration {
+	if header == nil {
+		return 0
 	}
-	return fmt.Errorf("trakt: HTTP %d: %s", status, msg)
+	v := strings.TrimSpace(header.Get("Retry-After"))
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		if secs > 0 {
+			return time.Duration(secs) * time.Second
+		}
+		return 0
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 // HistoryItem is one watched entry from /sync/history.
@@ -494,12 +548,12 @@ func (c *Client) History(ctx context.Context, page, limit int) ([]HistoryItem, e
 
 // Ratings returns one page of the user's own ratings (1-10), newest first.
 func (c *Client) Ratings(ctx context.Context, page, limit int) ([]RatingItem, error) {
-	status, data, err := c.send(ctx, http.MethodGet, syncPage("/sync/ratings", page, limit), nil, true)
+	status, data, header, err := c.sendFull(ctx, http.MethodGet, syncPage("/sync/ratings", page, limit), nil, true)
 	if err != nil {
 		return nil, err
 	}
 	if status < 200 || status >= 300 {
-		return nil, apiError(status, data)
+		return nil, apiErrorH(status, data, header)
 	}
 	var raw []struct {
 		RatedAt time.Time    `json:"rated_at"`

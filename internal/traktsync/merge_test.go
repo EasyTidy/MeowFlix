@@ -41,6 +41,13 @@ func checkDecision(t *testing.T, got, want Decision) {
 	if !reflect.DeepEqual(got.Conflict, want.Conflict) {
 		t.Fatalf("Conflict = %+v, want %+v", got.Conflict, want.Conflict)
 	}
+	wantConflicts := want.Conflicts
+	if wantConflicts == nil && want.Conflict != nil {
+		wantConflicts = []Conflict{*want.Conflict}
+	}
+	if !reflect.DeepEqual(got.Conflicts, wantConflicts) {
+		t.Fatalf("Conflicts = %+v, want %+v", got.Conflicts, wantConflicts)
+	}
 	if got.Baseline != want.Baseline {
 		t.Fatalf("Baseline = %+v, want %+v", got.Baseline, want.Baseline)
 	}
@@ -1018,4 +1025,35 @@ func TestMergeIgnoresOtherEntityOutbox(t *testing.T) {
 	got := Merge(testEntity, Baseline{}, RemoteState{}, outbox, DefaultSettings())
 	want := Decision{Baseline: Baseline{}}
 	checkDecision(t, got, want)
+}
+
+func TestMergeConflictsListsEveryField(t *testing.T) {
+	s := DefaultSettings()
+	s.Progress = ProgressAsk
+	s.Rating = RatingAsk
+	outbox := []scrape.OutboxEntry{
+		{Entity: testEntity, Field: "progress", Op: "set", Value: 20, ChangedAt: 100},
+		{Entity: testEntity, Field: "rating", Op: "set", Value: 8, ChangedAt: 110},
+	}
+	remote := RemoteState{Progress: 40, ProgressAt: 200, Rating: 9, RatedAt: 210}
+	dec := Merge(testEntity, Baseline{}, remote, outbox, s)
+	if dec.Conflict == nil || dec.Conflict.Field != "progress" || dec.Conflict.Resolution != "pending" {
+		t.Fatalf("Conflict = %+v, want pending progress", dec.Conflict)
+	}
+	if len(dec.Conflicts) != 2 {
+		t.Fatalf("Conflicts = %+v, want 2", dec.Conflicts)
+	}
+	if dec.Conflicts[0].Field != "progress" || dec.Conflicts[0].Resolution != "pending" ||
+		dec.Conflicts[1].Field != "rating" || dec.Conflicts[1].Resolution != "pending" {
+		t.Fatalf("Conflicts = %+v, want pending progress then pending rating", dec.Conflicts)
+	}
+	if len(dec.Push) != 0 {
+		t.Fatalf("Push = %+v, want none", dec.Push)
+	}
+	if dec.Local != (LocalApply{}) {
+		t.Fatalf("Local = %+v, want zero", dec.Local)
+	}
+	if dec.Baseline != (Baseline{}) {
+		t.Fatalf("Baseline = %+v, want zero", dec.Baseline)
+	}
 }

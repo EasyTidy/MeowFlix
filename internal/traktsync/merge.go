@@ -71,6 +71,15 @@ func Merge(entity string, base Baseline, remote RemoteState, outbox []scrape.Out
 		dec.Push = append(dec.Push, *r.push)
 	}
 	dec.Conflict = pickConflict(w.conflict, p.conflict, r.conflict)
+	var conflicts []Conflict
+	for _, c := range []*Conflict{w.conflict, p.conflict, r.conflict} {
+		if c != nil {
+			conflicts = append(conflicts, *c)
+		}
+	}
+	if len(conflicts) > 0 {
+		dec.Conflicts = conflicts
+	}
 	dec.Baseline = Baseline{
 		Watched:   w.baseWatched,
 		WatchedAt: w.baseWatchedAt,

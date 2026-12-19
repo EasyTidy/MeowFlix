@@ -22,17 +22,34 @@ import (
 // the sync metadata was reset.
 var ErrInitialSyncPending = errors.New("trakt: initial sync confirmation required")
 
+// ErrBackoff is returned by RunOnce when a previous failure scheduled a retry
+// in the future (see design §10). No Remote method is called while backing off.
+var ErrBackoff = errors.New("trakt: sync backing off after failure")
+
 const (
-	metaFirstSyncDone  = "first_sync_done"
-	metaLastActivities = "last_activities"
-	metaLastSyncAt     = "last_sync_at"
-	metaLastError      = "last_error"
+	metaFirstSyncDone   = "first_sync_done"
+	metaLastActivities  = "last_activities"
+	metaLastSyncAt      = "last_sync_at"
+	metaLastError       = "last_error"
+	metaBackoffFailures = "backoff_failures"
+	metaNextRetryAt     = "next_retry_at"
 
 	settingTraktAccountID = "trakt.account_id"
 
 	syncPageLimit    = 100
+	syncMaxPages     = 1000
 	historyBatchSize = 100
 )
+
+// backoffDelays is the failure retry schedule from design §10:
+// 1m, 5m, 15m, 30m, then capped at 1h.
+var backoffDelays = []time.Duration{
+	time.Minute,
+	5 * time.Minute,
+	15 * time.Minute,
+	30 * time.Minute,
+	time.Hour,
+}
 
 // SyncStatus is the observable state of the sync engine (design §8.3).
 type SyncStatus struct {
@@ -43,6 +60,7 @@ type SyncStatus struct {
 	Syncing          bool   `json:"syncing"`
 	FirstSyncDone    bool   `json:"first_sync_done"`
 	NeedsInitialSync bool   `json:"needs_initial_sync"`
+	NextRetryAt      int64  `json:"next_retry_at,omitempty"`
 }
 
 // Options configures an Engine.
@@ -122,10 +140,18 @@ func (e *Engine) RunOnce(ctx context.Context, s Settings) (Summary, error) {
 		e.mu.Unlock()
 	}()
 
+	if waiting, next := e.inBackoff(); waiting {
+		if e.log != nil {
+			e.log.Info("trakt sync skipped: backing off", slog.Int64("next_retry_at", next))
+		}
+		return Summary{}, ErrBackoff
+	}
+
 	sum, err := e.run(ctx, s)
 	if err != nil {
 		if !errors.Is(err, ErrInitialSyncPending) {
 			e.recordError(err)
+			e.scheduleBackoff(err)
 		}
 		if e.log != nil {
 			e.log.Info("trakt sync round finished", slog.Int("pulled", sum.Pulled), slog.Int("applied", sum.Applied),
@@ -262,7 +288,66 @@ func (e *Engine) saveSuccess(la *trakt.LastActivities) error {
 	if err := e.store.SetSyncMeta(metaLastSyncAt, strconv.FormatInt(e.now().Unix(), 10)); err != nil {
 		return err
 	}
-	return e.store.DeleteSyncMeta(metaLastError)
+	if err := e.store.DeleteSyncMeta(metaLastError); err != nil {
+		return err
+	}
+	if err := e.store.DeleteSyncMeta(metaBackoffFailures); err != nil {
+		return err
+	}
+	return e.store.DeleteSyncMeta(metaNextRetryAt)
+}
+
+// inBackoff reports whether the stored next_retry_at is still in the future.
+func (e *Engine) inBackoff() (bool, int64) {
+	raw, err := e.store.SyncMeta(metaNextRetryAt)
+	if err != nil || raw == "" {
+		return false, 0
+	}
+	at, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || at <= 0 {
+		return false, 0
+	}
+	return e.now().Unix() < at, at
+}
+
+// scheduleBackoff persists the incremented failure count and the next retry
+// time. An error exposing RetryAfter() time.Duration overrides the default
+// 1m/5m/15m/30m/1h schedule.
+func (e *Engine) scheduleBackoff(err error) {
+	if e == nil || e.store == nil {
+		return
+	}
+	failures := 0
+	if raw, serr := e.store.SyncMeta(metaBackoffFailures); serr == nil && raw != "" {
+		if n, perr := strconv.Atoi(raw); perr == nil && n > 0 {
+			failures = n
+		}
+	}
+	failures++
+	delay := backoffDelay(failures)
+	var ra interface{ RetryAfter() time.Duration }
+	if errors.As(err, &ra) {
+		if d := ra.RetryAfter(); d > 0 {
+			delay = d
+		}
+	}
+	next := e.now().Add(delay).Unix()
+	if serr := e.store.SetSyncMeta(metaBackoffFailures, strconv.Itoa(failures)); serr != nil && e.log != nil {
+		e.log.Warn("trakt sync: store backoff failures failed", slog.String("err", serr.Error()))
+	}
+	if serr := e.store.SetSyncMeta(metaNextRetryAt, strconv.FormatInt(next, 10)); serr != nil && e.log != nil {
+		e.log.Warn("trakt sync: store next_retry_at failed", slog.String("err", serr.Error()))
+	}
+}
+
+func backoffDelay(failures int) time.Duration {
+	if failures <= 0 {
+		return 0
+	}
+	if failures > len(backoffDelays) {
+		failures = len(backoffDelays)
+	}
+	return backoffDelays[failures-1]
 }
 
 func (e *Engine) recordError(err error) {
@@ -321,6 +406,11 @@ func (e *Engine) Status() SyncStatus {
 	if v, err := e.store.SyncMeta(metaLastError); err == nil {
 		st.LastError = v
 	}
+	if v, err := e.store.SyncMeta(metaNextRetryAt); err == nil && v != "" {
+		if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
+			st.NextRetryAt = n
+		}
+	}
 	if v, err := e.store.SyncMeta(metaFirstSyncDone); err == nil {
 		st.FirstSyncDone = v == "1"
 	}
@@ -356,7 +446,7 @@ type entityPlan struct {
 	dec              Decision
 	localIDs         []int64
 	outbox           []scrape.OutboxEntry
-	pendingField     string
+	pendingFields    map[string]bool
 	deferredProgress bool
 	pushedFields     map[string]bool
 	fallbackFields   map[string]bool
@@ -375,7 +465,7 @@ func (p *entityPlan) pushOp(field string) (PushOp, bool) {
 // with a pending conflict stays pending; a field with a push operation is
 // settled only once the push succeeded (or fell back to a local-only clear).
 func (p *entityPlan) processed(field string) bool {
-	if p.pendingField == field {
+	if p.pendingFields[field] {
 		return false
 	}
 	if _, ok := p.pushOp(field); !ok {
@@ -515,13 +605,19 @@ func (e *Engine) round(ctx context.Context, s Settings, histCh, pbCh, ratCh bool
 		p := &entityPlan{
 			entity: entity, item: it, original: original, dirty: dirty[entity],
 			oldBase: oldBase, dec: dec, localIDs: ids, outbox: obEntries,
-			pushedFields: map[string]bool{}, fallbackFields: map[string]bool{},
+			pendingFields: map[string]bool{},
+			pushedFields:  map[string]bool{}, fallbackFields: map[string]bool{},
 		}
-		if dec.Conflict != nil {
-			if dec.Conflict.Resolution == "pending" {
-				p.pendingField = dec.Conflict.Field
+		conflicts := dec.Conflicts
+		if len(conflicts) == 0 && dec.Conflict != nil {
+			conflicts = []Conflict{*dec.Conflict}
+		}
+		for i := range conflicts {
+			c := conflicts[i]
+			if c.Resolution == "pending" {
+				p.pendingFields[c.Field] = true
 			}
-			if err := e.recordConflict(dec, now); err != nil {
+			if err := e.recordConflict(c, dec.Baseline, now); err != nil {
 				return sum, err
 			}
 			sum.Conflicts++
@@ -544,38 +640,58 @@ func (e *Engine) round(ctx context.Context, s Settings, histCh, pbCh, ratCh bool
 		plans = append(plans, p)
 	}
 
-	var pushErr error
+	var pushErrs []error
 	if err := e.pushHistory(ctx, plans, "set"); err != nil {
-		pushErr = fmt.Errorf("push watched add: %w", err)
+		pushErrs = append(pushErrs, fmt.Errorf("push watched add: %w", err))
 	}
-	if pushErr == nil {
-		if err := e.pushHistory(ctx, plans, "clear"); err != nil {
-			pushErr = fmt.Errorf("push watched remove: %w", err)
-		}
+	if err := e.pushHistory(ctx, plans, "clear"); err != nil {
+		pushErrs = append(pushErrs, fmt.Errorf("push watched remove: %w", err))
 	}
-	var fallback int
-	if pushErr == nil {
-		fallback, pushErr = e.pushProgress(ctx, plans)
-		if pushErr != nil {
-			pushErr = fmt.Errorf("push progress: %w", pushErr)
-		}
-	}
-	if pushErr == nil {
-		if err := e.pushRatings(ctx, plans); err != nil {
-			pushErr = fmt.Errorf("push rating: %w", err)
-		}
-	}
+	fallback, perr := e.pushProgress(ctx, plans)
 	sum.Skipped += fallback
+	if perr != nil {
+		pushErrs = append(pushErrs, fmt.Errorf("push progress: %w", perr))
+	}
+	if err := e.pushRatings(ctx, plans); err != nil {
+		pushErrs = append(pushErrs, fmt.Errorf("push rating: %w", err))
+	}
+	pushErr := errors.Join(pushErrs...)
 
 	finalNow := e.now().Unix()
 	for _, p := range plans {
 		it := p.item
-		base := p.oldBase
+		settle := map[string]bool{
+			"watched":  p.processed("watched"),
+			"progress": !p.deferredProgress && p.processed("progress"),
+			"rating":   p.processed("rating"),
+		}
+		// Remove only the outbox rows that still match the snapshot merged
+		// this round. A row changed by a local hook during the network push
+		// keeps its new value and blocks advancing that field's baseline.
+		raced := map[string]bool{}
+		for _, ob := range p.outbox {
+			if !settle[ob.Field] {
+				continue
+			}
+			ok, err := e.store.DeleteOutboxIf(p.entity, ob.Field, ob.Op, ob.Value, ob.ChangedAt)
+			if err != nil {
+				return sum, err
+			}
+			if !ok {
+				raced[ob.Field] = true
+			}
+		}
+		for field := range raced {
+			settle[field] = false
+		}
 
-		if p.processed("watched") {
+		base := p.oldBase
+		settledPushed := 0
+		if settle["watched"] {
 			base.Watched = p.dec.Baseline.Watched
 			base.WatchedAt = p.dec.Baseline.WatchedAt
 			if p.pushedFields["watched"] {
+				settledPushed++
 				at := finalNow
 				if base.Watched && base.WatchedAt > at {
 					at = base.WatchedAt
@@ -591,9 +707,12 @@ func (e *Engine) round(ctx context.Context, s Settings, histCh, pbCh, ratCh bool
 				}
 			}
 		}
-		if !p.deferredProgress && p.processed("progress") {
+		if settle["progress"] {
 			base.Progress = p.dec.Baseline.Progress
 			if op, ok := p.pushOp("progress"); ok && (p.pushedFields["progress"] || p.fallbackFields["progress"]) {
+				if p.pushedFields["progress"] {
+					settledPushed++
+				}
 				if op.Op == "clear" {
 					base.Progress = 0
 					it.RemoteProgress = 0
@@ -607,9 +726,10 @@ func (e *Engine) round(ctx context.Context, s Settings, histCh, pbCh, ratCh bool
 				}
 			}
 		}
-		if p.processed("rating") {
+		if settle["rating"] {
 			base.Rating = p.dec.Baseline.Rating
 			if op, ok := p.pushOp("rating"); ok && (p.pushedFields["rating"] || p.fallbackFields["rating"]) {
+				settledPushed++
 				r := 0
 				if op.Op != "clear" {
 					r = ratingFromFloat(op.Value)
@@ -630,15 +750,7 @@ func (e *Engine) round(ctx context.Context, s Settings, histCh, pbCh, ratCh bool
 				return sum, err
 			}
 		}
-		for _, ob := range p.outbox {
-			if !p.processed(ob.Field) {
-				continue
-			}
-			if err := e.store.DeleteOutbox(p.entity, ob.Field); err != nil {
-				return sum, err
-			}
-		}
-		sum.Pushed += len(p.pushedFields)
+		sum.Pushed += settledPushed
 	}
 	if pushErr != nil {
 		return sum, fmt.Errorf("trakt sync: %w", pushErr)
@@ -659,11 +771,7 @@ func hasPushField(ops []PushOp, field string) bool {
 	return false
 }
 
-func (e *Engine) recordConflict(dec Decision, now int64) error {
-	c := dec.Conflict
-	if c == nil {
-		return nil
-	}
+func (e *Engine) recordConflict(c Conflict, base Baseline, now int64) error {
 	rec := scrape.ConflictRecord{
 		Entity: c.Entity, Field: c.Field,
 		LocalValue: c.LocalValue, RemoteValue: c.RemoteValue,
@@ -683,7 +791,7 @@ func (e *Engine) recordConflict(dec Decision, now int64) error {
 			}
 		}
 	} else {
-		rec.ResolvedValue = conflictResolvedValue(c.Field, dec.Baseline)
+		rec.ResolvedValue = conflictResolvedValue(c.Field, base)
 		rec.ResolvedAt = now
 	}
 	_, err := e.store.AddConflict(rec)
@@ -704,18 +812,19 @@ func conflictResolvedValue(field string, base Baseline) string {
 
 // ---- remote fetch/pull -----------------------------------------------------
 
+// Pagination stops on a short or empty page rather than trusting
+// X-Pagination-Page-Count, which Trakt (and test servers) may omit. The
+// totalPages hint is intentionally ignored: even a reported last page is
+// followed while it returned a full page.
 func (e *Engine) fetchHistory(ctx context.Context) ([]trakt.HistoryEvent, error) {
 	var out []trakt.HistoryEvent
-	for page := 1; page <= 10000; page++ {
-		events, totalPages, err := e.remote.HistorySince(ctx, page, syncPageLimit, time.Time{})
+	for page := 1; page <= syncMaxPages; page++ {
+		events, _, err := e.remote.HistorySince(ctx, page, syncPageLimit, time.Time{})
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, events...)
-		if len(events) == 0 || len(events) < syncPageLimit {
-			break
-		}
-		if totalPages > 0 && page >= totalPages {
+		if len(events) < syncPageLimit {
 			break
 		}
 	}
@@ -724,16 +833,13 @@ func (e *Engine) fetchHistory(ctx context.Context) ([]trakt.HistoryEvent, error)
 
 func (e *Engine) fetchPlayback(ctx context.Context) ([]trakt.PlaybackEntry, error) {
 	var out []trakt.PlaybackEntry
-	for page := 1; page <= 10000; page++ {
-		entries, totalPages, err := e.remote.Playback(ctx, page, syncPageLimit)
+	for page := 1; page <= syncMaxPages; page++ {
+		entries, _, err := e.remote.Playback(ctx, page, syncPageLimit)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, entries...)
-		if len(entries) == 0 || len(entries) < syncPageLimit {
-			break
-		}
-		if totalPages > 0 && page >= totalPages {
+		if len(entries) < syncPageLimit {
 			break
 		}
 	}
@@ -742,13 +848,13 @@ func (e *Engine) fetchPlayback(ctx context.Context) ([]trakt.PlaybackEntry, erro
 
 func (e *Engine) fetchRatings(ctx context.Context) ([]trakt.RatingItem, error) {
 	var out []trakt.RatingItem
-	for page := 1; page <= 10000; page++ {
+	for page := 1; page <= syncMaxPages; page++ {
 		items, err := e.remote.Ratings(ctx, page, syncPageLimit)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, items...)
-		if len(items) == 0 || len(items) < syncPageLimit {
+		if len(items) < syncPageLimit {
 			break
 		}
 	}
@@ -1057,7 +1163,7 @@ func (e *Engine) applyLocal(it *scrape.SyncItem, ids []int64, l LocalApply, defe
 				if dur <= 0 {
 					continue
 				}
-				if err := e.store.SetProgress(id, pct/100*dur, dur); err != nil {
+				if err := e.store.SetSyncedProgress(id, pct/100*dur, dur); err != nil {
 					return applied, err
 				}
 				applied = true
@@ -1081,10 +1187,11 @@ func (e *Engine) applyLocal(it *scrape.SyncItem, ids []int64, l LocalApply, defe
 // ---- push ------------------------------------------------------------------
 
 func (e *Engine) pushHistory(ctx context.Context, plans []*entityPlan, wantOp string) error {
+	var errs []error
 	var batch []*entityPlan
-	flush := func() error {
+	flush := func() {
 		if len(batch) == 0 {
-			return nil
+			return
 		}
 		h := buildHistory(batch)
 		var err error
@@ -1094,12 +1201,13 @@ func (e *Engine) pushHistory(ctx context.Context, plans []*entityPlan, wantOp st
 			err = e.remote.RemoveHistory(ctx, h)
 		}
 		if err != nil {
-			return err
+			errs = append(errs, err)
+		} else {
+			for _, p := range batch {
+				p.pushedFields["watched"] = true
+			}
 		}
-		for _, p := range batch {
-			p.pushedFields["watched"] = true
-		}
-		return nil
+		batch = batch[:0]
 	}
 	for _, p := range plans {
 		op, ok := p.pushOp("watched")
@@ -1108,13 +1216,21 @@ func (e *Engine) pushHistory(ctx context.Context, plans []*entityPlan, wantOp st
 		}
 		batch = append(batch, p)
 		if len(batch) >= historyBatchSize {
-			if err := flush(); err != nil {
-				return err
-			}
-			batch = batch[:0]
+			flush()
 		}
 	}
-	return flush()
+	flush()
+	return errors.Join(errs...)
+}
+
+// isNotFound reports whether err is a Trakt HTTP 404 API error.
+func isNotFound(err error) bool {
+	var apiErr *trakt.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == 404 {
+		return true
+	}
+	var statuser interface{ StatusCode() int }
+	return errors.As(err, &statuser) && statuser.StatusCode() == 404
 }
 
 func buildHistory(plans []*entityPlan) trakt.History {
@@ -1157,6 +1273,7 @@ func buildHistory(plans []*entityPlan) trakt.History {
 }
 
 func (e *Engine) pushProgress(ctx context.Context, plans []*entityPlan) (fallback int, err error) {
+	var errs []error
 	for _, p := range plans {
 		op, ok := p.pushOp("progress")
 		if !ok {
@@ -1164,9 +1281,13 @@ func (e *Engine) pushProgress(ctx context.Context, plans []*entityPlan) (fallbac
 		}
 		if op.Op == "clear" {
 			if p.item.TraktID > 0 {
-				if err := e.remote.DeletePlayback(ctx, p.item.TraktID); err != nil {
-					return fallback, err
+				err := e.remote.DeletePlayback(ctx, p.item.TraktID)
+				if err != nil && !isNotFound(err) {
+					errs = append(errs, fmt.Errorf("%s: %w", p.entity, err))
+					continue
 				}
+				// A 404 means the remote playback entry is already gone, so
+				// the clear is settled locally as well.
 				p.pushedFields["progress"] = true
 				continue
 			}
@@ -1183,11 +1304,12 @@ func (e *Engine) pushProgress(ctx context.Context, plans []*entityPlan) (fallbac
 			continue
 		}
 		if err := e.remote.Scrobble(ctx, media, "pause", op.Value); err != nil {
-			return fallback, err
+			errs = append(errs, fmt.Errorf("%s: %w", p.entity, err))
+			continue
 		}
 		p.pushedFields["progress"] = true
 	}
-	return fallback, nil
+	return fallback, errors.Join(errs...)
 }
 
 func mediaForEntity(entity string) (trakt.Media, bool) {
@@ -1202,10 +1324,11 @@ func mediaForEntity(entity string) (trakt.Media, bool) {
 }
 
 func (e *Engine) pushRatings(ctx context.Context, plans []*entityPlan) error {
+	var errs []error
 	var batch []*entityPlan
-	flush := func(clear bool) error {
+	flush := func(clear bool) {
 		if len(batch) == 0 {
-			return nil
+			return
 		}
 		updates := make([]trakt.RatingUpdate, 0, len(batch))
 		for _, p := range batch {
@@ -1227,13 +1350,15 @@ func (e *Engine) pushRatings(ctx context.Context, plans []*entityPlan) error {
 				err = e.remote.SetRatings(ctx, updates)
 			}
 			if err != nil {
-				return err
+				errs = append(errs, err)
+				batch = batch[:0]
+				return
 			}
 		}
 		for _, p := range batch {
 			p.pushedFields["rating"] = true
 		}
-		return nil
+		batch = batch[:0]
 	}
 	isClear := func(op PushOp) bool {
 		return op.Op == "clear" || ratingFromFloat(op.Value) == 0
@@ -1245,16 +1370,10 @@ func (e *Engine) pushRatings(ctx context.Context, plans []*entityPlan) error {
 		}
 		batch = append(batch, p)
 		if len(batch) >= historyBatchSize {
-			if err := flush(false); err != nil {
-				return err
-			}
-			batch = batch[:0]
+			flush(false)
 		}
 	}
-	if err := flush(false); err != nil {
-		return err
-	}
-	batch = nil
+	flush(false)
 	for _, p := range plans {
 		op, ok := p.pushOp("rating")
 		if !ok || !isClear(op) {
@@ -1262,13 +1381,11 @@ func (e *Engine) pushRatings(ctx context.Context, plans []*entityPlan) error {
 		}
 		batch = append(batch, p)
 		if len(batch) >= historyBatchSize {
-			if err := flush(true); err != nil {
-				return err
-			}
-			batch = batch[:0]
+			flush(true)
 		}
 	}
-	return flush(true)
+	flush(true)
+	return errors.Join(errs...)
 }
 
 func ratingUpdateForEntity(entity string, value float64) (trakt.RatingUpdate, bool) {

@@ -127,13 +127,16 @@ type Conflict struct {
 // Decision is the pure merge result for one entity.
 //
 // Local holds the changes to apply locally, Push the operations to send to
-// Trakt, Conflict the (at most one) conflict to record, and Baseline the
-// baseline to persist after the decision is applied/pushed.
+// Trakt, Conflict the first pending conflict (or first conflict when none is
+// pending) for compatibility, Conflicts every conflict in field order
+// (watched, progress, rating; both pending and auto-resolved), and Baseline
+// the baseline to persist after the decision is applied/pushed.
 type Decision struct {
-	Local    LocalApply
-	Push     []PushOp
-	Conflict *Conflict
-	Baseline Baseline
+	Local     LocalApply
+	Push      []PushOp
+	Conflict  *Conflict
+	Conflicts []Conflict
+	Baseline  Baseline
 }
 
 // MovieEntity returns the sync entity key of a movie ("movie:<tmdb>").

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,7 @@ type fakeScrobble struct {
 }
 
 type fakeReadCounts struct {
+	accountCalls        int
 	historyPages        int
 	playbackPages       int
 	ratingsPages        int
@@ -57,10 +59,14 @@ type fakeRemote struct {
 	removeRatingsCalls  [][]trakt.RatingUpdate
 	scrobbleCalls       []fakeScrobble
 	deletePlaybackCalls []int64
+	accountCalls        int
 	historyPages        int
 	playbackPages       int
 	ratingsPages        int
 	lastActivitiesCalls int
+
+	historyReportTotalPages int
+	onAddHistory            func()
 
 	blockLastActs   chan struct{}
 	enteredLastActs chan struct{}
@@ -103,6 +109,7 @@ func cloneRatingUpdates(in []trakt.RatingUpdate) []trakt.RatingUpdate {
 func (f *fakeRemote) AccountID(ctx context.Context) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.accountCalls++
 	if f.accountErr != nil {
 		return "", f.accountErr
 	}
@@ -137,6 +144,7 @@ func (f *fakeRemote) HistorySince(ctx context.Context, page, limit int, startAt 
 	f.historyPages++
 	err := f.historyErr
 	list := append([]trakt.HistoryEvent(nil), f.history...)
+	totalOverride := f.historyReportTotalPages
 	f.mu.Unlock()
 	if err != nil {
 		return nil, 0, err
@@ -144,6 +152,9 @@ func (f *fakeRemote) HistorySince(ctx context.Context, page, limit int, startAt 
 	total := 0
 	if len(list) > 0 {
 		total = (len(list) + limit - 1) / limit
+	}
+	if totalOverride > 0 {
+		total = totalOverride
 	}
 	start := (page - 1) * limit
 	if start >= len(list) {
@@ -209,9 +220,14 @@ func (f *fakeRemote) Ratings(ctx context.Context, page, limit int) ([]trakt.Rati
 
 func (f *fakeRemote) AddHistory(ctx context.Context, h trakt.History) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.addHistoryCalls = append(f.addHistoryCalls, cloneHistory(h))
-	return f.addHistoryErr
+	err := f.addHistoryErr
+	cb := f.onAddHistory
+	f.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return err
 }
 
 func (f *fakeRemote) RemoveHistory(ctx context.Context, h trakt.History) error {
@@ -266,6 +282,26 @@ func (f *fakeRemote) setRatings(items ...trakt.RatingItem) {
 	f.mu.Unlock()
 }
 
+func (f *fakeRemote) setHistoryReportTotalPages(n int) {
+	f.mu.Lock()
+	f.historyReportTotalPages = n
+	f.mu.Unlock()
+}
+
+func (f *fakeRemote) setOnAddHistory(cb func()) {
+	f.mu.Lock()
+	f.onAddHistory = cb
+	f.mu.Unlock()
+}
+
+func (f *fakeRemote) totalCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.accountCalls + f.historyPages + f.playbackPages + f.ratingsPages + f.lastActivitiesCalls +
+		len(f.addHistoryCalls) + len(f.removeHistoryCalls) + len(f.setRatingsCalls) +
+		len(f.removeRatingsCalls) + len(f.scrobbleCalls) + len(f.deletePlaybackCalls)
+}
+
 func (f *fakeRemote) bumpLastActivities(d time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -296,6 +332,7 @@ func (f *fakeRemote) readSummary() fakeReadCounts {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return fakeReadCounts{
+		accountCalls:        f.accountCalls,
 		historyPages:        f.historyPages,
 		playbackPages:       f.playbackPages,
 		ratingsPages:        f.ratingsPages,
@@ -930,6 +967,7 @@ func TestEngineRetainsOutboxOnError(t *testing.T) {
 			env.fake.mu.Lock()
 			env.fake.addHistoryErr = nil
 			env.fake.mu.Unlock()
+			env.now = env.now.Add(time.Minute)
 			sum, err = env.run(DefaultSettings())
 			if err != nil {
 				t.Fatalf("retry RunOnce: %v", err)
@@ -1250,5 +1288,443 @@ func TestEnginePushRemovals(t *testing.T) {
 	it := env.syncItem("movie:171")
 	if it == nil || it.BaseRating != 0 || it.RemoteRating != 0 {
 		t.Fatalf("rating sync item = %+v, want cleared", it)
+	}
+}
+
+// ---- review round 1 fixes --------------------------------------------------
+
+type retryAfterTestError struct {
+	msg string
+	d   time.Duration
+}
+
+func (e *retryAfterTestError) Error() string             { return e.msg }
+func (e *retryAfterTestError) RetryAfter() time.Duration { return e.d }
+
+func TestEngineBackoffAfterFailure(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:160", 160))
+	id := ids["m:160"]
+	engEnqueue(t, env.st, "movie:160", "watched", "set", 1, 100, id)
+	t0 := env.now
+	env.fake.mu.Lock()
+	env.fake.addHistoryErr = errors.New("trakt: HTTP 429: Too Many Requests")
+	env.fake.mu.Unlock()
+
+	if _, err := env.run(DefaultSettings()); err == nil {
+		t.Fatal("RunOnce succeeded, want error")
+	}
+	if v, _ := env.st.SyncMeta("backoff_failures"); v != "1" {
+		t.Fatalf("backoff_failures = %q, want 1", v)
+	}
+	wantNext := t0.Add(time.Minute).Unix()
+	if v, _ := env.st.SyncMeta("next_retry_at"); v != strconv.FormatInt(wantNext, 10) {
+		t.Fatalf("next_retry_at = %q, want %d", v, wantNext)
+	}
+	status := env.eng.Status()
+	if status.NextRetryAt != wantNext {
+		t.Fatalf("Status().NextRetryAt = %d, want %d", status.NextRetryAt, wantNext)
+	}
+	if !strings.Contains(status.LastError, "429") {
+		t.Fatalf("Status().LastError = %q, want 429", status.LastError)
+	}
+	calls := env.fake.totalCallCount()
+
+	sum, err := env.run(DefaultSettings())
+	if !errors.Is(err, ErrBackoff) {
+		t.Fatalf("RunOnce during backoff error = %v, want ErrBackoff", err)
+	}
+	if sum != (Summary{}) {
+		t.Fatalf("summary during backoff = %+v, want zero", sum)
+	}
+	if got := env.fake.totalCallCount(); got != calls {
+		t.Fatalf("Remote calls during backoff = %d, want %d (no calls)", got, calls)
+	}
+	if v, _ := env.st.SyncMeta("backoff_failures"); v != "1" {
+		t.Fatalf("backoff_failures during backoff = %q, want 1", v)
+	}
+	if out := engOutbox(t, env.st); len(out) != 1 {
+		t.Fatalf("outbox during backoff = %+v, want retained", out)
+	}
+	if st := env.eng.Status(); st.LastError != status.LastError {
+		t.Fatalf("LastError changed during backoff: %q -> %q", status.LastError, st.LastError)
+	}
+
+	env.now = t0.Add(time.Minute - time.Second)
+	if _, err := env.run(DefaultSettings()); !errors.Is(err, ErrBackoff) {
+		t.Fatalf("RunOnce before next_retry_at error = %v, want ErrBackoff", err)
+	}
+	if got := env.fake.totalCallCount(); got != calls {
+		t.Fatalf("Remote calls before next_retry_at = %d, want %d", got, calls)
+	}
+
+	env.now = t0.Add(time.Minute)
+	env.fake.mu.Lock()
+	env.fake.addHistoryErr = nil
+	env.fake.mu.Unlock()
+	sum, err = env.run(DefaultSettings())
+	if err != nil {
+		t.Fatalf("RunOnce after next_retry_at: %v", err)
+	}
+	if sum.Pushed != 1 {
+		t.Fatalf("Pushed after backoff = %d, want 1", sum.Pushed)
+	}
+	if out := engOutbox(t, env.st); len(out) != 0 {
+		t.Fatalf("outbox after success = %+v, want empty", out)
+	}
+	for _, k := range []string{"backoff_failures", "next_retry_at", metaLastError} {
+		if v, _ := env.st.SyncMeta(k); v != "" {
+			t.Fatalf("meta %s = %q, want cleared", k, v)
+		}
+	}
+	if st := env.eng.Status(); st.NextRetryAt != 0 || st.LastError != "" || st.LastSyncAt == 0 {
+		t.Fatalf("Status() after success = %+v", st)
+	}
+}
+
+func TestEngineBackoffScheduleEscalates(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:161", 161))
+	id := ids["m:161"]
+	engEnqueue(t, env.st, "movie:161", "watched", "set", 1, 100, id)
+	env.fake.mu.Lock()
+	env.fake.addHistoryErr = errors.New("trakt: HTTP 500: boom")
+	env.fake.mu.Unlock()
+
+	delays := []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, time.Hour}
+	for i, d := range delays {
+		wantNext := env.now.Add(d).Unix()
+		if _, err := env.run(DefaultSettings()); err == nil {
+			t.Fatalf("failure %d: RunOnce succeeded, want error", i+1)
+		}
+		if v, _ := env.st.SyncMeta("backoff_failures"); v != strconv.Itoa(i+1) {
+			t.Fatalf("failure %d: backoff_failures = %q, want %d", i+1, v, i+1)
+		}
+		if v, _ := env.st.SyncMeta("next_retry_at"); v != strconv.FormatInt(wantNext, 10) {
+			t.Fatalf("failure %d: next_retry_at = %q, want %d", i+1, v, wantNext)
+		}
+		if st := env.eng.Status(); st.NextRetryAt != wantNext {
+			t.Fatalf("failure %d: Status().NextRetryAt = %d, want %d", i+1, st.NextRetryAt, wantNext)
+		}
+		env.now = time.Unix(wantNext, 0)
+	}
+}
+
+func TestEngineBackoffHonorsRetryAfter(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:162", 162))
+	id := ids["m:162"]
+	engEnqueue(t, env.st, "movie:162", "watched", "set", 1, 100, id)
+	t0 := env.now
+	env.fake.mu.Lock()
+	env.fake.addHistoryErr = &retryAfterTestError{msg: "trakt: HTTP 429: slow down", d: 7 * time.Minute}
+	env.fake.mu.Unlock()
+
+	if _, err := env.run(DefaultSettings()); err == nil {
+		t.Fatal("RunOnce succeeded, want error")
+	}
+	wantNext := t0.Add(7 * time.Minute)
+	if v, _ := env.st.SyncMeta("backoff_failures"); v != "1" {
+		t.Fatalf("backoff_failures = %q, want 1", v)
+	}
+	if v, _ := env.st.SyncMeta("next_retry_at"); v != strconv.FormatInt(wantNext.Unix(), 10) {
+		t.Fatalf("next_retry_at = %q, want %d", v, wantNext.Unix())
+	}
+	calls := env.fake.totalCallCount()
+	env.now = wantNext.Add(-time.Second)
+	if _, err := env.run(DefaultSettings()); !errors.Is(err, ErrBackoff) {
+		t.Fatalf("RunOnce before retry-after error = %v, want ErrBackoff", err)
+	}
+	if got := env.fake.totalCallCount(); got != calls {
+		t.Fatalf("Remote calls during Retry-After backoff = %d, want %d", got, calls)
+	}
+	env.now = wantNext
+	env.fake.mu.Lock()
+	env.fake.addHistoryErr = nil
+	env.fake.mu.Unlock()
+	if _, err := env.run(DefaultSettings()); err != nil {
+		t.Fatalf("RunOnce after Retry-After: %v", err)
+	}
+	if v, _ := env.st.SyncMeta("next_retry_at"); v != "" {
+		t.Fatalf("next_retry_at after success = %q, want cleared", v)
+	}
+}
+
+func TestEngineDeletePlaybackNotFoundSettlesAndPushesRatings(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:360", 360), movieItem("m:361", 361))
+	id360, id361 := ids["m:360"], ids["m:361"]
+	if err := env.st.SetProgress(id360, 50, 100); err != nil {
+		t.Fatal(err)
+	}
+	engEnqueue(t, env.st, "movie:360", "progress", "clear", 0, 100, id360)
+	engEnqueue(t, env.st, "movie:361", "rating", "set", 8, 110, id361)
+	env.fake.setPlayback(trakt.PlaybackEntry{
+		ID: 99, Type: "movie", Progress: 50, PausedAt: time.Unix(1_700_010_000, 0), MovieTMDB: 360,
+	})
+	env.fake.mu.Lock()
+	env.fake.deletePlaybackErr = &trakt.APIError{Status: 404, Body: "not found"}
+	env.fake.mu.Unlock()
+
+	sum, err := env.run(DefaultSettings())
+	if err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if sum.Pushed != 2 {
+		t.Fatalf("Pushed = %d, want 2", sum.Pushed)
+	}
+	if got := env.fake.deletedPlaybacks(); len(got) != 1 || got[0] != 99 {
+		t.Fatalf("DeletePlayback calls = %v, want [99]", got)
+	}
+	ratings := env.fake.setRatingCalls()
+	wantRatings := []trakt.RatingUpdate{{MovieTMDB: 361, Rating: 8}}
+	if len(ratings) != 1 || !reflect.DeepEqual(ratings[0], wantRatings) {
+		t.Fatalf("SetRatings calls = %+v, want [%+v]", ratings, wantRatings)
+	}
+	if out := engOutbox(t, env.st); len(out) != 0 {
+		t.Fatalf("outbox = %+v, want empty", out)
+	}
+	if w := engWatch(t, env.st, id360); w.Position != 0 {
+		t.Fatalf("local progress = %+v, want cleared", w)
+	}
+	it360 := env.syncItem("movie:360")
+	if it360 == nil || it360.BaseProgress != 0 || it360.RemoteProgress != 0 || it360.TraktID != 0 {
+		t.Fatalf("progress sync item = %+v, want cleared", it360)
+	}
+	it361 := env.syncItem("movie:361")
+	if it361 == nil || it361.BaseRating != 8 || it361.RemoteRating != 8 {
+		t.Fatalf("rating sync item = %+v, want 8/8", it361)
+	}
+	if v, _ := env.st.SyncMeta(metaLastError); v != "" {
+		t.Fatalf("last_error = %q, want empty", v)
+	}
+}
+
+func TestEngineProgressFailureDoesNotBlockRatings(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:370", 370), movieItem("m:371", 371))
+	id370, id371 := ids["m:370"], ids["m:371"]
+	if err := env.st.SetProgress(id370, 30, 100); err != nil {
+		t.Fatal(err)
+	}
+	engEnqueue(t, env.st, "movie:370", "progress", "set", 30, 100, id370)
+	engEnqueue(t, env.st, "movie:371", "rating", "set", 9, 110, id371)
+	env.fake.mu.Lock()
+	env.fake.scrobbleErr = &trakt.APIError{Status: 500, Body: "boom"}
+	env.fake.mu.Unlock()
+
+	sum, err := env.run(DefaultSettings())
+	if err == nil || !strings.Contains(err.Error(), "500") {
+		t.Fatalf("RunOnce error = %v, want 500", err)
+	}
+	if got := env.fake.scrobbles(); len(got) != 1 || got[0].media.MovieTMDB != 370 {
+		t.Fatalf("scrobbles = %+v, want one for movie 370", got)
+	}
+	ratings := env.fake.setRatingCalls()
+	wantRatings := []trakt.RatingUpdate{{MovieTMDB: 371, Rating: 9}}
+	if len(ratings) != 1 || !reflect.DeepEqual(ratings[0], wantRatings) {
+		t.Fatalf("SetRatings calls = %+v, want [%+v] (progress failure must not block ratings)", ratings, wantRatings)
+	}
+	out := engOutbox(t, env.st)
+	if len(out) != 1 || out[0].Entity != "movie:370" || out[0].Field != "progress" {
+		t.Fatalf("outbox = %+v, want only failed progress entry", out)
+	}
+	it370 := env.syncItem("movie:370")
+	if it370 == nil || it370.BaseProgress != 0 {
+		t.Fatalf("failed progress baseline advanced: %+v", it370)
+	}
+	it371 := env.syncItem("movie:371")
+	if it371 == nil || it371.BaseRating != 9 || it371.RemoteRating != 9 {
+		t.Fatalf("rating sync item = %+v, want 9/9", it371)
+	}
+	if sum.Pushed != 1 {
+		t.Fatalf("Pushed = %d, want 1 (rating only)", sum.Pushed)
+	}
+	if v, _ := env.st.SyncMeta("backoff_failures"); v != "1" {
+		t.Fatalf("backoff_failures = %q, want 1", v)
+	}
+}
+
+func TestEngineRemoteProgressDoesNotMarkWatched(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:380", 380))
+	id := ids["m:380"]
+	if err := env.st.SetProgress(id, 10, 100); err != nil {
+		t.Fatal(err)
+	}
+	env.fake.setPlayback(trakt.PlaybackEntry{
+		ID: 72, Type: "movie", Progress: 96, PausedAt: time.Unix(1_700_021_000, 0), MovieTMDB: 380,
+	})
+
+	sum, err := env.run(DefaultSettings())
+	if err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if sum.Pushed != 0 || sum.Applied != 1 {
+		t.Fatalf("summary = %+v, want Pushed=0 Applied=1", sum)
+	}
+	w := engWatch(t, env.st, id)
+	if w.Watched {
+		t.Fatalf("remote 96%% progress marked local watched: %+v", w)
+	}
+	if w.Position != 96 || w.Duration != 100 {
+		t.Fatalf("local progress = %+v, want 96/100", w)
+	}
+	if out := engOutbox(t, env.st); len(out) != 0 {
+		t.Fatalf("outbox = %+v, want empty", out)
+	}
+	it := env.syncItem("movie:380")
+	if it == nil || it.BaseProgress != 96 || it.RemoteProgress != 96 {
+		t.Fatalf("sync item = %+v, want progress 96/96", it)
+	}
+}
+
+func TestEngineOutboxKeepsNewerEditDuringPush(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:390", 390))
+	id := ids["m:390"]
+	engEnqueue(t, env.st, "movie:390", "watched", "set", 1, 100, id)
+	env.fake.setOnAddHistory(func() {
+		engEnqueue(t, env.st, "movie:390", "watched", "set", 1, 200, id)
+	})
+
+	if _, err := env.run(DefaultSettings()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	out := engOutbox(t, env.st)
+	if len(out) != 1 || out[0].ChangedAt != 200 || out[0].Op != "set" || out[0].Value != 1 {
+		t.Fatalf("outbox = %+v, want newer local edit at 200", out)
+	}
+	it := env.syncItem("movie:390")
+	if it == nil || it.BaseWatched || it.RemoteWatched {
+		t.Fatalf("sync item = %+v, want baseline not advanced to old value", it)
+	}
+	if got := env.fake.addHistories(); len(got) != 1 {
+		t.Fatalf("AddHistory calls = %d, want 1", len(got))
+	}
+
+	env.fake.setOnAddHistory(nil)
+	sum, err := env.run(DefaultSettings())
+	if err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+	if sum.Pushed != 1 {
+		t.Fatalf("second Pushed = %d, want 1", sum.Pushed)
+	}
+	if out := engOutbox(t, env.st); len(out) != 0 {
+		t.Fatalf("outbox after second run = %+v, want empty", out)
+	}
+	it = env.syncItem("movie:390")
+	if it == nil || !it.BaseWatched || !it.RemoteWatched {
+		t.Fatalf("sync item after second run = %+v, want watched", it)
+	}
+	if got := env.fake.addHistories(); len(got) != 2 {
+		t.Fatalf("AddHistory calls after second run = %d, want 2", len(got))
+	}
+}
+
+func TestEngineMultiplePendingConflictFields(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:391", 391))
+	id := ids["m:391"]
+	if err := env.st.SetProgress(id, 20, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.st.SetUserRating(id, 8); err != nil {
+		t.Fatal(err)
+	}
+	engEnqueue(t, env.st, "movie:391", "progress", "set", 20, 100, id)
+	engEnqueue(t, env.st, "movie:391", "rating", "set", 8, 110, id)
+	env.fake.setPlayback(trakt.PlaybackEntry{
+		ID: 73, Type: "movie", Progress: 40, PausedAt: time.Unix(1_700_022_000, 0), MovieTMDB: 391,
+	})
+	env.fake.setRatings(trakt.RatingItem{
+		Type: "movie", MovieTMDB: 391, Rating: 9, RatedAt: time.Unix(1_700_022_100, 0),
+	})
+	s := DefaultSettings()
+	s.Progress = ProgressAsk
+	s.Rating = RatingAsk
+
+	sum, err := env.run(s)
+	if err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if sum.Conflicts != 2 || sum.Pushed != 0 || sum.Applied != 0 {
+		t.Fatalf("summary = %+v, want Conflicts=2 Pushed=0 Applied=0", sum)
+	}
+	out := engOutbox(t, env.st)
+	if len(out) != 2 {
+		t.Fatalf("outbox = %+v, want both pending fields preserved", out)
+	}
+	pending, err := env.st.PendingConflicts()
+	if err != nil || len(pending) != 2 {
+		t.Fatalf("pending conflicts = %+v, %v; want 2", pending, err)
+	}
+	fields := map[string]int{}
+	for _, p := range pending {
+		fields[p.Field]++
+	}
+	if fields["progress"] != 1 || fields["rating"] != 1 {
+		t.Fatalf("pending fields = %v, want progress+rating", fields)
+	}
+	if pos, dur, ok := env.st.Progress(id); !ok || pos != 20 || dur != 100 {
+		t.Fatalf("local progress = %v/%v ok=%v, want unchanged 20/100", pos, dur, ok)
+	}
+	if got, err := env.st.UserRating(id); err != nil || got != 8 {
+		t.Fatalf("local rating = %d, %v; want unchanged 8", got, err)
+	}
+	it := env.syncItem("movie:391")
+	if it == nil || it.BaseProgress != 0 || it.BaseRating != 0 || it.RemoteProgress != 40 || it.RemoteRating != 9 {
+		t.Fatalf("sync item = %+v, want old baseline + pulled remote", it)
+	}
+	if n := env.fake.writeCallCount(); n != 0 {
+		t.Fatalf("remote write calls = %d, want 0", n)
+	}
+}
+
+func TestEngineHistoryPaginationIgnoresMissingTotalPages(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:1000", 1000))
+	id := ids["m:1000"]
+	if err := env.st.SetItemWatched(id, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.st.UpsertSyncItem(scrape.SyncItem{
+		Entity: "movie:1000", LocalItemID: id, Kind: "movie", TMDBID: 1000,
+		BaseWatched: true, BaseWatchedAt: 1500,
+		RemoteWatched: true, RemoteWatchedAt: 1500,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	events := make([]trakt.HistoryEvent, 0, 101)
+	for i := 0; i < 100; i++ {
+		events = append(events, trakt.HistoryEvent{Type: "movie", MovieTMDB: int64(2001 + i), PlayedAt: time.Unix(1400, 0)})
+	}
+	events = append(events, trakt.HistoryEvent{Type: "movie", MovieTMDB: 1000, PlayedAt: time.Unix(1500, 0)})
+	env.fake.setHistory(events...)
+	env.fake.setHistoryReportTotalPages(1)
+
+	sum, err := env.run(DefaultSettings())
+	if err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if sum.Pushed != 0 {
+		t.Fatalf("Pushed = %d, want 0", sum.Pushed)
+	}
+	if got := env.fake.readSummary().historyPages; got != 2 {
+		t.Fatalf("history page calls = %d, want 2", got)
+	}
+	if w := engWatch(t, env.st, id); !w.Watched {
+		t.Fatalf("local watched cleared by premature pagination stop: %+v", w)
+	}
+	it := env.syncItem("movie:1000")
+	if it == nil || !it.BaseWatched || !it.RemoteWatched || it.BaseWatchedAt != 1500 {
+		t.Fatalf("sync item = %+v, want watched baseline preserved", it)
+	}
+	if out := engOutbox(t, env.st); len(out) != 0 {
+		t.Fatalf("outbox = %+v, want empty", out)
+	}
+	if n := env.fake.writeCallCount(); n != 0 {
+		t.Fatalf("remote write calls = %d, want 0", n)
 	}
 }

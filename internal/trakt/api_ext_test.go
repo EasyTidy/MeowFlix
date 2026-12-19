@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -321,4 +322,63 @@ func decodeJSON(t *testing.T, raw string) any {
 		t.Fatalf("decode expected JSON: %v", err)
 	}
 	return v
+}
+
+func TestAPIErrorRetryAfterAndStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "120")
+		w.WriteHeader(http.StatusTooManyRequests)
+		w.Write([]byte(`{"error":"rate limited"}`))
+	}))
+	defer srv.Close()
+	c := newTestClient(srv.URL)
+	_, err := c.LastActivities(context.Background())
+	if err == nil {
+		t.Fatal("LastActivities succeeded, want 429 error")
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("error = %T %v, want *APIError", err, err)
+	}
+	if apiErr.Status != 429 || apiErr.StatusCode() != 429 {
+		t.Fatalf("Status = %d / %d, want 429", apiErr.Status, apiErr.StatusCode())
+	}
+	if apiErr.RetryAfter() != 120*time.Second {
+		t.Fatalf("RetryAfter = %v, want 2m", apiErr.RetryAfter())
+	}
+	if !strings.Contains(apiErr.Error(), "HTTP 429") {
+		t.Fatalf("Error() = %q, want HTTP 429", apiErr.Error())
+	}
+}
+
+func TestDeletePlaybackNotFoundAPIError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`{"error":"not found"}`))
+	}))
+	defer srv.Close()
+	c := newTestClient(srv.URL)
+	err := c.DeletePlayback(context.Background(), 99)
+	if err == nil {
+		t.Fatal("DeletePlayback(99) succeeded, want 404 error")
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != 404 {
+		t.Fatalf("DeletePlayback error = %v, want *APIError status 404", err)
+	}
+}
+
+func TestPageCountMissingHeaderReturnsZero(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+	c := newTestClient(srv.URL)
+	_, totalPages, err := c.HistorySince(context.Background(), 1, 100, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if totalPages != 0 {
+		t.Fatalf("totalPages without header = %d, want 0", totalPages)
+	}
 }
