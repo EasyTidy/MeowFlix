@@ -1126,6 +1126,295 @@ func TestStoreRandomItem(t *testing.T) {
 	}
 }
 
+// createV16DB builds an index with the schema-16 play_history table (no
+// watched/watched_at columns) and two movies: A finished, B in progress.
+func createV16DB(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "v16.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE libraries (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			root TEXT NOT NULL UNIQUE,
+			kind TEXT NOT NULL DEFAULT 'auto',
+			name TEXT NOT NULL DEFAULT '',
+			enabled INTEGER NOT NULL DEFAULT 1,
+			created_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE items (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			library_id INTEGER NOT NULL,
+			key TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			title TEXT NOT NULL,
+			year INTEGER NOT NULL DEFAULT 0,
+			end_year INTEGER NOT NULL DEFAULT 0,
+			status TEXT NOT NULL DEFAULT '',
+			season INTEGER NOT NULL DEFAULT 0,
+			episode INTEGER NOT NULL DEFAULT 0,
+			series_key TEXT NOT NULL DEFAULT '',
+			paths TEXT NOT NULL DEFAULT '[]',
+			tmdb_id INTEGER NOT NULL DEFAULT 0,
+			overview TEXT NOT NULL DEFAULT '',
+			poster TEXT NOT NULL DEFAULT '',
+			backdrop TEXT NOT NULL DEFAULT '',
+			logo TEXT NOT NULL DEFAULT '',
+			certification TEXT NOT NULL DEFAULT '',
+			rating REAL NOT NULL DEFAULT 0,
+			runtime INTEGER NOT NULL DEFAULT 0,
+			genres TEXT NOT NULL DEFAULT '[]',
+			people TEXT NOT NULL DEFAULT '[]',
+			match_state TEXT NOT NULL DEFAULT 'unmatched',
+			match_score REAL NOT NULL DEFAULT 0,
+			updated_at INTEGER NOT NULL,
+			created_at INTEGER NOT NULL DEFAULT 0,
+			collection_id INTEGER NOT NULL DEFAULT 0,
+			collection_name TEXT NOT NULL DEFAULT '',
+			collection_poster TEXT NOT NULL DEFAULT '',
+			collection_backdrop TEXT NOT NULL DEFAULT '',
+			collection_checked INTEGER NOT NULL DEFAULT 0,
+			favorite INTEGER NOT NULL DEFAULT 0,
+			UNIQUE (library_id, key)
+		)`,
+		`CREATE TABLE play_history (
+			item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+			position REAL NOT NULL DEFAULT 0,
+			duration REAL NOT NULL DEFAULT 0,
+			updated_at INTEGER NOT NULL
+		)`,
+		`INSERT INTO libraries (id, root, kind, name, enabled, created_at) VALUES (1, '/media/movies', 'movies', 'movies', 1, 1700000000)`,
+		`INSERT INTO items (id, library_id, key, kind, title, updated_at) VALUES (1, 1, 'm:a', 'movie', 'A', 1700000000)`,
+		`INSERT INTO items (id, library_id, key, kind, title, updated_at) VALUES (2, 1, 'm:b', 'movie', 'B', 1700000000)`,
+		`INSERT INTO play_history (item_id, position, duration, updated_at) VALUES (1, 100, 100, 1700000100)`,
+		`INSERT INTO play_history (item_id, position, duration, updated_at) VALUES (2, 40, 100, 1700000200)`,
+		`PRAGMA user_version=16`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			_ = db.Close()
+			t.Fatalf("build v16 schema: %v", err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestSchemaV16ToV17MigratesWatched(t *testing.T) {
+	st, err := Open(createV16DB(t))
+	if err != nil {
+		t.Fatalf("open v16 index: %v", err)
+	}
+	defer st.Close()
+
+	var version int
+	if err := st.DB().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 17 {
+		t.Fatalf("user_version = %d, want 17", version)
+	}
+
+	info, err := st.ProgressBatch([]int64{1, 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := info[1]
+	if !a.Watched || !a.Played() || a.WatchedAt != 1700000100 || a.Position != 0 || a.Duration != 100 {
+		t.Fatalf("finished movie A = %+v, want watched at updated_at with position 0", a)
+	}
+	b := info[2]
+	if b.Watched || b.Played() || b.WatchedAt != 0 || b.Position != 40 || b.Duration != 100 {
+		t.Fatalf("unfinished movie B = %+v, want unwatched with position 40", b)
+	}
+	if pos, dur, ok := st.Progress(1); !ok || pos != 0 || dur != 100 {
+		t.Fatalf("Progress(A) = %v/%v ok=%v, want 0/100 true", pos, dur, ok)
+	}
+	if pos, dur, ok := st.Progress(2); !ok || pos != 40 || dur != 100 {
+		t.Fatalf("Progress(B) = %v/%v ok=%v, want 40/100 true", pos, dur, ok)
+	}
+}
+
+func TestSetProgressMarksWatchedAtThreshold(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/movies", "movies")
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:movie", Kind: KindMovie, Title: "Movie", Runtime: 100},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	it, err := st.ItemByKey(KindMovie, "m:movie")
+	if err != nil || it == nil {
+		t.Fatalf("movie = %+v (%v)", it, err)
+	}
+
+	if err := st.SetProgress(it.ID, 94, 100); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := st.ProgressBatch([]int64{it.ID})
+	w := info[it.ID]
+	if w.Watched || w.Played() || w.Position != 94 || w.Duration != 100 {
+		t.Fatalf("94%% progress = %+v, want unwatched position 94", w)
+	}
+	if cont, _, _ := st.ContinuePage(lib.ID, 0, 10); len(cont) != 1 {
+		t.Fatalf("94%% not in continue watching: %+v", cont)
+	}
+
+	if err := st.SetProgress(it.ID, 95, 100); err != nil {
+		t.Fatal(err)
+	}
+	info, _ = st.ProgressBatch([]int64{it.ID})
+	w = info[it.ID]
+	if !w.Watched || !w.Played() || w.WatchedAt <= 0 || w.Position != 0 || w.Duration != 100 {
+		t.Fatalf("95%% progress = %+v, want watched with position 0 and duration 100", w)
+	}
+	if cont, _, _ := st.ContinuePage(lib.ID, 0, 10); len(cont) != 0 {
+		t.Fatalf("finished movie still in continue watching: %+v", cont)
+	}
+}
+
+func TestRewatchKeepsWatchedAndProgress(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/movies", "movies")
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:rewatch", Kind: KindMovie, Title: "Rewatch", Runtime: 100},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	it, _ := st.ItemByKey(KindMovie, "m:rewatch")
+
+	if err := st.SetProgress(it.ID, 100, 100); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := st.ProgressBatch([]int64{it.ID})
+	if !info[it.ID].Watched || info[it.ID].WatchedAt <= 0 {
+		t.Fatalf("finished movie = %+v, want watched", info[it.ID])
+	}
+	watchedAt := info[it.ID].WatchedAt
+
+	if err := st.SetProgress(it.ID, 30, 100); err != nil {
+		t.Fatal(err)
+	}
+	info, _ = st.ProgressBatch([]int64{it.ID})
+	w := info[it.ID]
+	if !w.Watched || !w.Played() || w.Position != 30 || w.Duration != 100 || w.WatchedAt != watchedAt {
+		t.Fatalf("rewatch progress = %+v, want watched with position 30 and original watched_at %d", w, watchedAt)
+	}
+	cont, total, err := st.ContinuePage(lib.ID, 0, 10)
+	if err != nil || total != 1 || len(cont) != 1 || cont[0].ID != it.ID || cont[0].Position != 30 {
+		t.Fatalf("continue watching = %+v total=%d err=%v, want rewatch item at 30", cont, total, err)
+	}
+
+	if err := st.SetItemWatched(it.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	info, _ = st.ProgressBatch([]int64{it.ID})
+	w = info[it.ID]
+	if w.Watched || w.Played() || w.Position != 0 || w.Duration != 0 {
+		t.Fatalf("unwatched item = %+v, want watched=false and progress cleared", w)
+	}
+	if cont, _, _ := st.ContinuePage(lib.ID, 0, 10); len(cont) != 0 {
+		t.Fatalf("unwatched item still in continue watching: %+v", cont)
+	}
+}
+
+func TestSetItemWatchedDoesNotUseFullPosition(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/mixed", "auto")
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:movie", Kind: KindMovie, Title: "Movie", Runtime: 100},
+		{Key: "s:show", Kind: KindSeries, Title: "Show", SeriesKey: "s:show"},
+		{Key: "e:1", Kind: KindEpisode, Title: "E1", SeriesKey: "s:show", Season: 1, Episode: 1, Runtime: 40},
+		{Key: "e:2", Kind: KindEpisode, Title: "E2", SeriesKey: "s:show", Season: 1, Episode: 2, Runtime: 40},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movie, _ := st.ItemByKey(KindMovie, "m:movie")
+	if err := st.SetItemWatched(movie.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := st.ProgressBatch([]int64{movie.ID})
+	w := info[movie.ID]
+	if !w.Watched || !w.Played() || w.Position != 0 || w.WatchedAt <= 0 || w.Duration != 6000 {
+		t.Fatalf("watched movie = %+v, want watched with position 0 and runtime duration", w)
+	}
+	if cont, _, _ := st.ContinuePage(lib.ID, 0, 10); len(cont) != 0 {
+		t.Fatalf("manually watched movie in continue watching: %+v", cont)
+	}
+
+	if err := st.SetSeriesWatched(lib.ID, "s:show", true); err != nil {
+		t.Fatal(err)
+	}
+	eps, _, _ := st.ListItems(Query{Kind: KindEpisode, SeriesKey: "s:show", Sort: SortSeasonEp})
+	if len(eps) != 2 {
+		t.Fatalf("episodes = %d, want 2", len(eps))
+	}
+	info, _ = st.ProgressBatch([]int64{eps[0].ID, eps[1].ID})
+	for _, ep := range eps {
+		w := info[ep.ID]
+		if !w.Watched || !w.Played() || w.Position != 0 || w.WatchedAt <= 0 || w.Duration != 2400 {
+			t.Fatalf("series episode %d = %+v, want watched with position 0", ep.ID, w)
+		}
+	}
+	if cont, _, _ := st.ContinuePage(lib.ID, 0, 10); len(cont) != 0 {
+		t.Fatalf("watched series episodes in continue watching: %+v", cont)
+	}
+
+	// Rewatch progress on a watched episode; marking the series watched again
+	// upserts the existing rows and clears that position.
+	if err := st.SetProgress(eps[0].ID, 30, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSeriesWatched(lib.ID, "s:show", true); err != nil {
+		t.Fatal(err)
+	}
+	info, _ = st.ProgressBatch([]int64{eps[0].ID})
+	if w := info[eps[0].ID]; !w.Watched || w.Position != 0 {
+		t.Fatalf("re-marked series episode = %+v, want watched with position 0", w)
+	}
+	// Rewatch progress, then ClearProgress keeps watched.
+	if err := st.SetProgress(eps[0].ID, 30, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClearProgress(eps[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	info, _ = st.ProgressBatch([]int64{eps[0].ID})
+	w = info[eps[0].ID]
+	if !w.Watched || !w.Played() || w.Position != 0 || w.Duration != 0 {
+		t.Fatalf("ClearProgress on watched episode = %+v, want watched kept and progress cleared", w)
+	}
+	if cont, _, _ := st.ContinuePage(lib.ID, 0, 10); len(cont) != 0 {
+		t.Fatalf("cleared rewatch progress still in continue watching: %+v", cont)
+	}
+
+	// Unwatching the series clears both watched and progress on every episode.
+	if err := st.SetSeriesWatched(lib.ID, "s:show", false); err != nil {
+		t.Fatal(err)
+	}
+	info, _ = st.ProgressBatch([]int64{eps[0].ID, eps[1].ID})
+	for _, ep := range eps {
+		if w := info[ep.ID]; w.Watched || w.Played() || w.Position != 0 || w.Duration != 0 {
+			t.Fatalf("unwatched episode %d = %+v", ep.ID, w)
+		}
+	}
+}
+
 func titles(items []Item) []string {
 	out := make([]string, len(items))
 	for i := range items {

@@ -1419,8 +1419,8 @@ func (d *Daemon) LocalPlaystate(command string, position float64) error {
 	return err
 }
 
-// LocalWatched implements ui.Backend: mark a movie/episode watched (100%
-// progress) or clear its progress; a series marks all its episodes.
+// LocalWatched implements ui.Backend: mark a movie/episode watched (clearing
+// in-progress position) or unwatched; a series marks all its episodes.
 func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 	st := d.local.Load()
 	if st == nil {

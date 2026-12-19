@@ -133,16 +133,20 @@ const CollectionManualBase int64 = 1 << 40
 // IsManualCollection reports whether id refers to a user-made collection.
 func IsManualCollection(id int64) bool { return id >= CollectionManualBase }
 
-// WatchInfo is the saved local playback progress of an item.
+// WatchInfo is the saved local watch state and playback progress of an item.
+// Watched and progress are independent: a watched item can carry rewatch
+// progress (0 < Position < 95% of Duration).
 type WatchInfo struct {
-	Position float64 `json:"position"`
-	Duration float64 `json:"duration"`
+	Position  float64 `json:"position"`
+	Duration  float64 `json:"duration"`
+	Watched   bool    `json:"watched,omitempty"`
+	WatchedAt int64   `json:"watched_at,omitempty"`
 }
 
-// Played reports whether the saved progress counts as finished (the same
-// threshold the "continue watching" query uses).
+// Played reports whether the item is marked watched, regardless of any
+// rewatch progress.
 func (w WatchInfo) Played() bool {
-	return w.Duration > 0 && w.Position >= w.Duration*0.95
+	return w.Watched
 }
 
 // Person is one cast or key crew member stored with an item.

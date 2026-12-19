@@ -886,9 +886,13 @@ func (h *handler) decorateWatch(st LocalLibrary, items []localItem) []localItem 
 				if !ok {
 					continue
 				}
-				items[i].Position, items[i].Duration = w.Position, w.Duration
-				if w.Duration > 0 {
-					items[i].Progress = w.Position / w.Duration * 100
+				// Watched items with no rewatch progress (position 0) have no
+				// progress bar; rewatch progress is shown alongside the mark.
+				if w.Position > 0 && (w.Duration <= 0 || w.Position < w.Duration*0.95) {
+					items[i].Position, items[i].Duration = w.Position, w.Duration
+					if w.Duration > 0 {
+						items[i].Progress = w.Position / w.Duration * 100
+					}
 				}
 				items[i].Played = w.Played()
 			}
@@ -1053,10 +1057,12 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	}
 	switch it.Kind {
 	case scrape.KindMovie, scrape.KindEpisode:
-		if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 {
-			d.Played = dur > 0 && pos >= dur*0.95
-			if !d.Played {
-				d.Position, d.Duration = pos, dur
+		if m, err := st.ProgressBatch([]int64{it.ID}); err == nil {
+			if w, ok := m[it.ID]; ok {
+				d.Played = w.Played()
+				if w.Position > 0 && (w.Duration <= 0 || w.Position < w.Duration*0.95) {
+					d.Position, d.Duration = w.Position, w.Duration
+				}
 			}
 		}
 	case scrape.KindSeries:

@@ -18,7 +18,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 16
+const schemaVersion = 17
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -74,6 +74,8 @@ CREATE TABLE IF NOT EXISTS play_history (
 	item_id    INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
 	position   REAL NOT NULL DEFAULT 0,
 	duration   REAL NOT NULL DEFAULT 0,
+	watched    INTEGER NOT NULL DEFAULT 0,
+	watched_at INTEGER NOT NULL DEFAULT 0,
 	updated_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS emby_servers (
@@ -381,6 +383,22 @@ func Open(path string) (*Store, error) {
 	} else if _, err := db.Exec(`UPDATE emby_servers SET name_auto=1 WHERE name='' OR name=address`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("scrape: migrate emby server auto names: %w", err)
+	}
+	// v17: watched state is stored separately from playback progress so a
+	// rewatch can keep watched=1 while carrying progress again.
+	for _, stmt := range []string{
+		`ALTER TABLE play_history ADD COLUMN watched INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE play_history ADD COLUMN watched_at INTEGER NOT NULL DEFAULT 0`,
+	} {
+		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			db.Close()
+			return nil, fmt.Errorf("scrape: migrate play_history: %w", err)
+		}
+	}
+	if _, err := db.Exec(`UPDATE play_history SET watched=1, watched_at=updated_at, position=0
+		WHERE duration > 0 AND position >= duration * 0.95`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("scrape: migrate watched state: %w", err)
 	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
 		db.Close()
@@ -711,10 +729,11 @@ func (s *Store) MigrateRenamedItems(libraryID int64, renames map[string]string) 
 		if oldID == 0 || newID == 0 {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO play_history (item_id, position, duration, updated_at)
-			SELECT ?, position, duration, updated_at FROM play_history WHERE item_id = ?
+		if _, err := tx.Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
+			SELECT ?, position, duration, watched, watched_at, updated_at FROM play_history WHERE item_id = ?
 			ON CONFLICT(item_id) DO UPDATE SET position = excluded.position,
-				duration = excluded.duration, updated_at = excluded.updated_at`, newID, oldID); err != nil {
+				duration = excluded.duration, watched = excluded.watched,
+				watched_at = excluded.watched_at, updated_at = excluded.updated_at`, newID, oldID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM play_history WHERE item_id = ?`, oldID); err != nil {
@@ -832,21 +851,20 @@ func queryWhere(q Query) (string, []any) {
 	// the episodes that share the series key.
 	const (
 		ownStarted = `EXISTS (SELECT 1 FROM play_history ph
-			WHERE ph.item_id = items.id AND ph.position > 0)`
+			WHERE ph.item_id = items.id AND (ph.watched = 1 OR ph.position > 0))`
 		ownProgress = `EXISTS (SELECT 1 FROM play_history ph
 			WHERE ph.item_id = items.id AND ph.position > 0
 			AND (ph.duration <= 0 OR ph.position < ph.duration * 0.95))`
 		ownPlayed = `EXISTS (SELECT 1 FROM play_history ph
-			WHERE ph.item_id = items.id AND ph.duration > 0
-			AND ph.position >= ph.duration * 0.95)`
+			WHERE ph.item_id = items.id AND ph.watched = 1)`
 		epStarted = `EXISTS (SELECT 1 FROM items e
 			JOIN play_history ph ON ph.item_id = e.id
 			WHERE e.kind = 'episode' AND e.series_key = items.series_key
-			AND ph.position > 0)`
+			AND (ph.watched = 1 OR ph.position > 0))`
 		epUnfinished = `EXISTS (SELECT 1 FROM items e
 			LEFT JOIN play_history ph ON ph.item_id = e.id
 			WHERE e.kind = 'episode' AND e.series_key = items.series_key
-			AND (ph.item_id IS NULL OR NOT (ph.duration > 0 AND ph.position >= ph.duration * 0.95)))`
+			AND (ph.item_id IS NULL OR ph.watched = 0))`
 		epExists = `EXISTS (SELECT 1 FROM items e
 			WHERE e.kind = 'episode' AND e.series_key = items.series_key)`
 	)
@@ -1659,13 +1677,26 @@ func (s *Store) RandomFeatured(limit int) ([]Item, error) {
 	return out, rows.Err()
 }
 
-// SetProgress records local playback progress for an episode or movie.
+// SetProgress records local playback progress for an episode or movie. Reaching
+// 95% marks the item watched and clears the in-progress position while keeping
+// its duration; progress below that leaves the watched flag untouched so a
+// rewatch of an already watched item still reports progress.
 func (s *Store) SetProgress(itemID int64, position, duration float64) error {
+	now := time.Now().Unix()
+	if duration > 0 && position >= duration*0.95 {
+		_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
+			VALUES (?, 0, ?, 1, ?, ?)
+			ON CONFLICT(item_id) DO UPDATE SET position = 0,
+				duration = excluded.duration, watched = 1,
+				watched_at = excluded.watched_at, updated_at = excluded.updated_at`,
+			itemID, duration, now, now)
+		return err
+	}
 	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, updated_at)
 		VALUES (?, ?, ?, ?)
 		ON CONFLICT(item_id) DO UPDATE SET position = excluded.position,
 			duration = excluded.duration, updated_at = excluded.updated_at`,
-		itemID, position, duration, time.Now().Unix())
+		itemID, position, duration, now)
 	return err
 }
 
@@ -1781,7 +1812,7 @@ func (s *Store) ProgressBatch(itemIDs []int64) (map[int64]WatchInfo, error) {
 	if len(itemIDs) == 0 {
 		return out, nil
 	}
-	q := `SELECT item_id, position, duration FROM play_history WHERE item_id IN (` +
+	q := `SELECT item_id, position, duration, watched, watched_at FROM play_history WHERE item_id IN (` +
 		strings.Repeat("?,", len(itemIDs)-1) + `?)`
 	args := make([]any, len(itemIDs))
 	for i, id := range itemIDs {
@@ -1794,10 +1825,12 @@ func (s *Store) ProgressBatch(itemIDs []int64) (map[int64]WatchInfo, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
+		var watched int
 		var w WatchInfo
-		if err := rows.Scan(&id, &w.Position, &w.Duration); err != nil {
+		if err := rows.Scan(&id, &w.Position, &w.Duration, &watched, &w.WatchedAt); err != nil {
 			return nil, err
 		}
+		w.Watched = watched != 0
 		out[id] = w
 	}
 	return out, rows.Err()
@@ -1811,7 +1844,7 @@ func (s *Store) SeriesPlayed(libraryID int64, seriesKeys []string) (map[string]b
 		return out, nil
 	}
 	q := `SELECT e.series_key, COUNT(*),
-		SUM(CASE WHEN h.position > 0 AND h.duration > 0 AND h.position >= h.duration * 0.95 THEN 1 ELSE 0 END)
+		SUM(CASE WHEN h.watched = 1 THEN 1 ELSE 0 END)
 		FROM items e LEFT JOIN play_history h ON h.item_id = e.id
 		WHERE e.kind = 'episode' AND e.library_id = ? AND e.series_key IN (` +
 		strings.Repeat("?,", len(seriesKeys)-1) + `?)
@@ -1837,12 +1870,14 @@ func (s *Store) SeriesPlayed(libraryID int64, seriesKeys []string) (map[string]b
 	return out, rows.Err()
 }
 
-// SetItemWatched marks a movie or episode as watched (100% progress, so it
-// leaves "continue watching") or clears its progress.
+// SetItemWatched marks a movie or episode as watched (clearing any in-progress
+// position) or clears both its watched flag and its progress.
 func (s *Store) SetItemWatched(itemID int64, watched bool) error {
 	if !watched {
-		return s.ClearProgress(itemID)
+		_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID)
+		return err
 	}
+	now := time.Now().Unix()
 	dur := 0.0
 	if _, d, ok := s.Progress(itemID); ok && d > 0 {
 		dur = d
@@ -1855,11 +1890,17 @@ func (s *Store) SetItemWatched(itemID int64, watched bool) error {
 	if dur <= 0 {
 		dur = 1
 	}
-	return s.SetProgress(itemID, dur, dur)
+	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
+		VALUES (?, 0, ?, 1, ?, ?)
+		ON CONFLICT(item_id) DO UPDATE SET position = 0,
+			duration = excluded.duration, watched = 1,
+			watched_at = excluded.watched_at, updated_at = excluded.updated_at`,
+		itemID, dur, now, now)
+	return err
 }
 
-// SetSeriesWatched marks every episode of a series watched or clears all of
-// their progress.
+// SetSeriesWatched marks every episode of a series watched (clearing any
+// in-progress position) or clears both watched and progress on every episode.
 func (s *Store) SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error {
 	if !watched {
 		_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id IN
@@ -1867,14 +1908,15 @@ func (s *Store) SetSeriesWatched(libraryID int64, seriesKey string, watched bool
 			libraryID, seriesKey)
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, updated_at)
-		SELECT id,
-			CASE WHEN runtime > 0 THEN runtime * 60.0 ELSE 1 END,
-			CASE WHEN runtime > 0 THEN runtime * 60.0 ELSE 1 END, ?
+	now := time.Now().Unix()
+	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
+		SELECT id, 0,
+			CASE WHEN runtime > 0 THEN runtime * 60.0 ELSE 1 END, 1, ?, ?
 		FROM items WHERE kind = 'episode' AND library_id = ? AND series_key = ?
-		ON CONFLICT(item_id) DO UPDATE SET position = excluded.position,
-			duration = excluded.duration, updated_at = excluded.updated_at`,
-		time.Now().Unix(), libraryID, seriesKey)
+		ON CONFLICT(item_id) DO UPDATE SET position = 0,
+			duration = CASE WHEN duration > 0 THEN duration ELSE excluded.duration END,
+			watched = 1, watched_at = excluded.watched_at, updated_at = excluded.updated_at`,
+		now, now, libraryID, seriesKey)
 	return err
 }
 
@@ -2197,9 +2239,13 @@ func (s *Store) SetItemCollection(id, collectionID int64, name, poster, backdrop
 	return err
 }
 
-// ClearProgress forgets local playback progress for an item.
+// ClearProgress forgets local playback progress for an item without clearing a
+// watched mark; rows that are neither watched nor in progress are dropped.
 func (s *Store) ClearProgress(itemID int64) error {
-	_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID)
+	if _, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ? AND watched = 0`, itemID); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE play_history SET position = 0, duration = 0 WHERE item_id = ?`, itemID)
 	return err
 }
 

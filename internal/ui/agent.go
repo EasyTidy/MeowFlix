@@ -339,10 +339,9 @@ func (h *handler) agentItem(w http.ResponseWriter, r *http.Request) {
 			writeAgentErr(w, http.StatusNotFound, "not_found", "no such item")
 			return
 		}
-		pos, dur, ok := st.Progress(it.ID)
 		w2 := scrape.WatchInfo{}
-		if ok {
-			w2 = scrape.WatchInfo{Position: pos, Duration: dur}
+		if m, err := st.ProgressBatch([]int64{it.ID}); err == nil {
+			w2 = m[it.ID]
 		}
 		writeJSON(w, http.StatusOK, localToAgent(*it, w2, "full"))
 	case "emby":
