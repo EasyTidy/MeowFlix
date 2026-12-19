@@ -541,6 +541,13 @@ func (e *Engine) Preview(ctx context.Context, s Settings) (*Preview, error) {
 			}
 		}
 	}
+	if normalizeBackfillPolicy(s) != BackfillOff {
+		bs, be, err := e.previewBackfill(hist)
+		if err != nil {
+			return nil, err
+		}
+		pv.BackfillSeries, pv.BackfillEpisodes = bs, be
+	}
 	return pv, nil
 }
 
@@ -1072,6 +1079,18 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 		}
 	}
 
+	var backfillEvents []int64
+	for _, p := range plans {
+		if p.baseWatched && p.it != nil && p.it.Kind == "episode" {
+			backfillEvents = append(backfillEvents, p.ids...)
+		}
+	}
+	if len(backfillEvents) > 0 {
+		if err := e.handleBackfillEvents(ctx, s, backfillEvents, nil); err != nil {
+			return err
+		}
+	}
+
 	if err := e.store.SetSyncMeta(metaFirstSyncDone, "1"); err != nil {
 		return err
 	}
@@ -1578,6 +1597,7 @@ func (e *Engine) round(ctx context.Context, s Settings, histCh, pbCh, ratCh bool
 	}
 
 	var plans []*entityPlan
+	var backfillEvents []int64
 	for _, entity := range entities {
 		it := itemMap[entity]
 		obEntries := outboxByEntity[entity]
@@ -1610,6 +1630,14 @@ func (e *Engine) round(ctx context.Context, s Settings, histCh, pbCh, ratCh bool
 			Rating: it.RemoteRating, RatedAt: it.RemoteRatedAt,
 		}
 		dec := Merge(entity, oldBase, remote, obEntries, s)
+		// Episodes marked local-only (series backfill) never existed on Trakt;
+		// their absence must not clear the local watched state (design §6.3/§9.2).
+		if it.LocalOnlyWatched && dec.Local.Watched != nil && !*dec.Local.Watched && !hasWatchedOutbox(obEntries) {
+			dec.Local.Watched = nil
+			dec.Local.WatchedAt = 0
+			dec.Baseline.Watched = oldBase.Watched
+			dec.Baseline.WatchedAt = oldBase.WatchedAt
+		}
 		p := &entityPlan{
 			entity: entity, item: it, original: original, dirty: dirty[entity],
 			oldBase: oldBase, dec: dec, localIDs: ids, outbox: obEntries,
@@ -1632,6 +1660,34 @@ func (e *Engine) round(ctx context.Context, s Settings, histCh, pbCh, ratCh bool
 		}
 		if active != "" && active == entity && hasProgressLocal(dec.Local) && !hasPushField(dec.Push, "progress") {
 			p.deferredProgress = true
+		}
+		if it.Kind == "episode" {
+			detect := false
+			if dec.Local.Watched != nil && *dec.Local.Watched {
+				allWatched := true
+				for _, id := range ids {
+					w, werr := e.store.WatchedState(id)
+					if werr != nil {
+						return sum, werr
+					}
+					if !w {
+						allWatched = false
+						break
+					}
+				}
+				detect = !allWatched
+			}
+			if !detect {
+				for _, ob := range obEntries {
+					if ob.Field == "watched" && ob.Op == "set" && ob.Value != 0 {
+						detect = true
+						break
+					}
+				}
+			}
+			if detect {
+				backfillEvents = append(backfillEvents, ids...)
+			}
 		}
 		applied, err := e.applyLocal(it, ids, dec.Local, p.deferredProgress)
 		if err != nil {
@@ -1760,10 +1816,27 @@ func (e *Engine) round(ctx context.Context, s Settings, histCh, pbCh, ratCh bool
 		}
 		sum.Pushed += settledPushed
 	}
+	if len(backfillEvents) > 0 {
+		if err := e.handleBackfillEvents(ctx, s, backfillEvents, &sum); err != nil {
+			if pushErr != nil {
+				return sum, fmt.Errorf("trakt sync: %w", errors.Join(pushErr, err))
+			}
+			return sum, err
+		}
+	}
 	if pushErr != nil {
 		return sum, fmt.Errorf("trakt sync: %w", pushErr)
 	}
 	return sum, nil
+}
+
+func hasWatchedOutbox(entries []scrape.OutboxEntry) bool {
+	for _, ob := range entries {
+		if ob.Field == "watched" {
+			return true
+		}
+	}
+	return false
 }
 
 func hasProgressLocal(l LocalApply) bool {

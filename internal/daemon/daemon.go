@@ -1441,6 +1441,9 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 	if err == nil {
 		if d.syncEnabled(st) {
 			d.enqueueWatchedChange(st, it, watched, time.Now().Unix())
+			if watched {
+				d.detectBackfillOnWatched(st, itemID)
+			}
 		} else {
 			d.traktPushWatched(st, it, watched)
 		}

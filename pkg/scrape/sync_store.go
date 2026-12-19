@@ -501,7 +501,131 @@ func (s *Store) EpisodesForShowTMDB(tmdb int64) ([]Item, error) {
 	return out, rows.Err()
 }
 
+// SeriesEpisodesByKey returns the regular episodes of a series within one
+// library ordered by season and episode. Season 0 specials and episodes with
+// an invalid episode number are excluded.
+func (s *Store) SeriesEpisodesByKey(libraryID int64, seriesKey string) ([]Item, error) {
+	if seriesKey == "" {
+		return nil, nil
+	}
+	rows, err := s.db.Query(itemColumns+` e WHERE e.kind = 'episode' AND e.library_id = ? AND e.series_key = ?
+		AND e.season > 0 AND e.episode > 0
+		ORDER BY e.season, e.episode, e.id`, libraryID, seriesKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// WatchedState reports whether an item is marked watched in play_history.
+func (s *Store) WatchedState(itemID int64) (bool, error) {
+	var watched int
+	err := s.db.QueryRow(`SELECT watched FROM play_history WHERE item_id = ?`, itemID).Scan(&watched)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return watched != 0, nil
+}
+
+// SeriesInLibrary finds the series row for seriesKey in one library.
+func (s *Store) SeriesInLibrary(libraryID int64, seriesKey string) (*Item, error) {
+	if seriesKey == "" {
+		return nil, nil
+	}
+	row := s.db.QueryRow(itemColumns+` WHERE kind = 'series' AND library_id = ? AND key = ? LIMIT 1`,
+		libraryID, seriesKey)
+	it, err := scanItem(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &it, nil
+}
+
+// seriesTMDBForKey resolves the TMDB id of a series key, preferring the copy
+// in libraryID.
+func (s *Store) seriesTMDBForKey(libraryID int64, seriesKey string) (int64, error) {
+	if seriesKey == "" {
+		return 0, nil
+	}
+	var tmdb int64
+	err := s.db.QueryRow(`SELECT tmdb_id FROM items WHERE kind = 'series' AND key = ? AND tmdb_id > 0
+		ORDER BY (library_id = ?) DESC, id LIMIT 1`, seriesKey, libraryID).Scan(&tmdb)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return tmdb, nil
+}
+
+// clearLocalOnlyWatched removes the local_only_watched marker from the sync
+// item of a locally unwatched episode (design §6.3 / §9.2). A missing item or
+// unmapped series is a no-op.
+func (s *Store) clearLocalOnlyWatched(itemID int64) error {
+	it, err := s.GetItem(itemID)
+	if err != nil || it == nil || it.Kind != KindEpisode || it.SeriesKey == "" || it.Season < 0 || it.Episode <= 0 {
+		return nil
+	}
+	tmdb, err := s.seriesTMDBForKey(it.LibraryID, it.SeriesKey)
+	if err != nil || tmdb <= 0 {
+		return err
+	}
+	entity := "episode:" + strconv.FormatInt(tmdb, 10) + ":" + strconv.Itoa(it.Season) + ":" + strconv.Itoa(it.Episode)
+	_, err = s.db.Exec(`UPDATE trakt_sync_items SET local_only_watched = 0, updated_at = ?
+		WHERE entity = ? AND local_only_watched != 0`, time.Now().Unix(), entity)
+	return err
+}
+
+// clearSeriesLocalOnly clears local_only_watched markers for every episode of
+// a series within one library.
+func (s *Store) clearSeriesLocalOnly(libraryID int64, seriesKey string) error {
+	ids, err := s.itemIDs(`SELECT id FROM items WHERE kind = 'episode' AND library_id = ? AND series_key = ?`,
+		libraryID, seriesKey)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.clearLocalOnlyWatched(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ---- series backfill ----------------------------------------------------------
+
+// GetBackfill loads the backfill record for (libraryID, seriesKey); nil when
+// no record exists.
+func (s *Store) GetBackfill(libraryID int64, seriesKey string) (*BackfillRecord, error) {
+	var b BackfillRecord
+	err := s.db.QueryRow(`SELECT library_id, series_key, series_tmdb, watermark_season, watermark_episode,
+		state, updated_at FROM trakt_series_backfill WHERE library_id = ? AND series_key = ?`,
+		libraryID, seriesKey).Scan(&b.LibraryID, &b.SeriesKey, &b.SeriesTMDB, &b.WatermarkSeason, &b.WatermarkEpisode,
+		&b.State, &b.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
 
 // UpsertBackfill records or updates a series backfill candidate keyed by
 // (library_id, series_key). An empty State defaults to "pending".

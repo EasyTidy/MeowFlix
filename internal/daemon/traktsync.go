@@ -148,6 +148,24 @@ func (d *Daemon) enqueueWatchedChange(st *scrape.Store, it *scrape.Item, watched
 	}
 }
 
+// detectBackfillOnWatched runs series-backfill detection for a locally watched
+// item when two-way sync is enabled. Matched episodes are also detected by the
+// sync engine when their outbox is pushed; running it here handles local events
+// immediately and covers unmatched series, which never enter the outbox.
+func (d *Daemon) detectBackfillOnWatched(st *scrape.Store, itemID int64) {
+	if st == nil || !d.syncEnabled(st) {
+		return
+	}
+	s := d.syncSettings(st)
+	if s.SeriesBackfill == traktsync.BackfillOff {
+		return
+	}
+	if _, err := traktsync.DetectBackfill(st, itemID, s); err != nil && d.log != nil {
+		d.log.Warn("trakt sync: backfill detection failed",
+			slog.Int64("item_id", itemID), slog.String("err", err.Error()))
+	}
+}
+
 // progressSyncState tracks one item's playback session for outbox capture:
 // whether an explicit "play from start" still owes its first reset_progress,
 // and when progress was last enqueued (throttle).
@@ -187,6 +205,7 @@ func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur f
 			}
 			state.resetPending = false
 		}
+		d.detectBackfillOnWatched(st, it.ID)
 		return true
 	}
 	if dur <= 0 {

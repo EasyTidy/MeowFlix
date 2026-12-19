@@ -1963,8 +1963,10 @@ func (s *Store) SeriesPlayed(libraryID int64, seriesKeys []string) (map[string]b
 // position) or clears both its watched flag and its progress.
 func (s *Store) SetItemWatched(itemID int64, watched bool) error {
 	if !watched {
-		_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID)
-		return err
+		if _, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID); err != nil {
+			return err
+		}
+		return s.clearLocalOnlyWatched(itemID)
 	}
 	now := time.Now().Unix()
 	dur := 0.0
@@ -1992,10 +1994,12 @@ func (s *Store) SetItemWatched(itemID int64, watched bool) error {
 // in-progress position) or clears both watched and progress on every episode.
 func (s *Store) SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error {
 	if !watched {
-		_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id IN
+		if _, err := s.db.Exec(`DELETE FROM play_history WHERE item_id IN
 			(SELECT id FROM items WHERE kind = 'episode' AND library_id = ? AND series_key = ?)`,
-			libraryID, seriesKey)
-		return err
+			libraryID, seriesKey); err != nil {
+			return err
+		}
+		return s.clearSeriesLocalOnly(libraryID, seriesKey)
 	}
 	now := time.Now().Unix()
 	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)

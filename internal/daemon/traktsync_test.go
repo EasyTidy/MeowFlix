@@ -507,3 +507,22 @@ func TestSyncOwnsScrobble(t *testing.T) {
 	d.traktPushWatched(st, movie, true)
 	waitSyncPath(t, paths, "/sync/history")
 }
+
+func TestLocalWatchedTriggersSeriesBackfill(t *testing.T) {
+	d, st := newSyncTestDaemon(t)
+	byKey := seedSyncTestItems(t, st)
+	if err := d.LocalWatched(byKey["e:s:show:1:2"].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	recs, err := st.ListBackfill()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 || recs[0].SeriesKey != "s:show" || recs[0].State != "pending" ||
+		recs[0].WatermarkSeason != 1 || recs[0].WatermarkEpisode != 2 {
+		t.Fatalf("backfill records = %+v, want one pending S01E02 record", recs)
+	}
+	if info, err := st.ProgressBatch([]int64{byKey["e:s:show:1:1"].ID}); err != nil || info[byKey["e:s:show:1:1"].ID].Watched {
+		t.Fatalf("episode 1 watched state = %+v, %v; want untouched by ask policy", info, err)
+	}
+}
