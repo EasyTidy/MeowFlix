@@ -31,6 +31,11 @@ func newSyncTestDaemon(t *testing.T) (*Daemon, *scrape.Store) {
 	t.Cleanup(func() { _ = st.Close() })
 	d := &Daemon{log: slog.New(slog.NewTextHandler(io.Discard, nil)), events: ui.NewEventHub()}
 	d.local.Store(st)
+	// Tests that exercise the sync hooks run after the first merge confirmed;
+	// pre-confirmation ownership is covered explicitly by its own tests.
+	if err := st.SetSyncMeta(metaFirstSyncDone, "1"); err != nil {
+		t.Fatal(err)
+	}
 	return d, st
 }
 
@@ -513,6 +518,364 @@ func TestSyncOwnsScrobble(t *testing.T) {
 	waitSyncPath(t, paths, "/sync/history")
 }
 
+func TestSyncOwnershipRequiresConfirmedFirstSync(t *testing.T) {
+	d, st := newSyncTestDaemon(t)
+	byKey := seedSyncTestItems(t, st)
+	movie := byKey["m:movie"]
+	if err := st.SetSyncMeta(metaFirstSyncDone, "0"); err != nil {
+		t.Fatal(err)
+	}
+	paths := make(chan string, 32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case paths <- r.URL.Path:
+		default:
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	d.traktAPIBase = srv.URL
+	if err := st.SetSettings(map[string]string{
+		keyTraktClientID: "cid",
+		keyTraktAccess:   "at",
+		keyTraktExpires:  strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Enabled=true but first_sync_done=0: legacy writes still own Trakt and
+	// local hooks do not enqueue.
+	if d.syncOwnsWrites(st) {
+		t.Fatal("syncOwnsWrites true before first sync confirmation")
+	}
+	scr := d.startTraktScrobble(st, movie, 0)
+	if scr == nil {
+		t.Fatal("legacy scrobble did not start before confirmation")
+	}
+	scr.progress(30, 100)
+	waitSyncPath(t, paths, "/scrobble/start")
+	scr.finish()
+	waitSyncPath(t, paths, "/scrobble/stop")
+
+	d.traktPushWatched(st, movie, true)
+	waitSyncPath(t, paths, "/sync/history")
+	if err := d.LocalWatched(movie.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	waitSyncPath(t, paths, "/sync/history")
+	if out := syncOutbox(t, st); len(out) != 0 {
+		t.Fatalf("unconfirmed sync enqueued outbox: %+v", out)
+	}
+	if !d.saveLocalProgress(st, movie, 30, 100, &progressSyncState{}, true, time.Now()) {
+		t.Fatal("saveLocalProgress failed")
+	}
+	if out := syncOutbox(t, st); len(out) != 0 {
+		t.Fatalf("unconfirmed progress tick enqueued outbox: %+v", out)
+	}
+
+	// Confirmation switches ownership: legacy stops, hooks enqueue.
+	if err := st.SetSyncMeta(metaFirstSyncDone, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if !d.syncOwnsWrites(st) {
+		t.Fatal("syncOwnsWrites false after confirmation")
+	}
+	if scr := d.startTraktScrobble(st, movie, 0); scr != nil {
+		scr.finish()
+		t.Fatal("legacy scrobble started after confirmation")
+	}
+	d.traktPushWatched(st, movie, false)
+	select {
+	case p := <-paths:
+		t.Fatalf("legacy request after confirmation: %s", p)
+	case <-time.After(120 * time.Millisecond):
+	}
+	if err := d.LocalWatched(movie.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	requireOutbox(t, st, "movie:101", "watched", "clear", 0)
+	if d.saveLocalProgress(st, movie, 40, 100, &progressSyncState{}, true, time.Now()) &&
+		len(syncOutbox(t, st)) == 0 {
+		t.Fatal("confirmed progress tick enqueued nothing")
+	}
+	requireOutbox(t, st, "movie:101", "progress", "set", 40)
+
+	// Disabling sync (cancel) restores legacy behavior and stops enqueuing.
+	if err := st.ClearOutbox(); err != nil {
+		t.Fatal(err)
+	}
+	mustSaveSyncSettings(t, d, disabledSyncSettings())
+	if d.syncOwnsWrites(st) {
+		t.Fatal("syncOwnsWrites true with sync disabled")
+	}
+	scr = d.startTraktScrobble(st, movie, 0)
+	if scr == nil {
+		t.Fatal("legacy scrobble did not resume after disabling sync")
+	}
+	scr.finish()
+	waitSyncPath(t, paths, "/scrobble/stop")
+	if err := d.LocalWatched(movie.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	waitSyncPath(t, paths, "/sync/history")
+	if out := syncOutbox(t, st); len(out) != 0 {
+		t.Fatalf("disabled sync enqueued outbox: %+v", out)
+	}
+
+	// Re-enabling with first_sync_done reset (account reset) also restores
+	// legacy writes until a new confirmation.
+	mustSaveSyncSettings(t, d, traktsync.DefaultSettings())
+	if err := st.SetSyncMeta(metaFirstSyncDone, "0"); err != nil {
+		t.Fatal(err)
+	}
+	if d.syncOwnsWrites(st) {
+		t.Fatal("syncOwnsWrites true after first_sync_done reset")
+	}
+	scr = d.startTraktScrobble(st, movie, 0)
+	if scr == nil {
+		t.Fatal("legacy scrobble did not resume after account reset")
+	}
+	scr.finish()
+	waitSyncPath(t, paths, "/scrobble/stop")
+	if err := d.LocalWatched(movie.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	waitSyncPath(t, paths, "/sync/history/remove")
+	if out := syncOutbox(t, st); len(out) != 0 {
+		t.Fatalf("account-reset sync enqueued outbox: %+v", out)
+	}
+}
+
+func TestSyncOwnershipSwitchesOnConfirm(t *testing.T) {
+	h := newSyncSchedulerHarness(t)
+	if err := h.st.SetSyncMeta(metaFirstSyncDone, "0"); err != nil {
+		t.Fatal(err)
+	}
+	s := traktsync.DefaultSettings()
+	s.IntervalMinutes = 0
+	mustSaveSyncSettings(t, h.d, s)
+	if schedulerRunning(h.d) {
+		t.Fatal("scheduler started before first sync confirmation")
+	}
+	if err := h.d.TraktConfirmInitialSync(context.Background()); err != nil {
+		t.Fatalf("TraktConfirmInitialSync: %v", err)
+	}
+	if !h.d.syncOwnsWrites(h.st) {
+		t.Fatal("sync does not own writes after confirmation")
+	}
+	if !schedulerRunning(h.d) {
+		t.Fatal("scheduler not started after confirmation")
+	}
+	_ = waitSyncTimer(t, h) // startup trigger of the newly owned scheduler
+}
+
+func TestLocalClearProgressPushesClearKeepsWatched(t *testing.T) {
+	d, st := newSyncTestDaemon(t)
+	byKey := seedSyncTestItems(t, st)
+	movie := byKey["m:movie"]
+	if err := st.SetItemWatched(movie.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProgress(movie.ID, 30, 100); err != nil {
+		t.Fatal(err)
+	}
+	info, err := st.ProgressBatch([]int64{movie.ID})
+	if err != nil || !info[movie.ID].Watched || info[movie.ID].Position != 30 {
+		t.Fatalf("setup watched+rewatch progress = %+v, %v", info, err)
+	}
+	if err := st.SetSettings(map[string]string{keyTraktAccess: "at", "trakt.account_id": "acct-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSyncMeta("last_activities", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertSyncItem(scrape.SyncItem{
+		Entity: "movie:101", LocalItemID: movie.ID, Kind: "movie", TMDBID: 101, TraktID: 77,
+		BaseWatched: true, BaseWatchedAt: 100, RemoteWatched: true, RemoteWatchedAt: 100,
+		BaseProgress: 0, RemoteProgress: 30, RemoteProgressAt: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSyncRemote{}
+	d.traktSyncRemote = func(*scrape.Store) traktsync.Remote { return fake }
+	d.traktSyncNow = func() time.Time { return time.Unix(1_800_000_000, 0) }
+
+	if err := d.LocalClearProgress(movie.ID); err != nil {
+		t.Fatalf("LocalClearProgress: %v", err)
+	}
+	requireOutbox(t, st, "movie:101", "progress", "clear", 0)
+	info, err = st.ProgressBatch([]int64{movie.ID})
+	if err != nil || !info[movie.ID].Watched || info[movie.ID].Position != 0 || info[movie.ID].Duration != 0 {
+		t.Fatalf("after clear: local watched/rewatch = %+v, %v; want watched with no progress", info, err)
+	}
+
+	if err := d.TraktSyncRun(); err != nil {
+		t.Fatalf("TraktSyncRun: %v", err)
+	}
+	deleted := fake.deleted()
+	if len(deleted) != 1 || deleted[0] != 77 {
+		t.Fatalf("DeletePlayback calls = %v, want [77]", deleted)
+	}
+	if got := fake.removed(); len(got) != 0 {
+		t.Fatalf("RemoveHistory calls = %+v, want none", got)
+	}
+	if got := fake.added(); len(got) != 0 {
+		t.Fatalf("AddHistory calls = %+v, want none", got)
+	}
+	info, err = st.ProgressBatch([]int64{movie.ID})
+	if err != nil || !info[movie.ID].Watched || info[movie.ID].Position != 0 {
+		t.Fatalf("after sync: local watched/rewatch = %+v, %v; want still watched", info, err)
+	}
+	it, err := st.GetSyncItem("movie:101")
+	if err != nil || it == nil || !it.BaseWatched || !it.RemoteWatched || it.BaseProgress != 0 || it.RemoteProgress != 0 {
+		t.Fatalf("sync item after clear = %+v, %v; want watched preserved and progress 0", it, err)
+	}
+	if out := syncOutbox(t, st); len(out) != 0 {
+		t.Fatalf("outbox after sync = %+v, want empty", out)
+	}
+
+	// With sync disabled the clear stays local-only and still keeps watched.
+	mustSaveSyncSettings(t, d, disabledSyncSettings())
+	if err := st.SetProgress(movie.ID, 20, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.LocalClearProgress(movie.ID); err != nil {
+		t.Fatal(err)
+	}
+	if out := syncOutbox(t, st); len(out) != 0 {
+		t.Fatalf("disabled LocalClearProgress enqueued: %+v", out)
+	}
+	info, _ = st.ProgressBatch([]int64{movie.ID})
+	if !info[movie.ID].Watched || info[movie.ID].Position != 0 {
+		t.Fatalf("disabled clear changed watched/local progress: %+v", info[movie.ID])
+	}
+}
+
+func TestLocalUnwatchedDropsPendingProgressOutbox(t *testing.T) {
+	d, st := newSyncTestDaemon(t)
+	byKey := seedSyncTestItems(t, st)
+	movie := byKey["m:movie"]
+	ep1 := byKey["e:s:show:1:1"]
+	ep2 := byKey["e:s:show:1:2"]
+	now := time.Unix(1_700_000_000, 0)
+	for _, it := range []*scrape.Item{movie, ep1, ep2} {
+		if !d.saveLocalProgress(st, it, 30, 100, &progressSyncState{}, true, now) {
+			t.Fatalf("saveLocalProgress(%s) failed", it.Key)
+		}
+	}
+	for _, entity := range []string{"movie:101", "episode:202:1:1", "episode:202:1:2"} {
+		requireOutbox(t, st, entity, "progress", "set", 30)
+	}
+
+	if err := d.LocalWatched(movie.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	requireNoOutbox(t, st, "movie:101", "progress")
+	requireOutbox(t, st, "movie:101", "watched", "clear", 0)
+
+	// A series expands to its episodes: all progress outbox rows are dropped.
+	if err := d.LocalWatched(byKey["s:show"].ID, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, entity := range []string{"episode:202:1:1", "episode:202:1:2"} {
+		requireNoOutbox(t, st, entity, "progress")
+		requireOutbox(t, st, entity, "watched", "clear", 0)
+	}
+}
+
+func TestLocalProgressThresholdIdempotent(t *testing.T) {
+	d, st := newSyncTestDaemon(t)
+	byKey := seedSyncTestItems(t, st)
+	movie := byKey["m:movie"]
+	now := time.Unix(1_700_000_000, 0)
+
+	// Install a fake scheduler so requestTraktSync can be observed without a
+	// running goroutine.
+	sched := &traktSyncScheduler{trigger: make(chan struct{}, 1)}
+	d.traktSyncMu.Lock()
+	d.traktSyncSched = sched
+	d.traktSyncMu.Unlock()
+	takeTrigger := func() bool {
+		select {
+		case <-sched.trigger:
+			return true
+		default:
+			return false
+		}
+	}
+
+	state := &progressSyncState{}
+	if !d.saveLocalProgress(st, movie, 30, 100, state, true, now) {
+		t.Fatal("saveLocalProgress 30% failed")
+	}
+	requireOutbox(t, st, "movie:101", "progress", "set", 30)
+	_ = takeTrigger() // drain any early trigger
+
+	if !d.saveLocalProgress(st, movie, 95, 100, state, true, now.Add(30*time.Second)) {
+		t.Fatal("saveLocalProgress 95% failed")
+	}
+	requireNoOutbox(t, st, "movie:101", "progress")
+	watched := requireOutbox(t, st, "movie:101", "watched", "set", 1)
+	if !takeTrigger() {
+		t.Fatal("95% transition did not request a sync")
+	}
+
+	// Pin watched_at/updated_at to sentinel values so we can detect rewrites.
+	if _, err := st.DB().Exec(`UPDATE play_history SET watched_at=12345, updated_at=67890 WHERE item_id=?`, movie.ID); err != nil {
+		t.Fatal(err)
+	}
+	for i, pos := range []float64{96, 97, 100} {
+		if !d.saveLocalProgress(st, movie, pos, 100, state, true, now.Add(time.Duration(60+i*3)*time.Second)) {
+			t.Fatalf("repeated threshold save %v failed", pos)
+		}
+		if takeTrigger() {
+			t.Fatalf("repeated threshold save %v (%d) requested a sync", pos, i)
+		}
+	}
+	info, err := st.ProgressBatch([]int64{movie.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := info[movie.ID]
+	if !w.Watched || w.Position != 0 || w.WatchedAt != 12345 {
+		t.Fatalf("repeated >=95%% save refreshed watched state: %+v, want watched_at 12345", w)
+	}
+	var updatedAt int64
+	if err := st.DB().QueryRow(`SELECT updated_at FROM play_history WHERE item_id=?`, movie.ID).Scan(&updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if updatedAt != 67890 {
+		t.Fatalf("repeated >=95%% save refreshed updated_at = %d, want 67890", updatedAt)
+	}
+	after := syncOutbox(t, st)
+	got, ok := after["movie:101|watched"]
+	if !ok || len(after) != 1 || got.ChangedAt != watched.ChangedAt {
+		t.Fatalf("repeated >=95%% saves changed outbox: %+v, want single watched row at %d", after, watched.ChangedAt)
+	}
+
+	// Enqueue failure must not delete the pending progress outbox.
+	ep := byKey["e:s:show:1:1"]
+	epState := &progressSyncState{}
+	now2 := now.Add(2 * time.Hour)
+	if !d.saveLocalProgress(st, ep, 40, 100, epState, true, now2) {
+		t.Fatal("saveLocalProgress ep 40% failed")
+	}
+	requireOutbox(t, st, "episode:202:1:1", "progress", "set", 40)
+	if _, err := st.DB().Exec(`CREATE TRIGGER fail_watched_outbox BEFORE INSERT ON trakt_outbox
+		WHEN NEW.field = 'watched' BEGIN SELECT RAISE(ABORT, 'outbox failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if !d.saveLocalProgress(st, ep, 96, 100, epState, true, now2.Add(30*time.Second)) {
+		t.Fatal("saveLocalProgress ep 96% failed after trigger")
+	}
+	requireNoOutbox(t, st, "episode:202:1:1", "watched")
+	requireOutbox(t, st, "episode:202:1:1", "progress", "set", 40)
+	if info, err := st.ProgressBatch([]int64{ep.ID}); err != nil || !info[ep.ID].Watched {
+		t.Fatalf("local watched not set after threshold: %+v, %v", info, err)
+	}
+}
+
 func TestLocalWatchedTriggersSeriesBackfill(t *testing.T) {
 	d, st := newSyncTestDaemon(t)
 	byKey := seedSyncTestItems(t, st)
@@ -582,13 +945,79 @@ func TestLocalWatchedAutoBackfillUnmatchedSeriesCountsSkipped(t *testing.T) {
 	}
 }
 
+func TestResolveBackfillSyncTriggersSync(t *testing.T) {
+	h := newSyncSchedulerHarness(t)
+	s := traktsync.DefaultSettings()
+	s.IntervalMinutes = 0 // manual-only: only requestTraktSync schedules runs
+	s.SeriesBackfill = traktsync.BackfillAsk
+	mustSaveSyncSettings(t, h.d, s)
+	startup := waitSyncTimer(t, h)
+	startup.fire <- time.Now()
+	if res := waitSyncResult(t, h); res.err != nil {
+		t.Fatalf("startup sync failed: %v", res.err)
+	}
+
+	ep2 := h.byKey["e:s:show:1:2"]
+	if err := h.d.LocalWatched(ep2.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	req1 := waitSyncTimer(t, h)
+	req1.fire <- time.Now()
+	if res := waitSyncResult(t, h); res.err != nil {
+		t.Fatalf("watched sync failed: %v", res.err)
+	}
+	cands, err := h.d.TraktBackfillCandidates()
+	if err != nil || len(cands) != 1 {
+		t.Fatalf("backfill candidates = %+v, %v; want 1", cands, err)
+	}
+	beforeAdds := len(h.fake.added())
+
+	if err := h.d.ResolveTraktBackfill(ep2.LibraryID, "s:show", "sync"); err != nil {
+		t.Fatalf("ResolveTraktBackfill: %v", err)
+	}
+	// "Mark and sync" must request a round even with IntervalMinutes=0.
+	req2 := waitSyncTimer(t, h)
+	req2.fire <- time.Now()
+	if res := waitSyncResult(t, h); res.err != nil {
+		t.Fatalf("backfill sync failed: %v", res.err)
+	}
+	adds := h.fake.added()
+	if len(adds) <= beforeAdds {
+		t.Fatalf("AddHistory calls = %d, want more than %d after backfill", len(adds), beforeAdds)
+	}
+	found := false
+	for _, add := range adds[beforeAdds:] {
+		for _, show := range add.Shows {
+			if show.TMDB != 202 {
+				continue
+			}
+			for _, season := range show.Seasons {
+				if season.Number != 1 {
+					continue
+				}
+				for _, ep := range season.Episodes {
+					if ep == 1 {
+						found = true
+					}
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("AddHistory after backfill = %+v, want episode 202 S01E01", adds[beforeAdds:])
+	}
+}
+
 // ---- sync scheduler lifecycle (task 9) -------------------------------------
 
 // fakeSyncRemote is a minimal in-memory traktsync.Remote that counts sync
-// rounds (one AccountID call per RunOnce round).
+// rounds (one AccountID call per RunOnce round) and records writes.
 type fakeSyncRemote struct {
-	mu       sync.Mutex
-	accounts int
+	mu               sync.Mutex
+	accounts         int
+	deletedPlaybacks []int64
+	addHistories     []trakt.History
+	removeHistories  []trakt.History
 }
 
 func (f *fakeSyncRemote) AccountID(context.Context) (string, error) {
@@ -604,6 +1033,24 @@ func (f *fakeSyncRemote) counts() (accounts int) {
 	return f.accounts
 }
 
+func (f *fakeSyncRemote) deleted() []int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int64(nil), f.deletedPlaybacks...)
+}
+
+func (f *fakeSyncRemote) added() []trakt.History {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]trakt.History(nil), f.addHistories...)
+}
+
+func (f *fakeSyncRemote) removed() []trakt.History {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]trakt.History(nil), f.removeHistories...)
+}
+
 func (f *fakeSyncRemote) LastActivities(context.Context) (*trakt.LastActivities, error) {
 	return &trakt.LastActivities{}, nil
 }
@@ -613,12 +1060,27 @@ func (f *fakeSyncRemote) HistorySince(context.Context, int, int, time.Time) ([]t
 func (f *fakeSyncRemote) Playback(context.Context, int, int) ([]trakt.PlaybackEntry, int, error) {
 	return nil, 0, nil
 }
-func (f *fakeSyncRemote) DeletePlayback(context.Context, int64) error { return nil }
+func (f *fakeSyncRemote) DeletePlayback(_ context.Context, id int64) error {
+	f.mu.Lock()
+	f.deletedPlaybacks = append(f.deletedPlaybacks, id)
+	f.mu.Unlock()
+	return nil
+}
 func (f *fakeSyncRemote) Ratings(context.Context, int, int) ([]trakt.RatingItem, error) {
 	return nil, nil
 }
-func (f *fakeSyncRemote) AddHistory(context.Context, trakt.History) error    { return nil }
-func (f *fakeSyncRemote) RemoveHistory(context.Context, trakt.History) error { return nil }
+func (f *fakeSyncRemote) AddHistory(_ context.Context, h trakt.History) error {
+	f.mu.Lock()
+	f.addHistories = append(f.addHistories, h)
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeSyncRemote) RemoveHistory(_ context.Context, h trakt.History) error {
+	f.mu.Lock()
+	f.removeHistories = append(f.removeHistories, h)
+	f.mu.Unlock()
+	return nil
+}
 func (f *fakeSyncRemote) SetRatings(context.Context, []trakt.RatingUpdate) error {
 	return nil
 }

@@ -208,6 +208,9 @@ type Backend interface {
 	// LocalWatched marks a local item (series = all episodes) played or
 	// unplayed.
 	LocalWatched(itemID int64, watched bool) error
+	// LocalClearProgress forgets local playback progress without changing the
+	// watched flag or history.
+	LocalClearProgress(itemID int64) error
 	// LocalFavorite sets the favorite flag of a local item.
 	LocalFavorite(itemID int64, favorite bool) error
 	// DeleteLocalItem removes an item from the local index without deleting

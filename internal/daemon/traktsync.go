@@ -23,6 +23,10 @@ import (
 // outbox during playback (see design §4.3).
 const progressSyncThrottle = 10 * time.Second
 
+// metaFirstSyncDone mirrors the sync meta key that records whether the user
+// confirmed the initial merge.
+const metaFirstSyncDone = "first_sync_done"
+
 // TraktSyncSettings returns the stored two-way sync settings, falling back to
 // the defaults when no local library is open or the stored values are invalid.
 func (d *Daemon) TraktSyncSettings() traktsync.Settings {
@@ -44,9 +48,18 @@ func (d *Daemon) syncSettings(st *scrape.Store) traktsync.Settings {
 	return s
 }
 
-// syncEnabled reports whether two-way sync owns Trakt writes.
-func (d *Daemon) syncEnabled(st *scrape.Store) bool {
-	return d.syncSettings(st).Enabled
+// syncOwnsWrites reports whether two-way sync currently owns Trakt writes.
+// Sync must be enabled AND the initial merge confirmed (first_sync_done=1).
+// Until confirmation the legacy real-time scrobble / direct watched push keep
+// working and local hooks do not enqueue (ConfirmInitial merges the current
+// local state anyway). Disconnect, credential change and account reset clear
+// first_sync_done and restore the legacy behavior when still connected.
+func (d *Daemon) syncOwnsWrites(st *scrape.Store) bool {
+	if st == nil || !d.syncSettings(st).Enabled {
+		return false
+	}
+	v, err := st.SyncMeta(metaFirstSyncDone)
+	return err == nil && v == "1"
 }
 
 // TraktSaveSyncSettings validates and stores the trakt.sync.* settings and
@@ -101,7 +114,7 @@ func traktEntityFor(st *scrape.Store, it *scrape.Item) (string, bool) {
 // disabled sync, items without a TMDB match, and store errors return ok=false
 // so callers can count skipped changes.
 func (d *Daemon) enqueueTraktChange(st *scrape.Store, it *scrape.Item, field, op string, value float64, at int64) (string, bool) {
-	if st == nil || it == nil || !d.syncEnabled(st) {
+	if st == nil || it == nil || !d.syncOwnsWrites(st) {
 		return "", false
 	}
 	return d.enqueueTraktRow(st, it, field, op, value, at)
@@ -128,10 +141,54 @@ func (d *Daemon) enqueueTraktRow(st *scrape.Store, it *scrape.Item, field, op st
 	return entity, true
 }
 
+// deletePendingProgress removes a stale pending progress outbox row for one
+// entity (e.g. after unwatching or backfilling watched).
+func (d *Daemon) deletePendingProgress(st *scrape.Store, entity string) {
+	if st == nil || entity == "" {
+		return
+	}
+	if err := st.DeleteOutbox(entity, "progress"); err != nil && d.log != nil {
+		d.log.Warn("trakt sync: clear progress outbox failed",
+			slog.String("entity", entity), slog.String("err", err.Error()))
+	}
+}
+
+// clearPendingProgressForItem drops pending progress outbox rows for every
+// entity the item maps to (a series expands to its locally known episodes).
+func (d *Daemon) clearPendingProgressForItem(st *scrape.Store, it *scrape.Item) {
+	if st == nil || it == nil {
+		return
+	}
+	if it.Kind != scrape.KindSeries {
+		if entity, ok := traktEntityFor(st, it); ok {
+			d.deletePendingProgress(st, entity)
+		}
+		return
+	}
+	eps, _, err := st.ListItems(scrape.Query{
+		Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key,
+		Sort: scrape.SortSeasonEp, Limit: 5000,
+	})
+	if err != nil {
+		if d.log != nil {
+			d.log.Warn("trakt sync: list series episodes failed",
+				slog.String("series", it.Key), slog.String("err", err.Error()))
+		}
+		return
+	}
+	for i := range eps {
+		if entity, ok := traktEntityFor(st, &eps[i]); ok {
+			d.deletePendingProgress(st, entity)
+		}
+	}
+}
+
 // enqueueWatchedChange records a manual watched/unwatched change in the sync
-// outbox. A series expands into one entry per locally known episode.
+// outbox. A series expands into one entry per locally known episode. Clearing
+// watched also drops any pending progress outbox for those entities so an old
+// rewatch position cannot be pushed back after the unwatch.
 func (d *Daemon) enqueueWatchedChange(st *scrape.Store, it *scrape.Item, watched bool, at int64) {
-	if !d.syncEnabled(st) {
+	if !d.syncOwnsWrites(st) {
 		return
 	}
 	op, value := "clear", 0.0
@@ -139,7 +196,10 @@ func (d *Daemon) enqueueWatchedChange(st *scrape.Store, it *scrape.Item, watched
 		op, value = "set", 1
 	}
 	if it.Kind != scrape.KindSeries {
-		d.enqueueTraktRow(st, it, "watched", op, value, at)
+		entity, _ := d.enqueueTraktRow(st, it, "watched", op, value, at)
+		if !watched && entity != "" {
+			d.deletePendingProgress(st, entity)
+		}
 		return
 	}
 	eps, _, err := st.ListItems(scrape.Query{
@@ -155,8 +215,12 @@ func (d *Daemon) enqueueWatchedChange(st *scrape.Store, it *scrape.Item, watched
 	}
 	skipped := 0
 	for i := range eps {
-		if _, ok := d.enqueueTraktRow(st, &eps[i], "watched", op, value, at); !ok {
+		entity, ok := d.enqueueTraktRow(st, &eps[i], "watched", op, value, at)
+		if !ok {
 			skipped++
+		}
+		if !watched && entity != "" {
+			d.deletePendingProgress(st, entity)
 		}
 	}
 	if skipped > 0 && d.log != nil {
@@ -166,12 +230,13 @@ func (d *Daemon) enqueueWatchedChange(st *scrape.Store, it *scrape.Item, watched
 }
 
 // detectBackfillOnWatched runs series-backfill detection for a locally watched
-// item when two-way sync is enabled. Matched episodes are also detected by the
-// sync engine when their outbox is pushed; running it here handles local events
-// immediately and covers unmatched series, which never enter the outbox.
-// Episodes auto-marked locally without a TMDB mapping are counted as skipped.
+// item when two-way sync owns Trakt writes. Matched episodes are also detected
+// by the sync engine when their outbox is pushed; running it here handles local
+// events immediately and covers unmatched series, which never enter the
+// outbox. Episodes auto-marked locally without a TMDB mapping are counted as
+// skipped.
 func (d *Daemon) detectBackfillOnWatched(st *scrape.Store, itemID int64) {
-	if st == nil || !d.syncEnabled(st) {
+	if st == nil || !d.syncOwnsWrites(st) {
 		return
 	}
 	s := d.syncSettings(st)
@@ -215,38 +280,49 @@ type progressSyncState struct {
 	lastEnqueue  time.Time
 }
 
-// saveLocalProgress stores playback progress locally and, when two-way sync is
-// enabled, records the resulting Trakt change in the outbox. Below the watched
-// threshold it enqueues progress.set (or progress.reset_progress for the first
-// save of an explicit play-from-start session); at >= 95% the local store has
-// already marked the item watched, so it clears pending progress and enqueues
-// watched.set. final bypasses the in-playback throttle (e.g. on stop).
-// It reports whether the local save succeeded.
+// saveLocalProgress stores playback progress locally and, when two-way sync
+// owns Trakt writes, records the resulting Trakt change in the outbox. Below
+// the watched threshold it enqueues progress.set (or progress.reset_progress
+// for the first save of an explicit play-from-start session); at >= 95% the
+// local store has marked the item watched, and only the false->true transition
+// enqueues watched.set, clears pending progress and triggers a sync. Repeated
+// >=95% ticks stay idempotent. final bypasses the in-playback throttle (e.g.
+// on stop). It reports whether the local save succeeded.
 func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur float64, state *progressSyncState, final bool, now time.Time) bool {
 	if st == nil || it == nil {
 		return false
 	}
+	owns := d.syncOwnsWrites(st)
+	reached := dur > 0 && pos >= dur*0.95
+	wasWatched := false
+	if owns && reached {
+		if info, err := st.ProgressBatch([]int64{it.ID}); err == nil {
+			wasWatched = info[it.ID].Watched
+		}
+	}
 	if err := st.SetProgress(it.ID, pos, dur); err != nil {
 		return false
 	}
-	if !d.syncEnabled(st) {
+	if !owns {
 		return true
 	}
 	if state == nil {
 		state = &progressSyncState{}
 	}
 	at := now.Unix()
-	if dur > 0 && pos >= dur*0.95 {
-		entity, _ := d.enqueueTraktChange(st, it, "watched", "set", 1, at)
-		if entity != "" {
-			if err := st.DeleteOutbox(entity, "progress"); err != nil && d.log != nil {
-				d.log.Warn("trakt sync: clear progress outbox failed",
-					slog.String("entity", entity), slog.String("err", err.Error()))
+	if reached {
+		if !wasWatched {
+			entity, ok := d.enqueueTraktChange(st, it, "watched", "set", 1, at)
+			if ok {
+				if err := st.DeleteOutbox(entity, "progress"); err != nil && d.log != nil {
+					d.log.Warn("trakt sync: clear progress outbox failed",
+						slog.String("entity", entity), slog.String("err", err.Error()))
+				}
+				state.resetPending = false
+				d.requestTraktSync()
 			}
-			state.resetPending = false
+			d.detectBackfillOnWatched(st, it.ID)
 		}
-		d.detectBackfillOnWatched(st, it.ID)
-		d.requestTraktSync()
 		return true
 	}
 	if dur <= 0 {
@@ -347,7 +423,7 @@ func (d *Daemon) configureTraktSync() {
 func (d *Daemon) configureTraktSyncLocked() {
 	st := d.local.Load()
 	settings := d.syncSettings(st)
-	shouldRun := st != nil && d.ctx != nil && settings.Enabled && d.traktConnected(st)
+	shouldRun := st != nil && d.ctx != nil && d.syncOwnsWrites(st) && d.traktConnected(st)
 	if !shouldRun {
 		d.stopTraktSyncScheduler() // smooth: let an in-flight round finish
 		return
@@ -659,7 +735,7 @@ func (d *Daemon) runScheduledTraktSync(ctx context.Context, s *traktSyncSchedule
 		return
 	}
 	settings := d.syncSettings(st)
-	if !settings.Enabled {
+	if !settings.Enabled || !d.syncOwnsWrites(st) {
 		return
 	}
 	runCtx, cancel := context.WithTimeout(ctx, traktSyncRunTimeout)
@@ -780,6 +856,9 @@ func (d *Daemon) TraktConfirmInitialSync(ctx context.Context) error {
 	defer cancel()
 	err := engine.ConfirmInitial(ctx, d.syncSettings(st))
 	if err == nil {
+		// Ownership of Trakt writes switches to sync only after confirmation:
+		// start the scheduler (and trigger a round) now that first_sync_done=1.
+		d.configureTraktSync()
 		d.publishLibrary()
 	}
 	d.publishTrakt()
@@ -850,6 +929,11 @@ func (d *Daemon) ResolveTraktBackfill(libraryID int64, seriesKey, choice string)
 	defer cancel()
 	err = engine.ResolveBackfill(ctx, libraryID, seriesKey, choice)
 	if err == nil {
+		if choice == "sync" {
+			// "Mark and sync" enqueues watched.set rows; trigger a round even
+			// when the interval is manual (0) so they push promptly.
+			d.requestTraktSync()
+		}
 		d.publishLibrary()
 	}
 	d.publishTrakt()

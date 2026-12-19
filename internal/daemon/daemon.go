@@ -1461,7 +1461,12 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 		err = st.SetItemWatched(itemID, watched)
 	}
 	if err == nil {
-		if d.syncEnabled(st) {
+		if !watched {
+			// Unwatching must not leave an old rewatch position queued to push
+			// back to Trakt later.
+			d.clearPendingProgressForItem(st, it)
+		}
+		if d.syncOwnsWrites(st) {
 			d.enqueueWatchedChange(st, it, watched, time.Now().Unix())
 			if watched {
 				d.detectBackfillOnWatched(st, itemID)
@@ -1477,6 +1482,32 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 		}
 	}
 	return err
+}
+
+// LocalClearProgress implements ui.Backend: forget local playback progress
+// without changing the watched flag or history. When two-way sync owns Trakt
+// writes the clear is queued as progress.clear so the remote playback entry is
+// removed too; watched state is untouched.
+func (d *Daemon) LocalClearProgress(itemID int64) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return err
+	}
+	if err := st.ClearProgress(itemID); err != nil {
+		return err
+	}
+	if d.syncOwnsWrites(st) {
+		now := time.Now().Unix()
+		if _, ok := d.enqueueTraktChange(st, it, "progress", "clear", 0, now); ok {
+			d.requestTraktSync()
+		}
+	}
+	d.publishLibrary(itemID)
+	return nil
 }
 
 // LocalFavorite implements ui.Backend: persist the flag and tell connected

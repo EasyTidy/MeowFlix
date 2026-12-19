@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -316,6 +317,131 @@ func drainEvents(ch <-chan ui.Event) {
 		default:
 			return
 		}
+	}
+}
+
+func TestAuthCallbackAccountSwitchResetsSyncState(t *testing.T) {
+	d, st := newAuthTestDaemon(t)
+
+	var accountID atomic.Value
+	accountID.Store("acct-B")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/oauth/token":
+			w.Write([]byte(`{"access_token":"at2","refresh_token":"rt2","expires_in":3600}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/users/settings":
+			id, _ := accountID.Load().(string)
+			w.Write([]byte(`{"user":{"username":"tester","ids":{"uuid":"` + id + `"}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	d.traktAPIBase = srv.URL
+	d.traktAuthBase = srv.URL
+	if err := d.TraktSaveSettings("test-client-id", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	seedSync := func(account string) {
+		t.Helper()
+		if err := st.SetSettings(map[string]string{
+			keyTraktAccess: "old-at", keyTraktRefresh: "old-rt",
+			keyTraktExpires:   strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10),
+			keyTraktAccountID: account,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetSyncMeta("first_sync_done", "1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetSyncMeta("last_activities", `{"all":"2026-12-19T00:00:00Z"}`); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.EnqueueOutbox("movie:101", "watched", "set", 1, 100, 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.AddConflict(scrape.ConflictRecord{
+			Entity: "movie:101", Field: "progress", LocalValue: "5", RemoteValue: "10",
+			LocalAt: 100, RemoteAt: 200, Resolution: "pending", CreatedAt: 100,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertSyncItem(scrape.SyncItem{Entity: "movie:101", Kind: "movie", TMDBID: 101, BaseWatched: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertBackfill(scrape.BackfillRecord{
+			LibraryID: 1, SeriesKey: "s:show", SeriesTMDB: 202,
+			WatermarkSeason: 1, WatermarkEpisode: 2, State: "pending", UpdatedAt: 100,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	authorize := func() {
+		t.Helper()
+		start, err := d.TraktStartAuth()
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, _ := url.Parse(start.URL)
+		if err := d.TraktAuthCallback(context.Background(), "code", u.Query().Get("state")); err != nil {
+			t.Fatalf("TraktAuthCallback: %v", err)
+		}
+	}
+
+	// Connected to account A with existing sync state; reauthorizing as B
+	// must drop A's baseline/outbox/conflicts/backfill and require first sync.
+	seedSync("acct-A")
+	accountID.Store("acct-B")
+	authorize()
+	kv, err := st.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kv[keyTraktAccountID] != "acct-B" {
+		t.Fatalf("account id after switch = %q, want acct-B", kv[keyTraktAccountID])
+	}
+	if v, _ := st.SyncMeta("first_sync_done"); v != "0" {
+		t.Fatalf("first_sync_done after account switch = %q, want 0", v)
+	}
+	if v, _ := st.SyncMeta("last_activities"); v != "" {
+		t.Fatalf("last_activities after account switch = %q, want cleared", v)
+	}
+	if out, err := st.Outbox(); err != nil || len(out) != 0 {
+		t.Fatalf("outbox after account switch = %+v, %v; want empty", out, err)
+	}
+	if conflicts, err := st.ListConflicts(10); err != nil || len(conflicts) != 0 {
+		t.Fatalf("conflicts after account switch = %+v, %v; want empty", conflicts, err)
+	}
+	if items, err := st.ListSyncItems(); err != nil || len(items) != 0 {
+		t.Fatalf("sync items after account switch = %+v, %v; want empty", items, err)
+	}
+	if recs, err := st.ListBackfill(); err != nil || len(recs) != 0 {
+		t.Fatalf("backfill after account switch = %+v, %v; want empty", recs, err)
+	}
+
+	// Same-account reauthorization keeps existing sync state.
+	seedSync("acct-B")
+	accountID.Store("acct-B")
+	authorize()
+	kv, _ = st.Settings()
+	if kv[keyTraktAccountID] != "acct-B" {
+		t.Fatalf("account id after reconnect = %q, want acct-B", kv[keyTraktAccountID])
+	}
+	if v, _ := st.SyncMeta("first_sync_done"); v != "1" {
+		t.Fatalf("first_sync_done after same-account reconnect = %q, want 1", v)
+	}
+	if v, _ := st.SyncMeta("last_activities"); v == "" {
+		t.Fatal("last_activities cleared by same-account reconnect")
+	}
+	if out, err := st.Outbox(); err != nil || len(out) != 1 {
+		t.Fatalf("outbox after same-account reconnect = %+v, %v; want preserved", out, err)
+	}
+	if conflicts, err := st.ListConflicts(10); err != nil || len(conflicts) != 1 {
+		t.Fatalf("conflicts after same-account reconnect = %+v, %v; want preserved", conflicts, err)
+	}
+	if items, err := st.ListSyncItems(); err != nil || len(items) != 1 {
+		t.Fatalf("sync items after same-account reconnect = %+v, %v; want preserved", items, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,43 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
+
+func TestLocalClearProgressRoute(t *testing.T) {
+	s, b := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+
+	code, body := do(t, "POST", s.URL()+"api/local/clear-progress", `{"id":42}`, hdr)
+	if code != http.StatusOK {
+		t.Fatalf("clear progress = %d %s", code, body)
+	}
+	if b.clearProgID != 42 {
+		t.Fatalf("backend clear id = %d, want 42", b.clearProgID)
+	}
+	var got struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil || got.ID != 42 {
+		t.Fatalf("response = %s (%v), want id 42", body, err)
+	}
+
+	// Missing/malformed/non-positive ids are rejected before the backend.
+	b.clearProgID = 0
+	for _, payload := range []string{`{}`, `{"id":0}`, `{"id":-3}`, `not-json`} {
+		code, body := do(t, "POST", s.URL()+"api/local/clear-progress", payload, hdr)
+		if code != http.StatusBadRequest {
+			t.Fatalf("payload %q: status = %d %s, want 400", payload, code, body)
+		}
+	}
+	if b.clearProgID != 0 {
+		t.Fatalf("invalid payload reached backend with id %d", b.clearProgID)
+	}
+
+	b.clearProgErr = errors.New("clear failed")
+	code, _ = do(t, "POST", s.URL()+"api/local/clear-progress", `{"id":7}`, hdr)
+	if code != http.StatusBadGateway {
+		t.Fatalf("backend failure = %d, want 502", code)
+	}
+}
 
 // kindLib answers one item per kind it was asked for and records the kinds, so
 // a test can tell which types the search actually queried.

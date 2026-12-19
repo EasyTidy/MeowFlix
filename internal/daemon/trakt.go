@@ -353,13 +353,14 @@ func (d *Daemon) traktHistoryFor(st *scrape.Store, it *scrape.Item) (trakt.Histo
 	return trakt.History{}, false
 }
 
-// traktPushWatched sends an explicit watched/unwatched change to Trakt. When
-// two-way sync is enabled the sync engine owns Trakt writes instead.
+// traktPushWatched sends an explicit watched/unwatched change to Trakt. Once
+// two-way sync owns writes (enabled and first sync confirmed) the sync engine
+// pushes through its outbox instead.
 func (d *Daemon) traktPushWatched(st *scrape.Store, it *scrape.Item, watched bool) {
 	if st == nil {
 		return
 	}
-	if d.syncEnabled(st) {
+	if d.syncOwnsWrites(st) {
 		return
 	}
 	c := d.traktClient(st)
@@ -407,9 +408,10 @@ type traktScrobble struct {
 }
 
 func (d *Daemon) startTraktScrobble(st *scrape.Store, it *scrape.Item, startSec float64) *traktScrobble {
-	// Two-way sync takes over Trakt writes; the legacy real-time start/stop
-	// scrobble would bypass its outbox, conflict policies and baseline.
-	if st == nil || d.syncEnabled(st) {
+	// Once two-way sync owns Trakt writes (enabled and first sync confirmed),
+	// the legacy real-time start/stop scrobble would bypass its outbox,
+	// conflict policies and baseline. Before confirmation it keeps working.
+	if st == nil || d.syncOwnsWrites(st) {
 		return nil
 	}
 	c := d.traktClient(st)

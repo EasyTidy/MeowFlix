@@ -54,6 +54,8 @@ type fakeBackend struct {
 	localSkipErr error
 	deletedID    int64
 	editMeta     scrape.ItemMetadata
+	clearProgID  int64
+	clearProgErr error
 
 	traktStart         *TraktAuthStart
 	traktStartErr      error
@@ -142,8 +144,12 @@ func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
 	f.localCmd, f.localPos = command, position
 	return nil
 }
-func (f *fakeBackend) LogTail(int) (string, error)     { return "line1\nline2", nil }
-func (f *fakeBackend) LocalWatched(int64, bool) error  { return nil }
+func (f *fakeBackend) LogTail(int) (string, error)    { return "line1\nline2", nil }
+func (f *fakeBackend) LocalWatched(int64, bool) error { return nil }
+func (f *fakeBackend) LocalClearProgress(id int64) error {
+	f.clearProgID = id
+	return f.clearProgErr
+}
 func (f *fakeBackend) LocalFavorite(int64, bool) error { return nil }
 func (f *fakeBackend) DeleteLocalItem(id int64) error {
 	f.deletedID = id

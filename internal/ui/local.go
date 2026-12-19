@@ -172,6 +172,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/local/collection/{id}/items/{item}", h.localCollectionRemove)
 	mux.HandleFunc("POST /api/local/favorite", h.localFavorite)
 	mux.HandleFunc("POST /api/local/watched", h.localWatched)
+	mux.HandleFunc("POST /api/local/clear-progress", h.localClearProgress)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/split", h.localSplit)
@@ -974,6 +975,23 @@ func (h *handler) localWatched(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID, "watched": req.Watched})
+}
+
+// localClearProgress forgets playback progress for one item without changing
+// its watched flag, so "remove from continue watching" keeps watched history.
+func (h *handler) localClearProgress(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
+		return
+	}
+	if err := h.b.LocalClearProgress(req.ID); err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID})
 }
 
 // localFavorite toggles the favorite flag of one item. It goes through the

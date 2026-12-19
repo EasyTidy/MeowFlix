@@ -192,8 +192,12 @@ func (d *Daemon) TraktCompleteAuth(ctx context.Context, code, state string) erro
 	return d.TraktAuthCallback(ctx, code, state)
 }
 
-// fetchTraktAccountID records which Trakt account is connected. A failure is
-// logged but does not undo an otherwise successful authorization.
+// fetchTraktAccountID records which Trakt account is connected. Authorizing a
+// different account than the previously stored one resets all local sync state
+// (baseline, outbox, conflicts, backfill) and clears first_sync_done before
+// storing the new id, so the old account's state can never be applied to the
+// new account. Reauthorizing the same account keeps the sync state. A failure
+// is logged but does not undo an otherwise successful authorization.
 func (d *Daemon) fetchTraktAccountID(ctx context.Context, st *scrape.Store, c *trakt.Client) {
 	id, err := c.AccountID(ctx)
 	if err != nil {
@@ -204,6 +208,24 @@ func (d *Daemon) fetchTraktAccountID(ctx context.Context, st *scrape.Store, c *t
 	}
 	if id == "" {
 		return
+	}
+	kv, err := st.Settings()
+	if err != nil {
+		if d.log != nil {
+			d.log.Warn("read trakt account id failed", slog.String("err", err.Error()))
+		}
+		return
+	}
+	if prev := kv[keyTraktAccountID]; prev != "" && prev != id {
+		if err := d.resetTraktSyncState(st); err != nil {
+			if d.log != nil {
+				d.log.Warn("reset sync state for new account failed", slog.String("err", err.Error()))
+			}
+			return
+		}
+		if err := st.SetSyncMeta(metaFirstSyncDone, "0"); err != nil && d.log != nil {
+			d.log.Warn("reset first_sync_done for new account failed", slog.String("err", err.Error()))
+		}
 	}
 	if err := st.SetSettings(map[string]string{keyTraktAccountID: id}); err != nil {
 		if d.log != nil {
