@@ -327,10 +327,20 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
 
     // A scan finished or the library changed: re-fetch the first page.
     ref.listen<int>(libraryRevisionProvider, (_, _) {
-      ref.read(browseGridProvider(_query).notifier).refresh();
+      Future<void>.microtask(
+        () => ref.read(browseGridProvider(_query).notifier).refreshIfStale(),
+      );
     });
 
     final state = ref.watch(browseGridProvider(_query));
+    // The grid provider outlives its page; if the library changed while this
+    // page was unmounted, its listener did not run. Refresh the stale cache on
+    // mount instead of showing the pre-scan items (no artwork).
+    if (ref.read(browseGridProvider(_query).notifier).isStale) {
+      Future<void>.microtask(
+        ref.read(browseGridProvider(_query).notifier).refreshIfStale,
+      );
+    }
     final genres = _filterable
         ? ref.watch(sourceGenresProvider).asData?.value ?? const <String>[]
         : const <String>[];
