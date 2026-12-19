@@ -1,8 +1,8 @@
 # MeowFlix · 当前状态（STATE）
 
 - 最后更新：2026-12-19 · MiniMax Code
-- 当前分支：`main`（跟踪 `upstream/main` = EasyTidy/MeowFlix）· 最新 commit：`c56b69f`（2026-12-18 17:28 `docs(changelog)`），工作区干净；本机 clone 在 `E:\coding\MeowFlixEmby`
-- 这一棒想达成：把接力文档同步到 PR #33–#36 之后的 HEAD，并在本机做真实环境冒烟验收，为发版做准备。
+- 当前分支：`main`（跟踪 `upstream/main` = EasyTidy/MeowFlix）· 最新 commit：`088d829`（`fix(shell)` 顶部导航遵循 `nav.items`），本地领先 `upstream/main` 3 个提交（`77964e4` 文档同步、`70b61d5` mpv 连播结束判定、`088d829` 顶部导航开关）；本机 clone 在 `E:\coding\MeowFlixEmby`
+- 这一棒想达成：冒烟验收与修复收尾，准备切版本发 Release 并在生产环境更新。
 
 ## 进度
 
@@ -13,6 +13,8 @@
 - [x] CHANGELOG 补齐 PR #33–#36 记录并推到上游（`c56b69f`，2026-12-18）；本地 `main` 已快进到该提交
 - [x] 当前 schema v16（`pkg/scrape/store.go`），含 `skip_markers`、`playlists`、`playlist_items`、`hidden_items` 等表
 - [x] 2026-12-19：四份接力文档同步到 HEAD（本轮）
+- [x] 2026-12-19：mpv 连播结束判定修复提交（`70b61d5`）
+- [x] 2026-12-19：顶部导航遵循 `nav.items` 入口开关与排序（`088d829`）；`nav.search` / `nav.genres` 仅作用于侧边栏
 - [x] 跳过片头片尾核心实现（分支 `feat/skip-intro-outro`，3 个提交 `1bc0ac4` / `fd54401` / `86fa439`）
   - `pkg/scrape`：schema v13 新增 `skip_markers` 表，`SkipMarkers/SaveSkipMarker/DeleteSkipMarker`；`TMDB.ExternalIMDB` 走 `/external_ids` 解析 IMDb。
   - `pkg/skip`：目标键（`tmdb:` / `imdb:` / `item:`）、按字段合并与校验（`Validate` 丢弃负值/`start>=end`/超 runtime）、`Tracker`（锁存、自适应 `FastPoll`、`Manual`、`Active`、`Status`）、章节标题匹配（`intro/opening/片头`、`outro/ending/credits/片尾`，intro 优先）、`IntroDBClient`（`GET /segments?imdb_id=...`，剧集附 `season/episode`，电影附 `is_movie=true`，5s 超时）、Provider 链（`manual > chapters > external`，chapters 缓存、external 7 天 TTL 负缓存、失败不缓存）。
@@ -34,11 +36,12 @@
 
 ## 下一步
 
-1. 本机真实环境冒烟验收（2026-12-19 已完成，结果见文末「2026-12-19 本轮」）：沙箱临时媒体库扫描 + NFO 复用 + 代理设置、mpv 实播验证跳过片头片尾、播放列表与元数据编辑接口、连测试 Emby（只读）验证媒体库对齐。
-2. 验收通过后按 `v<major>.<minor>.<patch>.<YYYYMMDD>` 切版本发 Release（推 `v*` tag 触发 `.github/workflows/release.yml`）。
-3. 发版后再评估：补高风险包测试、在线字幕、跳过片头增强。
-4. 投屏条目的 ProviderIDs 若只有单集 IMDb（非剧集 IMDb），external 查询可能查不到；可后续用本地库按路径/标题关联，或补充 series IMDb 获取。
-5. 连播结束判定已修复并复验通过（见文末「2026-12-19 连播结束判定修复」）；改动尚未提交。
+1. 把本地领先 `upstream/main` 的 3 个提交（`77964e4`、`70b61d5`、`088d829`）经 `forkold` 分支开 PR 合入 `EasyTidy/MeowFlix`。
+2. 切版本发 Release：建议 `v1.8.0.20261219`（格式 `v<major>.<minor>.<patch>.<YYYYMMDD>`）；`CHANGELOG.md` 的 `[Unreleased]` 落成该版本号并补日期，推 `v*` tag 触发 `.github/workflows/release.yml`。
+3. 打包/CI 通过后在真实（生产）环境更新并冒烟验证。
+4. 发版后再评估：补高风险包测试、在线字幕、跳过片头增强。
+5. 投屏条目的 ProviderIDs 若只有单集 IMDb（非剧集 IMDb），external 查询可能查不到；可后续用本地库按路径/标题关联，或补充 series IMDb 获取。
+6. 连播结束判定修复（`70b61d5`）与顶部导航开关修复（`088d829`）均已提交并通过验证。
 
 ## 悬而未决 / 待验证
 
@@ -95,10 +98,19 @@
 ## 2026-12-19 连播结束判定修复
 
 - 现象：播放列表顺序连播不推进、`now_playing` 停在最后一条；本机 mpv 便携配置 `idle=yes`（`E:\Program Files (x86)\mpv_config-2026.04.14\portable_config\mpv.conf`）让 mpv 片尾不退出，而 daemon 只等播放器进程退出。
-- 修复（`pkg/player/mpv`，未提交）：
+- 修复（`pkg/player/mpv`，已提交 `70b61d5`）：
   - 启动参数加 `--idle=no`，覆盖用户配置。
   - 把 mpv 的 `end-file` 事件当作播放结束：`Wait()` 现在等「进程退出」或「最后一条结束」；只对最后一条（`playlist_entry_id >= lastEntry`）判定结束，避免打断 mpv 原生播放列表。
   - 判定结束后主动发 `quit`（独立 goroutine，不阻塞 IPC 读循环），避免 IPC 客户端保持连接时留下孤儿窗口。
 - 测试（先写失败测试再实现）：`TestStartArgsDisablesIdle`、`TestEndFileEndsWait`、`TestEndFileOfEarlierEntryKeepsPlaying`、`TestEndFileQuitsPlayer`；`go vet -unsafeptr=false ./...` 与 `go test -count=1 ./...` 全绿。
 - 真机复验（真实 mpv，保留 `idle=yes` 配置）：单条播完 `playing` 变 false 且无残留 mpv 进程；播放列表「第一集 → Smoke Movie」约 36 秒自动推进到下一条；停止后无孤儿进程。
 - 备注：沙箱目录 `%TEMP%\meowflix-smoke` 仍在（安全策略不允许删除工作区外目录）。
+## 2026-12-19 顶部导航开关修复
+
+- 现象：默认顶部导航布局下，设置 → 导航的入口开关、拖拽排序保存后顶栏不变；搜索框开关也看似无效果。
+- 根因：`TopNav` 直接渲染固定 `navItems(ref)`，只读 `nav.items` / `nav.search` 的是侧边栏；顶栏完全忽略 `status.railEntries`。
+- 修复（`088d829`）：
+  - `arrangedNavItems()` 按 `nav.items` 过滤关闭项并应用顺序（首页固定首位，未列出的入口按默认顺序追加），顶栏与侧边栏共用同一套规则。
+  - 规则确认（2026-12-19）：`nav.items` 的入口开关与排序对顶部导航和侧边栏都生效；`nav.search` / `nav.genres`（侧边栏元素）只作用于侧边栏，顶栏搜索图标保持不变。
+- 测试证据：`flutter analyze` 无问题；`flutter test` 206 项全部通过（新增顶栏开关/排序、`navSearch` 不影响顶栏两条用例）；`go build ./...`、`go vet -unsafeptr=false ./...`、`go test -count=1 ./...` 全绿。
+- 冒烟环境：`%TEMP%\meowflix-smoke` 已切 `ui.shell: flutter` 并部署新构建的 `ui-dev/meowflix_ui.exe`（daemon 端口 18197，Flutter 窗口已打开）。
