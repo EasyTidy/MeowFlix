@@ -40,7 +40,7 @@ func TestTraktSyncSettingsAPI(t *testing.T) {
 	for _, key := range []string{
 		`"enabled":true`, `"interval_minutes":15`, `"progress_policy":"farthest"`,
 		`"watched_policy":"watched_wins"`, `"rating_policy":"latest"`,
-		`"allow_reset":true`, `"series_backfill":"ask"`,
+		`"allow_reset":true`, `"series_backfill":"ask"`, `"realtime_status":true`,
 	} {
 		if !strings.Contains(body, key) {
 			t.Fatalf("default settings JSON missing %s: %s", key, body)

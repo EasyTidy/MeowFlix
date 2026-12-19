@@ -14,6 +14,7 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 		Rating:          RatingLatest,
 		AllowReset:      true,
 		SeriesBackfill:  BackfillAsk,
+		RealtimeStatus:  true,
 	}
 	if got := DefaultSettings(); got != wantDefault {
 		t.Fatalf("DefaultSettings() = %+v, want %+v", got, wantDefault)
@@ -27,6 +28,7 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 		"trakt.sync.rating_policy":    "latest",
 		"trakt.sync.allow_reset":      "true",
 		"trakt.sync.series_backfill":  "ask",
+		"trakt.sync.realtime_status":  "true",
 	}
 	if got := FormatSettings(wantDefault); !reflect.DeepEqual(got, wantMap) {
 		t.Fatalf("FormatSettings(default) = %v, want %v", got, wantMap)
@@ -53,6 +55,7 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 			"trakt.sync.rating_policy":    "ask",
 			"trakt.sync.allow_reset":      "false",
 			"trakt.sync.series_backfill":  "sync",
+			"trakt.sync.realtime_status":  "false",
 		}
 		got, err := ParseSettings(kv)
 		if err != nil {
@@ -66,6 +69,7 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 			Rating:          RatingAsk,
 			AllowReset:      false,
 			SeriesBackfill:  BackfillSync,
+			RealtimeStatus:  false,
 		}
 		if got != want {
 			t.Fatalf("ParseSettings = %+v, want %+v", got, want)
@@ -110,6 +114,7 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 				Rating:          RatingLatest,
 				AllowReset:      true,
 				SeriesBackfill:  BackfillAsk,
+				RealtimeStatus:  true,
 			},
 		}
 		for _, s := range tests {

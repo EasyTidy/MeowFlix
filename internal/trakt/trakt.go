@@ -208,6 +208,44 @@ func (c *Client) Scrobble(ctx context.Context, media Media, action string, progr
 	return nil
 }
 
+// ErrCheckinConflict means Trakt already has an active check-in (another
+// device or a manual check-in); the caller must not replace or cancel it.
+var ErrCheckinConflict = errors.New("trakt: checkin already in progress")
+
+// Checkin reports that the user is watching media via Trakt's check-in
+// endpoint. It carries no progress value and writes no playback position; it
+// only sets the ephemeral watching-now status. Trakt returns 409 when another
+// check-in is already active, mapped to ErrCheckinConflict.
+func (c *Client) Checkin(ctx context.Context, media Media) error {
+	status, data, header, err := c.sendFull(ctx, http.MethodPost, "/checkin", media.body(), true)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusConflict {
+		return ErrCheckinConflict
+	}
+	if status < 200 || status >= 300 {
+		return apiErrorH(status, data, header)
+	}
+	return nil
+}
+
+// DeleteCheckin cancels the active check-in, if any. A missing check-in (404)
+// is treated as already cleared.
+func (c *Client) DeleteCheckin(ctx context.Context) error {
+	status, data, header, err := c.sendFull(ctx, http.MethodDelete, "/checkin", nil, true)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusNotFound {
+		return nil
+	}
+	if status < 200 || status >= 300 {
+		return apiErrorH(status, data, header)
+	}
+	return nil
+}
+
 // AddHistory adds items to the watched history.
 func (c *Client) AddHistory(ctx context.Context, h History) error {
 	return c.history(ctx, "/sync/history", h)

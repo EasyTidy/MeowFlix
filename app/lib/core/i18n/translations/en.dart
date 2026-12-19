@@ -562,6 +562,8 @@ const Map<String, String> enMessages = {
   'settings.traktSyncWatchedPolicy': 'Watched conflicts',
   'settings.traktSyncRatingPolicy': 'Rating conflicts',
   'settings.traktSyncAllowReset': 'Allow explicit rewind to reset progress',
+  'settings.traktSyncRealtimeStatus': 'Show “Watching now” on Trakt',
+  'settings.traktSyncRealtimeStatusHint': 'Uses a Trakt Check-in while playing (watching status only, no progress written); stopping playback pushes progress once and cancels the Check-in. Trakt may mark the item watched after its runtime, so MeowFlix cancels the Check-in at 95% or on stop; any watched conflict is resolved by the watched policy above.',
   'settings.traktSyncSeriesBackfill': 'Series history backfill',
   'settings.traktPolicyFarthest': 'Keep furthest progress',
   'settings.traktPolicyProgressLatest': 'Keep most recent playback',

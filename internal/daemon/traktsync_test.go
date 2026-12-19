@@ -171,8 +171,8 @@ func TestSyncSettingsDefaultsAndSave(t *testing.T) {
 			syncKeys++
 		}
 	}
-	if syncKeys != 7 {
-		t.Fatalf("stored trakt.sync.* keys = %d (%v), want 7", syncKeys, kv)
+	if syncKeys != 8 {
+		t.Fatalf("stored trakt.sync.* keys = %d (%v), want 8", syncKeys, kv)
 	}
 
 	badInterval := traktsync.DefaultSettings()

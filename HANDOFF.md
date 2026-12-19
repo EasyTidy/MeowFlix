@@ -119,8 +119,16 @@ scripts/build-shared.sh      # FFI 共享库 + 头文件
 | `trakt.sync.rating_policy` | `latest` / `local` / `remote` / `ask` | `latest` |
 | `trakt.sync.allow_reset` | `true` / `false`（显式重置是否允许降低远端进度） | `true` |
 | `trakt.sync.series_backfill` | `ask` / `off` / `local` / `sync` | `ask` |
+| `trakt.sync.realtime_status` | `true` / `false`（双向同步时用 Trakt Check-in 显示正在观看） | `true` |
 
-其它相关 settings 键：`trakt.client_id`（空 = 内置应用）、`trakt.client_secret`（可选、旧应用）、`trakt.access_token` / `trakt.refresh_token` / `trakt.expires_at`、`trakt.account_id`（用于账号身份/换绑检测，token 刷新不重置同步状态）。HTTP `GET/PUT /api/trakt/sync` 使用 `traktsync.Settings` JSON：`enabled`、`interval_minutes`、`progress_policy`、`watched_policy`、`rating_policy`、`allow_reset`、`series_backfill`（不是 `trakt.sync.*` 字面键）。
+其它相关 settings 键：`trakt.client_id`（空 = 内置应用）、`trakt.client_secret`（可选、旧应用）、`trakt.access_token` / `trakt.refresh_token` / `trakt.expires_at`、`trakt.account_id`（用于账号身份/换绑检测，token 刷新不重置同步状态）。HTTP `GET/PUT /api/trakt/sync` 使用 `traktsync.Settings` JSON：`enabled`、`interval_minutes`、`progress_policy`、`watched_policy`、`rating_policy`、`allow_reset`、`series_backfill`、`realtime_status`（不是 `trakt.sync.*` 字面键）。
+
+实时观看状态（Check-in）：
+- 双向同步确认后、`trakt.sync.realtime_status=true` 时，本机播放首个进度回调发送 `POST /checkin`，只设置 Trakt「正在观看」，不携带进度、不写 `/sync/playback`、不写 history/rating、不写 outbox/baseline；`DELETE /checkin` 取消。未开启开关/未确认同步时回落旧实时 scrobble。
+- 停止/退出/切集/本机达到 95% 时取消本次 Check-in；只删除本次成功创建的 Check-in，`POST /checkin` 返回 409（其他设备/手动 Check-in 已存在）时静默跳过，不删除别人的 Check-in。
+- 播放停止回调保存最终进度后，经 outbox 触发一次立即同步（取消 Check-in 完成后，绕过 4 秒防抖/定时周期，仍走单飞/退避/合并策略）；不足 1% 的进度仍按 Trakt 下限跳过。
+- 重看看完（已看状态再次达到 95%）会删除 pending progress outbox，并在存在远端进度时入队 `progress.clear` 后触发同步，保持已看不变。
+- Check-in 在影片时长走完后可能被 Trakt 自动标记已看；本机在停止/95% 时取消以减少冲突，残留冲突按现有已看同步策略自动合并（默认 `watched_wins`），设置页开关下方有说明文案。分集 Check-in 的 `show.tmdb + episode.season/number` 请求体已按现有 scrobble 媒体结构实现，**仍待真实 Trakt 账号探针确认**（`internal/trakt/live_probe_test.go` Probe 4）。
 
 ### HTTP 路由
 

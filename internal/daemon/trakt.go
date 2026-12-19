@@ -506,4 +506,5 @@ func (d *Daemon) stopScrobble() {
 	if s != nil {
 		s.finish()
 	}
+	d.stopPresence()
 }

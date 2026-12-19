@@ -1082,6 +1082,8 @@ function renderTraktSync() {
   if (cfg && !traktSyncTouched) {
     const enabled = $("#trakt-sync-enabled");
     if (enabled) enabled.checked = !!cfg.enabled;
+    const realtime = $("#trakt-sync-realtime");
+    if (realtime) realtime.checked = cfg.realtime_status !== false;
     selectValue("#trakt-sync-interval", cfg.interval_minutes ?? 15);
     selectValue("#trakt-sync-progress", cfg.progress_policy || "farthest");
     selectValue("#trakt-sync-watched", cfg.watched_policy || "watched_wins");
@@ -1090,7 +1092,7 @@ function renderTraktSync() {
   // Until GET /api/trakt/sync succeeds the form must not be editable or
   // savable: writing HTML/default placeholder values would silently overwrite
   // the user's stored settings.
-  for (const sel of ["#trakt-sync-enabled", "#trakt-sync-interval", "#trakt-sync-progress", "#trakt-sync-watched", "#trakt-sync-rating"]) {
+  for (const sel of ["#trakt-sync-enabled", "#trakt-sync-realtime", "#trakt-sync-interval", "#trakt-sync-progress", "#trakt-sync-watched", "#trakt-sync-rating"]) {
     const node = $(sel);
     if (node) node.disabled = !loaded;
   }
@@ -1162,6 +1164,7 @@ function readTraktSyncForm() {
   if (!base) throw new Error(t("同步设置尚未加载，请重试"));
   return {
     enabled: !!($("#trakt-sync-enabled")?.checked ?? base.enabled),
+    realtime_status: !!($("#trakt-sync-realtime")?.checked ?? (base.realtime_status !== false)),
     interval_minutes: Number($("#trakt-sync-interval")?.value ?? base.interval_minutes),
     progress_policy: $("#trakt-sync-progress")?.value || base.progress_policy,
     watched_policy: $("#trakt-sync-watched")?.value || base.watched_policy,
@@ -1651,7 +1654,7 @@ $("#trakt-copy-redirect")?.addEventListener("click", async () => {
   try { await navigator.clipboard?.writeText(text); } catch { /* clipboard unavailable */ }
   toast(t("已复制"));
 });
-for (const sel of ["#trakt-sync-enabled", "#trakt-sync-interval", "#trakt-sync-progress", "#trakt-sync-watched", "#trakt-sync-rating"]) {
+for (const sel of ["#trakt-sync-enabled", "#trakt-sync-realtime", "#trakt-sync-interval", "#trakt-sync-progress", "#trakt-sync-watched", "#trakt-sync-rating"]) {
   $(sel)?.addEventListener("change", () => { traktSyncTouched = true; });
 }
 $("#trakt-sync-save")?.addEventListener("click", (ev) => busy(ev.target, async () => {

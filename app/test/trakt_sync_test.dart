@@ -347,6 +347,7 @@ void main() {
         'rating_policy': 'remote',
         'allow_reset': false,
         'series_backfill': 'sync',
+        'realtime_status': false,
       });
       expect(settings.enabled, isFalse);
       expect(settings.intervalMinutes, 0);
@@ -355,6 +356,7 @@ void main() {
       expect(settings.ratingPolicy, 'remote');
       expect(settings.allowReset, isFalse);
       expect(settings.seriesBackfill, 'sync');
+      expect(settings.realtimeStatus, isFalse);
       expect(settings.toJson(), {
         'enabled': false,
         'interval_minutes': 0,
@@ -363,6 +365,7 @@ void main() {
         'rating_policy': 'remote',
         'allow_reset': false,
         'series_backfill': 'sync',
+        'realtime_status': false,
       });
       expect(const TraktSyncSettings().toJson(), {
         'enabled': true,
@@ -372,6 +375,7 @@ void main() {
         'rating_policy': 'latest',
         'allow_reset': true,
         'series_backfill': 'ask',
+        'realtime_status': true,
       });
     });
 
@@ -451,6 +455,14 @@ void main() {
       ),
     );
     expect(allowReset.value, isTrue);
+    expect(find.text('在 Trakt 显示正在观看'), findsOneWidget);
+    final realtime = tester.widget<LumenSwitch>(
+      find.descendant(
+        of: find.byKey(const Key('traktSyncRealtimeStatus')),
+        matching: find.byType(LumenSwitch),
+      ),
+    );
+    expect(realtime.value, isTrue);
     expect(find.text('剧集历史集补齐'), findsOneWidget);
     expect(find.text('询问'), findsOneWidget);
     // Data came from the sync endpoints.
@@ -484,6 +496,7 @@ void main() {
     expect(body['rating_policy'], 'latest');
     expect(body['allow_reset'], isTrue);
     expect(body['series_backfill'], 'ask');
+    expect(body['realtime_status'], isTrue);
   });
 
   testWidgets(

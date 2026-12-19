@@ -14,6 +14,7 @@ const (
 	keySyncRatingPolicy    = "trakt.sync.rating_policy"
 	keySyncAllowReset      = "trakt.sync.allow_reset"
 	keySyncSeriesBackfill  = "trakt.sync.series_backfill"
+	keySyncRealtimeStatus  = "trakt.sync.realtime_status"
 )
 
 // DefaultSettings returns the default two-way sync settings from design §4.4.
@@ -26,6 +27,7 @@ func DefaultSettings() Settings {
 		Rating:          RatingLatest,
 		AllowReset:      true,
 		SeriesBackfill:  BackfillAsk,
+		RealtimeStatus:  true,
 	}
 }
 
@@ -149,6 +151,13 @@ func ParseSettings(kv map[string]string) (Settings, error) {
 		}
 		s.SeriesBackfill = p
 	}
+	if v, ok := kv[keySyncRealtimeStatus]; ok {
+		b, err := parseStrictBool(keySyncRealtimeStatus, v)
+		if err != nil {
+			return Settings{}, err
+		}
+		s.RealtimeStatus = b
+	}
 	return s, nil
 }
 
@@ -163,6 +172,7 @@ func FormatSettings(s Settings) map[string]string {
 		keySyncRatingPolicy:    string(s.Rating),
 		keySyncAllowReset:      strconv.FormatBool(s.AllowReset),
 		keySyncSeriesBackfill:  string(s.SeriesBackfill),
+		keySyncRealtimeStatus:  strconv.FormatBool(s.RealtimeStatus),
 	}
 }
 

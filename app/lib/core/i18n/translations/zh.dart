@@ -544,6 +544,8 @@ const Map<String, String> zhMessages = {
   'settings.traktSyncWatchedPolicy': '已看冲突',
   'settings.traktSyncRatingPolicy': '评分冲突',
   'settings.traktSyncAllowReset': '从头播放允许重置进度',
+  'settings.traktSyncRealtimeStatus': '在 Trakt 显示正在观看',
+  'settings.traktSyncRealtimeStatusHint': '播放时通过 Trakt Check-in 显示「正在观看」，不写入播放进度；停止播放后会自动推送一次进度并取消。Trakt 可能在影片时长走完后自动标记已看，本机达到 95% 或停止时会取消 Check-in；如产生已看冲突，将按上方「已看策略」自动合并。',
   'settings.traktSyncSeriesBackfill': '剧集历史集补齐',
   'settings.traktPolicyFarthest': '最远进度优先',
   'settings.traktPolicyProgressLatest': '最近播放优先',

@@ -141,6 +141,7 @@ class TraktSyncSettings {
     this.ratingPolicy = 'latest',
     this.allowReset = true,
     this.seriesBackfill = 'ask',
+    this.realtimeStatus = true,
   });
 
   final bool enabled;
@@ -150,6 +151,7 @@ class TraktSyncSettings {
   final String ratingPolicy;
   final bool allowReset;
   final String seriesBackfill;
+  final bool realtimeStatus;
 
   factory TraktSyncSettings.fromJson(Map<String, dynamic> json) =>
       TraktSyncSettings(
@@ -160,6 +162,7 @@ class TraktSyncSettings {
         ratingPolicy: json['rating_policy'] as String? ?? 'latest',
         allowReset: json['allow_reset'] as bool? ?? true,
         seriesBackfill: json['series_backfill'] as String? ?? 'ask',
+        realtimeStatus: json['realtime_status'] as bool? ?? true,
       );
 
   Map<String, dynamic> toJson() => {
@@ -170,6 +173,7 @@ class TraktSyncSettings {
         'rating_policy': ratingPolicy,
         'allow_reset': allowReset,
         'series_backfill': seriesBackfill,
+        'realtime_status': realtimeStatus,
       };
 
   TraktSyncSettings copyWith({
@@ -180,6 +184,7 @@ class TraktSyncSettings {
     String? ratingPolicy,
     bool? allowReset,
     String? seriesBackfill,
+    bool? realtimeStatus,
   }) =>
       TraktSyncSettings(
         enabled: enabled ?? this.enabled,
@@ -189,6 +194,7 @@ class TraktSyncSettings {
         ratingPolicy: ratingPolicy ?? this.ratingPolicy,
         allowReset: allowReset ?? this.allowReset,
         seriesBackfill: seriesBackfill ?? this.seriesBackfill,
+        realtimeStatus: realtimeStatus ?? this.realtimeStatus,
       );
 }
 

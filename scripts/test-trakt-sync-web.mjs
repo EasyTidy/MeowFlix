@@ -131,7 +131,7 @@ await assert.rejects(() => smoke.saveTraktSyncSettings(), /尚未加载/);
 assert.equal(fetchLog.filter((c) => c.method === "PUT").length, putsBefore, "no PUT after failed load");
 
 // 2. Successful GETs enable and render the form.
-const settings = { enabled: true, interval_minutes: 30, progress_policy: "local", watched_policy: "ask", rating_policy: "remote", allow_reset: false, series_backfill: "off" };
+const settings = { enabled: true, realtime_status: false, interval_minutes: 30, progress_policy: "local", watched_policy: "ask", rating_policy: "remote", allow_reset: false, series_backfill: "off" };
 fetchHandler = async (url) => {
   if (url.endsWith("api/trakt/status")) return jsonResp(200, { configured: true, connected: true, sync: { enabled: true, syncing: false, needs_initial_sync: true, last_sync_at: 0, pending: 0, pending_conflicts: 0, backfill_candidates: 0, first_sync_done: false } });
   if (url.endsWith("api/trakt/sync")) return jsonResp(200, settings);
@@ -142,6 +142,7 @@ assert.equal(JSON.stringify(smoke.getSettings()), JSON.stringify(settings));
 assert.equal(getEl("#trakt-sync-save").disabled, false, "save enabled after load");
 assert.equal(getEl("#trakt-sync-enabled").disabled, false, "checkbox enabled after load");
 assert.equal(getEl("#trakt-sync-enabled").checked, true, "checkbox renders saved enabled");
+assert.equal(getEl("#trakt-sync-realtime").checked, false, "checkbox renders saved realtime_status");
 assert.equal(getEl("#trakt-sync-interval").value, "30", "interval select renders saved value");
 assert.equal(getEl("#trakt-sync-run").disabled, false, "run enabled after load");
 assert.equal(getEl("#trakt-sync-confirm").hidden, false, "confirm visible when initial sync pending");
@@ -163,4 +164,5 @@ const putBody = JSON.parse(lastPut.body);
 assert.equal(putBody.enabled, true);
 assert.equal(putBody.interval_minutes, 30);
 assert.equal(putBody.progress_policy, "local");
+assert.equal(putBody.realtime_status, false);
 console.log("web trakt sync form smoke OK");

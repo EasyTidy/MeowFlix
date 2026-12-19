@@ -60,6 +60,9 @@ type Settings struct {
 	Rating          RatingPolicy   `json:"rating_policy"`
 	AllowReset      bool           `json:"allow_reset"`
 	SeriesBackfill  BackfillPolicy `json:"series_backfill"`
+	// RealtimeStatus publishes a best-effort Trakt Check-in while local
+	// playback is active (watching-now only; no progress is written).
+	RealtimeStatus bool `json:"realtime_status"`
 }
 
 // Baseline is the last synchronized state of one entity.

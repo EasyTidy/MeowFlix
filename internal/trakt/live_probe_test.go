@@ -112,6 +112,18 @@ func runLiveProbe(t *testing.T) {
 		}
 	}
 
+	// Probe 4: check-in sets watching-now without writing playback progress;
+	// DELETE /checkin cancels it before Trakt's runtime auto-watch timer.
+	post("checkin", "/checkin", map[string]any{
+		"movie": map[string]any{"ids": map[string]any{"tmdb": tmdb}},
+	})
+	get("playback/after_checkin", "/sync/playback?limit=5")
+	if err := c.DeleteCheckin(ctx); err != nil {
+		t.Logf("DeleteCheckin error: %v", err)
+	} else {
+		t.Log("DeleteCheckin ok")
+	}
+
 	_, activitiesAfter := get("last_activities/after", "/sync/last_activities")
 	if len(activitiesBefore) > 0 || len(activitiesAfter) > 0 {
 		t.Logf("last_activities before=%s after=%s", truncate(string(activitiesBefore), 500), truncate(string(activitiesAfter), 500))

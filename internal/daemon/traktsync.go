@@ -75,6 +75,9 @@ func (d *Daemon) TraktSaveSyncSettings(s traktsync.Settings) error {
 	if err := st.SetSettings(traktsync.FormatSettings(s)); err != nil {
 		return err
 	}
+	if !s.RealtimeStatus || !s.Enabled {
+		d.stopPresence()
+	}
 	d.configureTraktSync()
 	d.publishTrakt()
 	return nil
@@ -311,6 +314,9 @@ func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur f
 	}
 	at := now.Unix()
 	if reached {
+		// The playback is effectively at its end: stop the realtime check-in
+		// before Trakt's own runtime timer could auto-mark it watched.
+		d.cancelPresenceForItem(it.ID)
 		if !wasWatched {
 			entity, ok := d.enqueueTraktChange(st, it, "watched", "set", 1, at)
 			if ok {
@@ -322,6 +328,22 @@ func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur f
 				d.requestTraktSync()
 			}
 			d.detectBackfillOnWatched(st, it.ID)
+		} else if entity, ok := traktEntityFor(st, it); ok {
+			// Rewatch finished on an already watched item: drop the pending
+			// rewatch progress and clear any remote playback position once,
+			// while keeping the watched flag and history untouched.
+			d.deletePendingProgress(st, entity)
+			clear := false
+			if syncIt, serr := st.GetSyncItem(entity); serr == nil && syncIt != nil &&
+				(syncIt.RemoteProgress > 0 || syncIt.TraktID > 0) {
+				if _, ok := d.enqueueTraktRow(st, it, "progress", "clear", 0, at); ok {
+					clear = true
+				}
+			}
+			state.resetPending = false
+			if clear {
+				d.requestTraktSync()
+			}
 		}
 		return true
 	}
@@ -366,11 +388,12 @@ const (
 // finish normally), while cancelHard also cancels the context for credential
 // resets/disconnect/shutdown. Both are followed by waiting on done.
 type traktSyncScheduler struct {
-	stop    chan struct{}
-	trigger chan struct{}
-	done    chan struct{}
-	cancel  context.CancelFunc
-	once    sync.Once
+	stop      chan struct{}
+	trigger   chan struct{}
+	immediate chan struct{}
+	done      chan struct{}
+	cancel    context.CancelFunc
+	once      sync.Once
 }
 
 func (s *traktSyncScheduler) stopSmooth() {
@@ -461,10 +484,11 @@ func (d *Daemon) configureTraktSyncLocked() {
 
 	ctx, cancel := context.WithCancel(d.ctx)
 	s := &traktSyncScheduler{
-		stop:    make(chan struct{}),
-		trigger: make(chan struct{}, 1),
-		done:    make(chan struct{}),
-		cancel:  cancel,
+		stop:      make(chan struct{}),
+		trigger:   make(chan struct{}, 1),
+		immediate: make(chan struct{}, 1),
+		done:      make(chan struct{}),
+		cancel:    cancel,
 	}
 	d.traktSyncMu.Lock()
 	d.traktSyncSched = s
@@ -643,6 +667,22 @@ func (d *Daemon) requestTraktSync() {
 	}
 }
 
+// requestTraktSyncNow asks the scheduler for one immediate sync round,
+// bypassing the debounce/interval wait (e.g. after playback stops). It still
+// runs through the normal outbox/engine/single-flight paths.
+func (d *Daemon) requestTraktSyncNow() {
+	d.traktSyncMu.Lock()
+	s := d.traktSyncSched
+	d.traktSyncMu.Unlock()
+	if s == nil {
+		return
+	}
+	select {
+	case s.immediate <- struct{}{}:
+	default:
+	}
+}
+
 func (d *Daemon) traktSyncDebounceDelay() time.Duration {
 	if d.traktSyncDebounce > 0 {
 		return d.traktSyncDebounce
@@ -715,14 +755,23 @@ func (d *Daemon) runTraktSyncScheduler(ctx context.Context, s *traktSyncSchedule
 		case <-debounceC:
 			debounceC = nil
 			cancelDebounce = nil
-			d.runScheduledTraktSync(ctx, s, engine, "local change")
+			d.runScheduledTraktSync(ctx, s, engine, "local change", false)
+		case <-s.immediate:
+			// A pending debounced trigger would otherwise run a second round
+			// right after this one; the immediate round covers it.
+			select {
+			case <-s.trigger:
+			default:
+			}
+			clearDebounce()
+			d.runScheduledTraktSync(ctx, s, engine, "playback stop", true)
 		case <-tickerC:
-			d.runScheduledTraktSync(ctx, s, engine, "interval")
+			d.runScheduledTraktSync(ctx, s, engine, "interval", false)
 		}
 	}
 }
 
-func (d *Daemon) runScheduledTraktSync(ctx context.Context, s *traktSyncScheduler, engine *traktsync.Engine, reason string) {
+func (d *Daemon) runScheduledTraktSync(ctx context.Context, s *traktSyncScheduler, engine *traktsync.Engine, reason string, wait bool) {
 	select {
 	case <-ctx.Done():
 		return
@@ -740,7 +789,15 @@ func (d *Daemon) runScheduledTraktSync(ctx context.Context, s *traktSyncSchedule
 	}
 	runCtx, cancel := context.WithTimeout(ctx, traktSyncRunTimeout)
 	defer cancel()
-	sum, err := engine.RunOnce(runCtx, settings)
+	var (
+		sum traktsync.Summary
+		err error
+	)
+	if wait {
+		sum, err = engine.RunOnceWait(runCtx, settings)
+	} else {
+		sum, err = engine.RunOnce(runCtx, settings)
+	}
 	switch {
 	case err == nil:
 		if d.log != nil && sum.Skipped != 1 {

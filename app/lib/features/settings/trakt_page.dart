@@ -829,6 +829,15 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
           ),
         ),
         SettingsToggle(
+          key: const Key('traktSyncRealtimeStatus'),
+          label: i18n.t('settings.traktSyncRealtimeStatus'),
+          helper: i18n.t('settings.traktSyncRealtimeStatusHint'),
+          value: settings.realtimeStatus,
+          onChanged: (v) => setState(
+            () => _settings = settings.copyWith(realtimeStatus: v),
+          ),
+        ),
+        SettingsToggle(
           key: const Key('traktSyncAllowReset'),
           label: i18n.t('settings.traktSyncAllowReset'),
           value: settings.allowReset,

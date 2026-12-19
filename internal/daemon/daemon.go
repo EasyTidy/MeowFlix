@@ -165,6 +165,7 @@ type Daemon struct {
 	traktMu       sync.Mutex
 	traktErr      string
 	traktCurrent  *traktScrobble
+	traktPresence *traktPresence
 	traktDevice   *trakt.DeviceCode // pending OAuth device challenge
 	traktPending  *pendingAuth      // pending PKCE authorization
 	traktAPIBase  string            // test override for the Trakt API base
@@ -1301,6 +1302,8 @@ func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
 	}
 	scr := d.startTraktScrobble(st, target, start)
 	d.setScrobble(scr)
+	pres := d.startTraktPresence(st, target)
+	d.setPresence(pres)
 	// Resolve skip markers before playback starts so the intro can be skipped
 	// from the first tick. Failures only disable skipping for this playback.
 	skipCfg := config.SkipConfig{}
@@ -1321,6 +1324,9 @@ func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
 	err = a.PlayLocalWithOptions(fmt.Sprint(target.ID), paths, title, start, audio, playOpts, func(pos, dur float64) {
 		if scr != nil {
 			scr.progress(pos, dur)
+		}
+		if pres != nil {
+			pres.progress(pos, dur)
 		}
 		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
 			if d.saveLocalProgress(st, target, pos, dur, syncState, false, time.Now()) {
@@ -1346,6 +1352,13 @@ func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
 		}
 		if progressPublished {
 			d.publishLibrary(target.ID)
+		}
+		// Cancel realtime presence (if any) and push the final progress once
+		// through the sync outbox as soon as the check-in cleanup finishes.
+		if pres != nil {
+			pres.finishAndThen(d.requestTraktSyncNow)
+		} else {
+			d.requestTraktSyncNow()
 		}
 		next := index + 1
 		if next < len(sess.ids) && d.localSessionCurrent(sess) && dur > 0 && pos >= dur*0.9 {
