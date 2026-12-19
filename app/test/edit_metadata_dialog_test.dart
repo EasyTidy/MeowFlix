@@ -89,7 +89,8 @@ void main() {
     expect(find.text('标题'), findsOneWidget);
     expect(find.text('年份'), findsOneWidget);
     expect(find.text('结束年份'), findsOneWidget);
-    expect(find.text('评分'), findsOneWidget);
+    expect(find.text('TMDB 评分'), findsOneWidget);
+    expect(find.text('我的评分'), findsOneWidget);
     expect(find.text('官方分级'), findsOneWidget);
     expect(find.text('外部标识符'), findsOneWidget);
     expect(find.text('TMDB 编号'), findsOneWidget);
@@ -114,6 +115,7 @@ void main() {
       'end_year': 2003,
       'status': 'Ended',
       'rating': 8.5,
+      'user_rating': 0,
       'runtime': 45,
       'certification': 'TV-14',
       'overview': '旧简介',
@@ -133,5 +135,70 @@ void main() {
     await tester.pump();
     expect(find.text('标题不能为空'), findsOneWidget);
     expect(client.posts, isEmpty);
+  });
+
+  testWidgets('my rating is submitted separately from the TMDB rating', (
+    tester,
+  ) async {
+    final client = await _openEditor(tester);
+    const userRatingKey = ValueKey('edit-metadata-user-rating');
+    expect(find.byKey(userRatingKey), findsOneWidget);
+    await tester.enterText(find.byKey(userRatingKey), '8');
+    await tester.tap(find.widgetWithText(LumenButton, '保存'));
+    await tester.pumpAndSettle();
+
+    expect(client.posts.length, 1);
+    final body = client.posts.single.$2 as Map<String, Object?>;
+    expect(body['user_rating'], 8);
+    expect(body['rating'], 8.5);
+  });
+
+  testWidgets('my rating is prefilled and rejects an out-of-range value', (
+    tester,
+  ) async {
+    final client = await _openEditor(
+      tester,
+      item: const MediaItem(
+        id: '7',
+        title: '示例剧',
+        type: 'series',
+        rating: 8.5,
+        userRating: 8,
+      ),
+    );
+    const userRatingKey = ValueKey('edit-metadata-user-rating');
+    final field = tester.widget<LumenTextField>(find.byKey(userRatingKey));
+    expect(field.controller?.text, '8');
+
+    await tester.enterText(find.byKey(userRatingKey), '11');
+    await tester.tap(find.widgetWithText(LumenButton, '保存'));
+    await tester.pump();
+    expect(find.text('我的评分需为 0–10 的整数'), findsOneWidget);
+    expect(client.posts, isEmpty);
+  });
+
+  testWidgets('clearing my rating sends 0 and keeps the TMDB rating', (
+    tester,
+  ) async {
+    final client = await _openEditor(
+      tester,
+      item: const MediaItem(
+        id: '7',
+        title: '示例剧',
+        type: 'movie',
+        rating: 8.5,
+        userRating: 8,
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('edit-metadata-user-rating')),
+      '',
+    );
+    await tester.tap(find.widgetWithText(LumenButton, '保存'));
+    await tester.pumpAndSettle();
+
+    final body = client.posts.single.$2 as Map<String, Object?>;
+    expect(body['user_rating'], 0);
+    expect(body['rating'], 8.5);
   });
 }

@@ -286,6 +286,7 @@ class LocalSource implements MediaSource {
       durationSeconds: (json['duration'] as num?)?.toInt(),
       genres: _strings(json['genres']),
       rating: rating == null || rating <= 0 ? null : rating,
+      userRating: (json['user_rating'] as num?)?.toInt() ?? 0,
       status: json['status'] as String?,
       runtimeMinutes: _minutes(json['runtime_ticks']),
       certification: _nonEmpty(json['certification']),

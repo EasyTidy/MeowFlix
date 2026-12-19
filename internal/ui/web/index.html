@@ -425,7 +425,7 @@ args: ["mcp"]
       <div class="row-actions between">
         <div class="card-title">
           <h2>Trakt 同步</h2>
-          <p class="card-sub">本地库的播放进度与已看记录同步到 Trakt（单向，仅本地库；投屏由 Emby 服务器自行同步）</p>
+          <p class="card-sub">本地库与 Trakt 双向同步已看状态、播放进度与个人评分（投屏由 Emby 服务器自行同步）</p>
         </div>
         <span id="trakt-state" class="badge">未配置</span>
       </div>
@@ -445,6 +445,63 @@ args: ["mcp"]
       </div>
       <div id="trakt-wait" hidden><p class="muted small" id="trakt-wait-msg"></p></div>
       <div id="trakt-msg"></div>
+      <div class="trakt-sync" id="trakt-sync">
+        <h3>双向同步</h3>
+        <p class="muted small trakt-sync-status">
+          <span id="trakt-sync-state"></span>
+          <span id="trakt-sync-last"></span>
+          <span id="trakt-sync-pending"></span>
+          <span id="trakt-sync-conflicts"></span>
+          <span id="trakt-sync-backfill"></span>
+        </p>
+        <p class="err" id="trakt-sync-error" hidden></p>
+        <div class="row-actions trakt-fields">
+          <label class="muted small"><input type="checkbox" id="trakt-sync-enabled"> 启用双向同步</label>
+        </div>
+        <div class="row-actions trakt-fields">
+          <label class="muted small">同步间隔
+            <select id="trakt-sync-interval">
+              <option value="5">5 分钟</option>
+              <option value="15">15 分钟</option>
+              <option value="30">30 分钟</option>
+              <option value="60">60 分钟</option>
+              <option value="0">仅手动</option>
+            </select>
+          </label>
+          <label class="muted small">进度策略
+            <select id="trakt-sync-progress">
+              <option value="farthest">保留进度最远</option>
+              <option value="latest">取最新</option>
+              <option value="local">以本机为准</option>
+              <option value="remote">以 Trakt 为准</option>
+              <option value="ask">每次询问</option>
+            </select>
+          </label>
+          <label class="muted small">已看策略
+            <select id="trakt-sync-watched">
+              <option value="watched_wins">已看优先</option>
+              <option value="latest">取最新</option>
+              <option value="local">以本机为准</option>
+              <option value="remote">以 Trakt 为准</option>
+              <option value="ask">每次询问</option>
+            </select>
+          </label>
+          <label class="muted small">评分策略
+            <select id="trakt-sync-rating">
+              <option value="latest">取最新</option>
+              <option value="local">以本机为准</option>
+              <option value="remote">以 Trakt 为准</option>
+              <option value="ask">每次询问</option>
+            </select>
+          </label>
+        </div>
+        <div class="row-actions trakt-actions">
+          <button type="button" id="trakt-sync-save" class="small">保存同步设置</button>
+          <button type="button" id="trakt-sync-run">立即同步</button>
+          <button type="button" id="trakt-sync-confirm" class="primary" hidden>确认首次同步</button>
+        </div>
+        <div id="trakt-sync-msg"></div>
+      </div>
     </div>
     <div class="card">
       <div class="row-actions between">

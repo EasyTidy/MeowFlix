@@ -306,3 +306,126 @@ func TestLocalShelvesEndpoint(t *testing.T) {
 		t.Fatalf("genre shelf = %+v", s)
 	}
 }
+
+// ratingLib exposes personal ratings from a map so the JSON handlers can be
+// tested without opening a real scrape.Store.
+type ratingLib struct {
+	fixtureLib
+	items   []scrape.Item
+	ratings map[int64]int
+}
+
+func (l *ratingLib) ListItems(scrape.Query) ([]scrape.Item, int, error) {
+	return l.items, len(l.items), nil
+}
+
+func (l *ratingLib) GetItem(id int64) (*scrape.Item, error) {
+	for i := range l.items {
+		if l.items[i].ID == id {
+			return &l.items[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func (l *ratingLib) UserRating(id int64) (int, error) {
+	return l.ratings[id], nil
+}
+
+func TestLocalItemJSONIncludesUserRating(t *testing.T) {
+	s, b := startTest(t)
+	lib := &ratingLib{
+		items: []scrape.Item{
+			{ID: 7, Kind: scrape.KindMovie, Title: "Rated", Rating: 8.5},
+			{ID: 8, Kind: scrape.KindMovie, Title: "Unrated", Rating: 7.1},
+		},
+		ratings: map[int64]int{7: 8},
+	}
+	b.local = lib
+
+	code, body := do(t, "GET", s.URL()+"api/local/items", "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("items status %d: %s", code, body)
+	}
+	var list struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil {
+		t.Fatalf("items JSON: %v (%s)", err, body)
+	}
+	if len(list.Items) != 2 {
+		t.Fatalf("items = %s", body)
+	}
+	if got, ok := list.Items[0]["user_rating"]; !ok || got != float64(8) {
+		t.Fatalf("rated item user_rating = %v (present=%v), want 8: %s", got, ok, body)
+	}
+	if got, ok := list.Items[0]["rating"]; !ok || got != 8.5 {
+		t.Fatalf("rated item TMDB rating = %v (present=%v), want 8.5", got, ok)
+	}
+	if got, ok := list.Items[1]["user_rating"]; !ok || got != float64(0) {
+		t.Fatalf("unrated item user_rating = %v (present=%v), want 0: %s", got, ok, body)
+	}
+
+	code, body = do(t, "GET", s.URL()+"api/local/item/7", "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("detail status %d: %s", code, body)
+	}
+	var detail struct {
+		Item map[string]any `json:"item"`
+	}
+	if err := json.Unmarshal([]byte(body), &detail); err != nil {
+		t.Fatalf("detail JSON: %v (%s)", err, body)
+	}
+	if got, ok := detail.Item["user_rating"]; !ok || got != float64(8) {
+		t.Fatalf("detail user_rating = %v (present=%v), want 8: %s", got, ok, body)
+	}
+}
+
+func TestEditMetadataUserRatingOnly(t *testing.T) {
+	s, b := startTest(t)
+	b.local = fixtureLib{}
+	hdr := map[string]string{"Content-Type": "application/json"}
+
+	code, body := do(t, "POST", s.URL()+"api/local/item/metadata",
+		`{"id":7,"title":"X","rating":8.5,"user_rating":8}`, hdr)
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %s", code, body)
+	}
+	if b.editMeta.Rating != 8.5 {
+		t.Fatalf("TMDB rating overwritten: %v", b.editMeta.Rating)
+	}
+	if b.editMeta.UserRating == nil || *b.editMeta.UserRating != 8 {
+		t.Fatalf("user_rating = %v, want 8", b.editMeta.UserRating)
+	}
+
+	// 0 clears the personal rating but still leaves the TMDB rating alone.
+	code, body = do(t, "POST", s.URL()+"api/local/item/metadata",
+		`{"id":7,"title":"X","rating":8.5,"user_rating":0}`, hdr)
+	if code != http.StatusOK {
+		t.Fatalf("clear status %d: %s", code, body)
+	}
+	if b.editMeta.UserRating == nil || *b.editMeta.UserRating != 0 {
+		t.Fatalf("cleared user_rating = %v, want pointer to 0", b.editMeta.UserRating)
+	}
+	if b.editMeta.Rating != 8.5 {
+		t.Fatalf("TMDB rating changed on clear: %v", b.editMeta.Rating)
+	}
+
+	// Omitting or nulling user_rating leaves it untouched (nil pointer).
+	for _, raw := range []string{
+		`{"id":7,"title":"X","rating":8.5}`,
+		`{"id":7,"title":"X","rating":8.5,"user_rating":null}`,
+	} {
+		b.editMeta = scrape.ItemMetadata{}
+		code, body = do(t, "POST", s.URL()+"api/local/item/metadata", raw, hdr)
+		if code != http.StatusOK {
+			t.Fatalf("%s: status %d: %s", raw, code, body)
+		}
+		if b.editMeta.UserRating != nil {
+			t.Fatalf("%s: user_rating = %v, want nil", raw, *b.editMeta.UserRating)
+		}
+		if b.editMeta.Rating != 8.5 {
+			t.Fatalf("%s: TMDB rating = %v, want 8.5", raw, b.editMeta.Rating)
+		}
+	}
+}

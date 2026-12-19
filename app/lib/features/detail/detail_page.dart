@@ -477,6 +477,32 @@ class _Info extends StatelessWidget {
           runSpacing: LumenSpace.xxs,
           children: [
             if (item.rating != null) LumenRating(rating: item.rating!),
+            if (item.userRating > 0)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.star_rounded, size: 15, color: p.accent),
+                  const SizedBox(width: 3),
+                  Text(
+                    i18n.t('detail.myRating'),
+                    style: LumenType.label.copyWith(color: p.textSecondary),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '${item.userRating}',
+                    style: LumenType.numeric.copyWith(
+                      color: p.accent,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Text(
+                    '/ 10',
+                    style: LumenType.caption.copyWith(color: p.textTertiary),
+                  ),
+                ],
+              ),
             for (final figure in figures) Text(figure, style: figureStyle),
             if (status != null)
               Text(

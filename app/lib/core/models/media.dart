@@ -86,6 +86,7 @@ class MediaItem {
     this.durationSeconds,
     this.genres = const [],
     this.rating,
+    this.userRating = 0,
     this.status,
     this.runtimeMinutes,
     this.certification,
@@ -118,7 +119,13 @@ class MediaItem {
   final int? positionSeconds;
   final int? durationSeconds;
   final List<String> genres;
+
+  /// TMDB community score (0..10), null when unknown.
   final double? rating;
+
+  /// The user's personal rating (1..10); 0 means unrated. Kept separate from
+  /// [rating] and used for Trakt rating sync.
+  final int userRating;
 
   /// Series status (Continuing / Ended), already displayed as-is.
   final String? status;

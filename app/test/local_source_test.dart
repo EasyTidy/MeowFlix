@@ -131,6 +131,27 @@ void main() {
       expect(item.progress, closeTo(0.25, 1e-9));
     });
 
+    test('maps user_rating separately from the TMDB rating', () {
+      final rated = LocalSource.fromJson(const {
+        'id': 42,
+        'type': 'Movie',
+        'name': '星际穿越',
+        'rating': 8.7,
+        'user_rating': 9,
+      });
+      expect(rated.rating, 8.7);
+      expect(rated.userRating, 9);
+
+      final unrated = LocalSource.fromJson(const {
+        'id': 43,
+        'type': 'Movie',
+        'name': '未评分',
+        'rating': 7.2,
+      });
+      expect(unrated.rating, 7.2);
+      expect(unrated.userRating, 0);
+    });
+
     test('keeps collection pseudo items distinguishable', () {
       final item = LocalSource.fromJson(const {
         'id': 9,

@@ -51,6 +51,8 @@ type LocalLibrary interface {
 	Certifications(libraryID int64, kind scrape.Kind) ([]string, error)
 	SetItemMetadata(id int64, meta scrape.ItemMetadata) error
 	SetItemImages(id int64, poster, backdrop string) error
+	// UserRating returns the personal rating (1..10) of an item, 0 when unrated.
+	UserRating(itemID int64) (int, error)
 	Settings() (map[string]string, error)
 	SetSettings(map[string]string) error
 
@@ -81,33 +83,36 @@ type LocalLibrary interface {
 // localItem is the JSON shape the library page already understands, with
 // ready-made image URLs so the front end does not need to know the source.
 type localItem struct {
-	ID            int64         `json:"id"`
-	Type          string        `json:"type"` // Movie | Series | Episode
-	Name          string        `json:"name"`
-	Overview      string        `json:"overview,omitempty"`
-	Year          int           `json:"year,omitempty"`
-	YearEnd       int           `json:"year_end,omitempty"`
-	Status        string        `json:"status,omitempty"`
-	Certification string        `json:"certification,omitempty"`
-	Rating        float64       `json:"rating,omitempty"`
-	Season        int           `json:"season,omitempty"`
-	Episode       int           `json:"episode,omitempty"`
-	SeriesKey     string        `json:"series_key,omitempty"`
-	TMDBID        int64         `json:"tmdb_id,omitempty"`
-	RuntimeTicks  int64         `json:"runtime_ticks,omitempty"`
-	MatchState    string        `json:"match_state,omitempty"`
-	Genres        []string      `json:"genres,omitempty"`
-	SeriesID      int64         `json:"series_id,omitempty"`
-	SeriesName    string        `json:"series_name,omitempty"`
-	Position      float64       `json:"position,omitempty"`
-	Duration      float64       `json:"duration,omitempty"`
-	Progress      float64       `json:"played_percentage,omitempty"`
-	Played        bool          `json:"played,omitempty"`
-	PrimaryURL    string        `json:"primary_url,omitempty"`
-	BackdropURL   string        `json:"backdrop_url,omitempty"`
-	ThumbURL      string        `json:"thumb_url,omitempty"`
-	LogoURL       string        `json:"logo_url,omitempty"`
-	People        []localPerson `json:"people,omitempty"`
+	ID            int64   `json:"id"`
+	Type          string  `json:"type"` // Movie | Series | Episode
+	Name          string  `json:"name"`
+	Overview      string  `json:"overview,omitempty"`
+	Year          int     `json:"year,omitempty"`
+	YearEnd       int     `json:"year_end,omitempty"`
+	Status        string  `json:"status,omitempty"`
+	Certification string  `json:"certification,omitempty"`
+	Rating        float64 `json:"rating,omitempty"`
+	// UserRating is the user's personal rating (1..10), 0 when unrated. It is
+	// separate from Rating (TMDB score) and drives Trakt rating sync.
+	UserRating   int           `json:"user_rating"`
+	Season       int           `json:"season,omitempty"`
+	Episode      int           `json:"episode,omitempty"`
+	SeriesKey    string        `json:"series_key,omitempty"`
+	TMDBID       int64         `json:"tmdb_id,omitempty"`
+	RuntimeTicks int64         `json:"runtime_ticks,omitempty"`
+	MatchState   string        `json:"match_state,omitempty"`
+	Genres       []string      `json:"genres,omitempty"`
+	SeriesID     int64         `json:"series_id,omitempty"`
+	SeriesName   string        `json:"series_name,omitempty"`
+	Position     float64       `json:"position,omitempty"`
+	Duration     float64       `json:"duration,omitempty"`
+	Progress     float64       `json:"played_percentage,omitempty"`
+	Played       bool          `json:"played,omitempty"`
+	PrimaryURL   string        `json:"primary_url,omitempty"`
+	BackdropURL  string        `json:"backdrop_url,omitempty"`
+	ThumbURL     string        `json:"thumb_url,omitempty"`
+	LogoURL      string        `json:"logo_url,omitempty"`
+	People       []localPerson `json:"people,omitempty"`
 	// Movie collections. Type "Collection" items are pseudo entries for the
 	// home shelf and the collection grid; ItemCount is then set.
 	CollectionID   int64  `json:"collection_id,omitempty"`
@@ -491,9 +496,9 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	if ambient == "" {
 		ambient = "follow"
 	}
-	featured = h.decorateWatch(st, featured)
+	featured = h.decorateUserRatings(st, h.decorateWatch(st, featured))
 	for i := range rows {
-		rows[i].Items = h.decorateWatch(st, rows[i].Items)
+		rows[i].Items = h.decorateUserRatings(st, h.decorateWatch(st, rows[i].Items))
 	}
 	// nav_genres feeds the embedded web rail's type group. It comes from the
 	// nav section now; library.nav_genres is only the pre-nav-section fallback.
@@ -517,7 +522,7 @@ func (h *handler) localContinue(w http.ResponseWriter, r *http.Request) {
 		limit = 60
 	}
 	items, total := h.continueItems(st, start, limit)
-	items = h.decorateWatch(st, items)
+	items = h.decorateUserRatings(st, h.decorateWatch(st, items))
 	writeJSON(w, http.StatusOK, map[string]any{"items": nonNil(items), "total": total})
 }
 
@@ -676,7 +681,7 @@ func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
-	out = h.decorateWatch(st, out)
+	out = h.decorateUserRatings(st, h.decorateWatch(st, out))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"collection": h.toLocalCollection(*c),
 		"items":      out,
@@ -849,6 +854,7 @@ func (h *handler) writeCollectionWithItems(w http.ResponseWriter, r *http.Reques
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
+	out = h.decorateUserRatings(st, out)
 	writeJSON(w, status, map[string]any{
 		"collection": h.toLocalCollection(*c),
 		"items":      nonNil(out),
@@ -910,6 +916,44 @@ func (h *handler) decorateWatch(st LocalLibrary, items []localItem) []localItem 
 			if played, ok := m[items[i].SeriesKey]; ok {
 				items[i].Played = played
 			}
+		}
+	}
+	return items
+}
+
+// decorateUserRatings fills the user's personal rating on local items. It is
+// kept apart from the TMDB Rating so cards and the detail page can show both.
+// Collection pseudo items are skipped: their ids live in a separate space.
+func (h *handler) decorateUserRatings(st LocalLibrary, items []localItem) []localItem {
+	if batch, ok := st.(interface {
+		UserRatings([]int64) (map[int64]int, error)
+	}); ok {
+		ids := make([]int64, 0, len(items))
+		for i := range items {
+			if items[i].ID > 0 && items[i].Type != "Collection" {
+				ids = append(ids, items[i].ID)
+			}
+		}
+		if len(ids) > 0 {
+			if m, err := batch.UserRatings(ids); err == nil {
+				for i := range items {
+					if items[i].Type == "Collection" {
+						continue
+					}
+					if r := m[items[i].ID]; r > 0 {
+						items[i].UserRating = r
+					}
+				}
+			}
+		}
+		return items
+	}
+	for i := range items {
+		if items[i].ID <= 0 || items[i].Type == "Collection" {
+			continue
+		}
+		if r, err := st.UserRating(items[i].ID); err == nil && r > 0 {
+			items[i].UserRating = r
 		}
 	}
 	return items
@@ -1019,7 +1063,7 @@ func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
-	out = h.decorateWatch(st, out)
+	out = h.decorateUserRatings(st, h.decorateWatch(st, out))
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": total})
 }
 
@@ -1143,8 +1187,10 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 			}
 			out = append(out, e)
 		}
-		doc["episodes"] = out
+		doc["episodes"] = h.decorateUserRatings(st, out)
 	}
+	d = h.decorateUserRatings(st, []localItem{d})[0]
+	doc["item"] = d
 	writeJSON(w, http.StatusOK, doc)
 }
 
@@ -1203,7 +1249,7 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 			out = append(out, h.toLocalItem(it))
 		}
 	}
-	out = h.decorateWatch(st, out)
+	out = h.decorateUserRatings(st, h.decorateWatch(st, out))
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": len(out)})
 }
 
@@ -1228,7 +1274,7 @@ func (h *handler) localSplit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.toLocalItem(*it))
+	writeJSON(w, http.StatusOK, h.decorateUserRatings(st, []localItem{h.toLocalItem(*it)})[0])
 }
 
 // localCombine merges several local movie or episode rows into one
@@ -1251,7 +1297,7 @@ func (h *handler) localCombine(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.toLocalItem(*it))
+	writeJSON(w, http.StatusOK, h.decorateUserRatings(st, []localItem{h.toLocalItem(*it)})[0])
 }
 
 // localItemChoice is one TMDB image the user can pick, already proxied.
@@ -1346,12 +1392,15 @@ func (h *handler) localItemDelete(w http.ResponseWriter, r *http.Request) {
 // localItemMetadata saves all user-editable metadata fields of a local item.
 func (h *handler) localItemMetadata(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID            int64           `json:"id"`
-		Title         string          `json:"title"`
-		Year          int             `json:"year"`
-		EndYear       int             `json:"end_year"`
-		Status        string          `json:"status"`
-		Rating        float64         `json:"rating"`
+		ID      int64   `json:"id"`
+		Title   string  `json:"title"`
+		Year    int     `json:"year"`
+		EndYear int     `json:"end_year"`
+		Status  string  `json:"status"`
+		Rating  float64 `json:"rating"`
+		// UserRating: omitted/null leaves the personal rating untouched, 0
+		// clears it and 1..10 sets it. Range checks live in the backend.
+		UserRating    *int            `json:"user_rating"`
 		Runtime       int             `json:"runtime"`
 		Certification string          `json:"certification"`
 		Overview      string          `json:"overview"`
@@ -1406,7 +1455,7 @@ func (h *handler) localItemMetadata(w http.ResponseWriter, r *http.Request) {
 	meta := scrape.ItemMetadata{
 		Title: title, Year: req.Year, EndYear: req.EndYear,
 		Status: strings.TrimSpace(req.Status), Overview: strings.TrimSpace(req.Overview),
-		Rating: req.Rating, Runtime: req.Runtime,
+		Rating: req.Rating, UserRating: req.UserRating, Runtime: req.Runtime,
 		Certification: strings.TrimSpace(req.Certification), TMDBID: req.TMDBID,
 		Genres: genres, People: people,
 	}
@@ -1514,7 +1563,7 @@ func (h *handler) localRandom(w http.ResponseWriter, r *http.Request) {
 	}
 	// Decorate the pick with its saved progress so shuffle resumes playback.
 	doc := h.toLocalItem(*it)
-	doc = h.decorateWatch(st, []localItem{doc})[0]
+	doc = h.decorateUserRatings(st, h.decorateWatch(st, []localItem{doc}))[0]
 	writeJSON(w, http.StatusOK, doc)
 }
 

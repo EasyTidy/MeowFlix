@@ -23,6 +23,9 @@ var updateGolden = flag.Bool("update", false, "rewrite testdata/api/*.json from 
 // used to break: nil slices encoded as null and the pages threw on .length.
 type fixtureLib struct {
 	LocalLibrary
+	// ratings maps item ids to personal ratings for tests that exercise
+	// user_rating in the local item JSON.
+	ratings map[int64]int
 }
 
 func (fixtureLib) ListItems(scrape.Query) ([]scrape.Item, int, error) { return nil, 0, nil }
@@ -53,6 +56,7 @@ func (fixtureLib) SetItemFavorite(int64, bool) error                   { return 
 func (fixtureLib) SetItemWatched(int64, bool) error                    { return nil }
 func (fixtureLib) SetSeriesWatched(int64, string, bool) error          { return nil }
 func (fixtureLib) SetItemMetadata(int64, scrape.ItemMetadata) error    { return nil }
+func (l fixtureLib) UserRating(id int64) (int, error)                  { return l.ratings[id], nil }
 func (fixtureLib) SetItemImages(int64, string, string) error           { return nil }
 func (fixtureLib) RandomItem(scrape.Query) (*scrape.Item, error)       { return nil, nil }
 func (fixtureLib) Certifications(int64, scrape.Kind) ([]string, error) { return nil, nil }

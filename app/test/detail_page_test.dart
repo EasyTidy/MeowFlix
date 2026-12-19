@@ -116,8 +116,11 @@ class _EmptyCache extends app.ImageCache {
   Future<Uint8List?> load(Uri uri) async => null;
 }
 
-Future<_DetailSource> _pump(WidgetTester tester) async {
-  final source = _DetailSource(_series);
+Future<_DetailSource> _pump(
+  WidgetTester tester, {
+  MediaDetail detail = _series,
+}) async {
+  final source = _DetailSource(detail);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -247,5 +250,33 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('这个条目已经不存在'), findsOneWidget);
+  });
+
+  testWidgets('personal rating is rendered separately from the TMDB rating', (
+    tester,
+  ) async {
+    const rated = MediaDetail(
+      item: MediaItem(
+        id: '8',
+        title: '评分剧',
+        type: 'series',
+        year: 2021,
+        rating: 8.1,
+        userRating: 8,
+      ),
+    );
+    await _pump(tester, detail: rated);
+
+    // The TMDB score comes from LumenRating, the personal score is its own
+    // labelled figure so the two can never be confused.
+    expect(find.text('8.1'), findsOneWidget);
+    expect(find.text('我的评分'), findsOneWidget);
+    expect(find.text('8'), findsOneWidget);
+  });
+
+  testWidgets('an unrated item shows no personal rating', (tester) async {
+    await _pump(tester);
+
+    expect(find.text('我的评分'), findsNothing);
   });
 }

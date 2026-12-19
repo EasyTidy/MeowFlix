@@ -1002,6 +1002,10 @@ async function loadYAML() {
 let traktStatus = { configured: false, connected: false };
 let traktPolling = null;
 let traktCustomTouched = false;
+let traktSyncSettings = null;
+let traktSyncTouched = false;
+let traktSyncLoadError = "";
+let traktSyncPoll = null;
 
 const TRAKT_DEFAULT_REDIRECT_URI = "https://auth.meowflix.easytidy.net/oauth/trakt/callback";
 
@@ -1011,6 +1015,14 @@ async function loadTrakt() {
   } catch {
     traktStatus = { configured: false, connected: false };
   }
+  try {
+    traktSyncSettings = await api("GET", "api/trakt/sync");
+    traktSyncLoadError = "";
+  } catch (e) {
+    traktSyncSettings = null;
+    traktSyncLoadError = e.message || "";
+  }
+  traktSyncTouched = false;
   renderTrakt();
 }
 
@@ -1049,6 +1061,142 @@ function renderTrakt() {
   if (s.connected) {
     const wait = $("#trakt-wait");
     if (wait) wait.hidden = true;
+  }
+  renderTraktSync();
+}
+
+function selectValue(sel, value) {
+  const node = $(sel);
+  if (!node) return;
+  const v = String(value);
+  if ([...node.options].some((o) => o.value === v)) node.value = v;
+}
+
+function renderTraktSync() {
+  const s = (traktStatus && traktStatus.sync) || null;
+  const cfg = traktSyncSettings;
+  if (cfg && !traktSyncTouched) {
+    const enabled = $("#trakt-sync-enabled");
+    if (enabled) enabled.checked = !!cfg.enabled;
+    selectValue("#trakt-sync-interval", cfg.interval_minutes ?? 15);
+    selectValue("#trakt-sync-progress", cfg.progress_policy || "farthest");
+    selectValue("#trakt-sync-watched", cfg.watched_policy || "watched_wins");
+    selectValue("#trakt-sync-rating", cfg.rating_policy || "latest");
+  }
+  const state = $("#trakt-sync-state");
+  if (state) {
+    if (!s) {
+      state.textContent = t("本地库未启用");
+    } else {
+      const parts = [t(s.enabled ? "同步已启用" : "同步已停用")];
+      if (s.syncing) parts.push(t("同步中…"));
+      if (s.needs_initial_sync) parts.push(t("需要首次同步确认"));
+      state.textContent = parts.join(" · ");
+    }
+  }
+  const last = $("#trakt-sync-last");
+  if (last) {
+    last.textContent = s && s.last_sync_at
+      ? t("上次同步：{0}", new Date(s.last_sync_at * 1000).toLocaleString())
+      : t("上次同步：尚未同步");
+  }
+  const pending = $("#trakt-sync-pending");
+  if (pending) pending.textContent = s ? t("待推送：{0}", s.pending || 0) : "";
+  const conflicts = $("#trakt-sync-conflicts");
+  if (conflicts) conflicts.textContent = s ? t("待确认冲突：{0}", s.pending_conflicts || 0) : "";
+  const backfill = $("#trakt-sync-backfill");
+  if (backfill) backfill.textContent = s ? t("待补齐：{0}", s.backfill_candidates || 0) : "";
+  const err = $("#trakt-sync-error");
+  if (err) {
+    const msg = (s && s.last_error) || traktSyncLoadError || "";
+    err.textContent = msg;
+    err.hidden = !msg;
+  }
+  const confirm = $("#trakt-sync-confirm");
+  if (confirm) {
+    const needs = !!(s && s.needs_initial_sync);
+    confirm.hidden = !needs;
+    confirm.disabled = !needs;
+  }
+  const run = $("#trakt-sync-run");
+  if (run) run.disabled = !s || !!s.syncing;
+}
+
+async function refreshTraktStatus() {
+  try {
+    traktStatus = await api("GET", "api/trakt/status");
+  } catch {
+    // Keep the last known status; the block shows the last error from last_error.
+  }
+  renderTrakt();
+  clearTimeout(traktSyncPoll);
+  traktSyncPoll = null;
+  if (traktStatus && traktStatus.sync && traktStatus.sync.syncing && activeSettingsTab === "library") {
+    traktSyncPoll = setTimeout(() => {
+      traktSyncPoll = null;
+      if (activeSettingsTab === "library") refreshTraktStatus();
+    }, 3000);
+  }
+}
+
+function readTraktSyncForm() {
+  const base = traktSyncSettings || {
+    enabled: true,
+    interval_minutes: 15,
+    progress_policy: "farthest",
+    watched_policy: "watched_wins",
+    rating_policy: "latest",
+    allow_reset: true,
+    series_backfill: "ask",
+  };
+  return {
+    enabled: !!($("#trakt-sync-enabled")?.checked ?? base.enabled),
+    interval_minutes: Number($("#trakt-sync-interval")?.value ?? base.interval_minutes),
+    progress_policy: $("#trakt-sync-progress")?.value || base.progress_policy,
+    watched_policy: $("#trakt-sync-watched")?.value || base.watched_policy,
+    rating_policy: $("#trakt-sync-rating")?.value || base.rating_policy,
+    allow_reset: base.allow_reset !== false,
+    series_backfill: base.series_backfill || "ask",
+  };
+}
+
+async function saveTraktSyncSettings() {
+  const saved = await api("PUT", "api/trakt/sync", readTraktSyncForm());
+  traktSyncSettings = saved;
+  traktSyncTouched = false;
+  traktSyncLoadError = "";
+  renderTraktSync();
+  return saved;
+}
+
+async function runTraktSync() {
+  const msg = $("#trakt-sync-msg");
+  if (msg) { msg.textContent = ""; msg.className = ""; }
+  try {
+    traktStatus = await api("POST", "api/trakt/sync/run", {});
+    renderTrakt();
+    toast(t("已开始同步"));
+    if (traktStatus && traktStatus.sync && traktStatus.sync.syncing) {
+      clearTimeout(traktSyncPoll);
+      traktSyncPoll = setTimeout(() => {
+        traktSyncPoll = null;
+        if (activeSettingsTab === "library") refreshTraktStatus();
+      }, 3000);
+    }
+  } catch (e) {
+    if (msg) { msg.textContent = e.message; msg.className = "err"; }
+  }
+}
+
+async function confirmTraktInitialSync() {
+  const msg = $("#trakt-sync-msg");
+  if (msg) { msg.textContent = ""; msg.className = ""; }
+  try {
+    traktStatus = await api("POST", "api/trakt/sync/confirm", {});
+    renderTrakt();
+    toast(t("已确认首次同步"));
+  } catch (e) {
+    if (msg) { msg.textContent = e.message; msg.className = "err"; }
   }
 }
 
@@ -1498,6 +1646,23 @@ $("#trakt-copy-redirect")?.addEventListener("click", async () => {
   try { await navigator.clipboard?.writeText(text); } catch { /* clipboard unavailable */ }
   toast(t("已复制"));
 });
+for (const sel of ["#trakt-sync-enabled", "#trakt-sync-interval", "#trakt-sync-progress", "#trakt-sync-watched", "#trakt-sync-rating"]) {
+  $(sel)?.addEventListener("change", () => { traktSyncTouched = true; });
+}
+$("#trakt-sync-save")?.addEventListener("click", (ev) => busy(ev.target, async () => {
+  const msg = $("#trakt-sync-msg");
+  try {
+    await saveTraktSyncSettings();
+    if (msg) { msg.textContent = ""; msg.className = ""; }
+    toast(t("同步设置已保存"));
+    await refreshTraktStatus();
+  } catch (e) {
+    if (msg) { msg.textContent = e.message; msg.className = "err"; }
+    toast(t("保存失败：") + e.message, true);
+  }
+}));
+$("#trakt-sync-run")?.addEventListener("click", (ev) => busy(ev.target, runTraktSync));
+$("#trakt-sync-confirm")?.addEventListener("click", (ev) => busy(ev.target, confirmTraktInitialSync));
 
 $("#scrape-repair")?.addEventListener("click", (ev) => busy(ev.target, async () => {
   try {
