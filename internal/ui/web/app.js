@@ -1024,6 +1024,9 @@ async function loadTrakt() {
   }
   traktSyncTouched = false;
   renderTrakt();
+  // Entering the tab while a background sync is already running must start
+  // the status polling; refreshTraktStatus schedules it when syncing is true.
+  await refreshTraktStatus();
 }
 
 function renderTrakt() {
@@ -1174,15 +1177,8 @@ async function runTraktSync() {
   if (msg) { msg.textContent = ""; msg.className = ""; }
   try {
     traktStatus = await api("POST", "api/trakt/sync/run", {});
-    renderTrakt();
     toast(t("已开始同步"));
-    if (traktStatus && traktStatus.sync && traktStatus.sync.syncing) {
-      clearTimeout(traktSyncPoll);
-      traktSyncPoll = setTimeout(() => {
-        traktSyncPoll = null;
-        if (activeSettingsTab === "library") refreshTraktStatus();
-      }, 3000);
-    }
+    await refreshTraktStatus();
   } catch (e) {
     if (msg) { msg.textContent = e.message; msg.className = "err"; }
   }
@@ -1193,8 +1189,8 @@ async function confirmTraktInitialSync() {
   if (msg) { msg.textContent = ""; msg.className = ""; }
   try {
     traktStatus = await api("POST", "api/trakt/sync/confirm", {});
-    renderTrakt();
     toast(t("已确认首次同步"));
+    await refreshTraktStatus();
   } catch (e) {
     if (msg) { msg.textContent = e.message; msg.className = "err"; }
   }
