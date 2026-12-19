@@ -420,6 +420,11 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("scrape: %s: %w", pragma, err)
 		}
 	}
+	var oldVersion int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&oldVersion); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("scrape: read schema version: %w", err)
+	}
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("scrape: create schema: %w", err)
@@ -496,20 +501,30 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("scrape: migrate emby server auto names: %w", err)
 	}
 	// v17: watched state is stored separately from playback progress so a
-	// rewatch can keep watched=1 while carrying progress again.
+	// rewatch can keep watched=1 while carrying progress again. The legacy
+	// 95%-is-watched rewrite runs only when upgrading an older schema (or when
+	// the columns are actually added); re-running it on every Open would
+	// clobber synced remote progress (watched=0, position>=95%).
+	addedV17Columns := false
 	for _, stmt := range []string{
 		`ALTER TABLE play_history ADD COLUMN watched INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE play_history ADD COLUMN watched_at INTEGER NOT NULL DEFAULT 0`,
 	} {
-		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
-			db.Close()
-			return nil, fmt.Errorf("scrape: migrate play_history: %w", err)
+		if _, err := db.Exec(stmt); err != nil {
+			if !strings.Contains(err.Error(), "duplicate column") {
+				db.Close()
+				return nil, fmt.Errorf("scrape: migrate play_history: %w", err)
+			}
+		} else {
+			addedV17Columns = true
 		}
 	}
-	if _, err := db.Exec(`UPDATE play_history SET watched=1, watched_at=updated_at, position=0
-		WHERE duration > 0 AND position >= duration * 0.95`); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("scrape: migrate watched state: %w", err)
+	if oldVersion < 17 || addedV17Columns {
+		if _, err := db.Exec(`UPDATE play_history SET watched=1, watched_at=updated_at, position=0
+			WHERE duration > 0 AND position >= duration * 0.95`); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("scrape: migrate watched state: %w", err)
+		}
 	}
 	if _, err := db.Exec(`ALTER TABLE trakt_sync_items ADD COLUMN base_watched_at INTEGER NOT NULL DEFAULT 0`); err != nil &&
 		!strings.Contains(err.Error(), "duplicate column") {
@@ -1803,7 +1818,9 @@ func (s *Store) RandomFeatured(limit int) ([]Item, error) {
 // SetProgress records local playback progress for an episode or movie. Reaching
 // 95% marks the item watched and clears the in-progress position while keeping
 // its duration; progress below that leaves the watched flag untouched so a
-// rewatch of an already watched item still reports progress.
+// rewatch of an already watched item still reports progress. Once a row is
+// already watched, repeated >=95% saves leave watched_at/updated_at untouched
+// so polling ticks stay idempotent.
 func (s *Store) SetProgress(itemID int64, position, duration float64) error {
 	now := time.Now().Unix()
 	if duration > 0 && position >= duration*0.95 {
@@ -1811,7 +1828,10 @@ func (s *Store) SetProgress(itemID int64, position, duration float64) error {
 			VALUES (?, 0, ?, 1, ?, ?)
 			ON CONFLICT(item_id) DO UPDATE SET position = 0,
 				duration = excluded.duration, watched = 1,
-				watched_at = excluded.watched_at, updated_at = excluded.updated_at`,
+				watched_at = CASE WHEN play_history.watched = 1 AND play_history.watched_at > 0
+					THEN play_history.watched_at ELSE excluded.watched_at END,
+				updated_at = CASE WHEN play_history.watched = 1 AND play_history.watched_at > 0
+					THEN play_history.updated_at ELSE excluded.updated_at END`,
 			itemID, duration, now, now)
 		return err
 	}

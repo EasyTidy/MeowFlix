@@ -12,10 +12,34 @@ import (
 
 // ActivityStamps are the per-type activity timestamps from
 // /sync/last_activities. Missing fields stay zero.
+//
+// Trakt's playback activity field is "paused_at" (the same name used by
+// /sync/playback); older saved cursors and some responses used "playback_at".
+// UnmarshalJSON accepts both, preferring "paused_at" when both are present.
 type ActivityStamps struct {
 	WatchedAt  time.Time `json:"watched_at"`
 	PlaybackAt time.Time `json:"playback_at"`
 	RatedAt    time.Time `json:"rated_at"`
+}
+
+func (a *ActivityStamps) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		WatchedAt  time.Time `json:"watched_at"`
+		PausedAt   time.Time `json:"paused_at"`
+		PlaybackAt time.Time `json:"playback_at"`
+		RatedAt    time.Time `json:"rated_at"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	a.WatchedAt = raw.WatchedAt
+	a.RatedAt = raw.RatedAt
+	if !raw.PausedAt.IsZero() {
+		a.PlaybackAt = raw.PausedAt
+	} else {
+		a.PlaybackAt = raw.PlaybackAt
+	}
+	return nil
 }
 
 // LastActivities is the response of /sync/last_activities.

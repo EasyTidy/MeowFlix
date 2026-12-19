@@ -99,6 +99,7 @@ type Engine struct {
 	now          func() time.Time
 	log          *slog.Logger
 	activeEntity func() string
+	maxPages     int // pagination cap; 0 = syncMaxPages (tests inject smaller)
 
 	mu      sync.Mutex
 	syncing bool
@@ -1330,6 +1331,13 @@ func (e *Engine) ResolveConflict(ctx context.Context, id int64, choice string) e
 		}
 	}
 	if rec == nil {
+		existing, err := e.store.ConflictByID(id)
+		if err != nil {
+			return err
+		}
+		if existing != nil && existing.Resolution == "superseded" {
+			return ErrConflictStale
+		}
 		return fmt.Errorf("trakt sync: conflict %d not pending or not found", id)
 	}
 	lv, err := parseConflictValue(rec.Field, rec.LocalValue)
@@ -1344,10 +1352,12 @@ func (e *Engine) ResolveConflict(ctx context.Context, id int64, choice string) e
 	if err != nil {
 		return err
 	}
-	if ob != nil {
-		if ob.ChangedAt > rec.LocalAt || !conflictValuesEqual(rec.Field, outboxValueForConflict(*ob), lv) {
-			return ErrConflictStale
-		}
+	// A pending conflict is only resolvable while the outbox still holds the
+	// exact local change that produced it. A newer edit (new timestamp/value)
+	// or a deleted outbox row makes this decision stale; never write remote,
+	// local or baseline state for it.
+	if ob == nil || ob.ChangedAt != rec.LocalAt || !conflictValuesEqual(rec.Field, outboxValueForConflict(*ob), lv) {
+		return ErrConflictStale
 	}
 	localWins, err := pickConflictWinner(*rec, lv, rv, choice)
 	if err != nil {
@@ -1941,6 +1951,12 @@ func (e *Engine) recordConflict(c Conflict, base Baseline, now int64) error {
 		rec.ResolvedValue = conflictResolvedValue(c.Field, base)
 		rec.ResolvedAt = now
 	}
+	// A newer merge decision for the same entity/field supersedes any older
+	// pending conflict; the old record stays visible in history but can no
+	// longer be resolved.
+	if err := e.store.SupersedePendingConflicts(c.Entity, c.Field, now); err != nil {
+		return err
+	}
 	_, err := e.store.AddConflict(rec)
 	return err
 }
@@ -1962,50 +1978,62 @@ func conflictResolvedValue(field string, base Baseline) string {
 // Pagination stops on a short or empty page rather than trusting
 // X-Pagination-Page-Count, which Trakt (and test servers) may omit. The
 // totalPages hint is intentionally ignored: even a reported last page is
-// followed while it returned a full page.
+// followed while it returned a full page. Reaching the page cap while the
+// last page is still full is an error: a truncated snapshot must never be
+// mistaken for remote deletions or advance the activity cursor.
+func (e *Engine) pageLimit() int {
+	if e.maxPages > 0 {
+		return e.maxPages
+	}
+	return syncMaxPages
+}
+
 func (e *Engine) fetchHistory(ctx context.Context) ([]trakt.HistoryEvent, error) {
+	maxPages := e.pageLimit()
 	var out []trakt.HistoryEvent
-	for page := 1; page <= syncMaxPages; page++ {
+	for page := 1; page <= maxPages; page++ {
 		events, _, err := e.remote.HistorySince(ctx, page, syncPageLimit, time.Time{})
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, events...)
 		if len(events) < syncPageLimit {
-			break
+			return out, nil
 		}
 	}
-	return out, nil
+	return nil, fmt.Errorf("trakt sync: history pagination exceeded (%d pages)", maxPages)
 }
 
 func (e *Engine) fetchPlayback(ctx context.Context) ([]trakt.PlaybackEntry, error) {
+	maxPages := e.pageLimit()
 	var out []trakt.PlaybackEntry
-	for page := 1; page <= syncMaxPages; page++ {
+	for page := 1; page <= maxPages; page++ {
 		entries, _, err := e.remote.Playback(ctx, page, syncPageLimit)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, entries...)
 		if len(entries) < syncPageLimit {
-			break
+			return out, nil
 		}
 	}
-	return out, nil
+	return nil, fmt.Errorf("trakt sync: playback pagination exceeded (%d pages)", maxPages)
 }
 
 func (e *Engine) fetchRatings(ctx context.Context) ([]trakt.RatingItem, error) {
+	maxPages := e.pageLimit()
 	var out []trakt.RatingItem
-	for page := 1; page <= syncMaxPages; page++ {
+	for page := 1; page <= maxPages; page++ {
 		items, err := e.remote.Ratings(ctx, page, syncPageLimit)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, items...)
 		if len(items) < syncPageLimit {
-			break
+			return out, nil
 		}
 	}
-	return out, nil
+	return nil, fmt.Errorf("trakt sync: ratings pagination exceeded (%d pages)", maxPages)
 }
 
 func (e *Engine) historySnapshot(events []trakt.HistoryEvent, now int64) (map[string]int64, error) {

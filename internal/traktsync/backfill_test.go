@@ -288,6 +288,52 @@ func TestBackfillLocalMarksWithoutPush(t *testing.T) {
 	}
 }
 
+func TestBackfillClearsPendingProgressOutbox(t *testing.T) {
+	for _, choice := range []string{"local", "sync"} {
+		t.Run(choice, func(t *testing.T) {
+			env := newEngineEnv(t)
+			ids := addSeriesWithEpisodes(t, env, "s:500", 500, seasonOne(4))
+			if err := env.st.SetItemWatched(ids[epSpec{1, 4}], true); err != nil {
+				t.Fatal(err)
+			}
+			cand, err := DetectBackfill(env.st, ids[epSpec{1, 4}], DefaultSettings())
+			if err != nil || cand == nil {
+				t.Fatalf("DetectBackfill = %+v, %v; want candidate", cand, err)
+			}
+			// Earlier episodes carry a pending rewatch progress row; an
+			// unrelated entity's progress outbox must be kept.
+			engEnqueue(t, env.st, "movie:501", "progress", "set", 10, 50, 0)
+			for i := 1; i <= 3; i++ {
+				entity := fmt.Sprintf("episode:500:1:%d", i)
+				engEnqueue(t, env.st, entity, "progress", "set", 40, 50, ids[epSpec{1, i}])
+			}
+			if err := env.eng.ResolveBackfill(context.Background(), env.libID, "s:500", choice); err != nil {
+				t.Fatalf("ResolveBackfill %s: %v", choice, err)
+			}
+			entries := map[string]scrape.OutboxEntry{}
+			for _, ob := range engOutbox(t, env.st) {
+				entries[ob.Entity+"|"+ob.Field] = ob
+			}
+			if _, ok := entries["movie:501|progress"]; !ok {
+				t.Fatalf("unrelated progress outbox deleted: %+v", entries)
+			}
+			for i := 1; i <= 3; i++ {
+				entity := fmt.Sprintf("episode:500:1:%d", i)
+				if _, ok := entries[entity+"|progress"]; ok {
+					t.Fatalf("%s progress outbox survived backfill %s: %+v", entity, choice, entries)
+				}
+				_, hasWatched := entries[entity+"|watched"]
+				if choice == "sync" && !hasWatched {
+					t.Fatalf("%s missing watched.set after sync backfill: %+v", entity, entries)
+				}
+				if choice == "local" && hasWatched {
+					t.Fatalf("%s unexpected watched outbox after local backfill: %+v", entity, entries)
+				}
+			}
+		})
+	}
+}
+
 func TestBackfillSyncMarksAndPushes(t *testing.T) {
 	env := newEngineEnv(t)
 	ids := addSeriesWithEpisodes(t, env, "s:500", 500, seasonOne(5))

@@ -33,7 +33,7 @@ func TestLastActivitiesParsesTimestamps(t *testing.T) {
 		}
 		w.Write([]byte(`{
 			"all":"2026-12-19T00:00:00.000Z",
-			"movies":{"watched_at":"2026-12-18T01:00:00.000Z","playback_at":"2026-12-18T02:00:00.000Z","rated_at":"2026-12-18T03:00:00.000Z"},
+			"movies":{"watched_at":"2026-12-18T01:00:00.000Z","paused_at":"2026-12-18T02:00:00.000Z","playback_at":"2026-12-18T08:00:00.000Z","rated_at":"2026-12-18T03:00:00.000Z"},
 			"episodes":{"watched_at":"2026-12-18T04:00:00.000Z","playback_at":"2026-12-18T05:00:00.000Z","rated_at":"2026-12-18T06:00:00.000Z"},
 			"shows":{"rated_at":"2026-12-18T07:00:00.000Z"}
 		}`))

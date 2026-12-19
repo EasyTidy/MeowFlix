@@ -311,9 +311,10 @@ func (s *Store) EnqueueOutbox(entity, field, op string, value float64, at int64,
 	return err
 }
 
-// DeleteOutbox removes one pending change.
+// DeleteOutbox removes one pending change. It uses the active queryer so it
+// also works inside WithinTx.
 func (s *Store) DeleteOutbox(entity, field string) error {
-	_, err := s.db.Exec(`DELETE FROM trakt_outbox WHERE entity = ? AND field = ?`, entity, field)
+	_, err := s.q().Exec(`DELETE FROM trakt_outbox WHERE entity = ? AND field = ?`, entity, field)
 	return err
 }
 
@@ -392,6 +393,28 @@ func (s *Store) PendingConflicts() ([]ConflictRecord, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// ConflictByID returns one conflict record, or nil when it does not exist.
+func (s *Store) ConflictByID(id int64) (*ConflictRecord, error) {
+	row := s.db.QueryRow(conflictColumns+` WHERE id = ?`, id)
+	c, err := scanConflict(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// SupersedePendingConflicts marks any pending conflict for (entity, field) as
+// superseded so a newer merge decision replaces it. Superseded records stay in
+// the history (ListConflicts) but are no longer pending and cannot be resolved.
+func (s *Store) SupersedePendingConflicts(entity, field string, at int64) error {
+	_, err := s.q().Exec(`UPDATE trakt_conflicts SET resolution = 'superseded', resolved_at = ?
+		WHERE entity = ? AND field = ? AND resolution = 'pending'`, at, entity, field)
+	return err
 }
 
 // ResolveConflict marks a conflict resolved with the chosen value.

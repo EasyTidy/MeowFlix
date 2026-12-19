@@ -1729,6 +1729,93 @@ func TestEngineHistoryPaginationIgnoresMissingTotalPages(t *testing.T) {
 	}
 }
 
+func TestEnginePaginationOverflowDoesNotDeleteLocal(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:1000", 1000))
+	id := ids["m:1000"]
+	if err := env.st.SetItemWatched(id, true); err != nil {
+		t.Fatal(err)
+	}
+	original := scrape.SyncItem{
+		Entity: "movie:1000", LocalItemID: id, Kind: "movie", TMDBID: 1000,
+		BaseWatched: true, BaseWatchedAt: 1500,
+		RemoteWatched: true, RemoteWatchedAt: 1500,
+	}
+	if err := env.st.UpsertSyncItem(original); err != nil {
+		t.Fatal(err)
+	}
+	// Two full pages at the configured cap; the local watched item is absent
+	// from the truncated snapshot, which must not be treated as a deletion.
+	events := make([]trakt.HistoryEvent, 0, 2*syncPageLimit)
+	for i := 0; i < 2*syncPageLimit; i++ {
+		events = append(events, trakt.HistoryEvent{
+			Type: "movie", MovieTMDB: int64(3001 + i), PlayedAt: time.Unix(1400, 0),
+		})
+	}
+	env.fake.setHistory(events...)
+	env.eng.maxPages = 2
+
+	_, err := env.run(DefaultSettings())
+	if err == nil || !strings.Contains(err.Error(), "history pagination exceeded") {
+		t.Fatalf("RunOnce err = %v, want history pagination exceeded", err)
+	}
+	if w := engWatch(t, env.st, id); !w.Watched {
+		t.Fatalf("local watched cleared by truncated history snapshot: %+v", w)
+	}
+	it := env.syncItem("movie:1000")
+	if it == nil || !it.BaseWatched || !it.RemoteWatched || it.BaseWatchedAt != 1500 {
+		t.Fatalf("sync item = %+v, want unchanged watched baseline", it)
+	}
+	if v, _ := env.st.SyncMeta("last_activities"); v != "" {
+		t.Fatalf("last_activities advanced after failed round: %q", v)
+	}
+	if v, _ := env.st.SyncMeta("last_sync_at"); v != "" {
+		t.Fatalf("last_sync_at advanced after failed round: %q", v)
+	}
+	if out := engOutbox(t, env.st); len(out) != 0 {
+		t.Fatalf("outbox = %+v, want empty", out)
+	}
+}
+
+func TestEnginePaginationCapsReturnErrors(t *testing.T) {
+	env := newEngineEnv(t)
+	ctx := context.Background()
+
+	env.eng.maxPages = 1
+	fullHistory := make([]trakt.HistoryEvent, syncPageLimit)
+	for i := range fullHistory {
+		fullHistory[i] = trakt.HistoryEvent{Type: "movie", MovieTMDB: int64(4001 + i)}
+	}
+	env.fake.setHistory(fullHistory...)
+	if _, err := env.eng.fetchHistory(ctx); err == nil || !strings.Contains(err.Error(), "history pagination exceeded") {
+		t.Fatalf("fetchHistory at cap = %v, want history pagination exceeded", err)
+	}
+
+	fullPlayback := make([]trakt.PlaybackEntry, syncPageLimit)
+	for i := range fullPlayback {
+		fullPlayback[i] = trakt.PlaybackEntry{ID: int64(5001 + i), MovieTMDB: int64(4101 + i), Progress: 10}
+	}
+	env.fake.setPlayback(fullPlayback...)
+	if _, err := env.eng.fetchPlayback(ctx); err == nil || !strings.Contains(err.Error(), "playback pagination exceeded") {
+		t.Fatalf("fetchPlayback at cap = %v, want playback pagination exceeded", err)
+	}
+
+	fullRatings := make([]trakt.RatingItem, syncPageLimit)
+	for i := range fullRatings {
+		fullRatings[i] = trakt.RatingItem{Type: "movie", MovieTMDB: int64(4201 + i), Rating: 8}
+	}
+	env.fake.setRatings(fullRatings...)
+	if _, err := env.eng.fetchRatings(ctx); err == nil || !strings.Contains(err.Error(), "ratings pagination exceeded") {
+		t.Fatalf("fetchRatings at cap = %v, want ratings pagination exceeded", err)
+	}
+
+	// A short final page inside the cap terminates normally.
+	env.fake.setHistory(fullHistory[:syncPageLimit-1]...)
+	if got, err := env.eng.fetchHistory(ctx); err != nil || len(got) != syncPageLimit-1 {
+		t.Fatalf("short history page = %d events, err=%v; want %d nil", len(got), err, syncPageLimit-1)
+	}
+}
+
 func TestEngineConflictsListsRecords(t *testing.T) {
 	env := newEngineEnv(t)
 	firstID, err := env.st.AddConflict(scrape.ConflictRecord{
@@ -1942,5 +2029,23 @@ func TestEngineCanceledRoundDoesNotPersistErrorOrBackoff(t *testing.T) {
 	env.rebuildEngine()
 	if _, err := env.run(DefaultSettings()); err != nil {
 		t.Fatalf("follow-up run after cancelled round: %v", err)
+	}
+}
+
+func TestDiffActivitiesUsesPlaybackStamp(t *testing.T) {
+	base := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	stamps := trakt.ActivityStamps{WatchedAt: base, PlaybackAt: base, RatedAt: base}
+	prev := &trakt.LastActivities{All: base, Movies: stamps, Episodes: stamps, Shows: stamps}
+	cur := *prev
+	cur.Movies.PlaybackAt = base.Add(time.Minute)
+
+	h, p, r := diffActivities(prev, &cur)
+	if h || !p || r {
+		t.Fatalf("diffActivities playback change = (%v, %v, %v), want (false, true, false)", h, p, r)
+	}
+	cur = *prev
+	cur.Movies.PlaybackAt = base
+	if h, p, r := diffActivities(prev, &cur); h || p || r {
+		t.Fatalf("diffActivities unchanged = (%v, %v, %v), want all false", h, p, r)
 	}
 }

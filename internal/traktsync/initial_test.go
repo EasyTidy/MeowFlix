@@ -1228,6 +1228,200 @@ func TestResolveConflictStaleOutbox(t *testing.T) {
 	}
 }
 
+// TestPendingConflictSupersededByNewerLocalChange: a pending ask conflict is
+// tied to the outbox row that produced it. A newer local edit supersedes the
+// old pending record; the old id can no longer resolve, while the new pending
+// record resolves and converges. A deleted outbox also makes resolution stale.
+func TestPendingConflictSupersededByNewerLocalChange(t *testing.T) {
+	t.Run("progress", func(t *testing.T) {
+		env := newEngineEnv(t)
+		ids := env.addItems(movieItem("m:1701", 1701))
+		id := ids["m:1701"]
+		if err := env.st.SetProgress(id, 20, 100); err != nil {
+			t.Fatal(err)
+		}
+		engEnqueue(t, env.st, "movie:1701", "progress", "set", 20, 100, id)
+		env.fake.setPlayback(trakt.PlaybackEntry{
+			ID: 401, Type: "movie", Progress: 40, PausedAt: time.Unix(1_700_000_200, 0), MovieTMDB: 1701,
+		})
+		s := DefaultSettings()
+		s.Progress = ProgressAsk
+		if _, err := env.run(s); err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+		pending, err := env.st.PendingConflicts()
+		if err != nil || len(pending) != 1 || pending[0].LocalValue != "20" || pending[0].LocalAt != 100 {
+			t.Fatalf("pending = %+v, %v; want one progress conflict 20@100", pending, err)
+		}
+		oldID := pending[0].ID
+
+		// Local changes again while the first conflict is pending.
+		if err := env.st.SetProgress(id, 50, 100); err != nil {
+			t.Fatal(err)
+		}
+		engEnqueue(t, env.st, "movie:1701", "progress", "set", 50, 200, id)
+		if _, err := env.run(s); err != nil {
+			t.Fatalf("RunOnce after local edit: %v", err)
+		}
+		pending, err = env.st.PendingConflicts()
+		if err != nil || len(pending) != 1 {
+			t.Fatalf("pending after local edit = %+v, %v; want 1", pending, err)
+		}
+		newRec := pending[0]
+		if newRec.ID == oldID || newRec.LocalValue != "50" || newRec.LocalAt != 200 {
+			t.Fatalf("new pending = %+v, want new record for 50@200 (old id %d)", newRec, oldID)
+		}
+		all, err := env.st.ListConflicts(10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldResolution := ""
+		for _, rec := range all {
+			if rec.ID == oldID {
+				oldResolution = rec.Resolution
+			}
+		}
+		if oldResolution != "superseded" {
+			t.Fatalf("old conflict resolution = %q, want superseded (all %+v)", oldResolution, all)
+		}
+		if st := env.eng.Status(); st.PendingConflicts != 1 {
+			t.Fatalf("Status.PendingConflicts = %d, want 1", st.PendingConflicts)
+		}
+
+		itemBefore := env.syncItem("movie:1701")
+		// Resolving the superseded conflict is stale and must not write.
+		if err := env.eng.ResolveConflict(context.Background(), oldID, "remote"); !errors.Is(err, ErrConflictStale) {
+			t.Fatalf("resolve old conflict: err = %v, want ErrConflictStale", err)
+		}
+		if pos, dur, ok := env.st.Progress(id); !ok || pos != 50 || dur != 100 {
+			t.Fatalf("local progress after stale resolve = %v/%v ok=%v, want 50/100", pos, dur, ok)
+		}
+		if got := env.syncItem("movie:1701"); got == nil || *got != *itemBefore {
+			t.Fatalf("sync item changed by stale resolve: before=%+v after=%+v", itemBefore, got)
+		}
+		if n := env.fake.writeCallCount(); n != 0 {
+			t.Fatalf("remote writes after stale resolve = %d, want 0", n)
+		}
+
+		// Resolving the current conflict works and converges.
+		if err := env.eng.ResolveConflict(context.Background(), newRec.ID, "local"); err != nil {
+			t.Fatalf("resolve new conflict: %v", err)
+		}
+		if pending, _ := env.st.PendingConflicts(); len(pending) != 0 {
+			t.Fatalf("pending after resolve = %+v, want empty", pending)
+		}
+		scrobs := env.fake.scrobbles()
+		if len(scrobs) != 1 || scrobs[0].progress != 50 {
+			t.Fatalf("scrobbles = %+v, want one pause at 50", scrobs)
+		}
+		it := env.syncItem("movie:1701")
+		if it == nil || it.BaseProgress != 50 || it.RemoteProgress != 50 {
+			t.Fatalf("sync item = %+v, want baseline/remote 50", it)
+		}
+		writes := env.fake.writeCallCount()
+		if _, err := env.run(s); err != nil {
+			t.Fatalf("RunOnce after resolve: %v", err)
+		}
+		if env.fake.writeCallCount() != writes {
+			t.Fatal("RunOnce after resolve wrote again")
+		}
+	})
+
+	t.Run("rating superseded and outbox deleted stale", func(t *testing.T) {
+		env := newEngineEnv(t)
+		ids := env.addItems(movieItem("m:1702", 1702), movieItem("m:1703", 1703))
+		id := ids["m:1702"]
+		if err := env.st.SetUserRating(id, 8); err != nil {
+			t.Fatal(err)
+		}
+		engEnqueue(t, env.st, "movie:1702", "rating", "set", 8, 100, id)
+		env.fake.setRatings(trakt.RatingItem{
+			Type: "movie", MovieTMDB: 1702, Rating: 9, RatedAt: time.Unix(1_700_000_200, 0),
+		})
+		s := DefaultSettings()
+		s.Rating = RatingAsk
+		if _, err := env.run(s); err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+		pending, err := env.st.PendingConflicts()
+		if err != nil || len(pending) != 1 || pending[0].Field != "rating" {
+			t.Fatalf("pending = %+v, %v; want one rating conflict", pending, err)
+		}
+		oldID := pending[0].ID
+
+		// Newer local rating.
+		if err := env.st.SetUserRating(id, 5); err != nil {
+			t.Fatal(err)
+		}
+		engEnqueue(t, env.st, "movie:1702", "rating", "set", 5, 300, id)
+		if _, err := env.run(s); err != nil {
+			t.Fatalf("RunOnce after local rating change: %v", err)
+		}
+		pending, err = env.st.PendingConflicts()
+		if err != nil || len(pending) != 1 || pending[0].ID == oldID || pending[0].LocalValue != "5" {
+			t.Fatalf("pending after rating change = %+v, %v; want new pending for 5", pending, err)
+		}
+		if err := env.eng.ResolveConflict(context.Background(), oldID, "remote"); !errors.Is(err, ErrConflictStale) {
+			t.Fatalf("resolve superseded rating: err = %v, want ErrConflictStale", err)
+		}
+		if got, _ := env.st.UserRating(id); got != 5 {
+			t.Fatalf("local rating after stale resolve = %d, want 5", got)
+		}
+		if n := env.fake.writeCallCount(); n != 0 {
+			t.Fatalf("remote writes after stale rating resolve = %d, want 0", n)
+		}
+		if err := env.eng.ResolveConflict(context.Background(), pending[0].ID, "local"); err != nil {
+			t.Fatalf("resolve new rating: %v", err)
+		}
+		sets := env.fake.setRatingCalls()
+		if len(sets) != 1 || len(sets[0]) != 1 || sets[0][0].Rating != 5 {
+			t.Fatalf("SetRatings = %+v, want rating 5", sets)
+		}
+
+		// A pending conflict whose outbox row was deleted is stale too.
+		id3 := ids["m:1703"]
+		if err := env.st.SetProgress(id3, 20, 100); err != nil {
+			t.Fatal(err)
+		}
+		engEnqueue(t, env.st, "movie:1703", "progress", "set", 20, 100, id3)
+		env.fake.setPlayback(trakt.PlaybackEntry{
+			ID: 402, Type: "movie", Progress: 40, PausedAt: time.Unix(1_700_000_200, 0), MovieTMDB: 1703,
+		})
+		env.fake.bumpLastActivities(time.Second)
+		s.Progress = ProgressAsk
+		if _, err := env.run(s); err != nil {
+			t.Fatalf("RunOnce progress: %v", err)
+		}
+		pending, _ = env.st.PendingConflicts()
+		var progressRec *scrape.ConflictRecord
+		for i := range pending {
+			if pending[i].Entity == "movie:1703" {
+				progressRec = &pending[i]
+			}
+		}
+		if progressRec == nil {
+			t.Fatalf("missing progress pending for 1703: %+v", pending)
+		}
+		if err := env.st.DeleteOutbox("movie:1703", "progress"); err != nil {
+			t.Fatal(err)
+		}
+		writes := env.fake.writeCallCount()
+		itemBefore := env.syncItem("movie:1703")
+		if err := env.eng.ResolveConflict(context.Background(), progressRec.ID, "remote"); !errors.Is(err, ErrConflictStale) {
+			t.Fatalf("resolve with deleted outbox: err = %v, want ErrConflictStale", err)
+		}
+		if pos, dur, ok := env.st.Progress(id3); !ok || pos != 20 || dur != 100 {
+			t.Fatalf("local progress after deleted-outbox stale = %v/%v ok=%v, want 20/100", pos, dur, ok)
+		}
+		if got := env.syncItem("movie:1703"); got == nil || *got != *itemBefore {
+			t.Fatalf("sync item changed by deleted-outbox stale: before=%+v after=%+v", itemBefore, got)
+		}
+		if env.fake.writeCallCount() != writes {
+			t.Fatal("deleted-outbox stale resolve wrote to remote")
+		}
+	})
+}
+
 func TestResetAllWaitsForInflightSync(t *testing.T) {
 	env := newEngineEnv(t)
 	ids := env.addItems(movieItem("m:1301", 1301))

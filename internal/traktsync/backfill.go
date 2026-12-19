@@ -318,6 +318,11 @@ func applyBackfillStore(st *scrape.Store, candidate BackfillCandidate, choice st
 				continue
 			}
 			entity := EpisodeEntity(tmdb, ep.Season, ep.Episode)
+			// Backfilled episodes are marked watched; drop any pending rewatch
+			// progress for that entity so it is not pushed after the backfill.
+			if err := tx.DeleteOutbox(entity, "progress"); err != nil {
+				return err
+			}
 			it, err := tx.GetSyncItem(entity)
 			if err != nil {
 				return err

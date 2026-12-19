@@ -1284,6 +1284,49 @@ func TestSchemaV16ToV17MigratesWatched(t *testing.T) {
 	}
 }
 
+// A v17 database that already holds synced remote progress at >=95% (watched
+// stays 0) must keep it across reopens: the v16 legacy rewrite only runs on
+// the upgrade, not on every Open.
+func TestSchemaV17ReopenPreservesSyncedProgress(t *testing.T) {
+	path := createV16DB(t)
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("open v16 index: %v", err)
+	}
+	// Simulate a remote 96% rewatch progress row written by the sync engine.
+	if _, err := st.DB().Exec(`UPDATE play_history SET watched=0, watched_at=0, position=96, duration=100 WHERE item_id=2`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for reopen := 0; reopen < 2; reopen++ {
+		st, err := Open(path)
+		if err != nil {
+			t.Fatalf("reopen %d: %v", reopen, err)
+		}
+		var version int
+		if err := st.DB().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		if version != 17 {
+			t.Fatalf("reopen %d: user_version = %d, want 17", reopen, version)
+		}
+		info, err := st.ProgressBatch([]int64{2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := info[2]
+		if w.Watched || w.Played() || w.WatchedAt != 0 || w.Position != 96 || w.Duration != 100 {
+			t.Fatalf("reopen %d: row = %+v, want watched=false position=96 duration=100", reopen, w)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestSetProgressMarksWatchedAtThreshold(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {
