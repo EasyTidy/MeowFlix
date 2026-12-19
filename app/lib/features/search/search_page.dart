@@ -46,6 +46,8 @@ typedef SearchRequest = ({
 
 final searchResultsProvider = FutureProvider.autoDispose
     .family<List<MediaItem>, SearchRequest>((ref, request) {
+      // A scan can fill in artwork while search results are on screen.
+      ref.watch(libraryRevisionProvider);
       final q = request.query.trim();
       final kinds = parseKinds(request.kinds) ?? defaultSearchKinds;
       if (q.isEmpty || kinds.isEmpty) return const <MediaItem>[];
