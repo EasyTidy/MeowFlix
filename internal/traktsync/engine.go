@@ -75,6 +75,11 @@ type Options struct {
 	Now          func() time.Time
 	Log          *slog.Logger
 	ActiveEntity func() string
+	// IgnoreRemoteProgress reports whether remote playback progress changes
+	// for entity must be left out of this round (e.g. a Trakt Check-in session
+	// whose elapsed-time progress is an echo of local playback, not a remote
+	// edit). Other remote fields are still merged normally.
+	IgnoreRemoteProgress func(entity string) bool
 }
 
 // Summary reports the work done by one RunOnce call. Pulled counts remote
@@ -94,12 +99,13 @@ type Summary struct {
 // Engine runs incremental two-way sync rounds between the local store and
 // Trakt. It is safe for concurrent use; only one RunOnce executes at a time.
 type Engine struct {
-	store        *scrape.Store
-	remote       Remote
-	now          func() time.Time
-	log          *slog.Logger
-	activeEntity func() string
-	maxPages     int // pagination cap; 0 = syncMaxPages (tests inject smaller)
+	store                *scrape.Store
+	remote               Remote
+	now                  func() time.Time
+	log                  *slog.Logger
+	activeEntity         func() string
+	ignoreRemoteProgress func(entity string) bool
+	maxPages             int // pagination cap; 0 = syncMaxPages (tests inject smaller)
 
 	mu      sync.Mutex
 	syncing bool
@@ -110,11 +116,12 @@ type Engine struct {
 // slog.Default.
 func New(opts Options) *Engine {
 	e := &Engine{
-		store:        opts.Store,
-		remote:       opts.Remote,
-		now:          opts.Now,
-		log:          opts.Log,
-		activeEntity: opts.ActiveEntity,
+		store:                opts.Store,
+		remote:               opts.Remote,
+		now:                  opts.Now,
+		log:                  opts.Log,
+		activeEntity:         opts.ActiveEntity,
+		ignoreRemoteProgress: opts.IgnoreRemoteProgress,
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -1664,7 +1671,7 @@ func (e *Engine) round(ctx context.Context, s Settings, histCh, pbCh, ratCh bool
 			return sum, fmt.Errorf("trakt sync: fetch playback: %w", err)
 		}
 		snap := playbackSnapshot(entries, now)
-		pulled, skipped, err := applyPlaybackSnapshot(snap, itemMap, localItems, outboxEntities, dirty, now)
+		pulled, skipped, err := applyPlaybackSnapshot(snap, itemMap, localItems, outboxEntities, dirty, now, e.ignoreRemoteProgress)
 		if err != nil {
 			return sum, err
 		}
@@ -2200,7 +2207,8 @@ func applyHistorySnapshot(snap map[string]int64, itemMap map[string]*scrape.Sync
 }
 
 func applyPlaybackSnapshot(snap map[string]playbackSnapEntry, itemMap map[string]*scrape.SyncItem,
-	localItems func(string) ([]int64, error), outboxEntities map[string]bool, dirty map[string]bool, now int64) (pulled, skipped int, err error) {
+	localItems func(string) ([]int64, error), outboxEntities map[string]bool, dirty map[string]bool, now int64,
+	ignore func(string) bool) (pulled, skipped int, err error) {
 	for _, entity := range sortedKeys(snap) {
 		v := snap[entity]
 		it := itemMap[entity]
@@ -2222,6 +2230,16 @@ func applyPlaybackSnapshot(snap map[string]playbackSnapEntry, itemMap map[string
 			itemMap[entity] = it
 			dirty[entity] = true
 		}
+		if ignore != nil && ignore(entity) {
+			// Keep the last trusted remote progress; still remember the
+			// playback id so a clear/update can target the entry Trakt
+			// created or updated for the active check-in.
+			if v.id != 0 && it.TraktID != v.id {
+				it.TraktID = v.id
+				dirty[entity] = true
+			}
+			continue
+		}
 		if it.TraktID != v.id || it.RemoteProgressAt != v.at || math.Abs(it.RemoteProgress-v.progress) > progressEpsilon {
 			it.TraktID = v.id
 			it.RemoteProgress = v.progress
@@ -2232,6 +2250,9 @@ func applyPlaybackSnapshot(snap map[string]playbackSnapEntry, itemMap map[string
 	}
 	for _, entity := range sortedKeys(itemMap) {
 		if _, ok := snap[entity]; ok {
+			continue
+		}
+		if ignore != nil && ignore(entity) {
 			continue
 		}
 		it := itemMap[entity]

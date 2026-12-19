@@ -307,8 +307,28 @@ func TestLocalProgressEnqueuesOutbox(t *testing.T) {
 	}
 	requireOutbox(t, st, "episode:202:1:1", "progress", "set", 6)
 
-	// In-playback throttle: at most one enqueue per 10 seconds; final saves
-	// bypass the throttle.
+	// With realtime status enabled (default), in-playback ticks stay local
+	// only; the final stop save enqueues progress once.
+	if err := st.ClearOutbox(); err != nil {
+		t.Fatal(err)
+	}
+	state = &progressSyncState{}
+	if !d.saveLocalProgress(st, movie, 10, 100, state, false, now) {
+		t.Fatal("saveLocalProgress failed")
+	}
+	requireNoOutbox(t, st, "movie:101", "progress")
+	if !d.saveLocalProgress(st, movie, 40, 100, state, true, now.Add(11*time.Second)) {
+		t.Fatal("saveLocalProgress failed")
+	}
+	requireOutbox(t, st, "movie:101", "progress", "set", 40)
+
+	// With realtime status disabled, restore the in-playback 10-second
+	// throttle; final saves bypass it.
+	realtimeOff := traktsync.DefaultSettings()
+	realtimeOff.RealtimeStatus = false
+	if err := d.TraktSaveSyncSettings(realtimeOff); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.ClearOutbox(); err != nil {
 		t.Fatal(err)
 	}

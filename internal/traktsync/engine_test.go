@@ -577,6 +577,53 @@ func TestEngineRemoteApplyDoesNotEcho(t *testing.T) {
 	}
 }
 
+func TestEngineIgnoresCheckinEchoPlaybackProgress(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:126", 126))
+	id := ids["m:126"]
+	if err := env.st.SetProgress(id, 5.2, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.st.UpsertSyncItem(scrape.SyncItem{
+		Entity: "movie:126", LocalItemID: id, Kind: "movie", TMDBID: 126, TraktID: 10,
+		BaseProgress: 1.1, RemoteProgress: 1.1, RemoteProgressAt: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	engEnqueue(t, env.st, "movie:126", "progress", "set", 5.2, 200, id)
+	env.fake.setPlayback(trakt.PlaybackEntry{
+		ID: 20, Type: "movie", Progress: 6.75, PausedAt: time.Unix(1_700_000_300, 0), MovieTMDB: 126,
+	})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	eng := New(Options{
+		Store: env.st, Remote: env.fake, Now: func() time.Time { return env.now }, Log: logger,
+		IgnoreRemoteProgress: func(entity string) bool { return entity == "movie:126" },
+	})
+
+	if _, err := eng.RunOnce(context.Background(), DefaultSettings()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	conflicts, err := env.st.ListConflicts(10)
+	if err != nil || len(conflicts) != 0 {
+		t.Fatalf("conflicts = %+v, %v; want none for own check-in echo", conflicts, err)
+	}
+	scrobs := env.fake.scrobbles()
+	want := fakeScrobble{media: trakt.Media{MovieTMDB: 126}, action: "pause", progress: 5.2}
+	if len(scrobs) != 1 || scrobs[0] != want {
+		t.Fatalf("scrobbles = %+v, want [%+v] (local final must overwrite echo)", scrobs, want)
+	}
+	if got := env.fake.deletedPlaybacks(); len(got) != 0 {
+		t.Fatalf("DeletePlayback calls = %v, want none", got)
+	}
+	if pos, _, _ := env.st.Progress(id); pos != 5.2 {
+		t.Fatalf("local progress = %v, want 5.2", pos)
+	}
+	it := env.syncItem("movie:126")
+	if it == nil || it.BaseProgress != 5.2 || it.RemoteProgress != 5.2 || it.TraktID != 20 {
+		t.Fatalf("sync item = %+v, want base/remote 5.2 and TraktID 20", it)
+	}
+}
+
 func TestEngineSubOnePercentProgressDoesNotCallTrakt(t *testing.T) {
 	env := newEngineEnv(t)
 	ids := env.addItems(movieItem("m:125", 125))

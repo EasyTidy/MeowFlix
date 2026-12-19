@@ -20,6 +20,7 @@ type traktPresence struct {
 	d      *Daemon
 	client *trakt.Client
 	media  trakt.Media
+	entity string
 	itemID int64
 	log    *slog.Logger
 
@@ -48,8 +49,12 @@ func (d *Daemon) startTraktPresence(st *scrape.Store, it *scrape.Item) *traktPre
 	if !ok {
 		return nil
 	}
+	entity, ok := traktEntityFor(st, it)
+	if !ok {
+		return nil
+	}
 	p := &traktPresence{
-		d: d, client: c, media: media, itemID: it.ID, log: d.log,
+		d: d, client: c, media: media, entity: entity, itemID: it.ID, log: d.log,
 		startCh: make(chan struct{}),
 		stopCh:  make(chan struct{}),
 		done:    make(chan struct{}),
@@ -84,6 +89,7 @@ func (p *traktPresence) finishAndThen(fn func()) {
 
 func (p *traktPresence) loop() {
 	defer close(p.done)
+	defer p.d.clearTraktPlaybackEchoActive(p.entity)
 	select {
 	case <-p.stopCh:
 		return
@@ -103,6 +109,7 @@ func (p *traktPresence) loop() {
 	switch {
 	case err == nil:
 		checkedIn = true
+		p.d.markTraktPlaybackEcho(p.entity)
 	case errors.Is(err, trakt.ErrCheckinConflict):
 		// Another device or manual check-in is active. Leave it alone: a
 		// blind DELETE /checkin would cancel someone else's session.
@@ -163,4 +170,54 @@ func (d *Daemon) cancelPresenceForItem(itemID int64) {
 	if p != nil && p.itemID == itemID {
 		p.finish()
 	}
+}
+
+func (d *Daemon) markTraktPlaybackEcho(entity string) {
+	if entity == "" {
+		return
+	}
+	d.traktMu.Lock()
+	if d.traktPlaybackEcho == nil {
+		d.traktPlaybackEcho = map[string]bool{}
+	}
+	d.traktPlaybackEcho[entity] = true
+	d.traktPlaybackEchoActive = entity
+	d.traktMu.Unlock()
+}
+
+func (d *Daemon) clearTraktPlaybackEchoActive(entity string) {
+	d.traktMu.Lock()
+	if d.traktPlaybackEchoActive == entity {
+		d.traktPlaybackEchoActive = ""
+	}
+	d.traktMu.Unlock()
+}
+
+func (d *Daemon) hasTraktPlaybackEcho(entity string) bool {
+	if entity == "" {
+		return false
+	}
+	d.traktMu.Lock()
+	defer d.traktMu.Unlock()
+	return d.traktPlaybackEcho[entity]
+}
+
+// shouldIgnoreRemotePlayback reports whether engine should ignore remote
+// playback-progress changes for entity because our own Check-in generated
+// them (or just saved elapsed progress when cancelled).
+func (d *Daemon) shouldIgnoreRemotePlayback(entity string) bool {
+	return d.hasTraktPlaybackEcho(entity)
+}
+
+// clearTraktPlaybackEchoesAfterSync drops echo suppression once a successful
+// sync round has pushed the local final state, keeping an entity that is still
+// actively checked in suppressed.
+func (d *Daemon) clearTraktPlaybackEchoesAfterSync() {
+	d.traktMu.Lock()
+	for entity := range d.traktPlaybackEcho {
+		if entity != d.traktPlaybackEchoActive {
+			delete(d.traktPlaybackEcho, entity)
+		}
+	}
+	d.traktMu.Unlock()
 }

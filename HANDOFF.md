@@ -129,6 +129,7 @@ scripts/build-shared.sh      # FFI 共享库 + 头文件
 - 播放停止回调保存最终进度后，经 outbox 触发一次立即同步（取消 Check-in 完成后，绕过 4 秒防抖/定时周期，仍走单飞/退避/合并策略）；不足 1% 的进度仍按 Trakt 下限跳过。
 - 重看看完（已看状态再次达到 95%）会删除 pending progress outbox，并在存在远端进度时入队 `progress.clear` 后触发同步，保持已看不变。
 - Check-in 在影片时长走完后可能被 Trakt 自动标记已看；本机在停止/95% 时取消以减少冲突，残留冲突按现有已看同步策略自动合并（默认 `watched_wins`），设置页开关下方有说明文案。分集 Check-in 的 `show.tmdb + episode.season/number` 请求体已按现有 scrobble 媒体结构实现，**仍待真实 Trakt 账号探针确认**（`internal/trakt/live_probe_test.go` Probe 4）。
+- Trakt 在 `DELETE /checkin` 时会按 elapsed time 自动保存（或覆盖）一条 paused playback 进度，可能与本机实际进度不同；daemon 对成功 Check-in 的实体记录 echo 抑制，同步引擎在该 Check-in 活跃期间及停止后的下一轮成功同步前忽略远端 playback 进度变化（仅同步 TraktID 用于清理），停止时以本机最终进度覆盖或清理（不足 1%/达到 95% 时入队 `progress.clear`），不再产生冲突记录；成功同步后清除抑制。实时状态开启时播放中的非最终进度 tick 只写本地，停止时 final 保存才入队一次进度。
 
 ### HTTP 路由
 

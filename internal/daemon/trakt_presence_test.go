@@ -109,6 +109,18 @@ func waitPresenceRequest(t *testing.T, ch <-chan presenceRequest, method, path s
 	}
 }
 
+func waitPresenceEcho(t *testing.T, d *Daemon, entity string, want bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if d.hasTraktPlaybackEcho(entity) == want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("playback echo for %s = %v, want %v", entity, d.hasTraktPlaybackEcho(entity), want)
+}
+
 func waitPresenceDone(t *testing.T, p *traktPresence) {
 	t.Helper()
 	select {
@@ -273,6 +285,7 @@ func TestSaveLocalProgressWatchedCancelsPresence(t *testing.T) {
 	d.setPresence(p)
 	p.progress(5, 100)
 	waitPresenceRequest(t, ps.ch, http.MethodPost, "/checkin")
+	waitPresenceEcho(t, d, "movie:101", true)
 
 	if !d.saveLocalProgress(st, movie, 96, 100, &progressSyncState{}, false, time.Now()) {
 		t.Fatal("saveLocalProgress failed")
@@ -280,7 +293,9 @@ func TestSaveLocalProgressWatchedCancelsPresence(t *testing.T) {
 	waitPresenceRequest(t, ps.ch, http.MethodDelete, "/checkin")
 	waitPresenceDone(t, p)
 	requireOutbox(t, st, "movie:101", "watched", "set", 1)
-	requireNoOutbox(t, st, "movie:101", "progress")
+	// The check-in may leave an elapsed-time playback entry on Trakt; watched
+	// completion queues a clear so it cannot return as rewatch progress.
+	requireOutbox(t, st, "movie:101", "progress", "clear", 0)
 	if w := presenceWatch(t, st, movie.ID); !w.Watched || w.Position != 0 {
 		t.Fatalf("local watched state = %+v, want watched with cleared position", w)
 	}
@@ -369,4 +384,72 @@ func TestTraktPresenceNotLoggedAsError(t *testing.T) {
 	if st := d.TraktStatus(); st.Error != "" {
 		t.Fatalf("trakt status error = %q, want empty", st.Error)
 	}
+}
+
+func TestTraktPresenceMarksPlaybackEchoUntilSync(t *testing.T) {
+	d, st, byKey, ps := newPresenceTestDaemon(t)
+	movie := byKey["m:movie"]
+	if d.shouldIgnoreRemotePlayback("movie:101") {
+		t.Fatal("echo suppression set before any check-in")
+	}
+	p := d.startTraktPresence(st, movie)
+	if p == nil {
+		t.Fatal("presence not started")
+	}
+	p.progress(5, 100)
+	waitPresenceRequest(t, ps.ch, http.MethodPost, "/checkin")
+	waitPresenceEcho(t, d, "movie:101", true)
+
+	// A successful sync while still checking in keeps the active entity
+	// suppressed.
+	d.clearTraktPlaybackEchoesAfterSync()
+	if !d.shouldIgnoreRemotePlayback("movie:101") {
+		t.Fatal("active check-in echo cleared by sync")
+	}
+
+	p.finish()
+	waitPresenceRequest(t, ps.ch, http.MethodDelete, "/checkin")
+	waitPresenceDone(t, p)
+	if !d.shouldIgnoreRemotePlayback("movie:101") {
+		t.Fatal("echo cleared before the stop sync pushed local progress")
+	}
+	d.clearTraktPlaybackEchoesAfterSync()
+	if d.shouldIgnoreRemotePlayback("movie:101") {
+		t.Fatal("echo still suppressed after successful sync")
+	}
+}
+
+func TestTraktPresenceConflictDoesNotSetEcho(t *testing.T) {
+	d, st, byKey, ps := newPresenceTestDaemon(t)
+	ps.mu.Lock()
+	ps.conflict = true
+	ps.mu.Unlock()
+	p := d.startTraktPresence(st, byKey["m:movie"])
+	if p == nil {
+		t.Fatal("presence not started")
+	}
+	p.progress(5, 100)
+	waitPresenceRequest(t, ps.ch, http.MethodPost, "/checkin")
+	waitPresenceDone(t, p)
+	if d.shouldIgnoreRemotePlayback("movie:101") {
+		t.Fatal("409 conflict must not mark playback echo")
+	}
+}
+
+func TestLocalProgressSkipsInPlaybackOutboxInRealtimeMode(t *testing.T) {
+	d, st, byKey, _ := newPresenceTestDaemon(t)
+	movie := byKey["m:movie"]
+	now := time.Unix(1_700_000_000, 0)
+	state := &progressSyncState{}
+	if !d.saveLocalProgress(st, movie, 10, 100, state, false, now) {
+		t.Fatal("saveLocalProgress failed")
+	}
+	requireNoOutbox(t, st, "movie:101", "progress")
+	if pos, _, _ := st.Progress(movie.ID); pos != 10 {
+		t.Fatalf("local progress = %v, want 10", pos)
+	}
+	if !d.saveLocalProgress(st, movie, 20, 100, state, true, now.Add(time.Second)) {
+		t.Fatal("saveLocalProgress final failed")
+	}
+	requireOutbox(t, st, "movie:101", "progress", "set", 20)
 }

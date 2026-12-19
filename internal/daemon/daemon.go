@@ -166,10 +166,15 @@ type Daemon struct {
 	traktErr      string
 	traktCurrent  *traktScrobble
 	traktPresence *traktPresence
-	traktDevice   *trakt.DeviceCode // pending OAuth device challenge
-	traktPending  *pendingAuth      // pending PKCE authorization
-	traktAPIBase  string            // test override for the Trakt API base
-	traktAuthBase string            // test override for the Trakt OAuth base
+	// Entities whose remote playback progress came from our own active/recent
+	// Trakt Check-in. The sync engine ignores their remote progress snapshot
+	// until the next successful round pushes the authoritative local progress.
+	traktPlaybackEcho       map[string]bool
+	traktPlaybackEchoActive string
+	traktDevice             *trakt.DeviceCode // pending OAuth device challenge
+	traktPending            *pendingAuth      // pending PKCE authorization
+	traktAPIBase            string            // test override for the Trakt API base
+	traktAuthBase           string            // test override for the Trakt OAuth base
 	// Auto-backfilled episodes that could not be mapped to Trakt (no TMDB id)
 	// and were only marked locally since the daemon started.
 	backfillSkipped atomic.Int64

@@ -324,6 +324,12 @@ func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur f
 					d.log.Warn("trakt sync: clear progress outbox failed",
 						slog.String("entity", entity), slog.String("err", err.Error()))
 				}
+				// A Check-in may have saved an elapsed-time playback entry on
+				// Trakt when it was cancelled; clear it through the outbox so
+				// the finished item does not come back as rewatch progress.
+				if d.hasTraktPlaybackEcho(entity) {
+					_, _ = d.enqueueTraktRow(st, it, "progress", "clear", 0, at)
+				}
 				state.resetPending = false
 				d.requestTraktSync()
 			}
@@ -335,7 +341,7 @@ func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur f
 			d.deletePendingProgress(st, entity)
 			clear := false
 			if syncIt, serr := st.GetSyncItem(entity); serr == nil && syncIt != nil &&
-				(syncIt.RemoteProgress > 0 || syncIt.TraktID > 0) {
+				(syncIt.RemoteProgress > 0 || syncIt.TraktID > 0 || d.hasTraktPlaybackEcho(entity)) {
 				if _, ok := d.enqueueTraktRow(st, it, "progress", "clear", 0, at); ok {
 					clear = true
 				}
@@ -350,6 +356,13 @@ func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur f
 	if dur <= 0 {
 		return true
 	}
+	// While realtime Check-in status owns the session, in-playback ticks stay
+	// local only; the final save on stop pushes progress once through the
+	// outbox (which also avoids conflicting with Trakt's elapsed-time check-in
+	// progress).
+	if !final && d.syncSettings(st).RealtimeStatus {
+		return true
+	}
 	if !final && !state.lastEnqueue.IsZero() && now.Sub(state.lastEnqueue) < progressSyncThrottle {
 		return true
 	}
@@ -358,10 +371,18 @@ func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur f
 	if reset {
 		op = "reset_progress"
 	}
-	if _, ok := d.enqueueTraktChange(st, it, "progress", op, pos/dur*100, at); ok {
+	pct := pos / dur * 100
+	if _, ok := d.enqueueTraktChange(st, it, "progress", op, pct, at); ok {
 		state.lastEnqueue = now
 		if reset {
 			state.resetSent = true
+		}
+		if final && pct < 1 {
+			// Trakt cannot store sub-1% progress. If a Check-in had created or
+			// updated a playback entry, clear that side effect instead.
+			if entity, ok := traktEntityFor(st, it); ok && d.hasTraktPlaybackEcho(entity) {
+				_, _ = d.enqueueTraktRow(st, it, "progress", "clear", 0, at)
+			}
 		}
 		// Pauses/stops flush immediately (debounced); in-playback ticks wait for
 		// the interval trigger so Trakt is not hit on every throttle window.
@@ -578,11 +599,12 @@ func (d *Daemon) buildTraktSyncEngine(st *scrape.Store) *traktsync.Engine {
 		return nil
 	}
 	opts := traktsync.Options{
-		Store:        st,
-		Remote:       remote,
-		Now:          d.traktSyncNow,
-		Log:          d.log,
-		ActiveEntity: d.traktActiveEntity,
+		Store:                st,
+		Remote:               remote,
+		Now:                  d.traktSyncNow,
+		Log:                  d.log,
+		ActiveEntity:         d.traktActiveEntity,
+		IgnoreRemoteProgress: d.shouldIgnoreRemotePlayback,
 	}
 	return traktsync.New(opts)
 }
@@ -798,6 +820,9 @@ func (d *Daemon) runScheduledTraktSync(ctx context.Context, s *traktSyncSchedule
 	} else {
 		sum, err = engine.RunOnce(runCtx, settings)
 	}
+	if err == nil {
+		d.clearTraktPlaybackEchoesAfterSync()
+	}
 	switch {
 	case err == nil:
 		if d.log != nil && sum.Skipped != 1 {
@@ -862,6 +887,9 @@ func (d *Daemon) TraktSyncRun() error {
 	ctx, cancel := context.WithTimeout(d.syncBaseContext(), traktSyncRunTimeout)
 	defer cancel()
 	sum, err := engine.RunOnceWait(ctx, settings)
+	if err == nil {
+		d.clearTraktPlaybackEchoesAfterSync()
+	}
 	d.publishTrakt()
 	if err == nil && sum.Applied > 0 {
 		d.publishLibrary()

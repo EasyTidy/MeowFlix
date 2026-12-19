@@ -286,6 +286,8 @@ func (d *Daemon) TraktDisconnect() error {
 	d.traktMu.Lock()
 	d.traktDevice = nil
 	d.traktPending = nil
+	d.traktPlaybackEcho = nil
+	d.traktPlaybackEchoActive = ""
 	d.traktMu.Unlock()
 	d.configureTraktSync()
 	d.publishTrakt()
