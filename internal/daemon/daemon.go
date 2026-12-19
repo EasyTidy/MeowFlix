@@ -837,7 +837,7 @@ func (d *Daemon) shutdown() {
 		d.updTimer.Stop()
 		d.updTimer = nil
 	}
-	d.stopTraktSyncScheduler()
+	d.cancelTraktSyncScheduler()
 	d.stopApp()
 	if d.uiSrv != nil {
 		d.uiSrv.Close()

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -691,7 +693,7 @@ func newSyncSchedulerHarness(t *testing.T) *syncTestHarness {
 		return h.tickerCh, func() {}
 	}
 	t.Cleanup(func() {
-		d.stopTraktSyncScheduler()
+		d.cancelTraktSyncScheduler()
 		cancel()
 	})
 	return h
@@ -1144,5 +1146,316 @@ func TestTraktSaveSettingsCredentialChangeClearsSync(t *testing.T) {
 	}
 	if info, err := h.st.ProgressBatch([]int64{movie.ID}); err != nil || !info[movie.ID].Watched {
 		t.Fatalf("local watched lost: %+v, %v", info, err)
+	}
+}
+
+// ---- task 9 review fixes ----------------------------------------------------
+
+// gatedSyncRemote blocks the first N AccountID calls until release is closed or
+// the round's context is cancelled, then delegates to the embedded counter.
+type gatedSyncRemote struct {
+	*fakeSyncRemote
+	block       int32
+	calls       atomic.Int32
+	started     chan struct{}
+	release     chan struct{}
+	startOnce   sync.Once
+	releaseOnce sync.Once
+}
+
+func newGatedSyncRemote(t *testing.T, block int32) *gatedSyncRemote {
+	t.Helper()
+	g := &gatedSyncRemote{
+		fakeSyncRemote: &fakeSyncRemote{},
+		block:          block,
+		started:        make(chan struct{}),
+		release:        make(chan struct{}),
+	}
+	t.Cleanup(g.closeRelease)
+	return g
+}
+
+func (g *gatedSyncRemote) closeRelease() {
+	g.releaseOnce.Do(func() { close(g.release) })
+}
+
+func (g *gatedSyncRemote) AccountID(ctx context.Context) (string, error) {
+	n := g.calls.Add(1)
+	if n <= g.block {
+		g.startOnce.Do(func() { close(g.started) })
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	return g.fakeSyncRemote.AccountID(ctx)
+}
+
+func requireNoSyncFailureMeta(t *testing.T, st *scrape.Store) {
+	t.Helper()
+	for _, key := range []string{"last_error", "next_retry_at", "backoff_failures"} {
+		if v, err := st.SyncMeta(key); err != nil || v != "" {
+			t.Fatalf("sync meta %q = %q, %v; want empty (no recorded failure/backoff)", key, v, err)
+		}
+	}
+}
+
+func TestTraktSyncRunQueuesBehindInFlight(t *testing.T) {
+	h := newSyncSchedulerHarness(t)
+	gated := newGatedSyncRemote(t, 1)
+	h.d.traktSyncRemote = func(*scrape.Store) traktsync.Remote { return gated }
+	s := traktsync.DefaultSettings()
+	s.IntervalMinutes = 0
+	mustSaveSyncSettings(t, h.d, s)
+	// Drain the startup debounce timer so only the manual runs execute.
+	_ = waitSyncTimer(t, h)
+
+	firstErr := make(chan error, 1)
+	go func() { firstErr <- h.d.TraktSyncRun() }()
+	select {
+	case <-gated.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first manual run did not reach the remote")
+	}
+
+	// A second manual run while the first is in flight must wait and then run.
+	secondErr := make(chan error, 1)
+	go func() { secondErr <- h.d.TraktSyncRun() }()
+	select {
+	case err := <-secondErr:
+		t.Fatalf("queued manual run returned before the in-flight round finished: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if !h.d.peekTraktSyncEngine().Status().Syncing {
+		t.Fatal("engine not marked syncing while first manual run is blocked")
+	}
+
+	gated.closeRelease()
+	select {
+	case err := <-firstErr:
+		if err != nil {
+			t.Fatalf("first manual run: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("first manual run did not finish")
+	}
+	select {
+	case err := <-secondErr:
+		if err != nil {
+			t.Fatalf("queued manual run: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queued manual run did not execute after the in-flight round")
+	}
+	if got := gated.calls.Load(); got != 2 {
+		t.Fatalf("remote sync rounds = %d, want 2 (in-flight + queued)", got)
+	}
+	if got := gated.fakeSyncRemote.counts(); got != 2 {
+		t.Fatalf("completed remote AccountID calls = %d, want 2", got)
+	}
+	status := h.d.TraktStatus()
+	if status.Sync == nil || status.Sync.LastSyncAt == 0 || status.Sync.LastError != "" ||
+		status.Sync.NextRetryAt != 0 || status.Sync.Syncing || status.Sync.Pending != 0 {
+		t.Fatalf("status after queued manual runs = %+v", status.Sync)
+	}
+	requireNoSyncFailureMeta(t, h.st)
+}
+
+func TestSchedulerSmoothReconfigureDoesNotCancelInFlight(t *testing.T) {
+	h := newSyncSchedulerHarness(t)
+	gated := newGatedSyncRemote(t, 1)
+	h.d.traktSyncRemote = func(*scrape.Store) traktsync.Remote { return gated }
+	s := traktsync.DefaultSettings()
+	s.IntervalMinutes = 5
+	mustSaveSyncSettings(t, h.d, s)
+	select {
+	case iv := <-h.tickers:
+		if iv != 5*time.Minute {
+			t.Fatalf("ticker interval = %v, want 5m", iv)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("scheduler ticker did not start")
+	}
+	_ = waitSyncTimer(t, h) // startup debounce, never fired
+
+	// Drive an in-flight round from the scheduler's interval tick.
+	h.tickerCh <- time.Now()
+	select {
+	case <-gated.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("scheduled run did not reach the remote")
+	}
+
+	// Changing the interval reconfigured smoothly: it waits for the current
+	// round to finish and must not cancel it.
+	next := s
+	next.IntervalMinutes = 30
+	confDone := make(chan error, 1)
+	go func() { confDone <- h.d.TraktSaveSyncSettings(next) }()
+	select {
+	case err := <-confDone:
+		t.Fatalf("reconfigure returned while the round was still in flight: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	select {
+	case res := <-h.afterRun:
+		t.Fatalf("in-flight round ended before release (cancelled?): %+v", res)
+	default:
+	}
+
+	gated.closeRelease()
+	select {
+	case res := <-h.afterRun:
+		if res.err != nil {
+			t.Fatalf("in-flight round failed during smooth reconfigure: %v", res.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("in-flight round did not finish")
+	}
+	select {
+	case err := <-confDone:
+		if err != nil {
+			t.Fatalf("TraktSaveSyncSettings: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("reconfigure did not complete after the round finished")
+	}
+	requireNoSyncFailureMeta(t, h.st)
+	select {
+	case iv := <-h.tickers:
+		if iv != 30*time.Minute {
+			t.Fatalf("reconfigured ticker interval = %v, want 30m", iv)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("scheduler did not restart with the new interval")
+	}
+	_ = waitSyncTimer(t, h) // startup debounce of the new scheduler
+	status := h.d.TraktStatus()
+	if status.Sync == nil || status.Sync.LastError != "" || status.Sync.NextRetryAt != 0 || status.Sync.Syncing {
+		t.Fatalf("status after smooth reconfigure = %+v", status.Sync)
+	}
+}
+
+func TestSchedulerSmoothDisableAndReenableNotBackoff(t *testing.T) {
+	h := newSyncSchedulerHarness(t)
+	gated := newGatedSyncRemote(t, 1)
+	h.d.traktSyncRemote = func(*scrape.Store) traktsync.Remote { return gated }
+	s := traktsync.DefaultSettings()
+	s.IntervalMinutes = 5
+	mustSaveSyncSettings(t, h.d, s)
+	select {
+	case <-h.tickers:
+	case <-time.After(3 * time.Second):
+		t.Fatal("scheduler ticker did not start")
+	}
+	_ = waitSyncTimer(t, h)
+
+	h.tickerCh <- time.Now()
+	select {
+	case <-gated.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("scheduled run did not reach the remote")
+	}
+
+	// Disabling sync while a round is in flight stops the scheduler smoothly.
+	disabled := s
+	disabled.Enabled = false
+	confDone := make(chan error, 1)
+	go func() { confDone <- h.d.TraktSaveSyncSettings(disabled) }()
+	select {
+	case err := <-confDone:
+		t.Fatalf("disable returned while the round was in flight: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	gated.closeRelease()
+	select {
+	case res := <-h.afterRun:
+		if res.err != nil {
+			t.Fatalf("in-flight round failed when disabling sync: %v", res.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("in-flight round did not finish")
+	}
+	select {
+	case err := <-confDone:
+		if err != nil {
+			t.Fatalf("disable sync: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("disable did not complete")
+	}
+	requireNoSyncFailureMeta(t, h.st)
+	if schedulerRunning(h.d) {
+		t.Fatal("scheduler still running after disabling sync")
+	}
+
+	// Re-enabling and running manually must not hit a backoff from the stop.
+	enabled := traktsync.DefaultSettings()
+	enabled.IntervalMinutes = 0
+	if err := h.d.TraktSaveSyncSettings(enabled); err != nil {
+		t.Fatal(err)
+	}
+	_ = waitSyncTimer(t, h) // startup debounce of re-enabled scheduler
+	if err := h.d.TraktSyncRun(); err != nil {
+		t.Fatalf("manual sync after re-enable failed (backoff?): %v", err)
+	}
+	if got := gated.calls.Load(); got != 2 {
+		t.Fatalf("remote rounds after re-enable = %d, want 2", got)
+	}
+	status := h.d.TraktStatus()
+	if status.Sync == nil || status.Sync.LastError != "" || status.Sync.NextRetryAt != 0 || status.Sync.LastSyncAt == 0 {
+		t.Fatalf("status after re-enable = %+v", status.Sync)
+	}
+	requireNoSyncFailureMeta(t, h.st)
+}
+
+func TestSchedulerHardResetCancelsInFlightWithoutPoisoning(t *testing.T) {
+	h := newSyncSchedulerHarness(t)
+	gated := newGatedSyncRemote(t, 1)
+	h.d.traktSyncRemote = func(*scrape.Store) traktsync.Remote { return gated }
+	s := traktsync.DefaultSettings()
+	s.IntervalMinutes = 5
+	mustSaveSyncSettings(t, h.d, s)
+	select {
+	case <-h.tickers:
+	case <-time.After(3 * time.Second):
+		t.Fatal("scheduler ticker did not start")
+	}
+	_ = waitSyncTimer(t, h)
+
+	h.tickerCh <- time.Now()
+	select {
+	case <-gated.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("scheduled run did not reach the remote")
+	}
+
+	discDone := make(chan error, 1)
+	go func() { discDone <- h.d.TraktDisconnect() }()
+	select {
+	case err := <-discDone:
+		if err != nil {
+			t.Fatalf("TraktDisconnect: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("TraktDisconnect did not cancel the in-flight round")
+	}
+	select {
+	case res := <-h.afterRun:
+		if !errors.Is(res.err, context.Canceled) {
+			t.Fatalf("hard-reset round error = %v, want context.Canceled", res.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancelled round did not report completion")
+	}
+	if schedulerRunning(h.d) || h.d.peekTraktSyncEngine() != nil {
+		t.Fatal("scheduler/engine not cleared by hard reset")
+	}
+	requireNoSyncFailureMeta(t, h.st)
+	status := h.d.TraktStatus()
+	if status.Sync == nil || status.Sync.LastError != "" || status.Sync.NextRetryAt != 0 ||
+		status.Sync.Pending != 0 || status.Sync.NeedsInitialSync == false {
+		t.Fatalf("status after hard reset = %+v", status.Sync)
 	}
 }

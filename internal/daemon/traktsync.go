@@ -281,9 +281,14 @@ const (
 	traktSyncRunTimeout      = 5 * time.Minute
 )
 
-// traktSyncScheduler is one running sync scheduler goroutine. halt cancels its
-// context and closes stop; the goroutine also exits when its context, derived
-// from the daemon's Run context, is cancelled.
+// traktSyncScheduler is one running sync scheduler goroutine. The goroutine
+// also exits when its context, derived from the daemon's Run context, is
+// cancelled.
+//
+// Stopping is two-tiered: stopSmooth asks the loop to exit without cancelling
+// an in-flight sync round (reconfiguration/disable lets the current round
+// finish normally), while cancelHard also cancels the context for credential
+// resets/disconnect/shutdown. Both are followed by waiting on done.
 type traktSyncScheduler struct {
 	stop    chan struct{}
 	trigger chan struct{}
@@ -292,13 +297,21 @@ type traktSyncScheduler struct {
 	once    sync.Once
 }
 
-func (s *traktSyncScheduler) halt() {
-	s.once.Do(func() {
-		close(s.stop)
-		if s.cancel != nil {
-			s.cancel()
-		}
-	})
+func (s *traktSyncScheduler) stopSmooth() {
+	s.once.Do(func() { close(s.stop) })
+}
+
+func (s *traktSyncScheduler) cancelHard() {
+	s.once.Do(func() { close(s.stop) })
+	if s.cancel != nil {
+		s.cancel()
+	}
+}
+
+func waitSchedulerStop(s *traktSyncScheduler) {
+	if s != nil {
+		<-s.done
+	}
 }
 
 // syncBaseContext is the daemon Run context, or Background for daemons that
@@ -336,7 +349,7 @@ func (d *Daemon) configureTraktSyncLocked() {
 	settings := d.syncSettings(st)
 	shouldRun := st != nil && d.ctx != nil && settings.Enabled && d.traktConnected(st)
 	if !shouldRun {
-		d.stopTraktSyncScheduler()
+		d.stopTraktSyncScheduler() // smooth: let an in-flight round finish
 		return
 	}
 	engine := d.syncEngineFor(st)
@@ -359,9 +372,15 @@ func (d *Daemon) configureTraktSyncLocked() {
 	}
 	old := d.traktSyncSched
 	d.traktSyncSched = nil
+	d.traktSyncSchedEngine = nil
+	d.traktSyncSchedInterval = 0
 	d.traktSyncMu.Unlock()
 	if old != nil {
-		old.halt()
+		// Reconfiguration (interval change / engine rebuild) is smooth: the
+		// round in flight finishes normally instead of being cancelled and
+		// recording a context-canceled failure/backoff.
+		old.stopSmooth()
+		waitSchedulerStop(old)
 	}
 
 	ctx, cancel := context.WithCancel(d.ctx)
@@ -384,17 +403,37 @@ func (d *Daemon) configureTraktSyncLocked() {
 	})
 }
 
-// stopTraktSyncScheduler stops the scheduler goroutine and drops any pending
-// debounce timer. It is safe to call when no scheduler is running.
-func (d *Daemon) stopTraktSyncScheduler() {
+// takeTraktSyncScheduler detaches the current scheduler without stopping it.
+func (d *Daemon) takeTraktSyncScheduler() *traktSyncScheduler {
 	d.traktSyncMu.Lock()
+	defer d.traktSyncMu.Unlock()
 	s := d.traktSyncSched
 	d.traktSyncSched = nil
 	d.traktSyncSchedEngine = nil
 	d.traktSyncSchedInterval = 0
-	d.traktSyncMu.Unlock()
+	return s
+}
+
+// stopTraktSyncScheduler smoothly stops the scheduler goroutine and drops any
+// pending debounce timer. An in-flight sync round is NOT cancelled: it runs to
+// completion and only then does the scheduler exit. It is safe to call when no
+// scheduler is running.
+func (d *Daemon) stopTraktSyncScheduler() {
+	s := d.takeTraktSyncScheduler()
 	if s != nil {
-		s.halt()
+		s.stopSmooth()
+		waitSchedulerStop(s)
+	}
+}
+
+// cancelTraktSyncScheduler hard-stops the scheduler for resets (disconnect,
+// credential change, shutdown): it cancels an in-flight round's context and
+// waits for the goroutine to exit.
+func (d *Daemon) cancelTraktSyncScheduler() {
+	s := d.takeTraktSyncScheduler()
+	if s != nil {
+		s.cancelHard()
+		waitSchedulerStop(s)
 	}
 }
 
@@ -460,7 +499,7 @@ func (d *Daemon) invalidateTraktSyncEngine() {
 func (d *Daemon) reconnectTraktSync() {
 	d.traktSyncOpsMu.Lock()
 	defer d.traktSyncOpsMu.Unlock()
-	d.stopTraktSyncScheduler()
+	d.cancelTraktSyncScheduler()
 	d.invalidateTraktSyncEngine()
 	d.configureTraktSyncLocked()
 }
@@ -472,7 +511,7 @@ func (d *Daemon) reconnectTraktSync() {
 func (d *Daemon) resetTraktSyncState(st *scrape.Store) error {
 	d.traktSyncOpsMu.Lock()
 	defer d.traktSyncOpsMu.Unlock()
-	d.stopTraktSyncScheduler()
+	d.cancelTraktSyncScheduler()
 	d.traktSyncMu.Lock()
 	engine := d.traktSyncEngine
 	d.traktSyncEngine = nil
@@ -634,8 +673,10 @@ func (d *Daemon) runScheduledTraktSync(ctx context.Context, s *traktSyncSchedule
 				slog.Int("applied", sum.Applied), slog.Int("pushed", sum.Pushed),
 				slog.Int("conflicts", sum.Conflicts), slog.Int("skipped", sum.Skipped))
 		}
-	case errors.Is(err, traktsync.ErrBackoff), errors.Is(err, traktsync.ErrInitialSyncPending):
-		// Expected states; the status reflects them (next_retry_at / needs_initial_sync).
+	case errors.Is(err, traktsync.ErrBackoff), errors.Is(err, traktsync.ErrInitialSyncPending),
+		errors.Is(err, context.Canceled):
+		// Expected states (or a hard reset cancelling this round); the engine
+		// does not persist cancelled rounds as errors/backoff.
 	default:
 		if d.log != nil {
 			d.log.Warn("trakt sync failed", slog.String("trigger", reason), slog.String("err", err.Error()))
@@ -665,8 +706,10 @@ func (d *Daemon) requireTraktSyncEngine() (*traktsync.Engine, *scrape.Store, err
 	return engine, st, nil
 }
 
-// TraktSyncRun implements ui.Backend: run one sync round now. The engine is
-// single-flight; a manual run during an in-flight round is skipped by it.
+// TraktSyncRun implements ui.Backend: run one sync round now. If a round is
+// already in flight, the manual request queues behind it (bounded by the run
+// timeout) and then executes once, so the click gets a fresh round instead of
+// a false success (design §5.1).
 func (d *Daemon) TraktSyncRun() error {
 	st := d.local.Load()
 	if st == nil {
@@ -685,7 +728,7 @@ func (d *Daemon) TraktSyncRun() error {
 	}
 	ctx, cancel := context.WithTimeout(d.syncBaseContext(), traktSyncRunTimeout)
 	defer cancel()
-	sum, err := engine.RunOnce(ctx, settings)
+	sum, err := engine.RunOnceWait(ctx, settings)
 	d.publishTrakt()
 	if err == nil && sum.Applied > 0 {
 		d.publishLibrary()

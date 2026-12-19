@@ -1777,3 +1777,170 @@ func TestEngineConflictsListsRecords(t *testing.T) {
 		t.Fatal("nil engine Conflicts should fail")
 	}
 }
+
+func TestEngineRunOnceWaitQueuesBehindInFlight(t *testing.T) {
+	env := newEngineEnv(t)
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	env.fake.mu.Lock()
+	env.fake.enteredLastActs = entered
+	env.fake.blockLastActs = gate
+	env.fake.mu.Unlock()
+
+	type runResult struct {
+		sum Summary
+		err error
+	}
+	first := make(chan runResult, 1)
+	go func() {
+		sum, err := env.run(DefaultSettings())
+		first <- runResult{sum, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first run did not reach LastActivities")
+	}
+
+	second := make(chan runResult, 1)
+	go func() {
+		sum, err := env.eng.RunOnceWait(context.Background(), DefaultSettings())
+		second <- runResult{sum, err}
+	}()
+	select {
+	case res := <-second:
+		t.Fatalf("RunOnceWait returned before the in-flight round finished: %+v, %v", res.sum, res.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(gate)
+	select {
+	case res := <-first:
+		if res.err != nil {
+			t.Fatalf("first run: %v", res.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("first run did not finish")
+	}
+	select {
+	case res := <-second:
+		if res.err != nil {
+			t.Fatalf("queued RunOnceWait: %v", res.err)
+		}
+		if res.sum.Skipped != 0 {
+			t.Fatalf("queued RunOnceWait summary = %+v, want a real round (Skipped=0)", res.sum)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("queued RunOnceWait did not run after the in-flight round")
+	}
+	summary := env.fake.readSummary()
+	if summary.accountCalls != 2 {
+		t.Fatalf("remote sync rounds (AccountID calls) = %d, want 2 (in-flight + queued)", summary.accountCalls)
+	}
+	if summary.lastActivitiesCalls < 2 {
+		t.Fatalf("remote LastActivities calls = %d, want at least 2", summary.lastActivitiesCalls)
+	}
+	if env.eng.Status().Syncing {
+		t.Fatal("Status().Syncing = true after queued runs")
+	}
+}
+
+func TestEngineRunOnceWaitHonorsContextWhileQueued(t *testing.T) {
+	env := newEngineEnv(t)
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	env.fake.mu.Lock()
+	env.fake.enteredLastActs = entered
+	env.fake.blockLastActs = gate
+	env.fake.mu.Unlock()
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := env.run(DefaultSettings())
+		firstDone <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first run did not reach LastActivities")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := env.eng.RunOnceWait(ctx, DefaultSettings()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("RunOnceWait while queued = %v, want context.DeadlineExceeded", err)
+	}
+	close(gate)
+	select {
+	case err := <-firstDone:
+		if err != nil {
+			t.Fatalf("first run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("first run did not finish")
+	}
+	if env.eng.Status().Syncing {
+		t.Fatal("Status().Syncing = true after runs")
+	}
+}
+
+type cancelAwareRemote struct {
+	*fakeRemote
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (r *cancelAwareRemote) LastActivities(ctx context.Context) (*trakt.LastActivities, error) {
+	r.once.Do(func() { close(r.entered) })
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestEngineCanceledRoundDoesNotPersistErrorOrBackoff(t *testing.T) {
+	env := newEngineEnv(t)
+	entered := make(chan struct{})
+	remote := &cancelAwareRemote{fakeRemote: env.fake, entered: entered}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	env.eng = New(Options{
+		Store:        env.st,
+		Remote:       remote,
+		Now:          func() time.Time { return env.now },
+		Log:          logger,
+		ActiveEntity: func() string { return env.active },
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := env.eng.RunOnce(ctx, DefaultSettings())
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not reach LastActivities")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled run error = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled run did not return")
+	}
+	status := env.eng.Status()
+	if status.LastError != "" || status.NextRetryAt != 0 || status.Syncing {
+		t.Fatalf("status after cancelled run = %+v, want no error/backoff", status)
+	}
+	for _, key := range []string{"last_error", "next_retry_at", "backoff_failures"} {
+		if v, err := env.st.SyncMeta(key); err != nil || v != "" {
+			t.Fatalf("sync meta %q = %q, %v; want empty", key, v, err)
+		}
+	}
+	// The next run is not blocked by a backoff window.
+	env.rebuildEngine()
+	if _, err := env.run(DefaultSettings()); err != nil {
+		t.Fatalf("follow-up run after cancelled round: %v", err)
+	}
+}

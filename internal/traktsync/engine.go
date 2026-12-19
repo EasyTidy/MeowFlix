@@ -178,7 +178,45 @@ func (e *Engine) RunOnce(ctx context.Context, s Settings) (Summary, error) {
 		return Summary{Skipped: 1}, nil
 	}
 	defer e.release()
+	return e.runOnce(ctx, s)
+}
 
+// RunOnceWait executes one sync round after any in-flight operation finishes.
+// Unlike RunOnce it never silently skips: a concurrent caller queues behind
+// the running round (waiting at most until ctx is done) and then runs once
+// itself. Manual "sync now" uses it so a click during an in-flight round is
+// guaranteed a fresh round after the current one completes (design §5.1).
+func (e *Engine) RunOnceWait(ctx context.Context, s Settings) (Summary, error) {
+	if e == nil || e.store == nil || e.remote == nil {
+		return Summary{}, errors.New("trakt sync: engine not configured")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		e.mu.Lock()
+		if !e.syncing {
+			e.syncing = true
+			e.done = make(chan struct{})
+			e.mu.Unlock()
+			break
+		}
+		ch := e.done
+		e.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return Summary{}, ctx.Err()
+		case <-ch:
+		}
+	}
+	defer e.release()
+	return e.runOnce(ctx, s)
+}
+
+// runOnce runs one round while the single-flight slot is held. A round
+// cancelled by a caller (e.g. disconnect/reset) must not persist last_error or
+// backoff state: those are user-visible and would poison the next sync.
+func (e *Engine) runOnce(ctx context.Context, s Settings) (Summary, error) {
 	if waiting, next := e.inBackoff(); waiting {
 		if e.log != nil {
 			e.log.Info("trakt sync skipped: backing off", slog.Int64("next_retry_at", next))
@@ -188,7 +226,7 @@ func (e *Engine) RunOnce(ctx context.Context, s Settings) (Summary, error) {
 
 	sum, err := e.run(ctx, s)
 	if err != nil {
-		if !errors.Is(err, ErrInitialSyncPending) {
+		if !errors.Is(err, ErrInitialSyncPending) && !errors.Is(err, context.Canceled) {
 			e.recordError(err)
 			e.scheduleBackoff(err)
 		}
