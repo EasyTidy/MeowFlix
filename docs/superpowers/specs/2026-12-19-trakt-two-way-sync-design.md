@@ -1,7 +1,7 @@
 # Trakt 双向同步设计
 
 > 日期：2026-12-19
-> 状态：设计已按建造者检查补充，待批准
+> 状态：已实现（分支 `feat/trakt-two-way-sync`，任务 0–11 提交，任务 12 本地回归与文档同步完成）；真实 Trakt/Cloudflare 端到端冒烟待执行，见 §14
 > 范围：本地媒体库 ↔ Trakt（已看状态、播放进度、个人评分）+ 多客户端冲突策略 + 剧集历史集补齐
 
 ## 1. 背景与现状
@@ -515,3 +515,13 @@ Trakt 设置页（Flutter，内置网页设置页同步补齐或至少展示状�
 - Trakt 删除 playback 进度（`DELETE /sync/playback/{id}`）在进度清除场景的可用性
 - Trakt Production 应用的申请审核结果与 `https://auth.trakt.tv/oauth/token` 的 PKCE/refresh 实际返回（实现前用真实账号走通一次）
 - **真实 Trakt API 探针尚未执行**（截至任务 1）：当前环境只有开发 Client ID、未完成用户账号授权，无法运行真实账号探针；待任务 12/用户授权后执行 `go test ./internal/trakt -tags traktlive -run TestLiveProbe -v`（设置 `TRAKT_CLIENT_ID`、`TRAKT_ACCESS_TOKEN`；写探针另需 `TRAKT_LIVE_WRITE=1` 与 `TRAKT_LIVE_MOVIE_TMDB`）并回填上文结论。在此之前 `internal/trakt/api_ext.go` 按 Trakt API v2 公开契约与 `httptest` 单测实现，上文关于 `/sync/playback` 写入方式、`start_at` 分页细节、`last_activities` 删除表现、80% 阈值与 `DELETE /sync/playback/{id}` 的未决项**仍未用真实账号确认**。
+- **最终状态（2026-12-19，任务 12）**：本地全量回归已通过（`go build ./...`、`GOOS=linux GOARCH=amd64 go build ./...`、`go vet -unsafeptr=false ./...`、`go test -count=1 ./...`、`flutter analyze`、`flutter test`、`node --check internal/ui/web/app.js internal/ui/web/i18n.js`、`node --test deploy/cloudflare/worker.test.mjs`）；但**真实 Trakt API 探针（`-tags traktlive`）与真实 Trakt/Cloudflare 端到端冒烟仍未执行**，原因：当前环境没有已部署的 Cloudflare Worker（`auth.meowflix.easytidy.net` 尚未部署）、没有用户的 Trakt 授权 token、未注入 Production Client ID（用户只提供了 Development Client ID，未提交到仓库）。因此本节以上所有关于真实 Trakt API 行为的条目**仍未确认**，实现以 Trakt API v2 公开契约与 httptest 单元测试为准，不得把未验证项当作已确认结论。
+- **待办真实环境冒烟项**（待用户完成 Trakt Production 应用申请、Cloudflare Worker 部署（自定义域 `auth.meowflix.easytidy.net`、路由 `/oauth/trakt/callback`）与 `TRAKT_CLIENT_ID` 注入后执行，步骤详见 `HANDOFF.md` / `task-12-brief.md` 步骤 2）：
+  1. 内置应用「连接 Trakt」经 `https://auth.meowflix.easytidy.net/oauth/trakt/callback` 跳回本机成功页并显示已连接；自定义 Client ID（Trakt Development 应用登记同一 Redirect URI）同样走通；
+  2. 首次开启双向同步 → 预览计数 → 确认；已看并集合并、本地已看推送、Trakt 旧历史拉回；
+  3. 双设备（A 5 分钟 / C 10 分钟，两种顺序）最终两端均为 10 分钟；抽查 `latest` / `local` / `remote` / `ask`；
+  4. 重看：已看条目看到 10% 后两端保留已看且进度同步，看完后进度清空；
+  5. 剧集补齐：Trakt 仅有 S01E05 时出现候选并验证「仅本地标记」「标记并同步」「忽略」；
+  6. 断开 Trakt → 同步元数据清空；重连重新预览；
+  7. 关闭双向同步 → 旧实时 scrobble 恢复；
+  8. 运行 `go test ./internal/trakt -tags traktlive -run TestLiveProbe -v`（设置 `TRAKT_CLIENT_ID`、`TRAKT_ACCESS_TOKEN`；写探针另设 `TRAKT_LIVE_WRITE=1` 与 `TRAKT_LIVE_MOVIE_TMDB`）并回填本节各未决项结论。

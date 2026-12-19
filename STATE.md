@@ -1,8 +1,8 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-19 · MiniMax Code
-- 当前分支：`main`（跟踪 `upstream/main` = EasyTidy/MeowFlix）· 最新 commit：`088d829`（`fix(shell)` 顶部导航遵循 `nav.items`），本地领先 `upstream/main` 3 个提交（`77964e4` 文档同步、`70b61d5` mpv 连播结束判定、`088d829` 顶部导航开关）；本机 clone 在 `E:\coding\MeowFlixEmby`
-- 这一棒想达成：冒烟验收与修复收尾，准备切版本发 Release 并在生产环境更新。
+- 最后更新：2026-12-19 · Claude Code（任务 12 文档与回归验证）
+- 当前分支：`feat/trakt-two-way-sync`（基于 `main` 的 `d52aa35`，worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/trakt-two-way-sync`）；Trakt 双向同步全部实现已提交在该分支，**尚未合并到 `main`**。`main` 仍停在 `088d829` / 文档同步之后的基线。
+- 这一棒想达成：Trakt 双向同步实现与本地回归完成；待部署 Cloudflare Worker、申请 Trakt Production 应用并注入 `TRAKT_CLIENT_ID` 后做真实环境冒烟，再合并发版。
 
 ## 进度
 
@@ -11,7 +11,15 @@
 - [x] PR #35 合入 `main`（`f086ea5` / `a3a0159`，2026-12-16）：命名播放列表（`playlists` / `playlist_items`）、元数据编辑扩展（单集剧照、类型、演职员、评分、外部 ID）、卡片与详情操作（播放、从这里开始连播、标记已看、从继续观看移除、从媒体库移除）
 - [x] PR #36 合入 `main`（`f3e8c02` / `b5baaf7` + `75b8f1b`，2026-12-17）：Emby 媒体库与本地功能对齐（genres、分页继续观看、可恢复筛选、首页 billboard 与货架/高分榜、切换来源自动刷新、自动命名服务器显示名更新）
 - [x] CHANGELOG 补齐 PR #33–#36 记录并推到上游（`c56b69f`，2026-12-18）；本地 `main` 已快进到该提交
-- [x] 当前 schema v16（`pkg/scrape/store.go`），含 `skip_markers`、`playlists`、`playlist_items`、`hidden_items` 等表
+- [x] Trakt 双向同步（分支 `feat/trakt-two-way-sync`，任务 0–11 实现 + 任务 12 文档/回归）
+  - schema v17（`pkg/scrape/store.go`）：`play_history` 增加 `watched` / `watched_at`（迁移旧数据按 95% 阈值置已看并清进度）；新增 `item_user_ratings`、`trakt_sync_meta`、`trakt_sync_items`（含 `base_watched_at`）、`trakt_outbox`、`trakt_conflicts`、`trakt_series_backfill`。
+  - 引擎 `internal/traktsync`：合并（`merge.go`）、增量同步/首次预览确认/冲突裁决（`engine.go`）、剧集补齐（`backfill.go`）、7 个 `trakt.sync.*` 设置（`settings.go`）；daemon 生命周期/调度/HTTP（`internal/daemon/traktsync.go`、`trakt_auth.go`、`internal/ui/trakt.go`）。
+  - Trakt 客户端：PKCE 登录（`internal/trakt/auth_pkce.go`）、扩展 API（`api_ext.go`：last_activities / history / playback / ratings / DELETE playback）、`live_probe_test.go`（`-tags traktlive`，需真实 token）。
+  - 登录两条腿：内置 Production Client ID（`TRAKT_CLIENT_ID` ldflags 注入；GitHub `release.yml` 与 `scripts/build.sh`/`dev.sh` 读取）+ 自定义 Client ID；Cloudflare Worker `deploy/cloudflare/trakt-oauth-worker.js` 处理 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`（`node --test deploy/cloudflare/worker.test.mjs` 5 项通过）。
+  - UI：Flutter Trakt 设置页同步/冲突/补齐与首次预览确认、个人评分编辑与详情展示；内置网页设置页同步区与个人评分。
+  - 本地回归证据（2026-12-19）：`go build ./...`、`GOOS=linux GOARCH=amd64 go build ./...`、`go vet -unsafeptr=false ./...`、`go test -count=1 ./...` 全部通过；`flutter analyze` 无问题；`flutter test` 229 项全部通过；`node --check internal/ui/web/app.js internal/ui/web/i18n.js` 通过；`node --test deploy/cloudflare/worker.test.mjs` 5/5 通过。
+  - **真实 Trakt/Cloudflare 端到端冒烟未执行**：当前环境没有已部署的 Cloudflare Worker（`auth.meowflix.easytidy.net`）、没有用户的 Trakt 授权 token、也未注入 Production Client ID（用户只提供了 Development Client ID，未提交仓库）。待用户完成 Trakt Production 应用申请、Cloudflare Worker 部署（自定义域 `auth.meowflix.easytidy.net`，路由 `/oauth/trakt/callback`）与 `TRAKT_CLIENT_ID` 注入后，按 `HANDOFF.md`「Trakt 双向同步」冒烟清单与 `task-12-brief.md` 步骤 2 执行；此前不得把真实 API 行为（`/sync/playback` 写入方式、`start_at` 分页、80% 阈值、`DELETE /sync/playback/{id}` 等）视为已确认。
+- [x] 当前 schema v17（`pkg/scrape/store.go`，分支 `feat/trakt-two-way-sync`），含 `item_user_ratings`、`trakt_sync_*` 系列表（见上）；`main` 仍为 v16，含 `skip_markers`、`playlists`、`playlist_items`、`hidden_items` 等表
 - [x] 2026-12-19：四份接力文档同步到 HEAD（本轮）
 - [x] 2026-12-19：mpv 连播结束判定修复提交（`70b61d5`）
 - [x] 2026-12-19：顶部导航遵循 `nav.items` 入口开关与排序（`088d829`）；`nav.search` / `nav.genres` 仅作用于侧边栏
@@ -40,6 +48,10 @@
 
 ## 下一步
 
+0. **Trakt 双向同步上线前（分支 `feat/trakt-two-way-sync`）**：
+   - 用户侧：注册 Trakt Production 应用 `MeowFlix`（Redirect URI 填 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`，提交 Production access 申请），把 Production Client ID 配到 GitHub 仓库变量 `TRAKT_CLIENT_ID`；在 Cloudflare 部署 `deploy/cloudflare/trakt-oauth-worker.js` 并绑定自定义域 `auth.meowflix.easytidy.net`（路由 `/oauth/trakt/callback`，无需 KV/Secret）。
+   - 部署/注入后执行真实冒烟（`HANDOFF.md` 清单）：内置应用与自定义 Client ID 登录；首次预览确认；双设备进度合并；重看进度并存；剧集补齐三种操作；断开清空、重连重新预览；关闭双向同步恢复实时 scrobble；并执行 `go test ./internal/trakt -tags traktlive -run TestLiveProbe -v` 回填规格 §14 未决项。
+   - 冒烟通过后再合并到 `main` 并切版本发版。
 1. PR #37 已合入 `upstream/main`（`4a44e54`）并发布 `v1.8.0.20261219`；PR 合入后追加的更新错误提示、Windows exe 图标、CLI 输出修复与 AI 开关控制 CLI 已整理到 PR #38（`SaboZhang:fix/post-release-fixes`），等待合入后重新发版。
 2. 切版本发 Release：建议 `v1.8.0.20261219`（格式 `v<major>.<minor>.<patch>.<YYYYMMDD>`）；`CHANGELOG.md` 的 `[Unreleased]` 落成该版本号并补日期，推 `v*` tag 触发 `.github/workflows/release.yml`。
 3. 打包/CI 通过后在真实（生产）环境更新并冒烟验证。
@@ -48,6 +60,21 @@
 6. 连播结束判定修复（`70b61d5`）与顶部导航开关修复（`088d829`）均已提交并通过验证。
 
 ## 悬而未决 / 待验证
+
+### Trakt 双向同步（2026-12-19）
+
+- **真实 Trakt/Cloudflare 端到端冒烟未执行**（原因：无已部署 Worker、无用户 Trakt 授权 token / Production Client ID 注入）。未验证项包括但不限于：Trakt Production 应用审核与 PKCE token 交换/refresh 实际返回、Cloudflare Worker 真实跳转、`/sync/last_activities` 字段与删除事件表现、`/sync/history` 的 `start_at` 分页细节、`/sync/playback` 写入方式与 80% 阈值、`DELETE /sync/playback/{id}` 在进度清除场景的可用性。规格 §14 已标注「未用真实账号确认」，不要当成已确认结论。
+- 已知限制 / 设计取舍（按实现事实）：
+  - 开启双向同步后旧的实时 scrobble 停用，Trakt 网页/其他客户端不会实时看到「正在观看」；播放中本地进度按 10 秒节流写入 outbox，等待定时同步（默认 15 分钟，间隔设为「仅手动」时只靠手动）推送，暂停/停止时立即（约 4 秒防抖）触发同步；对正在播放的条目暂缓应用远端进度。
+  - Emby 投屏观看状态仍交给服务器端 Trakt 插件，不在双向同步范围内；未匹配 TMDB 的本地条目不参与同步，只在状态中计数/提示。
+  - watchlist / collection / lists / 评论、多次观看计数与完整历史明细不在 v1；剧集级/整剧级远端历史会展开为本地已知集（排除 S00）。
+  - 本地补齐的「仅本地标记」集（`local_only_watched`）不会被远端 absence 清除；本地手动取消已看后标记清除。整剧标记已看不触发补齐检测（仅单集/播放路径触发，见任务 8 报告）。
+  - Web 内置设置页只提供同步设置、状态、立即同步与首次确认；冲突逐条裁决与剧集补齐操作在 Flutter 设置页提供（Web 仅显示计数）。Flutter 冲突值显示为百分比/已看/未看/数字，实体名直接显示 `movie:<tmdb>` / `episode:...` 键。
+  - 内置网页媒体库（`internal/ui/web/library-core.js`、`library-detail.js`）对「已看 + 重看进度」仅显示已看标记、隐藏进度条（既有前端逻辑，未在本次范围）；个人评分仅在详情页与元数据编辑弹窗展示，卡片未显示。
+  - `internal/trakt/live_probe_test.go` 写探针会打印响应摘要/可能含账号数据，仅在一次性测试账号上运行。
+  - 若干审查遗留 minor 记录在 SDD `progress.md`（如 `TraktSaveSettings` 空 `client_id` 语义变化旧客户端需知、解析失败静默回退默认设置、部分大文件可拆分等）。
+
+### 其它既有待验证
 
 - IntroDB 公开读取仅接受 `imdb_id`（OpenAPI 见 `https://api.introdb.app/openapi.json`）；本地无 IMDb 时用 TMDB `/external_ids` 现查，需用户配置 TMDB API Key，且受 TMDB 限流影响（无缓存到目标本身，随 external 7 天 TTL 缓存结果）。
 - 投屏条目 ProviderIds 可能缺失或只带单集 IMDb：v1 接受，查不到则回退 manual/chapters。
