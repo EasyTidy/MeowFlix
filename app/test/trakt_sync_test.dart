@@ -563,10 +563,14 @@ void main() {
       expect(find.text('首次同步预览'), findsOneWidget);
       expect(find.text('从 Trakt 拉取已看：1'), findsOneWidget);
 
-      // Cancel keeps it disabled and sends no write.
+      // Cancel explicitly writes enabled=false back and does not confirm.
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
-      expect(client.puts, isEmpty);
+      expect(client.puts.length, 1);
+      expect(client.puts.first.$1, 'api/trakt/sync');
+      final cancelBody =
+          Map<String, dynamic>.from(client.puts.first.$2 as Map);
+      expect(cancelBody['enabled'], isFalse);
       expect(client.posts, isEmpty);
       expect(client.settings.enabled, isFalse);
 
@@ -575,14 +579,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('确认'));
       await tester.pumpAndSettle();
-      expect(client.puts.single.$1, 'api/trakt/sync');
-      final body = Map<String, dynamic>.from(client.puts.single.$2 as Map);
+      expect(client.puts.length, 2);
+      expect(client.puts.last.$1, 'api/trakt/sync');
+      final body = Map<String, dynamic>.from(client.puts.last.$2 as Map);
       expect(body['enabled'], isTrue);
       expect(
         client.posts.map((p) => p.$1),
         contains('api/trakt/sync/confirm'),
       );
-      expect(client.puts.length, 1);
     },
   );
 

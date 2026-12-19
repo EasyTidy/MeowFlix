@@ -235,6 +235,14 @@ class LocalSource implements MediaSource {
   }
 
   @override
+  Future<void> clearProgress(String id) async {
+    await _client.post<void>(
+      'api/local/clear-progress',
+      body: {'id': _requireId(id)},
+    );
+  }
+
+  @override
   Future<void> setFavorite(String id, bool favorite) async {
     await _client.post<void>(
       'api/local/favorite',

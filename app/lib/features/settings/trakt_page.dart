@@ -323,7 +323,38 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
         context: context,
         builder: (_) => _InitialPreviewDialog(preview: preview),
       );
-      if (confirmed != true || !mounted) return;
+      if (confirmed != true) {
+        // Cancelling a preview that the user opened by enabling sync from the
+        // off state must explicitly write enabled=false back; other toggle
+        // states stay untouched.
+        if (enableOnConfirm && mounted) {
+          var current = _settings;
+          if (current == null) {
+            try {
+              final freshJson = await api.get<Map<String, dynamic>>(
+                'api/trakt/sync',
+              );
+              if (!mounted) return;
+              current = TraktSyncSettings.fromJson(freshJson);
+              setState(() {
+                _settings = current;
+                _syncLoaded = true;
+                _syncLoadFailed = false;
+              });
+            } on Object catch (error) {
+              if (mounted) {
+                final message = friendlyError(error);
+                setState(() => _syncError = message);
+                _toast(message);
+              }
+              return;
+            }
+          }
+          await _putSettings(current.copyWith(enabled: false));
+        }
+        return;
+      }
+      if (!mounted) return;
 
       var current = _settings;
       if (current == null) {

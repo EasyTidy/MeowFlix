@@ -112,6 +112,28 @@ void main() {
       expect(detail.episodesOf(1).last.resumable, isFalse);
     });
 
+    test('watched items with rewatch progress stay resumable', () {
+      const rewatch = MediaItem(
+        id: '1',
+        title: '重看',
+        played: true,
+        positionSeconds: 30,
+        durationSeconds: 100,
+      );
+      expect(rewatch.played, isTrue);
+      expect(rewatch.resumable, isTrue);
+      const finished = MediaItem(id: '2', title: '看完', played: true);
+      expect(finished.resumable, isFalse);
+      const finishedWithStaleProgress = MediaItem(
+        id: '3',
+        title: '接近看完',
+        played: true,
+        positionSeconds: 96,
+        durationSeconds: 100,
+      );
+      expect(finishedWithStaleProgress.resumable, isFalse);
+    });
+
     test('a movie has no seasons', () {
       final detail = LocalSource.detailFromJson(const {
         'item': {'id': 1, 'type': 'Movie', 'name': '电影'},

@@ -46,6 +46,9 @@ class _RouteAdapter implements HttpClientAdapter {
     if (uri.path.startsWith('/api/local/collection')) {
       return _json({'ok': true});
     }
+    if (uri.path == '/api/local/clear-progress' && options.method == 'POST') {
+      return _json({'id': 5});
+    }
     if (uri.path == '/api/local/search') {
       return _json({
         'items': [
@@ -203,6 +206,22 @@ void main() {
         _source().setWatched('series-key', true),
         throwsA(isA<ApiException>()),
       );
+    });
+
+    test('clearProgress posts to the local clear-progress endpoint', () async {
+      _calls.clear();
+      await _source().clearProgress('5');
+      expect(_calls, ['POST /api/local/clear-progress']);
+    });
+
+    test('clearProgress rejects non-numeric ids before hitting the API',
+        () async {
+      _calls.clear();
+      await expectLater(
+        _source().clearProgress('series-key'),
+        throwsA(isA<ApiException>()),
+      );
+      expect(_calls, isEmpty);
     });
   });
 

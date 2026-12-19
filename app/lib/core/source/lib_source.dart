@@ -286,6 +286,16 @@ class LibSource implements MediaSource {
   }
 
   @override
+  Future<void> clearProgress(String id) async {
+    // Media servers only expose a played flag; unplaying clears their resume
+    // position. Local libraries use the dedicated clear-progress endpoint.
+    await _client.post<void>(
+      'api/library/watched',
+      body: {'item_id': id, 'watched': false},
+    );
+  }
+
+  @override
   Future<void> setFavorite(String id, bool favorite) async {
     await _client.post<void>(
       'api/library/favorite',

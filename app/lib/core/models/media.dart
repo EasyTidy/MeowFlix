@@ -156,8 +156,9 @@ class MediaItem {
   }
 
   /// True when playback stopped part-way through and a Resume button makes
-  /// sense; near-finished items start over instead.
-  bool get resumable => !played && progress > 0 && progress < 0.95;
+  /// sense; near-finished items start over instead. A watched item with rewatch
+  /// progress still resumes so starting over does not reset remote progress.
+  bool get resumable => progress > 0 && progress < 0.95;
 }
 
 /// Everything the detail page needs: the item plus its episodes, in one call.

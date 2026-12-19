@@ -143,9 +143,8 @@ class _MediaCardState extends ConsumerState<MediaCard> {
     final i18n = ref.read(i18nProvider);
     setState(() => _busy = true);
     try {
-      // Clearing progress is the same store operation as marking unplayed.
-      await ref.read(mediaSourceProvider).setWatched(widget.item.id, false);
-      if (mounted) setState(() => _played = false);
+      // Clearing progress keeps the watched badge and history untouched.
+      await ref.read(mediaSourceProvider).clearProgress(widget.item.id);
       _toast(i18n.t('card.removedFromContinue'));
     } on Object catch (error) {
       _toast(friendlyError(error));

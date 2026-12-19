@@ -77,6 +77,10 @@ abstract class MediaSource {
   /// Marks one item (a series marks every episode) watched or unwatched.
   Future<void> setWatched(String id, bool watched);
 
+  /// Forgets playback progress for one item without changing its watched flag
+  /// or history ("remove from continue watching").
+  Future<void> clearProgress(String id);
+
   /// Toggles the favorite flag of one item.
   Future<void> setFavorite(String id, bool favorite);
 
@@ -166,6 +170,9 @@ class EmptyMediaSource implements MediaSource {
 
   @override
   Future<void> setWatched(String id, bool watched) async {}
+
+  @override
+  Future<void> clearProgress(String id) async {}
 
   @override
   Future<void> setFavorite(String id, bool favorite) async {}

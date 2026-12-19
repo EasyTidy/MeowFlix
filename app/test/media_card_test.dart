@@ -15,6 +15,7 @@ import 'package:meowflix_ui/core/widgets/media_card.dart';
 
 class _MenuSource extends EmptyMediaSource {
   final watched = <String, bool>{};
+  final cleared = <String>[];
   final deleted = <String>[];
   final plays = <(String, bool, bool)>[];
 
@@ -29,6 +30,11 @@ class _MenuSource extends EmptyMediaSource {
   @override
   Future<void> setWatched(String id, bool watched) async {
     this.watched[id] = watched;
+  }
+
+  @override
+  Future<void> clearProgress(String id) async {
+    cleared.add(id);
   }
 
   @override
@@ -181,13 +187,26 @@ void main() {
     tester,
   ) async {
     final source = _MenuSource();
-    await _pumpCard(tester, source, continueWatching: true);
+    await _pumpCard(
+      tester,
+      source,
+      continueWatching: true,
+      item: const MediaItem(
+        id: '5',
+        title: '本地影片',
+        played: true,
+        positionSeconds: 30,
+        durationSeconds: 100,
+      ),
+    );
     await _hoverCard(tester);
 
     await _openMenu(tester);
     expect(find.text('移除继续观看'), findsOneWidget);
     await _tapMenu(tester, '移除继续观看');
-    expect(source.watched['5'], isFalse);
+    // Clearing progress must not unwatch: the watched flag stays untouched.
+    expect(source.cleared, ['5']);
+    expect(source.watched, isEmpty);
 
     await _openMenu(tester);
     await _tapMenu(tester, '从媒体库删除');
@@ -196,5 +215,43 @@ void main() {
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     expect(source.deleted, ['5']);
+  });
+
+  testWidgets('watched item with rewatch progress resumes instead of restarting',
+      (tester) async {
+    final source = _MenuSource();
+    await _pumpCard(
+      tester,
+      source,
+      item: const MediaItem(
+        id: '5',
+        title: '本地影片',
+        played: true,
+        positionSeconds: 30,
+        durationSeconds: 100,
+      ),
+    );
+    await _hoverCard(tester);
+    await _openMenu(tester);
+    await _tapMenu(tester, '播放');
+    expect(source.plays, [('5', false, false)]);
+  });
+
+  testWidgets('watched item without progress starts from the beginning',
+      (tester) async {
+    final source = _MenuSource();
+    await _pumpCard(
+      tester,
+      source,
+      item: const MediaItem(
+        id: '5',
+        title: '本地影片',
+        played: true,
+      ),
+    );
+    await _hoverCard(tester);
+    await _openMenu(tester);
+    await _tapMenu(tester, '播放');
+    expect(source.plays, [('5', true, false)]);
   });
 }
