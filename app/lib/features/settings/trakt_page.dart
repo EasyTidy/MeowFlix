@@ -29,6 +29,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
   bool _waiting = false;
   String _clientId = '';
   String _clientSecret = '';
+  String _error = '';
 
   @override
   void initState() {
@@ -64,6 +65,15 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
   bool _customSelected(TraktStatus? status) =>
       status == null ? _useCustom : (!status.builtinAvailable || _useCustom);
 
+  /// Custom mode must never submit an empty Client ID: the daemon interprets
+  /// an empty ID as "use the built-in app", which would silently override the
+  /// user's explicit choice.
+  bool _validateCustom(TraktStatus? status) {
+    if (!_customSelected(status) || _clientId.trim().isNotEmpty) return true;
+    setState(() => _error = ref.read(i18nProvider).t('settings.traktClientIdRequired'));
+    return false;
+  }
+
   Future<TraktStatus> _saveSettings({bool notify = true}) async {
     final status = ref.read(traktStatusProvider);
     final custom = _customSelected(status);
@@ -77,8 +87,11 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
     final saved = TraktStatus.fromJson(json);
     ref.read(traktStatusProvider.notifier).apply(saved);
     _clientSecret = '';
-    if (mounted && saved.builtinAvailable) {
-      setState(() => _useCustom = saved.clientId.isNotEmpty);
+    if (mounted) {
+      setState(() {
+        _error = '';
+        if (saved.builtinAvailable) _useCustom = saved.clientId.isNotEmpty;
+      });
     }
     if (notify) {
       _toast(ref.read(i18nProvider).t('common.saved'));
@@ -87,7 +100,11 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
   }
 
   Future<void> _save() async {
-    setState(() => _saving = true);
+    if (!_validateCustom(ref.read(traktStatusProvider))) return;
+    setState(() {
+      _saving = true;
+      _error = '';
+    });
     try {
       await _saveSettings();
     } on Object catch (error) {
@@ -98,9 +115,11 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
   }
 
   Future<void> _authorize() async {
+    if (!_validateCustom(ref.read(traktStatusProvider))) return;
     setState(() {
       _starting = true;
       _waiting = false;
+      _error = '';
     });
     try {
       await _saveSettings(notify: false);
@@ -127,7 +146,10 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
           .read(apiClientProvider)
           .post<Map<String, dynamic>>('api/trakt/disconnect');
       if (!mounted) return;
-      setState(() => _waiting = false);
+      setState(() {
+        _waiting = false;
+        _error = '';
+      });
       ref.read(traktStatusProvider.notifier).apply(TraktStatus.fromJson(json));
     } on Object catch (error) {
       _toast('$error');
@@ -226,6 +248,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
                   onChanged: (v) => setState(() {
                     _useCustom = v;
                     _waiting = false;
+                    _error = '';
                   }),
                 )
               else
@@ -246,7 +269,10 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
                   label: i18n.t('settings.traktClientId'),
                   child: SettingsTextField(
                     value: _clientId,
-                    onChanged: (v) => setState(() => _clientId = v),
+                    onChanged: (v) => setState(() {
+                      _clientId = v;
+                      _error = '';
+                    }),
                   ),
                 ),
                 SettingsField(
@@ -288,9 +314,9 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
                     ),
                   ],
                 ),
-              if (status.error.isNotEmpty)
+              if (_error.isNotEmpty || status.error.isNotEmpty)
                 SettingsRow(
-                  label: status.error,
+                  label: _error.isNotEmpty ? _error : status.error,
                   labelColor: p.danger,
                 ),
               SettingsActions(

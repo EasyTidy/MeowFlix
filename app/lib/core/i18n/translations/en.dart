@@ -523,6 +523,7 @@ const Map<String, String> enMessages = {
       'Advanced / self-hosted apps: register the Redirect URI below in your Trakt app',
   'settings.traktCustomRequired':
       'This build has no built-in Trakt app; enter a custom Client ID',
+  'settings.traktClientIdRequired': 'Enter a custom Client ID',
   'settings.traktBuiltinActive':
       'Using the built-in MeowFlix app; no Client ID needed',
   'settings.traktClientId': 'Client ID',

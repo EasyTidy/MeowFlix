@@ -26,7 +26,7 @@ compatibility_date = "2026-12-19"
 workers_dev = false
 
 routes = [
-  { pattern = "auth.meowflix.easytidy.net/oauth/trakt/callback", custom_domain = true },
+  { pattern = "auth.meowflix.easytidy.net", custom_domain = true },
 ]
 ```
 
@@ -36,14 +36,13 @@ routes = [
 wrangler deploy
 ```
 
-> 使用 `custom_domain = true` 时，Cloudflare 会自动为 `auth.meowflix.easytidy.net` 创建并绑定自定义域及证书，无需手工配置 DNS 记录。如果你的 Cloudflare 账号通过 Dashboard 管理域名，也可以直接在 Workers & Pages → 对应 Worker → Settings → Domains & Routes 中添加自定义域 `auth.meowflix.easytidy.net`，再给 Worker 添加路由 `auth.meowflix.easytidy.net/oauth/trakt/callback`。
+> 使用 `custom_domain = true` 时 `pattern` 必须是纯主机名（Custom Domain 不接受带路径的 pattern）；Worker 绑定整个 `auth.meowflix.easytidy.net` 域名，对 `/oauth/trakt/callback` 以外的路径同样返回 400 错误页，因此绑定整域名是安全的。Cloudflare 会自动为 `auth.meowflix.easytidy.net` 创建并绑定自定义域及证书，无需手工配置 DNS 记录。如果你的 Cloudflare 账号通过 Dashboard 管理域名，也可以直接在 Workers & Pages → 对应 Worker → Settings → Domains & Routes 中添加自定义域 `auth.meowflix.easytidy.net`。
 
 ### 方式二：Dashboard 粘贴
 
 1. Cloudflare Dashboard → Workers & Pages → Create → Create Worker；
 2. 把 `trakt-oauth-worker.js` 的内容粘贴为 Worker 代码并 Deploy；
-3. Settings → Domains & Routes → Add → Custom Domain，填写 `auth.meowflix.easytidy.net`；
-4. 确认路由仅处理 `auth.meowflix.easytidy.net/oauth/trakt/callback`。
+3. Settings → Domains & Routes → Add → Custom Domain，填写 `auth.meowflix.easytidy.net`。
 
 不需要配置任何环境变量、KV、D1、R2 或 Secret。
 

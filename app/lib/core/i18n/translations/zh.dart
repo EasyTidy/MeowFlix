@@ -509,6 +509,7 @@ const Map<String, String> zhMessages = {
   'settings.traktUseCustom': '使用自定义 Client ID',
   'settings.traktUseCustomHint': '高级用户或自建应用：需在 Trakt 应用里登记下方 Redirect URI',
   'settings.traktCustomRequired': '当前构建未内置 Trakt 应用，请填写自定义 Client ID',
+  'settings.traktClientIdRequired': '请输入自定义 Client ID',
   'settings.traktBuiltinActive': '正在使用 MeowFlix 内置应用，无需填写 Client ID',
   'settings.traktClientId': 'Client ID',
   'settings.traktClientSecret': 'Client Secret',

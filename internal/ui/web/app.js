@@ -1057,6 +1057,9 @@ async function saveTraktSettings() {
   const custom = toggle ? toggle.checked : true;
   const clientID = custom ? ($("#trakt-client-id")?.value || "").trim() : "";
   const clientSecret = custom ? ($("#trakt-client-secret")?.value || "") : "";
+  // An empty ID would be read by the daemon as "use the built-in app",
+  // silently overriding the user's explicit custom choice.
+  if (custom && !clientID) throw new Error(t("请输入自定义 Client ID"));
   traktStatus = await api("POST", "api/trakt/settings", { client_id: clientID, client_secret: clientSecret });
   const secret = $("#trakt-client-secret");
   if (secret) secret.value = "";

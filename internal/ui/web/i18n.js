@@ -144,6 +144,7 @@ Object.assign(window.meowLang.EN, {
   "等待授权…": "Waiting for authorization…", "请稍候…": "Please wait…", "Trakt 已连接": "Trakt connected",
   "已断开 Trakt": "Trakt disconnected",
   "使用自定义 Client ID": "Use a custom Client ID",
+  "请输入自定义 Client ID": "Enter a custom Client ID",
   "Client Secret（可选，旧应用）": "Client Secret (optional, legacy apps)",
   "回调地址 Redirect URI": "Redirect URI",
   "回调地址 Redirect URI：": "Redirect URI: ",

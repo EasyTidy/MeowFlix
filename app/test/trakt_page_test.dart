@@ -185,6 +185,40 @@ void main() {
     expect(body, {'client_id': 'custom-id', 'client_secret': ''});
   });
 
+  testWidgets('custom mode requires a client id before saving or connecting', (
+    tester,
+  ) async {
+    await _mockLauncher();
+    const status = TraktStatus(
+      configured: true,
+      builtinAvailable: true,
+      usingBuiltin: true,
+      redirectUri: defaultTraktRedirectUri,
+    );
+    final client = _RecordingClient(
+      status: status,
+      startURL: 'https://auth.trakt.tv/oauth/authorize?x=1',
+    );
+    await _pump(tester, status, client);
+
+    await tester.tap(find.byType(LumenSwitch));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(LumenButton, '保存'));
+    await tester.pump();
+    expect(client.posts, isEmpty);
+    expect(find.text('请输入自定义 Client ID'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(LumenButton, '连接 Trakt'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(client.posts, isEmpty);
+    expect(find.text('请输入自定义 Client ID'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, 'custom-id');
+    await tester.pump();
+    expect(find.text('请输入自定义 Client ID'), findsNothing);
+  });
+
   testWidgets('a connected account offers disconnect', (tester) async {
     const status = TraktStatus(
       configured: true,
