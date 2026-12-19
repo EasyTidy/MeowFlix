@@ -360,6 +360,71 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 	pushProgress := func(op string, value float64) {
 		res.push = &PushOp{Field: "progress", Op: op, Value: value}
 	}
+	// resolveConflict arbitrates a local progress change against the current
+	// remote progress per the progress policy. Local wins always pushes Op
+	// "set": reset_progress is only pushed by the AllowReset=true override.
+	resolveConflict := func(tieLocalOnEqual bool) {
+		conflict := &Conflict{
+			Entity:      entity,
+			Field:       "progress",
+			LocalValue:  formatPercent(localPct),
+			RemoteValue: formatPercent(remotePct),
+			LocalAt:     localAt,
+			RemoteAt:    remote.ProgressAt,
+		}
+		if s.Progress == ProgressAsk {
+			conflict.Resolution = "pending"
+			res.conflict = conflict
+			res.pending = true
+			res.baseProgress = base.Progress
+			res.finalPct = base.Progress
+			res.finalTime = 0
+			return
+		}
+		var winnerLocal bool
+		switch s.Progress {
+		case ProgressFarthest:
+			switch {
+			case localPct > remotePct:
+				winnerLocal = true
+			case remotePct > localPct:
+				winnerLocal = false
+			default:
+				if tieLocalOnEqual {
+					winnerLocal = true
+				} else {
+					winnerLocal = localAt >= remote.ProgressAt
+				}
+			}
+		case ProgressLatest:
+			winnerLocal = localAt >= remote.ProgressAt
+		case ProgressLocal:
+			winnerLocal = true
+		case ProgressRemote:
+			winnerLocal = false
+		}
+		conflict.Resolution = "auto:" + string(s.Progress)
+		res.conflict = conflict
+		if winnerLocal {
+			pushProgress("set", localPct)
+			res.baseProgress = localPct
+			res.finalPct = localPct
+			res.finalTime = localAt
+		} else {
+			applyRemote()
+		}
+	}
+
+	if hasLocal && !isClear && isReset && !s.AllowReset {
+		// With reset disabled, reset_progress is a normal local change that
+		// intends to lower the remote progress. Arbitrate it against the
+		// current remote progress even when remote == baseline (the normal
+		// changed/unchanged classification would skip the conflict), and
+		// never push Op reset_progress. Per ruling, farthest treats equal
+		// percentages as a local win here.
+		resolveConflict(true)
+		return res
+	}
 
 	switch {
 	case hasLocal && isClear:
@@ -395,7 +460,7 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 	case hasLocal && !remoteChanged:
 		op := "set"
 		if isReset {
-			op = "reset_progress"
+			op = "reset_progress" // isReset here implies AllowReset is true
 		}
 		pushProgress(op, localPct)
 		res.baseProgress = localPct
@@ -424,57 +489,7 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 		res.finalTime = localAt
 		return res
 	}
-
-	conflict := &Conflict{
-		Entity:      entity,
-		Field:       "progress",
-		LocalValue:  formatPercent(localPct),
-		RemoteValue: formatPercent(remotePct),
-		LocalAt:     localAt,
-		RemoteAt:    remote.ProgressAt,
-	}
-	if s.Progress == ProgressAsk {
-		conflict.Resolution = "pending"
-		res.conflict = conflict
-		res.pending = true
-		res.baseProgress = base.Progress
-		res.finalPct = base.Progress
-		return res
-	}
-
-	var winnerLocal bool
-	switch s.Progress {
-	case ProgressFarthest:
-		switch {
-		case localPct > remotePct:
-			winnerLocal = true
-		case remotePct > localPct:
-			winnerLocal = false
-		default:
-			winnerLocal = localAt >= remote.ProgressAt
-		}
-	case ProgressLatest:
-		winnerLocal = localAt >= remote.ProgressAt
-	case ProgressLocal:
-		winnerLocal = true
-	case ProgressRemote:
-		winnerLocal = false
-	}
-	conflict.Resolution = "auto:" + string(s.Progress)
-	res.conflict = conflict
-
-	if winnerLocal {
-		op := "set"
-		if isReset {
-			op = "reset_progress"
-		}
-		pushProgress(op, localPct)
-		res.baseProgress = localPct
-		res.finalPct = localPct
-		res.finalTime = localAt
-	} else {
-		applyRemote()
-	}
+	resolveConflict(false)
 	return res
 }
 
