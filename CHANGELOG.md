@@ -14,11 +14,11 @@
 - 已看状态与播放进度分离（schema v17）：`play_history` 增加 `watched` / `watched_at`（旧数据按原 95% 阈值迁移）；已看条目重看时进度与已看并存并照常同步，看完后进度清空；进度按 0–100% 完成度同步，可在不同时长的片源间比较。
 - 个人评分与 TMDB 评分分离：新增 `item_user_ratings` 表；元数据编辑弹窗区分「TMDB 评分」与「我的评分」，详情页单独展示个人评分；本地条目 JSON 新增 `user_rating`，`POST /api/local/item/metadata` 接受 `user_rating`（0 清除 / 1–10 设置 / 缺省不改）。
 - Trakt 登录改为 PKCE 授权码流程（OAuth 端点 `https://auth.trakt.tv`，无需 Client Secret）：支持内置应用 Client ID（构建时由 `TRAKT_CLIENT_ID` 通过 ldflags 注入 `internal/trakt.DefaultClientID`）与自定义 Client ID 两种方式；新增 Cloudflare Worker（`deploy/cloudflare/trakt-oauth-worker.js`）处理固定回调地址 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`，仅允许跳转到本机回环地址。旧 Device Code 流程保留兼容。
-- HTTP API：`GET /api/trakt/status` 增加 `sync` 摘要与 `builtin_available` / `using_builtin` / `redirect_uri`；新增 `POST /api/trakt/auth/start`、`GET /oauth/trakt/callback`、`GET/PUT /api/trakt/sync`、`POST /api/trakt/sync/run`、`GET /api/trakt/sync/preview`、`POST /api/trakt/sync/confirm`、`GET /api/trakt/sync/conflicts`、`POST /api/trakt/sync/conflicts/{id}/resolve`、`GET /api/trakt/sync/backfill`、`POST /api/trakt/sync/backfill/{library}/{series}/resolve`。
+- HTTP API：`GET /api/trakt/status` 增加 `sync` 摘要与 `builtin_available` / `using_builtin` / `redirect_uri`；新增 `POST /api/trakt/auth/start`、`GET /oauth/trakt/callback`、`GET/PUT /api/trakt/sync`、`POST /api/trakt/sync/run`、`GET /api/trakt/sync/preview`、`POST /api/trakt/sync/confirm`、`GET /api/trakt/sync/conflicts`、`POST /api/trakt/sync/conflicts/{id}/resolve`、`GET /api/trakt/sync/backfill`、`POST /api/trakt/sync/backfill/{library}/{series}/resolve`；新增 `POST /api/local/clear-progress`（`{"id":<itemID>}`）只清本地进度保留已看/历史，同步确认后入队 `progress.clear`（Flutter 卡片「移除继续观看」改用此接口）。
 - 设置界面：Flutter Trakt 设置页新增双向同步开关/间隔/策略/补齐设置、首次预览确认弹窗、待确认冲突与冲突记录、剧集补齐候选及操作；内置网页设置页新增同步设置、状态、立即同步、首次确认与个人评分字段。
 
 #### Changed
-- 开启双向同步后由同步引擎独占 Trakt 写入：旧的实时 start/stop scrobble 与直接已看推送停用（Trakt 网页或其他客户端不再实时显示「正在观看」，进度在暂停/停止或定时同步后更新）；关闭双向同步后恢复原有实时 scrobble 与单向已看推送。
+- 开启双向同步后由同步引擎独占 Trakt 写入：旧的实时 start/stop scrobble 与直接已看推送停用（Trakt 网页或其他客户端不再实时显示「正在观看」，进度在暂停/停止或定时同步后更新）；关闭双向同步后恢复原有实时 scrobble 与单向已看推送。写入所有权严格在首次预览确认后生效（`enabled && first_sync_done=1`）：确认前、断开/换凭据/账号重置后旧实时 scrobble 与直接已看推送继续工作且本地 hooks 不入队；Flutter 从关闭状态开启触发首次预览后取消会显式写回 `enabled=false`。
 - 断开 Trakt 或更换凭据时清空本机同步元数据（baseline / outbox / 冲突 / 补齐），下次连接重新走首次同步预览；token 刷新保留同步状态。
 - Trakt 登录设置：内置应用可用时允许 Client ID 为空（使用内置应用），Client Secret 可为空；空 `client_id` 语义由「未配置」改为「使用内置应用」。OAuth 请求改走 `https://auth.trakt.tv`。
 
@@ -28,6 +28,9 @@
 - 进度清除/重置遇到 `DELETE /sync/playback/{id}` 404 时视为远端已清除，不再阻断后续字段推送；outbox 仅在值未被更新时条件删除，避免并发写入丢失。
 - 剧集补齐「标记并同步」不再因基线已看产生伪冲突；未匹配 TMDB 的集只本地标记并计入跳过。
 - 内置网页进入 Trakt 设置页时，若同步正在进行会续上状态轮询，不再停留在旧状态。
+- `last_activities` 播放活动时间戳按 `paused_at` 解析并兼容旧 `playback_at`；PKCE 重新授权为不同账号时重置本机同步状态并重新首次预览（同账号保留）；陈旧 pending 冲突标记为 `superseded`，缺失/不匹配当前 outbox 的裁决返回 `ErrConflictStale` 且不写任何状态。
+- 达到 95% 后重复 tick 不再刷新 `watched_at`/重复入队或触发同步，`enqueue` 失败不会删除 pending progress outbox；`LocalWatched(false)` 与补齐会清理受影响的 pending progress；补齐「标记并同步」在仅手动间隔下也立即触发同步。
+- Flutter 已看但有重看进度的条目点击播放会续播（`fromStart:false`），不再重置远端进度；修复分页触顶静默截断（返回 pagination exceeded 且不误删本地已看）；修复 schema v17 迁移在每次打开数据库时重写已看/进度的问题；内置网页同步表单在设置加载成功前禁用保存/立即同步/确认并提示重试。
 
 ### AI 功能开关控制本地 CLI
 

@@ -11,13 +11,14 @@
 - [x] PR #35 合入 `main`（`f086ea5` / `a3a0159`，2026-12-16）：命名播放列表（`playlists` / `playlist_items`）、元数据编辑扩展（单集剧照、类型、演职员、评分、外部 ID）、卡片与详情操作（播放、从这里开始连播、标记已看、从继续观看移除、从媒体库移除）
 - [x] PR #36 合入 `main`（`f3e8c02` / `b5baaf7` + `75b8f1b`，2026-12-17）：Emby 媒体库与本地功能对齐（genres、分页继续观看、可恢复筛选、首页 billboard 与货架/高分榜、切换来源自动刷新、自动命名服务器显示名更新）
 - [x] CHANGELOG 补齐 PR #33–#36 记录并推到上游（`c56b69f`，2026-12-18）；本地 `main` 已快进到该提交
-- [x] Trakt 双向同步（分支 `feat/trakt-two-way-sync`，任务 0–11 实现 + 任务 12 文档/回归）
-  - schema v17（`pkg/scrape/store.go`）：`play_history` 增加 `watched` / `watched_at`（迁移旧数据按 95% 阈值置已看并清进度）；新增 `item_user_ratings`、`trakt_sync_meta`、`trakt_sync_items`（含 `base_watched_at`）、`trakt_outbox`、`trakt_conflicts`、`trakt_series_backfill`。
+- [x] Trakt 双向同步（分支 `feat/trakt-two-way-sync`，任务 0–11 实现 + 任务 12 文档/回归 + 最终边界修复波次）
+  - schema v17（`pkg/scrape/store.go`）：`play_history` 增加 `watched` / `watched_at`（迁移旧数据按 95% 阈值置已看并清进度；该 95% 迁移仅在 v16→v17 升级时执行一次，后续 Open 不重写同步写入的 `watched=0, position>=95%` 数据）；新增 `item_user_ratings`、`trakt_sync_meta`、`trakt_sync_items`（含 `base_watched_at`）、`trakt_outbox`、`trakt_conflicts`、`trakt_series_backfill`。
+  - 最终边界修复（2026-12-19）：`last_activities` 读取 `paused_at`（兼容 `playback_at`）；新增 `POST /api/local/clear-progress` / `LocalClearProgress` 清进度保留已看（Flutter「移除继续观看」改走）；写入所有权改为 `enabled && first_sync_done=1`（确认前/取消/断开/重置恢复旧 scrobble 与直接已看推送）；PKCE 回调换账号清空同步状态；pending 冲突 superseded 与陈旧 resolve 拒绝；≥95% tick 幂等与 enqueue 失败不删 progress；补齐「标记并同步」触发同步；Flutter 已看+重看进度可续播；分页触顶报错不误删；网页同步表单未加载时禁用保存并提示重试。
   - 引擎 `internal/traktsync`：合并（`merge.go`）、增量同步/首次预览确认/冲突裁决（`engine.go`）、剧集补齐（`backfill.go`）、7 个 `trakt.sync.*` 设置（`settings.go`）；daemon 生命周期/调度/HTTP（`internal/daemon/traktsync.go`、`trakt_auth.go`、`internal/ui/trakt.go`）。
   - Trakt 客户端：PKCE 登录（`internal/trakt/auth_pkce.go`）、扩展 API（`api_ext.go`：last_activities / history / playback / ratings / DELETE playback）、`live_probe_test.go`（`-tags traktlive`，需真实 token）。
   - 登录两条腿：内置 Production Client ID（`TRAKT_CLIENT_ID` ldflags 注入；GitHub `release.yml` 与 `scripts/build.sh`/`dev.sh` 读取）+ 自定义 Client ID；Cloudflare Worker `deploy/cloudflare/trakt-oauth-worker.js` 处理 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`（`node --test deploy/cloudflare/worker.test.mjs` 5 项通过）。
   - UI：Flutter Trakt 设置页同步/冲突/补齐与首次预览确认、个人评分编辑与详情展示；内置网页设置页同步区与个人评分。
-  - 本地回归证据（2026-12-19）：`go build ./...`、`GOOS=linux GOARCH=amd64 go build ./...`、`go vet -unsafeptr=false ./...`、`go test -count=1 ./...` 全部通过；`flutter analyze` 无问题；`flutter test` 229 项全部通过；`node --check internal/ui/web/app.js internal/ui/web/i18n.js` 通过；`node --test deploy/cloudflare/worker.test.mjs` 5/5 通过。
+  - 本地回归证据（2026-12-19，最终边界修复后）：`go build ./...`、`GOOS=linux GOARCH=amd64 go build ./...`、`go vet -unsafeptr=false ./...`、`go test -count=1 ./...` 全部通过；`flutter analyze` 无问题；`flutter test` 234 项全部通过；`node --check internal/ui/web/app.js internal/ui/web/i18n.js` 通过；`node --test deploy/cloudflare/worker.test.mjs` 5/5 通过；`node scripts/test-trakt-sync-web.mjs` 通过。
   - **真实 Trakt/Cloudflare 端到端冒烟未执行**：当前环境没有已部署的 Cloudflare Worker（`auth.meowflix.easytidy.net`）、没有用户的 Trakt 授权 token、也未注入 Production Client ID（用户只提供了 Development Client ID，未提交仓库）。待用户完成 Trakt Production 应用申请、Cloudflare Worker 部署（自定义域 `auth.meowflix.easytidy.net`，路由 `/oauth/trakt/callback`）与 `TRAKT_CLIENT_ID` 注入后，按 `HANDOFF.md`「Trakt 双向同步」冒烟清单与 `task-12-brief.md` 步骤 2 执行；此前不得把真实 API 行为（`/sync/playback` 写入方式、`start_at` 分页、80% 阈值、`DELETE /sync/playback/{id}` 等）视为已确认。
 - [x] 当前 schema v17（`pkg/scrape/store.go`，分支 `feat/trakt-two-way-sync`），含 `item_user_ratings`、`trakt_sync_*` 系列表（见上）；`main` 仍为 v16，含 `skip_markers`、`playlists`、`playlist_items`、`hidden_items` 等表
 - [x] 2026-12-19：四份接力文档同步到 HEAD（本轮）
@@ -65,7 +66,7 @@
 
 - **真实 Trakt/Cloudflare 端到端冒烟未执行**（原因：无已部署 Worker、无用户 Trakt 授权 token / Production Client ID 注入）。未验证项包括但不限于：Trakt Production 应用审核与 PKCE token 交换/refresh 实际返回、Cloudflare Worker 真实跳转、`/sync/last_activities` 字段与删除事件表现、`/sync/history` 的 `start_at` 分页细节、`/sync/playback` 写入方式与 80% 阈值、`DELETE /sync/playback/{id}` 在进度清除场景的可用性。规格 §14 已标注「未用真实账号确认」，不要当成已确认结论。
 - 已知限制 / 设计取舍（按实现事实）：
-  - 开启双向同步后旧的实时 scrobble 停用，Trakt 网页/其他客户端不会实时看到「正在观看」；播放中本地进度按 10 秒节流写入 outbox，等待定时同步（默认 15 分钟，间隔设为「仅手动」时只靠手动）推送，暂停/停止时立即（约 4 秒防抖）触发同步；对正在播放的条目暂缓应用远端进度。
+  - 开启双向同步后旧的实时 scrobble 停用（仅在首次预览确认后；确认前/关闭/账号重置恢复旧行为），Trakt 网页/其他客户端不会实时看到「正在观看」；播放中本地进度按 10 秒节流写入 outbox，等待定时同步（默认 15 分钟，间隔设为「仅手动」时只靠手动）推送，暂停/停止时立即（约 4 秒防抖）触发同步；对正在播放的条目暂缓应用远端进度。
   - Emby 投屏观看状态仍交给服务器端 Trakt 插件，不在双向同步范围内；未匹配 TMDB 的本地条目不参与同步，只在状态中计数/提示。
   - watchlist / collection / lists / 评论、多次观看计数与完整历史明细不在 v1；剧集级/整剧级远端历史会展开为本地已知集（排除 S00）。
   - 本地补齐的「仅本地标记」集（`local_only_watched`）不会被远端 absence 清除；本地手动取消已看后标记清除。整剧标记已看不触发补齐检测（仅单集/播放路径触发，见任务 8 报告）。
