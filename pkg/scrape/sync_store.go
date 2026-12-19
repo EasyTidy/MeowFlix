@@ -14,13 +14,16 @@ type SyncItem struct {
 	Entity string
 	// LocalItemID is only a display reference; local copies are resolved
 	// dynamically by TMDB via LocalItemsForEntity.
-	LocalItemID      int64
-	Kind             string
-	TMDBID           int64
-	Season           int
-	Episode          int
+	LocalItemID int64
+	Kind        string
+	TMDBID      int64
+	Season      int
+	Episode     int
+	// TraktID caches the latest remote playback ID (used by DeletePlayback
+	// when clearing progress); 0 when there is no remote playback entry.
 	TraktID          int64
 	BaseWatched      bool
+	BaseWatchedAt    int64
 	BaseProgress     float64
 	BaseRating       int
 	BaseSyncedAt     int64
@@ -165,7 +168,7 @@ func (s *Store) DeleteSyncMeta(key string) error {
 // ---- sync items ---------------------------------------------------------------
 
 const syncItemColumns = `SELECT entity, local_item_id, kind, tmdb_id, season, episode, trakt_id,
-	base_watched, base_progress, base_rating, base_synced_at,
+	base_watched, base_watched_at, base_progress, base_rating, base_synced_at,
 	remote_watched, remote_watched_at, remote_progress, remote_progress_at,
 	remote_rating, remote_rated_at, local_only_watched, updated_at FROM trakt_sync_items`
 
@@ -173,7 +176,7 @@ func scanSyncItem(r rowScanner) (SyncItem, error) {
 	var it SyncItem
 	var baseWatched, remoteWatched, localOnly int
 	err := r.Scan(&it.Entity, &it.LocalItemID, &it.Kind, &it.TMDBID, &it.Season, &it.Episode, &it.TraktID,
-		&baseWatched, &it.BaseProgress, &it.BaseRating, &it.BaseSyncedAt,
+		&baseWatched, &it.BaseWatchedAt, &it.BaseProgress, &it.BaseRating, &it.BaseSyncedAt,
 		&remoteWatched, &it.RemoteWatchedAt, &it.RemoteProgress, &it.RemoteProgressAt,
 		&it.RemoteRating, &it.RemoteRatedAt, &localOnly, &it.UpdatedAt)
 	if err != nil {
@@ -201,21 +204,22 @@ func (s *Store) GetSyncItem(entity string) (*SyncItem, error) {
 func (s *Store) UpsertSyncItem(it SyncItem) error {
 	_, err := s.db.Exec(`INSERT INTO trakt_sync_items
 		(entity, local_item_id, kind, tmdb_id, season, episode, trakt_id,
-		 base_watched, base_progress, base_rating, base_synced_at,
+		 base_watched, base_watched_at, base_progress, base_rating, base_synced_at,
 		 remote_watched, remote_watched_at, remote_progress, remote_progress_at,
 		 remote_rating, remote_rated_at, local_only_watched, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(entity) DO UPDATE SET
 			local_item_id = excluded.local_item_id, kind = excluded.kind, tmdb_id = excluded.tmdb_id,
 			season = excluded.season, episode = excluded.episode, trakt_id = excluded.trakt_id,
-			base_watched = excluded.base_watched, base_progress = excluded.base_progress,
+			base_watched = excluded.base_watched, base_watched_at = excluded.base_watched_at,
+			base_progress = excluded.base_progress,
 			base_rating = excluded.base_rating, base_synced_at = excluded.base_synced_at,
 			remote_watched = excluded.remote_watched, remote_watched_at = excluded.remote_watched_at,
 			remote_progress = excluded.remote_progress, remote_progress_at = excluded.remote_progress_at,
 			remote_rating = excluded.remote_rating, remote_rated_at = excluded.remote_rated_at,
 			local_only_watched = excluded.local_only_watched, updated_at = excluded.updated_at`,
 		it.Entity, it.LocalItemID, it.Kind, it.TMDBID, it.Season, it.Episode, it.TraktID,
-		boolInt(it.BaseWatched), it.BaseProgress, it.BaseRating, it.BaseSyncedAt,
+		boolInt(it.BaseWatched), it.BaseWatchedAt, it.BaseProgress, it.BaseRating, it.BaseSyncedAt,
 		boolInt(it.RemoteWatched), it.RemoteWatchedAt, it.RemoteProgress, it.RemoteProgressAt,
 		it.RemoteRating, it.RemoteRatedAt, boolInt(it.LocalOnlyWatched), it.UpdatedAt)
 	return err
@@ -423,6 +427,32 @@ func (s *Store) LocalItemsForEntity(entity string) ([]int64, error) {
 	default:
 		return nil, nil
 	}
+}
+
+// EpisodesForShowTMDB returns every locally known regular episode of the
+// series with the given TMDB id, ordered by season and episode. Season 0
+// specials are excluded. It expands show-level Trakt history events.
+func (s *Store) EpisodesForShowTMDB(tmdb int64) ([]Item, error) {
+	if tmdb <= 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(itemColumns+` e WHERE e.kind = 'episode' AND e.season > 0 AND e.episode > 0
+		AND EXISTS (SELECT 1 FROM items s
+			WHERE s.kind = 'series' AND s.key = e.series_key AND s.tmdb_id = ?)
+		ORDER BY e.season, e.episode, e.id`, tmdb)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }
 
 // ---- series backfill ----------------------------------------------------------

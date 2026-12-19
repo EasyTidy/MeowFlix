@@ -169,6 +169,7 @@ CREATE TABLE IF NOT EXISTS trakt_sync_items (
 	episode            INTEGER NOT NULL DEFAULT 0,
 	trakt_id           INTEGER NOT NULL DEFAULT 0,
 	base_watched       INTEGER NOT NULL DEFAULT 0,
+	base_watched_at    INTEGER NOT NULL DEFAULT 0,
 	base_progress      REAL NOT NULL DEFAULT 0,
 	base_rating        INTEGER NOT NULL DEFAULT 0,
 	base_synced_at     INTEGER NOT NULL DEFAULT 0,
@@ -462,6 +463,11 @@ func Open(path string) (*Store, error) {
 		WHERE duration > 0 AND position >= duration * 0.95`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("scrape: migrate watched state: %w", err)
+	}
+	if _, err := db.Exec(`ALTER TABLE trakt_sync_items ADD COLUMN base_watched_at INTEGER NOT NULL DEFAULT 0`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		db.Close()
+		return nil, fmt.Errorf("scrape: migrate trakt sync items: %w", err)
 	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
 		db.Close()

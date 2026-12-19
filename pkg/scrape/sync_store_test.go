@@ -368,7 +368,7 @@ func TestSyncItemRoundTrip(t *testing.T) {
 	}
 	want := SyncItem{
 		Entity: "episode:456:1:2", LocalItemID: 11, Kind: "episode", TMDBID: 456, Season: 1, Episode: 2, TraktID: 99,
-		BaseWatched: true, BaseProgress: 42.5, BaseRating: 8, BaseSyncedAt: 100,
+		BaseWatched: true, BaseWatchedAt: 105, BaseProgress: 42.5, BaseRating: 8, BaseSyncedAt: 100,
 		RemoteWatched: true, RemoteWatchedAt: 110, RemoteProgress: 50, RemoteProgressAt: 120,
 		RemoteRating: 9, RemoteRatedAt: 130, LocalOnlyWatched: true, UpdatedAt: 140,
 	}
@@ -461,5 +461,38 @@ func TestConflictLifecycle(t *testing.T) {
 	}
 	if resolved.Resolution != "remote" || resolved.ResolvedValue != "10" || resolved.ResolvedAt != 3000 {
 		t.Fatalf("resolved conflict = %+v", resolved)
+	}
+}
+
+func TestEpisodesForShowTMDB(t *testing.T) {
+	st := openSyncStore(t)
+	lib, err := st.AddLibrary("/media/tv", "tv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "s:1", Kind: KindSeries, Title: "Show", TMDBID: 800, Paths: []string{"/s1"}, State: MatchAuto},
+		{Key: "e:1:1:2", Kind: KindEpisode, Title: "E2", SeriesKey: "s:1", Season: 1, Episode: 2, Paths: []string{"/s1e2.mkv"}, State: MatchAuto},
+		{Key: "e:1:1:1", Kind: KindEpisode, Title: "E1", SeriesKey: "s:1", Season: 1, Episode: 1, Paths: []string{"/s1e1.mkv"}, State: MatchAuto},
+		{Key: "e:1:0:1", Kind: KindEpisode, Title: "Special", SeriesKey: "s:1", Season: 0, Episode: 1, Paths: []string{"/s0e1.mkv"}, State: MatchAuto},
+		{Key: "s:2", Kind: KindSeries, Title: "Other", TMDBID: 801, Paths: []string{"/s2"}, State: MatchAuto},
+		{Key: "e:2:1:1", Kind: KindEpisode, Title: "Other E1", SeriesKey: "s:2", Season: 1, Episode: 1, Paths: []string{"/s2e1.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eps, err := st.EpisodesForShowTMDB(800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ep := range eps {
+		got = append(got, ep.Key)
+	}
+	want := []string{"e:1:1:1", "e:1:1:2"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("EpisodesForShowTMDB(800) = %v, want %v", got, want)
+	}
+	if eps, err := st.EpisodesForShowTMDB(0); err != nil || len(eps) != 0 {
+		t.Fatalf("EpisodesForShowTMDB(0) = %+v, %v; want empty", eps, err)
 	}
 }
