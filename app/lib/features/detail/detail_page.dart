@@ -339,8 +339,11 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                     episode: episodes[i],
                     fallback: backdrop,
                     isLast: i == episodes.length - 1,
-                    onTap: () =>
+                    // The circular play button plays this episode; the rest
+                    // of the row opens the episode's own detail page.
+                    onPlay: () =>
                         _play(episodes[i], fromStart: !episodes[i].resumable),
+                    onOpenDetail: () => context.go('/item/${episodes[i].id}'),
                   ),
               ],
               if (item.people.isNotEmpty) ...[
@@ -1140,13 +1143,15 @@ class _EpisodeTile extends ConsumerWidget {
     required this.episode,
     required this.fallback,
     required this.isLast,
-    required this.onTap,
+    required this.onPlay,
+    required this.onOpenDetail,
   });
 
   final MediaItem episode;
   final ImageRef? fallback;
   final bool isLast;
-  final VoidCallback onTap;
+  final VoidCallback onPlay;
+  final VoidCallback onOpenDetail;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1159,7 +1164,7 @@ class _EpisodeTile extends ConsumerWidget {
 
     // R2：层级不靠 1px 分割线，靠留白与 hover 底色。
     return InkWell(
-      onTap: onTap,
+      onTap: onOpenDetail,
       hoverColor: p.hairline,
       child: Container(
         padding: EdgeInsets.fromLTRB(edge, 8, edge, isLast ? 12 : 8),
@@ -1247,7 +1252,7 @@ class _EpisodeTile extends ConsumerWidget {
               tooltip: i18n.t(
                 episode.resumable ? 'common.resume' : 'common.play',
               ),
-              onTap: onTap,
+              onTap: onPlay,
             ),
           ],
         ),

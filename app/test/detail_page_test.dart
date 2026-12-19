@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meowflix_ui/core/api/api_client.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
@@ -186,6 +187,47 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(source.played, ['7/true']);
+  });
+
+  testWidgets('tapping an episode row opens that episode detail page', (
+    tester,
+  ) async {
+    final source = _DetailSource(_series);
+    final router = GoRouter(
+      initialLocation: '/item/7',
+      routes: [
+        GoRoute(
+          path: '/item/:id',
+          builder: (_, state) =>
+              Scaffold(body: DetailPage(id: state.pathParameters['id'] ?? '')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          mediaSourceProvider.overrideWithValue(source),
+          app.imageCacheProvider.overrideWithValue(_EmptyCache()),
+          i18nProvider.overrideWithValue(I18n('zh')),
+        ],
+        child: MaterialApp.router(
+          theme: meowTheme(MeowTheme.darkWarm),
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('试播集'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('试播集'));
+    await tester.pumpAndSettle();
+    expect(
+      router.routerDelegate.currentConfiguration.uri.path,
+      '/item/11',
+    );
+    expect(source.played, isEmpty, reason: 'row tap opens detail, not playback');
   });
 
   testWidgets('episode play icon is a real button and plays that episode', (
