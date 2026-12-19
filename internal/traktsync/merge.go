@@ -9,6 +9,14 @@ import (
 
 const progressEpsilon = 1e-9
 
+// progressTolerance is the difference (in percentage points) below which two
+// progress values are treated as the same position. Trakt and players round
+// percentages differently (e.g. local 1.1004767% vs Trakt 1.10048%); without a
+// small tolerance those float tails would create bogus conflicts and echo
+// remote updates on every round. 0.005% is under half of a displayed hundredth
+// of a percent.
+const progressTolerance = 0.005
+
 // minTraktProgress is the lowest playback progress Trakt accepts for
 // /scrobble/pause. Lower positive values are rejected with HTTP 422
 // {"error":"progress_too_low"}. The engine treats sub-1% local progress as no
@@ -366,7 +374,7 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 	}
 
 	remotePct := clampPercent(remote.Progress)
-	remoteChanged := math.Abs(remotePct-base.Progress) > progressEpsilon
+	remoteChanged := math.Abs(remotePct-base.Progress) > progressTolerance
 
 	applyRemote := func() {
 		if remotePct <= 0 {
@@ -431,9 +439,9 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 		switch s.Progress {
 		case ProgressFarthest:
 			switch {
-			case localPct > remotePct:
+			case localPct > remotePct+progressTolerance:
 				winnerLocal = true
-			case remotePct > localPct:
+			case remotePct > localPct+progressTolerance:
 				winnerLocal = false
 			default:
 				if tieLocalOnEqual {
@@ -502,6 +510,14 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 		return res
 
 	case hasLocal && !remoteChanged:
+		if !isReset {
+			if d := math.Abs(localPct - base.Progress); d > progressEpsilon && d <= progressTolerance {
+				// The local value is the same position within rounding; settle
+				// the outbox without sending a redundant write.
+				res.baseProgress = base.Progress
+				return res
+			}
+		}
 		op := "set"
 		if isReset {
 			op = "reset_progress" // isReset here implies AllowReset is true
@@ -523,6 +539,12 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 	}
 
 	// Both sides changed; local entry is a set or reset_progress.
+	if d := math.Abs(localPct - remotePct); d > progressEpsilon && d <= progressTolerance {
+		// Both sides point at the same position within rounding: adopt the
+		// remote value silently instead of recording a meaningless conflict.
+		applyRemote()
+		return res
+	}
 	if isReset && s.AllowReset {
 		// Explicit "play from start" may lower the remote progress; this is
 		// a user override rather than a policy conflict.

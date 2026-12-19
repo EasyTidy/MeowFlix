@@ -776,13 +776,26 @@ void main() {
             createdAt: 70,
             resolvedAt: 70,
           ),
+          TraktConflict(
+            id: 4,
+            entity: 'episode:34307:1:1',
+            field: 'progress',
+            localValue: '1.1004766654295788',
+            remoteValue: '1.10048',
+            localAt: 10,
+            remoteAt: 20,
+            resolution: 'auto:farthest',
+            resolvedValue: '1.10048',
+            createdAt: 30,
+            resolvedAt: 30,
+          ),
         ],
       );
       await _pump(tester, status, client);
       await tester.pumpAndSettle();
 
       expect(find.text('待确认冲突'), findsOneWidget);
-      expect(find.textContaining('movie:101'), findsWidgets);
+      expect(find.textContaining('电影（TMDB 101）'), findsWidgets);
       expect(find.textContaining('本机 5%'), findsOneWidget);
       expect(find.textContaining('Trakt 10%'), findsOneWidget);
       expect(find.text('采用本机'), findsOneWidget);
@@ -791,6 +804,15 @@ void main() {
       expect(find.text('取最新'), findsOneWidget);
       // The resolved record uses percent values and names the winning side.
       expect(find.textContaining('→ 采用 本机 8'), findsOneWidget);
+      expect(find.textContaining('剧集 S01E02（TMDB 202）'), findsOneWidget);
+      // Long float tails are trimmed and near-equal values read naturally.
+      expect(
+        find.textContaining(
+          '剧集 S01E01（TMDB 34307） · 进度：本机与 Trakt 基本一致（1.1%）',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('1.1004766654295788'), findsNothing);
 
       await tester.tap(find.widgetWithText(LumenButton, '采用 Trakt'));
       await tester.pump();

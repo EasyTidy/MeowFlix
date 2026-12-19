@@ -612,7 +612,11 @@ const Map<String, String> enMessages = {
   'settings.traktConflictUseFarthest': 'Keep furthest',
   'settings.traktConflictUseLatest': 'Keep latest',
   'settings.traktConflictRecord':
-      '{entity} {field}: local {local} vs Trakt {remote} → {winner} {resolved} wins ({policy})',
+      '{entity} · {field}: local {local} vs Trakt {remote} → {winner} {resolved} wins ({policy})',
+  'settings.traktConflictRecordSame':
+      '{entity} · {field}: local and Trakt are essentially equal ({value}); kept {winner} ({policy})',
+  'settings.traktEntityMovie': 'Movie (TMDB {id})',
+  'settings.traktEntityEpisode': 'Episode S{season}E{episode} (TMDB {id})',
   'settings.traktConflictWinnerLocal': 'Local',
   'settings.traktConflictWinnerRemote': 'Trakt',
   'settings.traktConflictPolicyLocal': 'Prefer local',

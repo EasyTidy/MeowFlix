@@ -399,6 +399,37 @@ func TestMergeSubOnePercentProgress(t *testing.T) {
 	}
 }
 
+func TestMergeProgressRoundingTolerance(t *testing.T) {
+	const t1, t2 = int64(100), int64(200)
+	const localPct = 1.1004766654295788
+	const remotePct = 1.10048
+
+	t.Run("both sides changed within rounding adopts remote without conflict", func(t *testing.T) {
+		got := Merge(testEntity, Baseline{}, RemoteState{Progress: remotePct, ProgressAt: t2},
+			[]scrape.OutboxEntry{ob("progress", "set", localPct, t1)}, DefaultSettings())
+		want := Decision{
+			Local:    LocalApply{ProgressPercent: fPtr(remotePct), ProgressAt: t2},
+			Baseline: Baseline{Progress: remotePct},
+		}
+		checkDecision(t, got, want)
+	})
+
+	t.Run("local change within rounding of baseline settles without writing", func(t *testing.T) {
+		got := Merge(testEntity, Baseline{Progress: remotePct},
+			RemoteState{Progress: remotePct, ProgressAt: t2},
+			[]scrape.OutboxEntry{ob("progress", "set", localPct, t1)}, DefaultSettings())
+		want := Decision{Baseline: Baseline{Progress: remotePct}}
+		checkDecision(t, got, want)
+	})
+
+	t.Run("remote rounding change within tolerance is not applied", func(t *testing.T) {
+		got := Merge(testEntity, Baseline{Progress: localPct},
+			RemoteState{Progress: remotePct, ProgressAt: t2}, nil, DefaultSettings())
+		want := Decision{Baseline: Baseline{Progress: localPct}}
+		checkDecision(t, got, want)
+	})
+}
+
 func TestMergeProgressResetAllowed(t *testing.T) {
 	const t1, t2 = int64(100), int64(200)
 	base := Baseline{Progress: 0}

@@ -594,7 +594,7 @@ func (e *Engine) Preview(ctx context.Context, s Settings) (*Preview, error) {
 			pv.WatchedLocal++
 		}
 		if ls.progress > progressEpsilon {
-			if r, ok := pb[entity]; ok && r.progress > progressEpsilon && math.Abs(ls.progress-r.progress) > progressEpsilon {
+			if r, ok := pb[entity]; ok && r.progress > progressEpsilon && math.Abs(ls.progress-r.progress) > progressTolerance {
 				pv.ProgressConflicts++
 				pv.Examples = append(pv.Examples, fmt.Sprintf("%s progress: local %s vs trakt %s",
 					entity, formatPercent(ls.progress), formatPercent(r.progress)))
@@ -954,7 +954,7 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 			pct := rp
 			p.localApply.ProgressPercent = &pct
 			p.baseProgress = rp
-		case math.Abs(lp-rp) <= progressEpsilon:
+		case math.Abs(lp-rp) <= progressTolerance:
 			p.baseProgress = rp
 		default:
 			if s.Progress == ProgressAsk {
@@ -969,7 +969,7 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 				winnerLocal := false
 				switch s.Progress {
 				case ProgressFarthest:
-					if math.Abs(lp-rp) > progressEpsilon {
+					if math.Abs(lp-rp) > progressTolerance {
 						winnerLocal = lp > rp
 					} else {
 						winnerLocal = lpat > 0 && lpat >= rpat

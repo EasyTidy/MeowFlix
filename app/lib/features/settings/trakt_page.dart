@@ -40,6 +40,35 @@ String _formatTimestamp(int seconds) {
       '${_two(d.hour)}:${_two(d.minute)}';
 }
 
+/// Turns an engine entity key (`movie:<tmdb>` or
+/// `episode:<tmdb>:<season>:<episode>`) into a readable label.
+String _entityLabel(I18n i18n, String entity) {
+  final movie = RegExp(r'^movie:(\d+)$').firstMatch(entity);
+  if (movie != null) {
+    return i18n.t('settings.traktEntityMovie', {'id': movie.group(1)!});
+  }
+  final episode = RegExp(r'^episode:(\d+):(\d+):(\d+)$').firstMatch(entity);
+  if (episode != null) {
+    return i18n.t('settings.traktEntityEpisode', {
+      'id': episode.group(1)!,
+      'season': _two(int.parse(episode.group(2)!)),
+      'episode': _two(int.parse(episode.group(3)!)),
+    });
+  }
+  return entity;
+}
+
+String _formatProgressPercent(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '0%';
+  final value = double.tryParse(trimmed);
+  if (value == null) return '$trimmed%';
+  final rounded = (value * 100).round() / 100;
+  var text = rounded.toStringAsFixed(2);
+  text = text.replaceFirst(RegExp(r'\.?0+$'), '');
+  return '$text%';
+}
+
 String _fieldLabel(I18n i18n, String field) {
   switch (field) {
     case 'progress':
@@ -58,8 +87,7 @@ String _fieldLabel(I18n i18n, String field) {
 String _formatConflictValue(I18n i18n, String field, String raw) {
   switch (field) {
     case 'progress':
-      final v = raw.trim();
-      return v.isEmpty ? '0%' : '$v%';
+      return _formatProgressPercent(raw);
     case 'watched':
       return raw == 'true'
           ? i18n.t('settings.traktValueWatched')
@@ -149,14 +177,26 @@ String _recordText(I18n i18n, TraktConflict c) {
   final winner = _resolvedByRemote(c)
       ? i18n.t('settings.traktConflictWinnerRemote')
       : i18n.t('settings.traktConflictWinnerLocal');
+  final entity = _entityLabel(i18n, c.entity);
+  final field = _fieldLabel(i18n, c.field);
+  final policy = _resolutionLabel(i18n, c.field, c.resolution);
+  if (c.field == 'progress' && local == remote && resolved == local) {
+    return i18n.t('settings.traktConflictRecordSame', {
+      'entity': entity,
+      'field': field,
+      'value': resolved,
+      'winner': winner,
+      'policy': policy,
+    });
+  }
   return i18n.t('settings.traktConflictRecord', {
-    'entity': c.entity,
-    'field': _fieldLabel(i18n, c.field),
+    'entity': entity,
+    'field': field,
     'local': local,
     'remote': remote,
     'winner': winner,
     'resolved': resolved,
-    'policy': _resolutionLabel(i18n, c.field, c.resolution),
+    'policy': policy,
   });
 }
 
@@ -908,7 +948,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
     Widget conflictRow(TraktConflict c) => SettingsBlock(
           children: [
             Text(
-              '${c.entity} · ${_fieldLabel(i18n, c.field)}',
+              '${_entityLabel(i18n, c.entity)} · ${_fieldLabel(i18n, c.field)}',
               style: SettingsText.label(context),
             ),
             const SizedBox(height: LumenSpace.xs),

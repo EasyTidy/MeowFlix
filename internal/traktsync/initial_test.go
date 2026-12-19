@@ -468,6 +468,34 @@ func TestConfirmInitialSubOnePercentLocalWinsClearsRemotePlayback(t *testing.T) 
 	}
 }
 
+func TestConfirmInitialProgressRoundingDoesNotConflict(t *testing.T) {
+	env := initialEnv(t)
+	ids := env.addItems(movieItem("m:906", 906))
+	if err := env.st.SetProgress(ids["m:906"], 1.1004766654295788, 100); err != nil {
+		t.Fatal(err)
+	}
+	env.fake.setPlayback(trakt.PlaybackEntry{
+		ID: 96, Type: "movie", Progress: 1.10048, PausedAt: time.Unix(1_700_000_200, 0), MovieTMDB: 906,
+	})
+	if err := env.eng.ConfirmInitial(context.Background(), DefaultSettings()); err != nil {
+		t.Fatalf("ConfirmInitial: %v", err)
+	}
+	conflicts, err := env.st.ListConflicts(10)
+	if err != nil || len(conflicts) != 0 {
+		t.Fatalf("conflicts = %+v, %v; want none for rounding-only difference", conflicts, err)
+	}
+	if got := env.fake.scrobbles(); len(got) != 0 {
+		t.Fatalf("scrobbles = %+v, want none", got)
+	}
+	if got := env.fake.deletedPlaybacks(); len(got) != 0 {
+		t.Fatalf("DeletePlayback calls = %v, want none", got)
+	}
+	it := env.syncItem("movie:906")
+	if it == nil || it.BaseProgress != 1.10048 || it.RemoteProgress != 1.10048 {
+		t.Fatalf("sync item = %+v, want base/remote progress 1.10048", it)
+	}
+}
+
 func TestConfirmInitialAskConflictKeepsPending(t *testing.T) {
 	env := initialEnv(t)
 	ids := env.addItems(movieItem("m:411", 411))
