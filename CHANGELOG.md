@@ -8,6 +8,7 @@
 
 #### Changed
 - 关闭「开启 AI 功能」（`agent.skills.enabled`）时，本地 `meowflix lib` 命令返回 `skills_disabled`（退出码 3），并提示 AI 先向用户确认、告知开启路径（设置 → AI 接入 → 连接 AI 助手（Agent Skills）→ 开启 AI 功能 → 确认开启 → 保存），不再静默可用；`/api/status` 新增 `agent_skills_enabled`，内置技能文档同步补充该错误的处理。远程 MCP / `--remote` 仍由局域网监听开关控制。
+- `skills_disabled` 错误信息附带设置直达链接（`http://127.0.0.1:<端口>/open-settings/agent`）：点击后打开 Flutter 设置窗口的「AI 接入」页；没有桌面壳时跳转到内置网页设置的 AI 页（网页设置同步补充「开启 AI 功能」开关）。
 
 ### Windows 可执行文件图标
 

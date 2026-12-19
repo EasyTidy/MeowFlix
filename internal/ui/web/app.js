@@ -81,6 +81,8 @@ const SECTIONS = [
     { path: "log.file", label: t("日志文件"), type: "text", hint: t("留空输出到控制台") },
   ]},
   { title: t("AI 接入"), tab: "ai", fields: [
+    { path: "agent.skills.enabled", label: t("开启 AI 功能"), type: "bool",
+      hint: t("开启后 AI 可通过 meowflix CLI 访问媒体库，并可读取本机 Coding Agent 的 skills 配置；关闭时 CLI 会提示先开启") },
     { path: "agent.playback.enabled", label: t("允许 AI 控制播放"), type: "bool",
       hint: t("开启后 MCP / CLI 可暂停、继续、跳转或发起播放；关闭时只读工具照常") },
     { path: "agent.lan.enabled", label: t("启用局域网监听"), type: "bool",

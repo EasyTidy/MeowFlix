@@ -61,9 +61,10 @@ func gateLocalCLI(c *agentclient.Client) error {
 	if enabled {
 		return nil
 	}
+	link := strings.TrimRight(c.Base(), "/") + "/open-settings/agent"
 	return &agentclient.Error{
 		Code:    "skills_disabled",
-		Message: i18n.T(i18n.Default(), i18n.KeyAgentSkillsDisabled),
+		Message: i18n.T(i18n.Default(), i18n.KeyAgentSkillsDisabled, link),
 	}
 }
 

@@ -233,6 +233,10 @@ type Backend interface {
 	AgentSkillsEnabled() bool
 	AgentSkills() []agentskills.Status
 	InstallAgentSkill(id string) (agentskills.Status, error)
+	// OpenSettingsRoute shows the desktop settings shell on a route such as
+	// "/settings/agent"; it fails when no desktop shell is installed so the
+	// caller can fall back to the embedded page.
+	OpenSettingsRoute(route string) error
 	// Scraping management.
 	ScrapeStatus() ScrapeStatus
 	ScrapeStart(root string) error
@@ -426,6 +430,7 @@ func (h *handler) routes() http.Handler {
 	mux.HandleFunc("POST /api/agent/skills/install", h.agentSkillsInstall)
 	mux.HandleFunc("GET /api/events", h.events)
 	mux.HandleFunc("GET /login", h.login)
+	mux.HandleFunc("GET /open-settings/{tab}", h.openSettingsLink)
 	mux.HandleFunc("POST /api/launch", h.launch)
 	mux.HandleFunc("POST /api/session", h.session)
 	return h.recoverer(h.guard(h.requireSession(mux)))
@@ -451,7 +456,8 @@ func (h *handler) recoverer(next http.Handler) http.Handler {
 // "/icons/%2e%2e/app.js" is not treated as a public icon.
 func public(p string) bool {
 	p = cleanPath(p)
-	return p == "/login" || p == "/api/launch" || p == "/api/session" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/")
+	return p == "/login" || p == "/api/launch" || p == "/api/session" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/") ||
+		strings.HasPrefix(p, "/open-settings/")
 }
 
 // requireSession lets requests through with a session cookie (browser page)
@@ -532,6 +538,48 @@ func safeFragment(next string) string {
 		return ""
 	}
 	return next
+}
+
+// settingsLinkTargets maps a public deep-link tab to the desktop shell route
+// and the embedded page hash it opens. Links come from read-only CLI errors
+// (see cmd/meowflix/lib.go): clicking one jumps straight to the setting.
+var settingsLinkTargets = map[string]struct {
+	Route string
+	Web   string
+}{
+	"agent": {Route: "/settings/agent", Web: "#/settings/ai"},
+}
+
+const settingsOpenedPage = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>MeowFlix 设置</title>
+<link rel="icon" type="image/png" href="icons/classic.png"><link rel="stylesheet" href="style.css"></head>
+<body><main class="locked"><img src="icons/classic.png" alt="" width="72" height="72">
+<h2>已打开 MeowFlix 设置</h2>
+<p>请切换到 MeowFlix 设置窗口完成操作，此页面可以关闭。</p>
+</main></body></html>`
+
+// openSettingsLink opens the desktop settings shell on a whitelisted tab and
+// falls back to a one-time login link for the embedded page on the matching
+// tab when no desktop shell is installed.
+func (h *handler) openSettingsLink(w http.ResponseWriter, r *http.Request) {
+	// Only a top-level navigation (a clicked link) may open a window; an
+	// <img>/fetch from another page sends a different Sec-Fetch-Dest.
+	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" && dest != "document" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	target, ok := settingsLinkTargets[r.PathValue("tab")]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := h.b.OpenSettingsRoute(target.Route); err == nil {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, settingsOpenedPage)
+		return
+	}
+	link := h.server.LoginURL() + "&next=" + url.QueryEscape(target.Web)
+	http.Redirect(w, r, link, http.StatusSeeOther)
 }
 
 // launch hands a login link to another local process that proves it can read

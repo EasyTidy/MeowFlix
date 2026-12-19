@@ -4,7 +4,9 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/install"
@@ -84,4 +86,19 @@ func (d *Daemon) openUIShell() bool {
 		return false
 	}
 	return true
+}
+
+// OpenSettingsRoute implements ui.Backend: opens a new desktop settings
+// window directly on route such as "/settings/agent". It fails when this
+// build has no desktop shell so the caller can fall back to the web page.
+func (d *Daemon) OpenSettingsRoute(route string) error {
+	uiExe := d.uiShellExecutable()
+	if uiExe == "" {
+		return errors.New("ui: desktop shell is not available")
+	}
+	if !strings.HasPrefix(route, "/") {
+		route = "/" + route
+	}
+	_, err := instance.SpawnUI(uiExe, d.opts.ConfigPath, route, install.Dev())
+	return err
 }

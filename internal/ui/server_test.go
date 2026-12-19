@@ -36,6 +36,8 @@ type fakeBackend struct {
 	localCmd     string
 	localPos     float64
 	skillsOn     bool
+	openRoute    string
+	openErr      error
 	skills       []agentskills.Status
 	skillErr     error
 	skillCalls   []string
@@ -136,7 +138,11 @@ func (f *fakeBackend) TraktRatings(context.Context, int, int, bool) ([]trakt.Rat
 func (f *fakeBackend) AgentPlaybackEnabled() bool            { return f.playbackOn }
 func (f *fakeBackend) LocalNowPlaying() *playback.NowPlaying { return f.localNow }
 func (f *fakeBackend) AgentSkillsEnabled() bool              { return f.skillsOn }
-func (f *fakeBackend) AgentSkills() []agentskills.Status     { return f.skills }
+func (f *fakeBackend) OpenSettingsRoute(route string) error {
+	f.openRoute = route
+	return f.openErr
+}
+func (f *fakeBackend) AgentSkills() []agentskills.Status { return f.skills }
 func (f *fakeBackend) InstallAgentSkill(id string) (agentskills.Status, error) {
 	f.skillCalls = append(f.skillCalls, id)
 	if f.skillErr != nil {

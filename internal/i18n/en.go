@@ -35,7 +35,7 @@ var enMessages = map[Key]string{
 	KeyTrayOpenLog:            "Open log",
 	KeyTrayQuit:               "Quit",
 
-	KeyAgentSkillsDisabled: "AI features are disabled: confirm with the user before enabling, and tell them how: open MeowFlix → Settings → AI access → Connect AI assistants (Agent Skills), turn on \"Enable AI features\" and confirm, then save and try again.",
+	KeyAgentSkillsDisabled: "AI features are disabled: confirm with the user before enabling, and tell them how: open settings %s (or go to MeowFlix → Settings → AI access → Connect AI assistants (Agent Skills)), turn on \"Enable AI features\" and confirm, then save and try again.",
 
 	KeyUpdateCheckFailed:   "Update check failed: %s",
 	KeyUpdateInstallFailed: "Update install failed: %s",

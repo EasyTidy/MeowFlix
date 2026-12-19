@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -91,5 +94,58 @@ func TestStatusReportsAgentSkillsSwitch(t *testing.T) {
 	_, body = do(t, "GET", s.URL()+"api/status", "", nil)
 	if !strings.Contains(body, `"agent_skills_enabled":true`) {
 		t.Fatalf("enabled status: %s", body)
+	}
+}
+
+func TestOpenSettingsLink(t *testing.T) {
+	s, b := startTest(t)
+	// The link is public: a browser clicking it has no session cookie yet.
+	resp, err := http.Get(s.URL() + "open-settings/agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := new(strings.Builder)
+	_, _ = io.Copy(body, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || b.openRoute != "/settings/agent" {
+		t.Fatalf("open settings: %d route=%q body=%s", resp.StatusCode, b.openRoute, body.String())
+	}
+
+	// Non-navigation requests (img/fetch) may not pop a window.
+	req, _ := http.NewRequest("GET", s.URL()+"open-settings/agent", nil)
+	req.Header.Set("Sec-Fetch-Dest", "image")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("image request: %d, want 403", resp.StatusCode)
+	}
+
+	// Unknown tabs are 404.
+	resp, err = http.Get(s.URL() + "open-settings/nope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown tab: %d, want 404", resp.StatusCode)
+	}
+
+	// No desktop shell: fall back to a login link that lands on the web AI tab.
+	b.openErr = errors.New("no shell")
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	resp, err = noRedirect.Get(s.URL() + "open-settings/agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	loc := resp.Header.Get("Location")
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(loc, "/login?t=") ||
+		!strings.Contains(loc, "next=%23%2Fsettings%2Fai") {
+		t.Fatalf("fallback: %d %q", resp.StatusCode, loc)
 	}
 }

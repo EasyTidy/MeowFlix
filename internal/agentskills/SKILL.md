@@ -39,7 +39,7 @@ MeowFlix 通信；输出默认是精简 JSON，`--table` 才是表格。
 
 - 退出码 0 → 一切正常，读 `playback_control` 判断能否控制播放。
 - 退出码 2 / `daemon_not_running` → MeowFlix 没在运行。**请用户先打开 MeowFlix**，不要自己起进程。
-- 退出码 3 / `skills_disabled` → 设置里的「开启 AI 功能」未开启：**先向用户确认是否开启**，并告知开启方法（MeowFlix → 设置 → AI 接入 → 连接 AI 助手（Agent Skills）→ 打开「开启 AI 功能」→ 确认开启 → 保存）；用户同意并在设置里开启前不要重试，也不要绕过。
+- 退出码 3 / `skills_disabled` → 设置里的「开启 AI 功能」未开启：**先向用户确认是否开启**，并把错误信息里的设置链接作为可点击的 Markdown 链接发给用户（如 `[打开 MeowFlix AI 设置](链接)`），同时说明路径：MeowFlix → 设置 → AI 接入 → 连接 AI 助手（Agent Skills）→ 打开「开启 AI 功能」→ 确认开启 → 保存；用户同意并在设置里开启前不要重试，也不要绕过。
 - **路径不存在、命令找不到、无法执行** → 不要自己猜路径，也不要全盘搜索目录。直接问用户确认安装位置：
   「MeowFlix 装在哪里？请给我 meowflix（Windows 上是 meowflix.exe）的完整路径」。
   拿到用户确认的路径后，用它替换本文里的路径再执行；用户改过安装位置时，把新路径记在这一节。
@@ -115,7 +115,7 @@ stderr 是单行 JSON：`{"code":"…","error":"…"}`。
 | 1 | `not_playable` | id 不存在/不是视频/无可播文件；重新取 id |
 | 2 | `daemon_not_running` | 让用户启动 MeowFlix |
 | 3 | `playback_disabled` | 用户在设置里没开「允许 AI 控制播放」；提示去开，别绕过 |
-| 3 | `skills_disabled` | 「开启 AI 功能」未开启：先向用户确认，并告知在 MeowFlix 设置 → AI 接入 → 连接 AI 助手（Agent Skills）里打开「开启 AI 功能」→ 确认开启 → 保存；不要绕过 |
+| 3 | `skills_disabled` | 「开启 AI 功能」未开启：先向用户确认，把错误里的设置链接做成可点击的 Markdown 链接发给用户，并告知在 MeowFlix 设置 → AI 接入 → 连接 AI 助手（Agent Skills）里打开「开启 AI 功能」→ 确认开启 → 保存；不要绕过 |
 | 3 | `playback_busy` | 有片在播；先问用户，同意才加 `--replace` |
 | 3 | `nothing_playing` | 当前没有播放会话；先 `play` |
 | 3 | `unauthorized` / `forbidden_origin` / `rate_limited` | 局域网模式：token 错 / Origin 不允许 / 失败过多限速 30 秒 |
@@ -143,4 +143,4 @@ stderr 是单行 JSON：`{"code":"…","error":"…"}`。
 | 用文件名或路径当 id | id 是库内标识（本地数字串 / Emby GUID），从 `search`、`candidates` 结果取 |
 | 在 `pause` 上加 `--position` | 位置只对 `control seek` 有意义 |
 | 想自己改配置或起 daemon「修好」 | 只读失败就报告；开关变更交给用户在设置页操作 |
-| 返回 `skills_disabled` | 不要换其它命令或接口绕过；先向用户确认是否开启 AI 功能，并告知开启路径：设置 → AI 接入 → 连接 AI 助手（Agent Skills）→ 开启 AI 功能 → 确认开启 → 保存 |
+| 返回 `skills_disabled` | 不要换其它命令或接口绕过；先向用户确认是否开启 AI 功能，把错误里 `/open-settings/agent` 的链接作为可点击链接发给用户并告知开启路径：设置 → AI 接入 → 连接 AI 助手（Agent Skills）→ 开启 AI 功能 → 确认开启 → 保存 |

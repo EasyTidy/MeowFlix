@@ -87,6 +87,9 @@ func TestGateLocalCLIRefusesWhenAIOff(t *testing.T) {
 			if !strings.Contains(e.Message, "AI") || !strings.Contains(e.Message, "开启") && !strings.Contains(e.Message, "Enable") {
 				t.Fatalf("message should tell the AI how to enable: %q", e.Message)
 			}
+			if !strings.Contains(e.Message, srv.URL+"/open-settings/agent") {
+				t.Fatalf("message should carry the direct settings link: %q", e.Message)
+			}
 		})
 	}
 }

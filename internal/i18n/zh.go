@@ -34,7 +34,7 @@ var zhMessages = map[Key]string{
 	KeyTrayOpenLog:            "打开日志",
 	KeyTrayQuit:               "退出",
 
-	KeyAgentSkillsDisabled: "AI 功能未开启：请先向用户确认是否开启，并告知开启方法：打开 MeowFlix → 设置 → AI 接入 → 连接 AI 助手（Agent Skills）→ 打开「开启 AI 功能」并点「确认开启」，保存后再试。",
+	KeyAgentSkillsDisabled: "AI 功能未开启：请先向用户确认是否开启，并告知开启方法：点击打开设置 %s （或手动进入 MeowFlix → 设置 → AI 接入 → 连接 AI 助手（Agent Skills）），打开「开启 AI 功能」并点「确认开启」，保存后再试。",
 
 	KeyUpdateCheckFailed:   "检查更新失败：%s",
 	KeyUpdateInstallFailed: "安装更新失败：%s",
