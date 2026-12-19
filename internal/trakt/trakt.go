@@ -187,9 +187,11 @@ func (c *Client) PollDevice(ctx context.Context, deviceCode string) (string, err
 
 // Scrobble reports a playback event ("start", "pause" or "stop") for media.
 // progress is a percentage (0-100); stop at >=80 marks the item watched.
+// Trakt rejects positive progress below 1% on pause with HTTP 422
+// progress_too_low, so a smaller value is clamped to 1%.
 func (c *Client) Scrobble(ctx context.Context, media Media, action string, progress float64) error {
-	if progress < 0.1 {
-		progress = 0.1
+	if progress < 1 {
+		progress = 1
 	}
 	if progress > 100 {
 		progress = 100

@@ -392,6 +392,82 @@ func TestConfirmInitialMergesUnionAndPushesLocalOnly(t *testing.T) {
 	}
 }
 
+func TestConfirmInitialHandlesSubOnePercentProgress(t *testing.T) {
+	env := initialEnv(t)
+	ids := env.addItems(
+		movieItem("m:901", 901),
+		movieItem("m:902", 902),
+		movieItem("m:903", 903),
+	)
+	if err := env.st.SetProgress(ids["m:901"], 0.5, 100); err != nil { // 0.5%, no remote
+		t.Fatal(err)
+	}
+	if err := env.st.SetProgress(ids["m:902"], 1, 100); err != nil { // 1%, pushable
+		t.Fatal(err)
+	}
+	if err := env.st.SetProgress(ids["m:903"], 0.5, 100); err != nil { // tiny, remote farther
+		t.Fatal(err)
+	}
+	env.fake.setPlayback(trakt.PlaybackEntry{
+		ID: 93, Type: "movie", Progress: 30, PausedAt: time.Unix(1_700_000_200, 0), MovieTMDB: 903,
+	})
+
+	if err := env.eng.ConfirmInitial(context.Background(), DefaultSettings()); err != nil {
+		t.Fatalf("ConfirmInitial with sub-1%% progress: %v", err)
+	}
+	scrobs := env.fake.scrobbles()
+	want := fakeScrobble{media: trakt.Media{MovieTMDB: 902}, action: "pause", progress: 1}
+	if len(scrobs) != 1 || scrobs[0] != want {
+		t.Fatalf("scrobbles = %+v, want [%+v] (no sub-1%% push)", scrobs, want)
+	}
+	if got := env.fake.deletedPlaybacks(); len(got) != 0 {
+		t.Fatalf("DeletePlayback calls = %v, want none", got)
+	}
+	if pos, dur, ok := env.st.Progress(ids["m:901"]); !ok || pos != 0.5 || dur != 100 {
+		t.Fatalf("m:901 local progress = %v/%v ok=%v, want unchanged 0.5/100", pos, dur, ok)
+	}
+	it901 := env.syncItem("movie:901")
+	if it901 == nil || it901.BaseProgress != 0 || it901.RemoteProgress != 0 {
+		t.Fatalf("movie:901 sync item = %+v, want base/remote progress 0", it901)
+	}
+	it902 := env.syncItem("movie:902")
+	if it902 == nil || it902.BaseProgress != 1 || it902.RemoteProgress != 1 {
+		t.Fatalf("movie:902 sync item = %+v, want base/remote progress 1", it902)
+	}
+	if pos, dur, ok := env.st.Progress(ids["m:903"]); !ok || pos != 30 || dur != 100 {
+		t.Fatalf("m:903 local progress = %v/%v ok=%v, want remote 30/100", pos, dur, ok)
+	}
+}
+
+func TestConfirmInitialSubOnePercentLocalWinsClearsRemotePlayback(t *testing.T) {
+	env := initialEnv(t)
+	ids := env.addItems(movieItem("m:904", 904))
+	if err := env.st.SetProgress(ids["m:904"], 0.5, 100); err != nil {
+		t.Fatal(err)
+	}
+	env.fake.setPlayback(trakt.PlaybackEntry{
+		ID: 94, Type: "movie", Progress: 30, PausedAt: time.Unix(1_700_000_200, 0), MovieTMDB: 904,
+	})
+	s := DefaultSettings()
+	s.Progress = ProgressLocal
+	if err := env.eng.ConfirmInitial(context.Background(), s); err != nil {
+		t.Fatalf("ConfirmInitial: %v", err)
+	}
+	if got := env.fake.scrobbles(); len(got) != 0 {
+		t.Fatalf("scrobbles = %+v, want none", got)
+	}
+	if got := env.fake.deletedPlaybacks(); len(got) != 1 || got[0] != 94 {
+		t.Fatalf("DeletePlayback calls = %v, want [94]", got)
+	}
+	it := env.syncItem("movie:904")
+	if it == nil || it.BaseProgress != 0 || it.RemoteProgress != 0 || it.TraktID != 0 {
+		t.Fatalf("movie:904 sync item = %+v, want cleared progress and playback id", it)
+	}
+	if pos, dur, ok := env.st.Progress(ids["m:904"]); !ok || pos != 0.5 || dur != 100 {
+		t.Fatalf("local progress = %v/%v ok=%v, want unchanged 0.5/100", pos, dur, ok)
+	}
+}
+
 func TestConfirmInitialAskConflictKeepsPending(t *testing.T) {
 	env := initialEnv(t)
 	ids := env.addItems(movieItem("m:411", 411))

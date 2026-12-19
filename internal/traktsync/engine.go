@@ -759,13 +759,14 @@ type initialPlan struct {
 	remWatchedAt  int64
 	pushWatched   bool
 
-	baseProgress    float64
-	remProgress     float64
-	remProgressAt   int64
-	traktID         int64
-	pushProgress    bool
-	pushProgressVal float64
-	pendingProgress bool
+	baseProgress      float64
+	remProgress       float64
+	remProgressAt     int64
+	traktID           int64
+	pushProgress      bool
+	pushProgressVal   float64
+	pushProgressClear bool
+	pendingProgress   bool
 
 	baseRating    int
 	remRating     int
@@ -938,11 +939,17 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 		switch {
 		case lp <= progressEpsilon && rp <= progressEpsilon:
 		case lp > progressEpsilon && rp <= progressEpsilon:
-			p.pushProgress = true
-			p.pushProgressVal = lp
-			p.baseProgress = lp
-			p.remProgress = lp
-			p.remProgressAt = now
+			if target, clear := traktProgressTarget(lp); clear {
+				// Trakt cannot store sub-1% progress; leave both baselines at 0.
+				p.baseProgress = 0
+				p.remProgress = 0
+			} else {
+				p.pushProgress = true
+				p.pushProgressVal = target
+				p.baseProgress = target
+				p.remProgress = target
+				p.remProgressAt = now
+			}
 		case lp <= progressEpsilon && rp > progressEpsilon:
 			pct := rp
 			p.localApply.ProgressPercent = &pct
@@ -980,11 +987,20 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 				}
 				if winnerLocal {
 					rec.ResolvedValue = formatPercent(lp)
-					p.pushProgress = true
-					p.pushProgressVal = lp
-					p.baseProgress = lp
-					p.remProgress = lp
-					p.remProgressAt = now
+					if target, clear := traktProgressTarget(lp); clear {
+						p.baseProgress = 0
+						p.remProgress = 0
+						p.remProgressAt = now
+						if rp > progressEpsilon {
+							p.pushProgressClear = true
+						}
+					} else {
+						p.pushProgress = true
+						p.pushProgressVal = target
+						p.baseProgress = target
+						p.remProgress = target
+						p.remProgressAt = now
+					}
 				} else {
 					rec.ResolvedValue = formatPercent(rp)
 					pct := rp
@@ -1072,6 +1088,16 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 
 	var pushErrs []error
 	for _, p := range plans {
+		if p.pushProgressClear {
+			if p.traktID > 0 {
+				if err := e.remote.DeletePlayback(ctx, p.traktID); err != nil && !isNotFound(err) {
+					pushErrs = append(pushErrs, fmt.Errorf("%s: %w", p.it.Entity, err))
+					continue
+				}
+				p.traktID = 0
+			}
+			continue
+		}
 		if !p.pushProgress || p.pushProgressVal <= progressEpsilon {
 			continue
 		}
@@ -1420,7 +1446,8 @@ func (e *Engine) ResolveConflict(ctx context.Context, id int64, choice string) e
 			it.RemoteWatchedAt = wAt
 			resolvedVal = formatBool(lv.watched)
 		case "progress":
-			if lv.progress <= progressEpsilon {
+			target, clear := traktProgressTarget(lv.progress)
+			if clear {
 				if it.TraktID > 0 {
 					if derr := e.remote.DeletePlayback(ctx, it.TraktID); derr != nil && !isNotFound(derr) {
 						return fmt.Errorf("trakt sync: resolve progress clear: %w", derr)
@@ -1435,11 +1462,11 @@ func (e *Engine) ResolveConflict(ctx context.Context, id int64, choice string) e
 				if !ok {
 					return fmt.Errorf("trakt sync: invalid conflict entity %q", rec.Entity)
 				}
-				if serr := e.remote.Scrobble(ctx, media, "pause", lv.progress); serr != nil {
+				if serr := e.remote.Scrobble(ctx, media, "pause", target); serr != nil {
 					return fmt.Errorf("trakt sync: resolve progress: %w", serr)
 				}
-				it.BaseProgress = lv.progress
-				it.RemoteProgress = lv.progress
+				it.BaseProgress = target
+				it.RemoteProgress = target
 				it.RemoteProgressAt = now
 			}
 			resolvedVal = formatPercent(lv.progress)

@@ -119,6 +119,14 @@ func TestOAuthCallbackRouteIsPublicAndValidatesState(t *testing.T) {
 	if !strings.Contains(strings.ToLower(body), "trakt") || !strings.Contains(body, "成功") {
 		t.Fatalf("success page = %s", body)
 	}
+	for _, want := range []string{"Trakt 授权成功", "Trakt connected", "可以关闭此页面", "授权已完成"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("success page missing %q: %s", want, body)
+		}
+	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") {
+		t.Fatalf("success page CSP = %q", csp)
+	}
 	if b.traktCallbackCode != "CODE" || b.traktCallbackState != "good" {
 		t.Fatalf("backend saw code=%q state=%q", b.traktCallbackCode, b.traktCallbackState)
 	}

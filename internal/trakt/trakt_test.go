@@ -106,6 +106,39 @@ func TestScrobbleAndHistoryBodies(t *testing.T) {
 	}
 }
 
+func TestScrobbleClampsProgressToOnePercent(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	c := New("cid", "", Tokens{AccessToken: "at", ExpiresAt: time.Now().Add(time.Hour)}, nil)
+	c.SetBase(srv.URL)
+	ctx := context.Background()
+	for _, p := range []float64{0, 0.1386, 0.99} {
+		if err := c.Scrobble(ctx, Media{MovieTMDB: 646}, "pause", p); err != nil {
+			t.Fatalf("Scrobble(%v): %v", p, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 3 {
+		t.Fatalf("scrobble requests = %d, want 3", len(bodies))
+	}
+	for i, body := range bodies {
+		if body["progress"] != float64(1) {
+			t.Fatalf("request %d progress = %v, want clamped 1", i, body["progress"])
+		}
+	}
+}
+
 func TestExpiredTokenRefreshes(t *testing.T) {
 	var mu sync.Mutex
 	var auth []string

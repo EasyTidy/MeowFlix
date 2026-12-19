@@ -9,6 +9,24 @@ import (
 
 const progressEpsilon = 1e-9
 
+// minTraktProgress is the lowest playback progress Trakt accepts for
+// /scrobble/pause. Lower positive values are rejected with HTTP 422
+// {"error":"progress_too_low"}. The engine treats sub-1% local progress as no
+// Trakt progress: it skips the write when Trakt has no progress, or clears
+// Trakt's playback entry when a higher remote position must not survive.
+const minTraktProgress = 1.0
+
+// traktProgressTarget maps a percentage the engine wants to publish to what
+// Trakt can store. clear is true when the value is below Trakt's minimum and
+// should be treated as no remote progress (0).
+func traktProgressTarget(v float64) (target float64, clear bool) {
+	v = clampPercent(v)
+	if v < minTraktProgress {
+		return 0, true
+	}
+	return v, false
+}
+
 // Merge is the pure per-entity merge of baseline, remote snapshot, pending
 // local outbox entries and the user's conflict policies (design §6.1–6.4).
 //
@@ -367,7 +385,26 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 		res.finalTime = remote.ProgressAt
 	}
 	pushProgress := func(op string, value float64) {
-		res.push = &PushOp{Field: "progress", Op: op, Value: value}
+		if op != "clear" {
+			target, clear := traktProgressTarget(value)
+			if clear {
+				// Sub-1% progress cannot be stored by Trakt. If Trakt already
+				// has none, just settle at zero; otherwise remove its playback
+				// entry so the stale higher position does not linger.
+				res.baseProgress = 0
+				if remotePct > progressEpsilon {
+					res.push = &PushOp{Field: "progress", Op: "clear", Value: 0}
+				} else {
+					res.push = nil
+				}
+				return
+			}
+			res.push = &PushOp{Field: "progress", Op: op, Value: target}
+			res.baseProgress = target
+			return
+		}
+		res.push = &PushOp{Field: "progress", Op: "clear", Value: 0}
+		res.baseProgress = 0
 	}
 	// resolveConflict arbitrates a local progress change against the current
 	// remote progress per the progress policy. Local wins always pushes Op
@@ -416,7 +453,6 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 		res.conflict = conflict
 		if winnerLocal {
 			pushProgress("set", localPct)
-			res.baseProgress = localPct
 			res.finalPct = localPct
 			res.finalTime = localAt
 		} else {
@@ -444,7 +480,6 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 		res.finalTime = 0
 		if s.AllowReset {
 			pushProgress("clear", 0)
-			res.baseProgress = 0
 			return res
 		}
 		if remotePct > 0 {
@@ -472,7 +507,6 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 			op = "reset_progress" // isReset here implies AllowReset is true
 		}
 		pushProgress(op, localPct)
-		res.baseProgress = localPct
 		res.finalPct = localPct
 		res.finalTime = localAt
 		return res
@@ -493,7 +527,6 @@ func mergeProgressField(entity string, base Baseline, remote RemoteState, e scra
 		// Explicit "play from start" may lower the remote progress; this is
 		// a user override rather than a policy conflict.
 		pushProgress("reset_progress", localPct)
-		res.baseProgress = localPct
 		res.finalPct = localPct
 		res.finalTime = localAt
 		return res

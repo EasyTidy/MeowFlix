@@ -577,6 +577,40 @@ func TestEngineRemoteApplyDoesNotEcho(t *testing.T) {
 	}
 }
 
+func TestEngineSubOnePercentProgressDoesNotCallTrakt(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:125", 125))
+	id := ids["m:125"]
+	if err := env.st.SetProgress(id, 0.5, 100); err != nil {
+		t.Fatal(err)
+	}
+	engEnqueue(t, env.st, "movie:125", "progress", "set", 0.5, 100, id)
+
+	sum, err := env.run(DefaultSettings())
+	if err != nil {
+		t.Fatalf("RunOnce with sub-1%% progress: %v", err)
+	}
+	if sum.Pushed != 0 {
+		t.Fatalf("Pushed = %d, want 0", sum.Pushed)
+	}
+	if got := env.fake.scrobbles(); len(got) != 0 {
+		t.Fatalf("scrobbles = %+v, want none", got)
+	}
+	if got := env.fake.deletedPlaybacks(); len(got) != 0 {
+		t.Fatalf("DeletePlayback calls = %v, want none", got)
+	}
+	if out := engOutbox(t, env.st); len(out) != 0 {
+		t.Fatalf("outbox = %+v, want empty", out)
+	}
+	if pos, dur, ok := env.st.Progress(id); !ok || pos != 0.5 || dur != 100 {
+		t.Fatalf("local progress = %v/%v ok=%v, want unchanged 0.5/100", pos, dur, ok)
+	}
+	it := env.syncItem("movie:125")
+	if it == nil || it.BaseProgress != 0 || it.RemoteProgress != 0 {
+		t.Fatalf("sync item = %+v, want base/remote progress 0", it)
+	}
+}
+
 func TestEngineProgressConflictNoRegression(t *testing.T) {
 	t.Run("remote farther wins", func(t *testing.T) {
 		env := newEngineEnv(t)

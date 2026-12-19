@@ -325,6 +325,80 @@ func TestMergeProgressFarthestBothOrders(t *testing.T) {
 	}
 }
 
+func TestMergeSubOnePercentProgress(t *testing.T) {
+	tests := []struct {
+		name       string
+		base       Baseline
+		remote     RemoteState
+		outbox     scrape.OutboxEntry
+		policy     ProgressPolicy
+		allowReset bool
+		want       Decision
+	}{
+		{
+			name:   "sub-1% local progress with no remote progress is not pushed",
+			outbox: ob("progress", "set", 0.5, 100),
+			want:   Decision{Baseline: Baseline{Progress: 0}},
+		},
+		{
+			name:   "sub-1% local progress clears a higher remote playback",
+			base:   Baseline{Progress: 40},
+			remote: RemoteState{Progress: 40, ProgressAt: 50},
+			outbox: ob("progress", "set", 0.5, 100),
+			want: Decision{
+				Push:     []PushOp{pb("progress", "clear", 0)},
+				Baseline: Baseline{Progress: 0},
+			},
+		},
+		{
+			name:       "sub-1% reset with allow reset clears remote playback",
+			base:       Baseline{Progress: 40},
+			remote:     RemoteState{Progress: 40, ProgressAt: 50},
+			outbox:     ob("progress", "reset_progress", 0.5, 100),
+			allowReset: true,
+			want: Decision{
+				Push:     []PushOp{pb("progress", "clear", 0)},
+				Baseline: Baseline{Progress: 0},
+			},
+		},
+		{
+			name:   "1% local progress is pushed normally",
+			outbox: ob("progress", "set", 1, 100),
+			want: Decision{
+				Push:     []PushOp{pb("progress", "set", 1)},
+				Baseline: Baseline{Progress: 1},
+			},
+		},
+		{
+			name:   "local policy choosing sub-1% clears higher remote progress",
+			base:   Baseline{Progress: 10},
+			remote: RemoteState{Progress: 40, ProgressAt: 200},
+			outbox: ob("progress", "set", 0.5, 300),
+			policy: ProgressLocal,
+			want: Decision{
+				Push: []PushOp{pb("progress", "clear", 0)},
+				Conflict: &Conflict{
+					Entity: testEntity, Field: "progress",
+					LocalValue: "0.5", RemoteValue: "40",
+					LocalAt: 300, RemoteAt: 200, Resolution: "auto:local",
+				},
+				Baseline: Baseline{Progress: 0},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := DefaultSettings()
+			if tt.policy != "" {
+				s.Progress = tt.policy
+			}
+			s.AllowReset = tt.allowReset
+			got := Merge(testEntity, tt.base, tt.remote, []scrape.OutboxEntry{tt.outbox}, s)
+			checkDecision(t, got, tt.want)
+		})
+	}
+}
+
 func TestMergeProgressResetAllowed(t *testing.T) {
 	const t1, t2 = int64(100), int64(200)
 	base := Baseline{Progress: 0}

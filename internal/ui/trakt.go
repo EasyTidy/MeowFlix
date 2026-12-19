@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 )
@@ -294,6 +295,11 @@ func (h *handler) traktOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		err = h.b.TraktCompleteAuth(r.Context(), code, state)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy",
+		"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, traktAuthResultPage(false, err.Error()))
@@ -303,20 +309,246 @@ func (h *handler) traktOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, traktAuthResultPage(true, ""))
 }
 
+func traktAuthErrorHint(detail string) string {
+	lower := strings.ToLower(detail)
+	switch {
+	case strings.Contains(lower, "not allowed to sign in to this client"):
+		return "当前授权的 Trakt 账号不在该应用的允许名单中。请使用应用所有者账号，或先把该账号加入 Trakt 应用的开发用户列表后重试。"
+	case strings.Contains(lower, "invalid_grant"):
+		return "Trakt 授权已失效或授权码已被使用，请返回 MeowFlix 重新发起连接。"
+	case strings.Contains(lower, "state"):
+		return "授权请求已过期或状态校验失败，请返回 MeowFlix 重新点击「连接 Trakt」。"
+	case strings.Contains(lower, "missing authorization"):
+		return "授权回调缺少必要参数，请返回 MeowFlix 重新发起连接。"
+	default:
+		return "授权回调校验失败，请返回 MeowFlix 设置页重新连接 Trakt。"
+	}
+}
+
 func traktAuthResultPage(ok bool, detail string) string {
+	title, subtitle, lead := "Trakt 授权失败", "Trakt authorization failed", traktAuthErrorHint(detail)
+	hintZh := "请返回 MeowFlix 设置页重新连接 Trakt。"
+	hintEn := "Return to MeowFlix settings and connect Trakt again."
+	details := ""
+	bodyClass := "fail"
+	badge := `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3.5 18h17L12 3Z"/><path d="M12 9v4"/><circle cx="12" cy="15.6" r=".8" fill="currentColor" stroke="none"/></svg>`
 	if ok {
-		return `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>MeowFlix · Trakt</title></head>
-<body><main>
-<h2>Trakt 授权成功</h2>
-<p>Trakt authorized. 可以关闭此页面并返回 MeowFlix。</p>
-</main></body></html>`
+		title, subtitle = "Trakt 授权成功", "Trakt connected"
+		lead = "已成功连接 Trakt 账号，可以关闭此页面并返回 MeowFlix。"
+		hintZh = "回到 MeowFlix 设置页后，可继续开启双向同步并预览首次同步。"
+		hintEn = "You can safely close this tab and return to MeowFlix."
+		details = `<div class="done"><span class="dot"></span>授权已完成 · Authorization complete</div>`
+		bodyClass = "ok"
+		badge = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.2 4.2L19 7"/></svg>`
+	} else {
+		details = `<details><summary>技术详情</summary><div class="rows"><div class="row"><span class="key">detail</span><code>` + html.EscapeString(detail) + `</code></div></div></details>`
 	}
 	return `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>MeowFlix · Trakt</title></head>
-<body><main>
-<h2>Trakt 授权失败 / Trakt authorization failed</h2>
-<p>` + html.EscapeString(detail) + `</p>
-<p>请返回 MeowFlix 设置页重新连接 Trakt。 / Return to MeowFlix settings and connect Trakt again.</p>
-</main></body></html>`
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>MeowFlix · ` + title + `</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4efe7;
+    --bg-glow: rgba(214, 138, 74, 0.16);
+    --card: rgba(255, 255, 255, 0.9);
+    --border: rgba(60, 42, 24, 0.1);
+    --text: #2b2118;
+    --muted: #74665a;
+    --faint: #9a8c7e;
+    --accent: #c2652a;
+    --soft: #fbf3e8;
+    --code-bg: rgba(60, 42, 24, 0.06);
+    --shadow: 0 24px 70px rgba(75, 48, 22, 0.14);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171310;
+      --bg-glow: rgba(214, 138, 74, 0.12);
+      --card: rgba(35, 29, 24, 0.92);
+      --border: rgba(255, 232, 205, 0.1);
+      --text: #f3e9dd;
+      --muted: #b8a898;
+      --faint: #8f8173;
+      --accent: #e39a5c;
+      --soft: rgba(227, 154, 92, 0.12);
+      --code-bg: rgba(255, 232, 205, 0.07);
+      --shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+    }
+  }
+  body.ok {
+    --accent: #3f8f5f;
+    --soft: #eaf5ee;
+  }
+  @media (prefers-color-scheme: dark) {
+    body.ok {
+      --accent: #7fd4a1;
+      --soft: rgba(127, 212, 161, 0.12);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 28px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    color: var(--text);
+    background:
+      radial-gradient(720px 420px at 50% 0%, var(--bg-glow), transparent 70%),
+      var(--bg);
+    -webkit-font-smoothing: antialiased;
+  }
+  .card {
+    width: min(520px, 100%);
+    padding: 34px 34px 28px;
+    border-radius: 24px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(16px);
+    text-align: center;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+  .brand svg { width: 20px; height: 20px; color: var(--accent); }
+  .badge {
+    width: 62px;
+    height: 62px;
+    margin: 26px auto 18px;
+    display: grid;
+    place-items: center;
+    border-radius: 20px;
+    background: var(--soft);
+    color: var(--accent);
+  }
+  .badge svg { width: 30px; height: 30px; }
+  h1 {
+    margin: 0;
+    font-size: 23px;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+  }
+  .sub {
+    margin: 7px 0 0;
+    font-size: 12px;
+    color: var(--faint);
+    letter-spacing: 0.04em;
+  }
+  .lead {
+    margin: 18px auto 0;
+    max-width: 390px;
+    font-size: 15px;
+    line-height: 1.7;
+    color: var(--muted);
+  }
+  .hint {
+    margin: 22px 0 0;
+    padding: 12px 16px;
+    border-radius: 13px;
+    background: var(--soft);
+    font-size: 13px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+  .hint span {
+    display: inline-block;
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .done {
+    margin-top: 22px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: var(--soft);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  details {
+    margin-top: 20px;
+    text-align: left;
+    border-top: 1px solid var(--border);
+    padding-top: 14px;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  summary {
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    text-align: center;
+    outline: none;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "▸ "; }
+  details[open] summary::before { content: "▾ "; }
+  .rows {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background: var(--code-bg);
+    display: grid;
+    gap: 7px;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 54px 1fr;
+    gap: 8px;
+    align-items: start;
+  }
+  .key, code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .key { color: var(--faint); }
+  code {
+    color: var(--muted);
+    word-break: break-all;
+  }
+  @media (max-width: 480px) {
+    body { padding: 16px; }
+    .card { padding: 28px 20px 22px; border-radius: 20px; }
+  }
+</style>
+</head>
+<body class="` + bodyClass + `">
+<main class="card">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 8.5c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2Zm14 0c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2ZM9 5.5c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2Zm6 0c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2Zm-3 6.5c2.6 0 5 1.7 5 3.8 0 1.6-1.3 2.7-3 2.7-.8 0-1.5-.3-2-.7-.5.4-1.2.7-2 .7-1.7 0-3-1.1-3-2.7 0-2.1 2.4-3.8 5-3.8Z" fill="currentColor"/></svg>
+    <span>MeowFlix</span>
+  </div>
+  <div class="badge" aria-hidden="true">` + badge + `</div>
+  <h1>` + html.EscapeString(title) + `</h1>
+  <p class="sub">` + subtitle + `</p>
+  <p class="lead">` + html.EscapeString(lead) + `</p>
+  <p class="hint">` + hintZh + `<br><span>` + hintEn + `</span></p>
+  ` + details + `
+</main>
+</body>
+</html>`
 }
