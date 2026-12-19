@@ -55,10 +55,12 @@ type fakeBackend struct {
 
 func (f *fakeBackend) Status(string) Status {
 	f.statusCalls.Add(1)
+	skills := f.skillsOn
 	return Status{
 		APIVersion: APIVersion, Version: "1.2.3", State: "running",
 		Icon: "default", Theme: "dark_gold", Language: "zh", Nav: "top",
 		ImageCache: true, ImageCacheDays: 30,
+		AgentSkillsEnabled: &skills,
 	}
 }
 

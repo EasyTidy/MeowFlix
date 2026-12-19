@@ -80,3 +80,16 @@ func TestAgentSkillsInstallErrors(t *testing.T) {
 		t.Fatalf("not detected: %d %s", code, body)
 	}
 }
+
+func TestStatusReportsAgentSkillsSwitch(t *testing.T) {
+	s, b := startTest(t)
+	_, body := do(t, "GET", s.URL()+"api/status", "", nil)
+	if !strings.Contains(body, `"agent_skills_enabled":false`) {
+		t.Fatalf("disabled status: %s", body)
+	}
+	b.skillsOn = true
+	_, body = do(t, "GET", s.URL()+"api/status", "", nil)
+	if !strings.Contains(body, `"agent_skills_enabled":true`) {
+		t.Fatalf("enabled status: %s", body)
+	}
+}

@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### AI 功能开关控制本地 CLI
+
+#### Changed
+- 关闭「开启 AI 功能」（`agent.skills.enabled`）时，本地 `meowflix lib` 命令返回 `skills_disabled`（退出码 3），并提示 AI 先向用户确认、告知开启路径（设置 → AI 接入 → 连接 AI 助手（Agent Skills）→ 开启 AI 功能 → 确认开启 → 保存），不再静默可用；`/api/status` 新增 `agent_skills_enabled`，内置技能文档同步补充该错误的处理。远程 MCP / `--remote` 仍由局域网监听开关控制。
+
 ### Windows 可执行文件图标
 
 #### Added

@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -45,5 +48,45 @@ func TestLibArgsParse(t *testing.T) {
 	}
 	if cmd != "play" || len(tail) != 0 || p.id != "42" || p.source != "emby" {
 		t.Fatalf("cmd = %q, tail = %q, parsed = %+v", cmd, tail, p)
+	}
+}
+
+func TestGateLocalCLIRefusesWhenAIOff(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"off", `{"agent_skills_enabled":false}`, "skills_disabled"},
+		{"on", `{"agent_skills_enabled":true}`, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/status" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Write([]byte(c.body))
+			}))
+			defer srv.Close()
+			err := gateLocalCLI(agentclient.NewRemote(srv.URL, "tok"))
+			if c.want == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			var e *agentclient.Error
+			if !errors.As(err, &e) || e.Code != c.want {
+				t.Fatalf("err = %v, want code %s", err, c.want)
+			}
+			if agentclient.CodeExit(e.Code) != 3 {
+				t.Fatalf("exit = %d, want 3", agentclient.CodeExit(e.Code))
+			}
+			if !strings.Contains(e.Message, "AI") || !strings.Contains(e.Message, "开启") && !strings.Contains(e.Message, "Enable") {
+				t.Fatalf("message should tell the AI how to enable: %q", e.Message)
+			}
+		})
 	}
 }

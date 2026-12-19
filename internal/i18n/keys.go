@@ -55,6 +55,11 @@ const (
 	KeyTrayQuit           Key = "tray.menu.quit"
 )
 
+// AI access: the CLI refuses while the "Enable AI features" switch is off.
+const (
+	KeyAgentSkillsDisabled Key = "agent.skillsDisabled"
+)
+
 // Updates: check/install failures shown on the settings page and in API errors.
 const (
 	KeyUpdateCheckFailed   Key = "update.checkFailed"

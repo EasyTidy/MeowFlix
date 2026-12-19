@@ -90,7 +90,10 @@ type Status struct {
 	NowPlaying     *playback.NowPlaying `json:"now_playing,omitempty"`
 	Update         *update.Result       `json:"update,omitempty"`
 	UpdateError    string               `json:"update_error,omitempty"`
-	Updating       bool                 `json:"updating"`
+	// AgentSkillsEnabled mirrors agent.skills.enabled: the local CLI refuses
+	// to run while it is off; nil on an older daemon that does not report it.
+	AgentSkillsEnabled *bool `json:"agent_skills_enabled,omitempty"`
+	Updating           bool  `json:"updating"`
 }
 
 // NavItemStatus is one side-rail entry as the shell renders it: a path and

@@ -1612,6 +1612,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 	for _, it := range d.st.navItems {
 		navItems = append(navItems, ui.NavItemStatus{Path: it.Path, On: it.Visible()})
 	}
+	skillsEnabled := d.AgentSkillsEnabled()
 	return ui.Status{
 		APIVersion:     ui.APIVersion,
 		Version:        d.opts.Build.Version,
@@ -1648,5 +1649,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 		Update:         d.st.update,
 		UpdateError:    d.st.updateErr.In(lang),
 		Updating:       d.st.updating,
+
+		AgentSkillsEnabled: &skillsEnabled,
 	}
 }
