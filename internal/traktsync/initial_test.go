@@ -279,8 +279,8 @@ func TestConfirmInitialMergesUnionAndPushesLocalOnly(t *testing.T) {
 	)
 	env.fake.setRatings(
 		trakt.RatingItem{Type: "movie", MovieTMDB: 406, Rating: 9, RatedAt: time.Unix(1_700_000_100, 0)},
-		trakt.RatingItem{Type: "movie", MovieTMDB: 407, Rating: 9, RatedAt: time.Unix(1_700_000_100, 0)},
-		trakt.RatingItem{Type: "movie", MovieTMDB: 408, Rating: 9, RatedAt: time.Unix(1_800_000_500, 0)},
+		trakt.RatingItem{Type: "movie", MovieTMDB: 407, Rating: 9, RatedAt: time.Now().Add(-time.Hour)},
+		trakt.RatingItem{Type: "movie", MovieTMDB: 408, Rating: 9, RatedAt: time.Now().Add(time.Hour)},
 	)
 
 	if err := env.eng.ConfirmInitial(context.Background(), DefaultSettings()); err != nil {
@@ -1007,7 +1007,7 @@ func TestConfirmInitialLocalTimestamps(t *testing.T) {
 		if err := env.st.SetUserRating(ids["m:1001"], 8); err != nil {
 			t.Fatal(err)
 		}
-		ratedAt := time.Unix(env.now.Unix()+3600, 0)
+		ratedAt := time.Now().Add(time.Hour)
 		env.fake.setRatings(trakt.RatingItem{
 			Type: "movie", MovieTMDB: 1001, Rating: 9, RatedAt: ratedAt,
 		})
@@ -1038,7 +1038,7 @@ func TestConfirmInitialLocalTimestamps(t *testing.T) {
 			t.Fatal(err)
 		}
 		env.fake.setRatings(trakt.RatingItem{
-			Type: "movie", MovieTMDB: 1002, Rating: 9, RatedAt: time.Unix(1_700_000_100, 0),
+			Type: "movie", MovieTMDB: 1002, Rating: 9, RatedAt: time.Now().Add(-time.Hour),
 		})
 		if err := env.eng.ConfirmInitial(context.Background(), DefaultSettings()); err != nil {
 			t.Fatalf("ConfirmInitial: %v", err)
@@ -1066,7 +1066,7 @@ func TestConfirmInitialLocalTimestamps(t *testing.T) {
 		if err := env.st.SetProgress(ids["m:1003"], 20, 100); err != nil {
 			t.Fatal(err)
 		}
-		pausedAt := time.Unix(env.now.Unix()+3600, 0)
+		pausedAt := time.Now().Add(time.Hour)
 		env.fake.setPlayback(trakt.PlaybackEntry{
 			ID: 101, Type: "movie", Progress: 40, PausedAt: pausedAt, MovieTMDB: 1003,
 		})
@@ -1099,7 +1099,7 @@ func TestConfirmInitialLocalTimestamps(t *testing.T) {
 			t.Fatal(err)
 		}
 		env.fake.setPlayback(trakt.PlaybackEntry{
-			ID: 102, Type: "movie", Progress: 40, PausedAt: time.Unix(1_700_000_200, 0), MovieTMDB: 1004,
+			ID: 102, Type: "movie", Progress: 40, PausedAt: time.Now().Add(-time.Hour), MovieTMDB: 1004,
 		})
 		s := DefaultSettings()
 		s.Progress = ProgressLatest
