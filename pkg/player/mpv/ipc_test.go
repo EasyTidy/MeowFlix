@@ -265,3 +265,82 @@ func TestTailBufferKeepsTheEnd(t *testing.T) {
 		t.Fatalf("tail = %q", got[len(got)-40:])
 	}
 }
+
+// TestEndFileEndsWait: a player that stays alive after the file ends (mpv
+// idle=yes, keep-open, a script holding the window) must not keep playback
+// open forever: the end-file event finishes it.
+func TestEndFileEndsWait(t *testing.T) {
+	t.Parallel()
+	cli, srv := net.Pipe()
+	fake := newFakeMPV(srv)
+	go fake.serveEcho(make(chan []any, 8))
+
+	h := &handle{done: make(chan struct{})}
+	h.ipc = newIPCClient(cli, h.onEvent)
+	defer h.ipc.Close()
+
+	_ = fake.enc.Encode(map[string]any{"event": "end-file", "reason": "eof", "playlist_entry_id": 0})
+
+	finished := make(chan float64, 1)
+	go func() {
+		pos, _ := h.Wait()
+		finished <- pos
+	}()
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Wait did not return after end-file")
+	}
+}
+
+// TestEndFileOfEarlierEntryKeepsPlaying: mpv's own playlist advances by itself,
+// so only the last entry handed to it ends playback.
+func TestEndFileOfEarlierEntryKeepsPlaying(t *testing.T) {
+	t.Parallel()
+	cli, srv := net.Pipe()
+	fake := newFakeMPV(srv)
+	go fake.serveEcho(make(chan []any, 8))
+
+	h := &handle{done: make(chan struct{}), lastEntry: 1}
+	h.ipc = newIPCClient(cli, h.onEvent)
+	defer h.ipc.Close()
+
+	_ = fake.enc.Encode(map[string]any{"event": "end-file", "reason": "eof", "playlist_entry_id": 0})
+
+	finished := make(chan struct{})
+	go func() {
+		_, _ = h.Wait()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+		t.Fatal("Wait returned while a later playlist entry was still queued")
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// TestEndFileQuitsPlayer: once the last file ended the player must be told to
+// quit, so a player that would otherwise linger (an open IPC client keeps mpv
+// alive) does not leave a window behind for the next item.
+func TestEndFileQuitsPlayer(t *testing.T) {
+	t.Parallel()
+	cli, srv := net.Pipe()
+	fake := newFakeMPV(srv)
+	cmds := make(chan []any, 8)
+	go fake.serveEcho(cmds)
+
+	h := &handle{done: make(chan struct{})}
+	h.ipc = newIPCClient(cli, h.onEvent)
+	defer h.ipc.Close()
+
+	_ = fake.enc.Encode(map[string]any{"event": "end-file", "reason": "eof", "playlist_entry_id": 0})
+
+	select {
+	case got := <-cmds:
+		if len(got) == 0 || got[0] != "quit" {
+			t.Fatalf("expected quit, got %v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("player was not told to quit after end-file")
+	}
+}

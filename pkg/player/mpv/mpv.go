@@ -74,7 +74,7 @@ func (p *Player) Start(ctx context.Context, req player.PlayRequest) (player.Hand
 		return nil, player.WrapLaunchError("mpv", err)
 	}
 
-	h := &handle{cmd: cmd, canSeek: true, done: make(chan struct{})}
+	h := &handle{cmd: cmd, canSeek: true, done: make(chan struct{}), lastEntry: len(req.Playlist)}
 	// Reap the process even if the IPC handshake never succeeds, so a failed
 	// start does not leave a zombie and does not wait out the full timeout.
 	go h.watch()
@@ -109,6 +109,9 @@ func (p *Player) startArgs(req player.PlayRequest, ipcArg string) []string {
 		"--no-resume-playback",
 		"--force-window=yes",
 		"--keep-open=no",
+		// A user mpv.conf with idle=yes keeps mpv running after the file
+		// ends; the app decides when playback is over, so override it.
+		"--idle=no",
 	}
 	if req.StartSec > 0 {
 		args = append(args, "--start="+strconv.FormatFloat(req.StartSec, 'f', 3, 64))
@@ -175,15 +178,29 @@ type handle struct {
 	durSec  float64
 	paused  bool
 	canSeek bool
+	// lastEntry is the playlist index of the last file handed to mpv; an
+	// end-file event for an earlier entry only advances mpv's own playlist.
+	lastEntry int
 
 	doneOnce sync.Once
 	done     chan struct{}
+
+	endedOnce sync.Once
+	ended     chan struct{}
 }
 
 var _ player.Handle = (*handle)(nil)
 
-// onEvent caches property-change values pushed by mpv.
+// onEvent caches property-change values pushed by mpv and finishes playback
+// when mpv reports that the last file ended.
 func (h *handle) onEvent(ev ipcEvent) {
+	if ev.Event == "end-file" {
+		if endsPlayback(ev.PlaylistEntryID, h.lastEntry) {
+			h.signalEnded()
+			h.quitAfterEnd()
+		}
+		return
+	}
 	if ev.Event != "property-change" || len(ev.Data) == 0 {
 		return
 	}
@@ -358,9 +375,57 @@ func clampVolume(v int) int {
 	return v
 }
 
-// Wait blocks until mpv exits and returns the last observed position.
+// endsPlayback reports whether an end-file event finished everything mpv was
+// asked to play: an earlier entry only advances mpv's own playlist.
+func endsPlayback(entryID *int, lastEntry int) bool {
+	if entryID == nil {
+		return lastEntry == 0
+	}
+	return *entryID >= lastEntry
+}
+
+// endedChan returns the channel closed when playback ends, creating it for a
+// handle that was built without Start.
+func (h *handle) endedChan() chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ended == nil {
+		h.ended = make(chan struct{})
+	}
+	return h.ended
+}
+
+// signalEnded marks playback as over without waiting for mpv to exit.
+func (h *handle) signalEnded() {
+	h.endedOnce.Do(func() { close(h.endedChan()) })
+}
+
+// quitAfterEnd asks mpv to exit once playback is over, so a player that keeps
+// running after the last file (an open IPC client is enough) does not leave a
+// window behind for the next item. onEvent runs on the IPC read loop, which
+// must stay free to deliver the reply, so the command goes out on its own
+// goroutine.
+func (h *handle) quitAfterEnd() {
+	h.mu.RLock()
+	ipc := h.ipc
+	h.mu.RUnlock()
+	if ipc == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = ipc.command(ctx, "quit")
+	}()
+}
+
+// Wait blocks until playback is over — mpv exited, or mpv reported that the
+// last file ended — and returns the last observed position.
 func (h *handle) Wait() (stopSec float64, err error) {
-	<-h.done
+	select {
+	case <-h.done:
+	case <-h.endedChan():
+	}
 	h.mu.RLock()
 	pos := h.posSec
 	h.mu.RUnlock()
