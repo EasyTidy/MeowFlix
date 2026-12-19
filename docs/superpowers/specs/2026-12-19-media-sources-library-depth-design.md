@@ -50,6 +50,46 @@
 - 国内网盘有会员/第三方权益限制（如阿里云盘三方应用权益、115 风控、下载限速）；设计不承诺绕过限速。
 - 网盘挂载不是备份；文档明确只读挂载与删除/写入风险；MeowFlix 对云盘来源默认只读，不写 NFO/不自动删除。
 
+### 2.4 网盘授权认证策略（推荐）
+
+个人/开源项目不适合为每个网盘分别申请 OAuth 开发者应用：各平台审核差异大（Google 受限 scope 需要隐私政策/验证甚至安全评估，Microsoft/Dropbox 相对容易但公开分发仍需发布者验证，国内网盘多依赖 Cookie/扫码/第三方协议且风控频繁变化），而且集中保管用户 refresh token 会带来合规和安全风险。
+
+**结论：MeowFlix 不代办各网盘 OAuth，不做中央 token 代理；把网盘供应商认证委托给成熟的适配器，MeowFlix 只认证到适配器。**
+
+分层策略：
+
+1. **OpenList / AList（首选云盘来源）**
+   - 用户在 OpenList 管理界面完成各网盘的扫码/登录/Cookie/刷新令牌配置；OpenList 维护各驱动所需的 client ID 与登录流程。
+   - MeowFlix 只保存 OpenList 的 `host` + 一个 API token（以及可选路径映射），不接触网盘密码、Cookie 或 refresh token。
+   - 播放走 OpenList `raw_url`（302 直链）；直链失败回退本地 Stream Bridge。
+   - 适合国内网盘与“难申请权限”的来源；对用户来说只需配置一次 OpenList，而不是逐个申请开发者应用。
+   - 许可注意：OpenList 为 AGPL，vNext 优先连接用户已有/自行运行的 OpenList；若后续提供内置引导下载，只作为独立进程运行并提供来源与许可证声明，不把其代码静态合入 MeowFlix。
+
+2. **rclone（国际网盘与高级用户可选）**
+   - 认证完全由 `rclone config` / `rclone authorize` 在本地浏览器完成；MeowFlix 探测已有 rclone 与 `rclone.conf`，让用户选择 remote 与路径。
+   - 若 MeowFlix 代管配置，存放在自身数据目录（严格权限，可选 rclone encrypted config），不修改用户全局配置；OAuth token 留在 rclone 配置中，MeowFlix 只读取 remote 列表。
+   - 适用于 Google Drive、OneDrive、Dropbox、S3、Mega、WebDAV、crypt 等；部分后端 rclone 提供默认/自有 Client ID，流量大时用户可在 rclone 配置中换成自己的 Client ID，MeowFlix 不强制。
+   - rclone 以 `rclone serve webdav` 回环端口（随机凭据）供 MeowFlix 浏览/播放，默认不需要 WinFsp。
+
+3. **原生标准协议（SMB / WebDAV / 未来 NFS）**
+   - 只使用用户名/密码或匿名访问，没有 OAuth 开发者申请问题；由 MeowFlix 自己管理凭据并做连接测试。
+   - 凭据优先保存到系统密钥链/DPAPI（不可用时 SQLite 加密 + 严格文件权限），API 只返回 `password_set: true`，永不写入日志/错误详情/导出。
+
+4. **自定义 OAuth Client ID（高级可选，非必需）**
+   - 为高级用户保留“使用自己的 Client ID/Secret”字段（例如通过 rclone/OpenList 已有配置或后续原生驱动）；默认流程不要求普通用户申请开发者应用。
+   - 未来若 MeowFlix 自己申请少量主流网盘 OAuth 应用，只考虑个人易申请、审核成本低且用户量验证过的 1–2 家；在完成隐私政策/验证前不把“一键登录所有网盘”作为承诺。
+
+5. **不做的事**
+   - 不建立 MeowFlix 中央服务器保存用户网盘 refresh token 或中转下载；
+   - 不要求用户为每个网盘单独注册开发者应用；
+   - 不绕过网盘官方权限/会员限制或把 Cookie 抓取逻辑硬编码进 MeowFlix。
+
+**授权生命周期与错误处理**
+
+- MeowFlix 定期在测试连接/扫描/播放打开时检查适配器 token 状态；适配器返回 401/403 时标记来源为 `needs_auth`，UI 显示“重新授权 OpenList/rclone”并引导用户到对应适配器界面，不循环重试。
+- 适配器 token 过期/刷新由 OpenList/rclone 自己负责；MeowFlix 不直接刷新网盘 token。
+- 断开/删除来源只清理 MeowFlix 索引与保存的适配器 token 引用，不删除 OpenList/rclone 中的远端配置，除非用户明确选择“同时清理适配器配置”。
+
 ## 3. 来源抽象与数据模型
 
 ### 3.1 统一 VFS 接口
@@ -180,6 +220,17 @@ GET|HEAD /api/stream/{token}
 - 配置文件/导出备份脱敏；OpenList token、SMB 密码、WebDAV 密码、rclone 配置路径均按敏感字段处理；
 - TLS 默认校验，`skip_tls_verify` 仅高级选项并显示风险提示；
 - 只读来源 UI 明确标记，禁止自动写操作。
+
+### 6.1 凭据分级
+
+| 凭据 | 保存位置 | 说明 |
+|---|---|---|
+| SMB/WebDAV 用户名密码 | 系统密钥链/DPAPI，回退 SQLite 加密 | MeowFlix 自身来源认证 |
+| OpenList API token | 系统密钥链/DPAPI + 掩码 | 只授权 MeowFlix 访问 OpenList API；网盘 token 在 OpenList |
+| rclone remote 配置 | 用户已有 `rclone.conf` 或 MeowFlix 数据目录下的专用配置 | OAuth token 不复制进 MeowFlix 数据库 |
+| 在线字幕 API Key | 系统密钥链/DPAPI | 仅用户自备，日志与 UI 读取均掩码 |
+
+- 来源测试失败/令牌失效区分 `needs_auth` 与网络错误，引导用户到 OpenList/rclone 重新授权，不在 MeowFlix 内保存或刷新第三方网盘 token。
 
 ## 7. 设置与浏览 UI
 
