@@ -151,6 +151,69 @@ CREATE TABLE IF NOT EXISTS skip_markers (
 	fetched_at  INTEGER NOT NULL,
 	UNIQUE (target_key, source)
 );
+CREATE TABLE IF NOT EXISTS item_user_ratings (
+	item_id    INTEGER PRIMARY KEY,
+	rating     INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trakt_sync_meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trakt_sync_items (
+	entity             TEXT PRIMARY KEY,
+	local_item_id      INTEGER NOT NULL DEFAULT 0,
+	kind               TEXT NOT NULL,
+	tmdb_id            INTEGER NOT NULL DEFAULT 0,
+	season             INTEGER NOT NULL DEFAULT 0,
+	episode            INTEGER NOT NULL DEFAULT 0,
+	trakt_id           INTEGER NOT NULL DEFAULT 0,
+	base_watched       INTEGER NOT NULL DEFAULT 0,
+	base_progress      REAL NOT NULL DEFAULT 0,
+	base_rating        INTEGER NOT NULL DEFAULT 0,
+	base_synced_at     INTEGER NOT NULL DEFAULT 0,
+	remote_watched     INTEGER NOT NULL DEFAULT 0,
+	remote_watched_at  INTEGER NOT NULL DEFAULT 0,
+	remote_progress    REAL NOT NULL DEFAULT 0,
+	remote_progress_at INTEGER NOT NULL DEFAULT 0,
+	remote_rating      INTEGER NOT NULL DEFAULT 0,
+	remote_rated_at    INTEGER NOT NULL DEFAULT 0,
+	local_only_watched INTEGER NOT NULL DEFAULT 0,
+	updated_at         INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS trakt_outbox (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	entity        TEXT NOT NULL,
+	field         TEXT NOT NULL,
+	op            TEXT NOT NULL,
+	value         REAL NOT NULL DEFAULT 0,
+	changed_at    INTEGER NOT NULL,
+	local_item_id INTEGER NOT NULL DEFAULT 0,
+	UNIQUE (entity, field)
+);
+CREATE TABLE IF NOT EXISTS trakt_conflicts (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	entity         TEXT NOT NULL,
+	field          TEXT NOT NULL,
+	local_value    TEXT NOT NULL DEFAULT '',
+	remote_value   TEXT NOT NULL DEFAULT '',
+	local_at       INTEGER NOT NULL DEFAULT 0,
+	remote_at      INTEGER NOT NULL DEFAULT 0,
+	resolution     TEXT NOT NULL DEFAULT 'pending',
+	resolved_value TEXT NOT NULL DEFAULT '',
+	created_at     INTEGER NOT NULL,
+	resolved_at    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS trakt_series_backfill (
+	library_id        INTEGER NOT NULL,
+	series_key        TEXT NOT NULL,
+	series_tmdb       INTEGER NOT NULL DEFAULT 0,
+	watermark_season  INTEGER NOT NULL DEFAULT 0,
+	watermark_episode INTEGER NOT NULL DEFAULT 0,
+	state             TEXT NOT NULL DEFAULT 'pending',
+	updated_at        INTEGER NOT NULL,
+	PRIMARY KEY (library_id, series_key)
+);
 `
 
 // EmbyServer is one saved media-server connection.
