@@ -94,10 +94,8 @@ class _LibraryState extends SettingsTabState<LibrarySettingsPage> {
       final genre = s['genre'] as String? ?? '';
       final count = counts[isGenre ? 'genre:$genre' : kind] ?? 0;
       final limit = (s['limit'] as num?)?.toInt() ?? _defaultShelfLimit;
-      // The design's count is what the row will actually show, not the size of
-      // the library behind it: a 509-title recent list capped at 18 reads
-      // "18 部". Collections have no cap, so they keep their own total.
-      final shown = kind == 'collections' || count <= limit ? count : limit;
+      // Show the same total the home shelf header reports; the row itself
+      // still renders at most `limit` titles (shown by the dropdown).
       final badge = i18n.t(isGenre ? 'settings.shelf.type' : 'settings.shelf.fixed');
       final enabled = s['enabled'] != false;
 
@@ -149,7 +147,7 @@ class _LibraryState extends SettingsTabState<LibrarySettingsPage> {
                   kind == 'collections'
                       ? 'settings.shelf.countItems'
                       : 'settings.shelf.count',
-                  {'n': shown},
+                  {'n': count},
                 ),
               ),
               if (isGenre)

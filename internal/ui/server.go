@@ -796,7 +796,24 @@ func (h *handler) configDoc() configDoc {
 	switch {
 	case err == nil:
 		doc.Config, doc.Exists = cfg, true
+		// Show the resolved home-shelf list (including auto-picked legacy
+		// genre rows) so the settings page edits exactly what the home page
+		// renders. The file is untouched until the user saves the form.
+		copied := *cfg
+		var genres []string
+		if st := h.b.LocalLibrary(); st != nil {
+			genres, _ = st.Genres(0)
+		}
+		copied.Library.Shelves = cfg.Library.ResolvedShelves(genres)
+		doc.Config = &copied
 	case errors.Is(err, os.ErrNotExist):
+		copied := *doc.Config
+		var genres []string
+		if st := h.b.LocalLibrary(); st != nil {
+			genres, _ = st.Genres(0)
+		}
+		copied.Library.Shelves = copied.Library.ResolvedShelves(genres)
+		doc.Config = &copied
 	default:
 		doc.Exists = true
 		doc.ParseError = err.Error()

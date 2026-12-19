@@ -362,46 +362,28 @@ type shelfSpec struct {
 // a shelf with enabled: false keeps its place in the list (so the settings
 // page can show it) but is skipped on the home page.
 func homeShelves(settings config.LibraryConfig, genres []string) []shelfSpec {
-	if len(settings.Shelves) > 0 {
-		out := make([]shelfSpec, 0, len(settings.Shelves))
-		for _, s := range settings.Shelves {
-			out = append(out, shelfSpec{kind: s.Kind, genre: s.Genre, limit: s.Limit, enabled: s.IsEnabled()})
-		}
-		return out
+	resolved := settings.ResolvedShelves(genres)
+	out := make([]shelfSpec, 0, len(resolved))
+	for _, s := range resolved {
+		out = append(out, shelfSpec{kind: s.Kind, genre: s.Genre, limit: s.Limit, enabled: s.IsEnabled()})
 	}
-	out := []shelfSpec{
-		{kind: "continue", enabled: true},
-		{kind: "recent", enabled: true},
-		{kind: "favorites", enabled: true},
-		{kind: "collections", enabled: true},
-	}
-	if settings.GenreShelves {
-		chosen := settings.GenreRows
-		if len(chosen) == 0 {
-			if len(genres) > 2 {
-				chosen = genres[:2]
-			} else {
-				chosen = genres
-			}
-		}
-		for _, g := range chosen {
-			out = append(out, shelfSpec{kind: "genre", genre: g, enabled: true})
-		}
-	}
-	return append(out, shelfSpec{kind: "top", enabled: true})
+	return out
 }
 
-func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
-	st := h.b.LocalLibrary()
-	if st == nil {
-		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
-		return
-	}
-	lang := reqLang(r)
-	settings := h.b.LocalSettings()
+// builtShelf is one resolved home shelf with its rendered row (nil when the
+// shelf is disabled or dropped for having too few titles) and its count.
+type builtShelf struct {
+	spec  shelfSpec
+	row   *localRow
+	total int
+}
 
-	featured := h.featuredItems(st)
+// buildLocalShelves constructs the home shelves once for both the home page
+// and the settings shelf list, so the configured order, auto-picked genre
+// rows, de-duplication and counts stay identical between the two.
+func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConfig, lang string) []builtShelf {
 	genres, _ := st.Genres(0)
+	specs := homeShelves(settings, genres)
 
 	// Cross-shelf dedupe: a poster shows only in the first shelf that claims
 	// it. Sorted into shelves in intent order (continue → recent → favorites →
@@ -419,77 +401,123 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-
-	var rows []localRow
-
-	// itemShelf builds one de-duplicated, counted shelf of movies+series. A
-	// row that de-duplication leaves with fewer than six titles is dropped so
-	// the page does not end in a string of near-empty rows.
-	itemShelf := func(kind, title, rule, genre string, q scrape.Query, limit int) {
-		q.Kind = scrape.KindAny
-		q.Exclude = excluded
-		q.Limit = limit
-		list, total, err := st.ListItems(q)
-		if err != nil || len(list) < 6 {
-			return
-		}
-		items := make([]localItem, 0, len(list))
-		for _, it := range list {
-			items = append(items, h.toLocalItem(it))
-		}
-		rows = append(rows, localRow{Kind: kind, Title: title, Genre: genre, Rule: rule, Total: total, Items: items})
-		claim(items)
-	}
-
-	specs := homeShelves(settings, genres)
 	limitOr := func(v, def int) int {
 		if v > 0 {
 			return v
 		}
 		return def
 	}
+	countItems := func(q scrape.Query) int {
+		q.Kind = scrape.KindAny
+		q.Limit = 1
+		_, total, err := st.ListItems(q)
+		if err != nil {
+			return 0
+		}
+		return total
+	}
+	rawTotal := func(s shelfSpec) int {
+		switch s.kind {
+		case "continue":
+			_, total := h.continueItems(st, 0, 1)
+			return total
+		case "recent":
+			return countItems(scrape.Query{Sort: scrape.SortUpdated})
+		case "favorites":
+			return countItems(scrape.Query{Favorite: true})
+		case "collections":
+			if cols, err := st.Collections(0); err == nil {
+				return len(cols)
+			}
+		case "genre":
+			if s.genre == "" {
+				return 0
+			}
+			return countItems(scrape.Query{Genre: s.genre, Sort: scrape.SortUpdated})
+		case "top":
+			return countItems(scrape.Query{Sort: scrape.SortRating})
+		}
+		return 0
+	}
 
+	// itemShelf builds one de-duplicated, counted shelf of movies+series. A
+	// row that de-duplication leaves with fewer than six titles is dropped so
+	// the page does not end in a string of near-empty rows.
+	itemShelf := func(s shelfSpec, kind, title, rule, genre string, q scrape.Query) *localRow {
+		q.Kind = scrape.KindAny
+		q.Exclude = excluded
+		q.Limit = limitOr(s.limit, 12)
+		list, total, err := st.ListItems(q)
+		if err != nil || len(list) < 6 {
+			return nil
+		}
+		items := make([]localItem, 0, len(list))
+		for _, it := range list {
+			items = append(items, h.toLocalItem(it))
+		}
+		claim(items)
+		return &localRow{Kind: kind, Title: title, Genre: genre, Rule: rule, Total: total, Items: items}
+	}
+
+	out := make([]builtShelf, 0, len(specs))
 	for _, s := range specs {
 		if !s.enabled {
+			out = append(out, builtShelf{spec: s, total: rawTotal(s)})
 			continue
 		}
+		var row *localRow
 		switch s.kind {
 		case "continue":
 			if cont, total := h.continueItems(st, 0, limitOr(s.limit, 12)); len(cont) > 0 {
-				rows = append(rows, localRow{Kind: "continue", Title: i18n.T(lang, i18n.KeyLibraryContinueWatching), Total: total, Items: cont})
+				row = &localRow{Kind: "continue", Title: i18n.T(lang, i18n.KeyLibraryContinueWatching), Total: total, Items: cont}
 				claim(cont)
 			}
 		case "recent":
-			itemShelf("recent", i18n.T(lang, i18n.KeyLibraryRecentlyAdded), i18n.T(lang, i18n.KeyLibraryRuleByAdded), "", scrape.Query{Sort: scrape.SortUpdated}, limitOr(s.limit, 12))
+			row = itemShelf(s, "recent", i18n.T(lang, i18n.KeyLibraryRecentlyAdded), i18n.T(lang, i18n.KeyLibraryRuleByAdded), "", scrape.Query{Sort: scrape.SortUpdated})
 		case "favorites":
-			itemShelf("favorites", i18n.T(lang, i18n.KeyLibraryFavorites), "", "", scrape.Query{Sort: scrape.SortUpdated, Favorite: true}, limitOr(s.limit, 12))
+			row = itemShelf(s, "favorites", i18n.T(lang, i18n.KeyLibraryFavorites), "", "", scrape.Query{Sort: scrape.SortUpdated, Favorite: true})
 		case "collections":
 			if cols, err := st.Collections(0); err == nil && len(cols) > 0 {
-				row := localRow{Kind: "collections", Title: i18n.T(lang, i18n.KeyLibraryCollections), Total: len(cols)}
+				row = &localRow{Kind: "collections", Title: i18n.T(lang, i18n.KeyLibraryCollections), Total: len(cols)}
 				for _, c := range cols {
 					row.Items = append(row.Items, h.toLocalCollection(c))
 					if len(row.Items) >= limitOr(s.limit, 12) {
 						break
 					}
 				}
-				rows = append(rows, row)
 			}
 		case "genre":
-			if s.genre == "" {
-				continue
+			if s.genre != "" {
+				row = itemShelf(s, "genre", s.genre, i18n.T(lang, i18n.KeyLibraryRuleGenreNewest), s.genre, scrape.Query{Genre: s.genre, Sort: scrape.SortUpdated})
 			}
-			list, total, err := st.ListItems(scrape.Query{Kind: scrape.KindAny, Genre: s.genre, Sort: scrape.SortUpdated, Exclude: excluded, Limit: limitOr(s.limit, 12)})
-			if err != nil || len(list) < 6 {
-				continue
-			}
-			items := make([]localItem, 0, len(list))
-			for _, it := range list {
-				items = append(items, h.toLocalItem(it))
-			}
-			rows = append(rows, localRow{Kind: "genre", Title: s.genre, Genre: s.genre, Rule: i18n.T(lang, i18n.KeyLibraryRuleGenreNewest), Total: total, Items: items})
-			claim(items)
 		case "top":
-			itemShelf("top", i18n.T(lang, i18n.KeyLibraryTopRated), "", "", scrape.Query{Sort: scrape.SortRating}, limitOr(s.limit, 12))
+			row = itemShelf(s, "top", i18n.T(lang, i18n.KeyLibraryTopRated), "", "", scrape.Query{Sort: scrape.SortRating})
+		}
+		if row != nil {
+			out = append(out, builtShelf{spec: s, row: row, total: row.Total})
+		} else {
+			out = append(out, builtShelf{spec: s, total: rawTotal(s)})
+		}
+	}
+	return out
+}
+
+func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	lang := reqLang(r)
+	settings := h.b.LocalSettings()
+
+	featured := h.featuredItems(st)
+	genres, _ := st.Genres(0)
+
+	rows := make([]localRow, 0)
+	for _, built := range h.buildLocalShelves(st, settings, lang) {
+		if built.spec.enabled && built.row != nil {
+			rows = append(rows, *built.row)
 		}
 	}
 
@@ -527,9 +555,10 @@ func (h *handler) localContinue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": nonNil(items), "total": total})
 }
 
-// localShelves returns the configured home shelves with their counts but not
-// their items: the settings page only needs "this row will show N titles".
-// Disabled shelves are counted too, so toggling one on is not a surprise.
+// localShelves returns the configured home shelves with the same counts the
+// home page displays (including auto-picked legacy genre rows and cross-shelf
+// de-duplication). Disabled shelves are counted too, so toggling one on is not
+// a surprise.
 func (h *handler) localShelves(w http.ResponseWriter, r *http.Request) {
 	st := h.b.LocalLibrary()
 	if st == nil {
@@ -537,8 +566,6 @@ func (h *handler) localShelves(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings := h.b.LocalSettings()
-	genres, _ := st.Genres(0)
-
 	type shelfCount struct {
 		Kind    string `json:"kind"`
 		Genre   string `json:"genre,omitempty"`
@@ -546,40 +573,14 @@ func (h *handler) localShelves(w http.ResponseWriter, r *http.Request) {
 		Total   int    `json:"total"`
 	}
 	out := []shelfCount{}
-	countItems := func(q scrape.Query) int {
-		q.Kind = scrape.KindAny
-		q.Limit = 1
-		_, total, err := st.ListItems(q)
-		if err != nil {
-			return 0
-		}
-		return total
-	}
-
-	for _, s := range homeShelves(settings, genres) {
-		c := shelfCount{Kind: s.kind, Genre: s.genre, Enabled: s.enabled}
-		switch s.kind {
-		case "continue":
-			_, c.Total = h.continueItems(st, 0, 1)
-		case "recent":
-			c.Total = countItems(scrape.Query{Sort: scrape.SortUpdated})
-		case "favorites":
-			c.Total = countItems(scrape.Query{Favorite: true})
-		case "collections":
-			if cols, err := st.Collections(0); err == nil {
-				c.Total = len(cols)
-			}
-		case "genre":
-			if s.genre == "" {
-				continue
-			}
-			c.Total = countItems(scrape.Query{Genre: s.genre, Sort: scrape.SortUpdated})
-		case "top":
-			c.Total = countItems(scrape.Query{Sort: scrape.SortRating})
-		default:
+	for _, built := range h.buildLocalShelves(st, settings, "zh") {
+		if built.spec.kind == "genre" && built.spec.genre == "" {
 			continue
 		}
-		out = append(out, c)
+		out = append(out, shelfCount{
+			Kind: built.spec.kind, Genre: built.spec.genre,
+			Enabled: built.spec.enabled, Total: built.total,
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"shelves": out})
 }

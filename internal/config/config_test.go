@@ -200,3 +200,41 @@ func TestSkipConfigInvalidExternalURL(t *testing.T) {
 		t.Fatal("Config.Validate must validate playback.skip.external_url")
 	}
 }
+
+func TestLibraryConfigResolvedShelves(t *testing.T) {
+	t.Run("explicit shelves are kept in order", func(t *testing.T) {
+		off := false
+		in := LibraryConfig{Shelves: []ShelfConfig{
+			{Kind: "recent", Limit: 6, Enabled: &off},
+			{Kind: "genre", Genre: "动作"},
+		}}
+		got := in.ResolvedShelves([]string{"Action", "喜剧"})
+		if len(got) != 2 || got[0].Kind != "recent" || got[0].Limit != 6 || got[0].IsEnabled() ||
+			got[1].Kind != "genre" || got[1].Genre != "动作" {
+			t.Fatalf("resolved = %+v", got)
+		}
+	})
+
+	t.Run("legacy genre_shelves picks the first two genres", func(t *testing.T) {
+		got := LibraryConfig{GenreShelves: true}.ResolvedShelves([]string{"Action", "动作", "剧情"})
+		kinds := make([]string, 0, len(got))
+		for _, s := range got {
+			kinds = append(kinds, s.Kind)
+		}
+		if strings.Join(kinds, ",") != "continue,recent,favorites,collections,genre,genre,top" {
+			t.Fatalf("kinds = %v", kinds)
+		}
+		if got[4].Genre != "Action" || got[5].Genre != "动作" {
+			t.Fatalf("genres = %q, %q", got[4].Genre, got[5].Genre)
+		}
+	})
+
+	t.Run("legacy genre_shelves off omits genre rows", func(t *testing.T) {
+		got := LibraryConfig{GenreShelves: false}.ResolvedShelves([]string{"Action"})
+		for _, s := range got {
+			if s.Kind == "genre" {
+				t.Fatalf("unexpected genre row: %+v", got)
+			}
+		}
+	})
+}

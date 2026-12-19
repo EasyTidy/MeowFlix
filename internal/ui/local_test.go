@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -465,5 +467,37 @@ func TestEditMetadataUserRatingOnly(t *testing.T) {
 		if b.editMeta.Rating != 8.5 {
 			t.Fatalf("%s: TMDB rating = %v, want 8.5", raw, b.editMeta.Rating)
 		}
+	}
+}
+
+type genreFixtureLib struct {
+	fixtureLib
+	genres []string
+}
+
+func (l genreFixtureLib) Genres(int64) ([]string, error) { return l.genres, nil }
+
+func TestConfigDocIncludesResolvedLegacyShelves(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "meowflix.yaml")
+	if err := os.WriteFile(path, []byte("library:\n  genre_shelves: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := &fakeBackend{path: path, local: genreFixtureLib{genres: []string{"Action", "动作", "剧情"}}}
+	h := &handler{b: b}
+	doc := h.configDoc()
+	shelves := doc.Config.Library.Shelves
+	if len(shelves) != 7 {
+		t.Fatalf("resolved shelves = %+v, want 7 rows", shelves)
+	}
+	if shelves[4].Kind != "genre" || shelves[4].Genre != "Action" ||
+		shelves[5].Kind != "genre" || shelves[5].Genre != "动作" ||
+		shelves[6].Kind != "top" {
+		t.Fatalf("resolved shelves = %+v", shelves)
+	}
+	// The file itself is untouched until the settings page saves.
+	raw, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(raw), "\n  shelves:") {
+		t.Fatalf("config file changed by GET: %q (%v)", raw, err)
 	}
 }

@@ -175,6 +175,7 @@ const Map<String, String> enMessages = {
   'home.emptyHint': 'The billboard and shelves appear after a scan',
   'home.all': 'All',
   'home.shelfCount': '{n} titles',
+  'home.shelfCountItems': '{n} collections',
 
   // Detail page.
   'detail.overview': 'Overview',

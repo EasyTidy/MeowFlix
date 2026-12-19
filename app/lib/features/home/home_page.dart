@@ -732,7 +732,12 @@ class _ShelfState extends ConsumerState<_Shelf> {
               const Spacer(),
               if (shelf.total != null)
                 Text(
-                  i18n.t('home.shelfCount', {'n': shelf.total}),
+                  i18n.t(
+                    shelf.kind == 'collections'
+                        ? 'home.shelfCountItems'
+                        : 'home.shelfCount',
+                    {'n': shelf.total},
+                  ),
                   style: LumenType.caption.copyWith(
                     color: p.textTertiary,
                     fontFeatures: const [FontFeature.tabularFigures()],

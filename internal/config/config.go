@@ -136,6 +136,40 @@ func (s ShelfConfig) IsEnabled() bool { return s.Enabled == nil || *s.Enabled }
 // ShelfKinds are the shelf kinds a config may name.
 var ShelfKinds = []string{"continue", "recent", "favorites", "collections", "genre", "top"}
 
+// ResolvedShelves expands the home-shelf configuration into the ordered list
+// the home page renders. An explicit shelves list is returned unchanged;
+// otherwise the legacy genre_shelves / genre_rows settings produce the default
+// order and pick the first two genres (most common first) when no rows are
+// named. genres is only consulted for that legacy fallback.
+func (l LibraryConfig) ResolvedShelves(genres []string) []ShelfConfig {
+	if len(l.Shelves) > 0 {
+		return append([]ShelfConfig(nil), l.Shelves...)
+	}
+	out := []ShelfConfig{
+		{Kind: "continue"},
+		{Kind: "recent"},
+		{Kind: "favorites"},
+		{Kind: "collections"},
+	}
+	if l.GenreShelves {
+		chosen := l.GenreRows
+		if len(chosen) == 0 {
+			if len(genres) > 2 {
+				chosen = genres[:2]
+			} else {
+				chosen = genres
+			}
+		}
+		for _, g := range chosen {
+			if strings.TrimSpace(g) == "" {
+				continue
+			}
+			out = append(out, ShelfConfig{Kind: "genre", Genre: g})
+		}
+	}
+	return append(out, ShelfConfig{Kind: "top"})
+}
+
 // Validate checks the library section on its own.
 func (l LibraryConfig) Validate() error {
 	for i, g := range l.GenreRows {

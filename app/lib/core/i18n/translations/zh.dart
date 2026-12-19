@@ -171,6 +171,7 @@ const Map<String, String> zhMessages = {
   'home.emptyHint': '扫描完成后这里会显示轮播与货架',
   'home.all': '全部',
   'home.shelfCount': '{n} 部',
+  'home.shelfCountItems': '{n} 个',
 
   // Detail page.
   'detail.overview': '简介',
