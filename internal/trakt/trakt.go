@@ -278,40 +278,48 @@ func (h History) body() map[string]any {
 // retrying once on 401. Status and body are returned for callers that
 // interpret API errors themselves (the device poll).
 func (c *Client) send(ctx context.Context, method, path string, body any, auth bool) (int, []byte, error) {
+	status, data, _, err := c.sendFull(ctx, method, path, body, auth)
+	return status, data, err
+}
+
+// sendFull is send plus the response headers, for paged endpoints that read
+// X-Pagination-Page-Count.
+func (c *Client) sendFull(ctx context.Context, method, path string, body any, auth bool) (int, []byte, http.Header, error) {
 	if auth {
 		if err := c.ensureToken(ctx); err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 	}
-	status, data, err := c.roundTrip(ctx, c.base, method, path, body, auth)
+	status, data, header, err := c.roundTrip(ctx, c.base, method, path, body, auth)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	if auth && status == http.StatusUnauthorized {
 		if rerr := c.refresh(ctx); rerr == nil {
 			return c.roundTrip(ctx, c.base, method, path, body, auth)
 		}
 	}
-	return status, data, nil
+	return status, data, header, nil
 }
 
 // sendAuth performs one OAuth request against authBase (no bearer token).
 func (c *Client) sendAuth(ctx context.Context, method, path string, body any) (int, []byte, error) {
-	return c.roundTrip(ctx, c.authBase, method, path, body, false)
+	status, data, _, err := c.roundTrip(ctx, c.authBase, method, path, body, false)
+	return status, data, err
 }
 
-func (c *Client) roundTrip(ctx context.Context, base, method, path string, body any, auth bool) (int, []byte, error) {
+func (c *Client) roundTrip(ctx context.Context, base, method, path string, body any, auth bool) (int, []byte, http.Header, error) {
 	var rdr io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return 0, nil, fmt.Errorf("trakt: encode request: %w", err)
+			return 0, nil, nil, fmt.Errorf("trakt: encode request: %w", err)
 		}
 		rdr = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, base+path, rdr)
 	if err != nil {
-		return 0, nil, fmt.Errorf("trakt: request: %w", err)
+		return 0, nil, nil, fmt.Errorf("trakt: request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "MeowFlix")
@@ -325,11 +333,11 @@ func (c *Client) roundTrip(ctx context.Context, base, method, path string, body 
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("trakt: %s %s: %w", method, path, err)
+		return 0, nil, nil, fmt.Errorf("trakt: %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return resp.StatusCode, data, nil
+	return resp.StatusCode, data, resp.Header, nil
 }
 
 // ensureToken refreshes the access token when it is missing or about to
@@ -417,6 +425,8 @@ type RatingItem struct {
 	Year      int
 	MovieTMDB int64
 	ShowTMDB  int64
+	Season    int
+	Episode   int
 }
 
 // syncPage builds a paged /sync path. Trakt caps limit at 100.
@@ -492,11 +502,12 @@ func (c *Client) Ratings(ctx context.Context, page, limit int) ([]RatingItem, er
 		return nil, apiError(status, data)
 	}
 	var raw []struct {
-		RatedAt time.Time  `json:"rated_at"`
-		Rating  int        `json:"rating"`
-		Type    string     `json:"type"`
-		Movie   *syncMedia `json:"movie"`
-		Show    *syncMedia `json:"show"`
+		RatedAt time.Time    `json:"rated_at"`
+		Rating  int          `json:"rating"`
+		Type    string       `json:"type"`
+		Movie   *syncMedia   `json:"movie"`
+		Show    *syncMedia   `json:"show"`
+		Episode *syncEpisode `json:"episode"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("trakt: decode ratings: %w", err)
@@ -509,6 +520,9 @@ func (c *Client) Ratings(ctx context.Context, page, limit int) ([]RatingItem, er
 			it.Title, it.Year, it.MovieTMDB = e.Movie.Title, e.Movie.Year, e.Movie.IDs.TMDB
 		case e.Show != nil:
 			it.Title, it.Year, it.ShowTMDB = e.Show.Title, e.Show.Year, e.Show.IDs.TMDB
+		}
+		if e.Episode != nil {
+			it.Season, it.Episode = e.Episode.Season, e.Episode.Number
 		}
 		out = append(out, it)
 	}

@@ -514,3 +514,4 @@ Trakt 设置页（Flutter，内置网页设置页同步补齐或至少展示状�
 - 本地未匹配条目在首次预览中的展示与跳转入口
 - Trakt 删除 playback 进度（`DELETE /sync/playback/{id}`）在进度清除场景的可用性
 - Trakt Production 应用的申请审核结果与 `https://auth.trakt.tv/oauth/token` 的 PKCE/refresh 实际返回（实现前用真实账号走通一次）
+- **真实 Trakt API 探针尚未执行**（截至任务 1）：当前环境只有开发 Client ID、未完成用户账号授权，无法运行真实账号探针；待任务 12/用户授权后执行 `go test ./internal/trakt -tags traktlive -run TestLiveProbe -v`（设置 `TRAKT_CLIENT_ID`、`TRAKT_ACCESS_TOKEN`；写探针另需 `TRAKT_LIVE_WRITE=1` 与 `TRAKT_LIVE_MOVIE_TMDB`）并回填上文结论。在此之前 `internal/trakt/api_ext.go` 按 Trakt API v2 公开契约与 `httptest` 单测实现，上文关于 `/sync/playback` 写入方式、`start_at` 分页细节、`last_activities` 删除表现、80% 阈值与 `DELETE /sync/playback/{id}` 的未决项**仍未用真实账号确认**。
