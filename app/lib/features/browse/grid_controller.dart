@@ -147,14 +147,31 @@ class GridNotifier extends Notifier<GridState> {
   /// dropped (which used to leave the grid on stale data).
   bool _pendingRefresh = false;
 
+  /// The library revision this grid's state reflects. A non-autoDispose grid
+  /// outlives its page, so a scan that finishes while the page is unmounted
+  /// leaves the cached state stale; the page checks [isStale] when it mounts
+  /// again and calls [refreshIfStale].
+  int _revision = 0;
+
+  bool get isStale => _revision != ref.read(libraryRevisionProvider);
+
   @override
   GridState build() {
     // Watch the active source: switching between local and the media server
     // (or reconnecting) must rebuild the grid and reload its first page
     // instead of keeping the previous source's empty or stale state.
     ref.watch(mediaSourceProvider);
+    _revision = ref.read(libraryRevisionProvider);
     Future.microtask(loadMore);
     return const GridState(loading: true);
+  }
+
+  /// Refreshes the grid when a library event happened while its page was not
+  /// mounted (the page's listener only fires while mounted).
+  Future<void> refreshIfStale() async {
+    if (!isStale) return;
+    _revision = ref.read(libraryRevisionProvider);
+    await refresh();
   }
 
   Future<void> loadMore() async {
@@ -163,6 +180,7 @@ class GridNotifier extends Notifier<GridState> {
     if (current.exhausted) return;
 
     _busy = true;
+    final revision = ref.read(libraryRevisionProvider);
     state = current.copyWith(loading: true, clearError: true);
     try {
       final source = ref.read(mediaSourceProvider);
@@ -170,6 +188,11 @@ class GridNotifier extends Notifier<GridState> {
         arg.itemQuery.copyWith(offset: current.items.length, limit: pageSize),
       );
       if (!ref.mounted) return;
+      if (ref.read(libraryRevisionProvider) != revision) {
+        // The library changed while this page was in flight; the response is
+        // already stale, so load the fresh first page after it.
+        _pendingRefresh = true;
+      }
       final items = [...current.items, ...page.items];
       final exhausted =
           page.items.isEmpty || (page.total != null && items.length >= page.total!);
@@ -204,6 +227,7 @@ class GridNotifier extends Notifier<GridState> {
       _pendingRefresh = true;
       return;
     }
+    _revision = ref.read(libraryRevisionProvider);
     state = const GridState(loading: true);
     await loadMore();
   }

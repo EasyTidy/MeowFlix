@@ -1,11 +1,15 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart'
+    show GestureBinding, PointerScrollEvent, PointerSignalEvent;
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
 import '../../core/image/image_cache.dart';
+import '../../core/media_actions.dart';
 import '../../core/models/api_error.dart';
 import '../../core/models/media.dart';
 import '../../core/providers.dart';
@@ -13,6 +17,7 @@ import '../../core/theme/ambient.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/lumen.dart';
+import '../../core/widgets/media_card.dart';
 import '../../core/widgets/message_view.dart';
 import '../../core/widgets/stage_backdrop.dart';
 import 'skip_markers_dialog.dart';
@@ -324,6 +329,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                 ),
               ),
               _Chapters(itemId: item.id, path: _versionPath),
+              if (item.isEpisode) _MoreFromSeason(item: item),
               if (episodes.isNotEmpty) ...[
                 const SizedBox(height: 28),
                 _SectionTitle(text: i18n.t('detail.seasons')),
@@ -339,8 +345,11 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                     episode: episodes[i],
                     fallback: backdrop,
                     isLast: i == episodes.length - 1,
-                    onTap: () =>
+                    // The circular play button plays this episode; the rest
+                    // of the row opens the episode's own detail page.
+                    onPlay: () =>
                         _play(episodes[i], fromStart: !episodes[i].resumable),
+                    onOpenDetail: () => context.go('/item/${episodes[i].id}'),
                   ),
               ],
               if (item.people.isNotEmpty) ...[
@@ -477,6 +486,32 @@ class _Info extends StatelessWidget {
           runSpacing: LumenSpace.xxs,
           children: [
             if (item.rating != null) LumenRating(rating: item.rating!),
+            if (item.userRating > 0)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.star_rounded, size: 15, color: p.accent),
+                  const SizedBox(width: 3),
+                  Text(
+                    i18n.t('detail.myRating'),
+                    style: LumenType.label.copyWith(color: p.textSecondary),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '${item.userRating}',
+                    style: LumenType.numeric.copyWith(
+                      color: p.accent,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Text(
+                    '/ 10',
+                    style: LumenType.caption.copyWith(color: p.textTertiary),
+                  ),
+                ],
+              ),
             for (final figure in figures) Text(figure, style: figureStyle),
             if (status != null)
               Text(
@@ -1109,125 +1144,345 @@ class _SeasonBar extends StatelessWidget {
   }
 }
 
-class _EpisodeTile extends ConsumerWidget {
+class _EpisodeTile extends ConsumerStatefulWidget {
   const _EpisodeTile({
     required this.episode,
     required this.fallback,
     required this.isLast,
-    required this.onTap,
+    required this.onPlay,
+    required this.onOpenDetail,
   });
 
   final MediaItem episode;
   final ImageRef? fallback;
   final bool isLast;
-  final VoidCallback onTap;
+  final VoidCallback onPlay;
+  final VoidCallback onOpenDetail;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_EpisodeTile> createState() => _EpisodeTileState();
+}
+
+class _EpisodeTileState extends ConsumerState<_EpisodeTile> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
     final p = LumenPalette.of(context);
     final i18n = ref.watch(i18nProvider);
+    final episode = widget.episode;
     final edge = (MediaQuery.sizeOf(context).width * 0.032).clamp(28.0, 56.0);
     final label = episode.episode != null
         ? i18n.t('detail.episodeShort', {'n': episode.episode})
         : '';
 
     // R2：层级不靠 1px 分割线，靠留白与 hover 底色。
-    return InkWell(
-      onTap: onTap,
-      hoverColor: p.hairline,
-      child: Container(
-        padding: EdgeInsets.fromLTRB(edge, 8, edge, isLast ? 12 : 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: LumenRadius.rMd,
-              child: SizedBox(
-                width: 160,
-                height: 90,
-                child: MeowImage(
-                  ref: episode.still ?? episode.backdrop ?? fallback,
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: InkWell(
+        onTap: widget.onOpenDetail,
+        hoverColor: p.hairline,
+        child: Container(
+          padding: EdgeInsets.fromLTRB(
+            edge,
+            8,
+            edge,
+            widget.isLast ? 12 : 8,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: LumenRadius.rMd,
+                child: SizedBox(
                   width: 160,
+                  height: 90,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      MeowImage(
+                        ref:
+                            episode.still ??
+                            episode.backdrop ??
+                            widget.fallback,
+                        width: 160,
+                      ),
+                      Positioned.fill(
+                        child: Center(
+                          child: LumenHoverPlay(
+                            visible: _hover,
+                            size: 44,
+                            onTap: widget.onPlay,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: MeowTokens.spaceMd),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      if (label.isNotEmpty)
-                        SizedBox(
-                          width: 52,
+              const SizedBox(width: MeowTokens.spaceMd),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        if (label.isNotEmpty)
+                          SizedBox(
+                            width: 52,
+                            child: Text(
+                              label,
+                              style: LumenType.numeric.copyWith(
+                                color: p.textPrimary,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ),
+                        Expanded(
                           child: Text(
-                            label,
-                            style: LumenType.numeric.copyWith(
+                            episode.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: LumenType.label.copyWith(
                               color: p.textPrimary,
                               fontSize: 15,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
-                      Expanded(
-                        child: Text(
-                          episode.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: LumenType.label.copyWith(
-                            color: p.textPrimary,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
+                        if (episode.played)
+                          Icon(Icons.check_circle, size: 15, color: p.success),
+                      ],
+                    ),
+                    if (episode.overview != null &&
+                        episode.overview!.isNotEmpty) ...[
+                      const SizedBox(height: MeowTokens.space2xs),
+                      Text(
+                        episode.overview!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: LumenType.label.copyWith(
+                          color: p.textSecondary,
+                          height: 1.6,
                         ),
                       ),
-                      if (episode.played)
-                        Icon(Icons.check_circle, size: 15, color: p.success),
                     ],
-                  ),
-                  if (episode.overview != null &&
-                      episode.overview!.isNotEmpty) ...[
-                    const SizedBox(height: MeowTokens.space2xs),
-                    Text(
-                      episode.overview!,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: LumenType.label.copyWith(
-                        color: p.textSecondary,
-                        height: 1.6,
-                      ),
-                    ),
+                    if (episode.progress > 0) ...[
+                      const SizedBox(height: MeowTokens.spaceXs),
+                      LumenProgress(value: episode.progress, inline: true),
+                    ],
                   ],
-                  if (episode.progress > 0) ...[
-                    const SizedBox(height: MeowTokens.spaceXs),
-                    LumenProgress(value: episode.progress, inline: true),
-                  ],
-                ],
+                ),
               ),
-            ),
-            const SizedBox(width: MeowTokens.spaceSm),
-            LumenIconButton(
-              icon: Icons.content_cut,
-              tooltip: i18n.t('skip.edit'),
-              onTap: () => showSkipMarkersDialog(
-                context,
-                ref,
-                episode.id,
-                title: episode.title,
+              const SizedBox(width: MeowTokens.spaceSm),
+              LumenIconButton(
+                icon: Icons.content_cut,
+                tooltip: i18n.t('skip.edit'),
+                onTap: () => showSkipMarkersDialog(
+                  context,
+                  ref,
+                  episode.id,
+                  title: episode.title,
+                ),
               ),
-            ),
-            Icon(
-              Icons.play_circle_outline,
-              size: 22,
-              color: p.textSecondary,
-            ),
-          ],
+              LumenIconButton(
+                icon: Icons.play_circle_outline,
+                tooltip: i18n.t(
+                  episode.resumable ? 'common.resume' : 'common.play',
+                ),
+                onTap: widget.onPlay,
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
+/// "More from Season N" shelf on an episode detail page. Other episodes of the
+/// same season open their own detail pages; their hover play buttons start
+/// playback without leaving the page.
+class _MoreFromSeason extends ConsumerStatefulWidget {
+  const _MoreFromSeason({required this.item});
+
+  final MediaItem item;
+
+  @override
+  ConsumerState<_MoreFromSeason> createState() => _MoreFromSeasonState();
+}
+
+class _MoreFromSeasonState extends ConsumerState<_MoreFromSeason> {
+  final _scroll = ScrollController();
+  bool _canLeft = false;
+  bool _canRight = false;
+  bool _hover = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_syncArrows);
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_syncArrows);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _syncArrows() {
+    if (!mounted || !_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final left = pos.pixels > 0.5;
+    final right = pos.pixels < pos.maxScrollExtent - 0.5;
+    if (left != _canLeft || right != _canRight) {
+      setState(() {
+        _canLeft = left;
+        _canRight = right;
+      });
+    }
+  }
+
+  void _scrollBy(double delta) {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final target = (pos.pixels + delta).clamp(0.0, pos.maxScrollExtent);
+    if (target != pos.pixels) {
+      _scroll.animateTo(
+        target,
+        duration: LumenMotion.base,
+        curve: LumenMotion.standard,
+      );
+    }
+  }
+
+  void _onWheel(PointerSignalEvent event) {
+    // Plain vertical wheel scrolls the page; Shift + wheel is the explicit
+    // way to scroll a horizontal carousel with a mouse wheel.
+    if (event is! PointerScrollEvent ||
+        !HardwareKeyboard.instance.isShiftPressed ||
+        event.scrollDelta.dy == 0) {
+      return;
+    }
+    GestureBinding.instance.pointerSignalResolver.register(event, (resolved) {
+      if (!mounted) return;
+      final delta = (resolved as PointerScrollEvent).scrollDelta.dy;
+      _scrollBy(delta);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final i18n = ref.watch(i18nProvider);
+    final item = widget.item;
+    final seriesId = item.seriesId;
+    final season = item.season;
+    if (seriesId == null || seriesId.isEmpty || season == null) {
+      return const SizedBox.shrink();
+    }
+    final episodes =
+        ref
+            .watch(
+              seasonEpisodesProvider((seriesId: seriesId, season: season)),
+            )
+            .asData
+            ?.value ??
+        const <MediaItem>[];
+    final others = [
+      for (final ep in episodes)
+        if (ep.id != item.id) ep,
+    ];
+    if (others.isEmpty) return const SizedBox.shrink();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncArrows());
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 28),
+        _SectionTitle(text: i18n.t('detail.moreFromSeason', {'n': season})),
+        MouseRegion(
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: SizedBox(
+            height: 214,
+            child: Stack(
+              children: [
+                Listener(
+                  onPointerSignal: _onWheel,
+                  child: ListView.separated(
+                    controller: _scroll,
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 32),
+                    itemCount: others.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 16),
+                    itemBuilder: (context, index) {
+                      final ep = others[index];
+                      final label = ep.episode != null
+                          ? '${ep.episode}. ${ep.title}'
+                          : ep.title;
+                      return SizedBox(
+                        width: 286,
+                        child: MediaCard(
+                          item: ep,
+                          wide: true,
+                          imageWidth: 286,
+                          titleOverride: label,
+                          subtitleOverride: '',
+                          onPlay: () => playMedia(context, ref, ep),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                if (_canLeft)
+                  Positioned(
+                    left: 10,
+                    top: 0,
+                    bottom: 34,
+                    child: Center(
+                      child: IgnorePointer(
+                        ignoring: !_hover,
+                        child: AnimatedOpacity(
+                          opacity: _hover ? 1 : 0,
+                          duration: LumenMotion.fast,
+                          child: LumenIconButton(
+                            icon: Icons.chevron_left_rounded,
+                            tooltip: i18n.t('common.scrollLeft'),
+                            onTap: () => _scrollBy(-302),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_canRight)
+                  Positioned(
+                    right: 10,
+                    top: 0,
+                    bottom: 34,
+                    child: Center(
+                      child: IgnorePointer(
+                        ignoring: !_hover,
+                        child: AnimatedOpacity(
+                          opacity: _hover ? 1 : 0,
+                          duration: LumenMotion.fast,
+                          child: LumenIconButton(
+                            icon: Icons.chevron_right_rounded,
+                            tooltip: i18n.t('common.scrollRight'),
+                            onTap: () => _scrollBy(302),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
 
 class _CastRow extends ConsumerWidget {
   const _CastRow({required this.people});

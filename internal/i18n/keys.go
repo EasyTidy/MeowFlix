@@ -46,7 +46,7 @@ const (
 	KeyTrayUpdateAvailable Key = "tray.update.available"
 	KeyTrayUpToDate        Key = "tray.update.upToDate"
 
-	KeyTrayOpenSettings   Key = "tray.menu.openSettings"
+	KeyTrayOpenMain       Key = "tray.menu.openMain"
 	KeyTrayInstallUpdate  Key = "tray.menu.installUpdate"
 	KeyTrayInstallVersion Key = "tray.menu.installVersion"
 	KeyTrayCheckUpdate    Key = "tray.menu.checkUpdate"

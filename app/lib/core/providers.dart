@@ -615,15 +615,19 @@ final embyServersProvider = FutureProvider.autoDispose<EmbyServers>((
 
 /// The home feed: billboard, shelves and ambience hints.
 final homeFeedProvider = FutureProvider<HomeFeed>((ref) {
+  // A scan or a manual match bumps the revision; the feed must follow it even
+  // when the home page was unmounted while the scan ran.
+  ref.watch(libraryRevisionProvider);
   return ref.watch(mediaSourceProvider).home();
 }, dependencies: [mediaSourceProvider, sessionProvider]);
 
 /// The library's unfiltered item count for one grid kind, used by the
 /// "filtered / total" counter.
-final browseTotalProvider = FutureProvider.family<int, String>((
+final browseTotalProvider = FutureProvider.autoDispose.family<int, String>((
   ref,
   kind,
 ) async {
+  ref.watch(libraryRevisionProvider);
   final page = await ref
       .watch(mediaSourceProvider)
       .items(ItemQuery(kind: kind, limit: 1));
@@ -633,6 +637,7 @@ final browseTotalProvider = FutureProvider.family<int, String>((
 /// Distinct certifications in the local index, for the filter dialog.
 final localCertificationsProvider = FutureProvider.autoDispose
     .family<List<String>, String>((ref, kind) async {
+      ref.watch(libraryRevisionProvider);
       final json = await ref
           .watch(apiClientProvider)
           .get<Map<String, dynamic>>(
@@ -647,6 +652,7 @@ final localCertificationsProvider = FutureProvider.autoDispose
 final localGenresProvider = FutureProvider.autoDispose<List<String>>((
   ref,
 ) async {
+  ref.watch(libraryRevisionProvider);
   final json = await ref
       .watch(apiClientProvider)
       .get<Map<String, dynamic>>('api/local/genres');
@@ -659,6 +665,7 @@ final localGenresProvider = FutureProvider.autoDispose<List<String>>((
 final sourceGenresProvider = FutureProvider.autoDispose<List<String>>((
   ref,
 ) async {
+  ref.watch(libraryRevisionProvider);
   final fromServer = ref.watch(useLibSourceProvider);
   final json = await ref
       .watch(apiClientProvider)
@@ -677,6 +684,7 @@ typedef GenreCount = ({String name, int count});
 final localGenreCountsProvider = FutureProvider.autoDispose<List<GenreCount>>((
   ref,
 ) async {
+  ref.watch(libraryRevisionProvider);
   final json = await ref
       .watch(apiClientProvider)
       .get<Map<String, dynamic>>('api/local/genres');
@@ -693,6 +701,7 @@ final localGenreCountsProvider = FutureProvider.autoDispose<List<GenreCount>>((
 final localShelvesProvider = FutureProvider.autoDispose<Map<String, int>>((
   ref,
 ) async {
+  ref.watch(libraryRevisionProvider);
   final json = await ref
       .watch(apiClientProvider)
       .get<Map<String, dynamic>>('api/local/shelves');
@@ -708,6 +717,22 @@ final localShelvesProvider = FutureProvider.autoDispose<Map<String, int>>((
   }
   return out;
 }, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Sibling episodes of one season for an episode detail page's "More from
+/// season" shelf. Fetches the series episodes and filters client-side so both
+/// the local index and a media server (which needs a season id rather than a
+/// season number) work through the same MediaSource API.
+final seasonEpisodesProvider = FutureProvider.autoDispose
+    .family<List<MediaItem>, ({String seriesId, int season})>((ref, key) async {
+      ref.watch(libraryRevisionProvider);
+      final all = await ref
+          .watch(mediaSourceProvider)
+          .episodes(key.seriesId);
+      return [
+        for (final ep in all)
+          if (ep.season == key.season) ep,
+      ];
+    }, dependencies: [mediaSourceProvider, sessionProvider]);
 
 /// Movie collections in the library.
 final collectionsProvider = FutureProvider.autoDispose<List<MediaItem>>((ref) {
@@ -727,10 +752,13 @@ final mediaInfoProvider = FutureProvider.autoDispose
       return ref.watch(mediaSourceProvider).mediaInfo(key.$1, path: key.$2);
     }, dependencies: [mediaSourceProvider, sessionProvider]);
 
-/// Item plus episodes for one detail page.
-final detailProvider = FutureProvider.family<MediaDetail?, String>((ref, id) {
-  return ref.watch(mediaSourceProvider).detail(id);
-}, dependencies: [mediaSourceProvider, sessionProvider]);
+/// Item plus episodes for one detail page. Auto-disposed so revisiting a page
+/// after a scan or manual match fetches the new artwork instead of the cached
+/// pre-scan detail; while mounted, the page's library listener refreshes it.
+final detailProvider = FutureProvider.autoDispose
+    .family<MediaDetail?, String>((ref, id) {
+      return ref.watch(mediaSourceProvider).detail(id);
+    }, dependencies: [mediaSourceProvider, sessionProvider]);
 
 /// The fixed colour scheme from `ui.theme`. `MeowTheme.fromId` also maps the
 /// legacy auto/light/dark values, so an old config or an older daemon still

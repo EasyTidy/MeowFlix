@@ -41,6 +41,10 @@ type RunOptions struct {
 	// NoNFOReuse disables reusing metadata from existing local .nfo files.
 	// Zero value keeps the default: reuse local NFO when present.
 	NoNFOReuse bool
+	// GenreLanguage is the configured TMDB language (e.g. zh-CN/en-US) used
+	// to canonicalize genre names written by the scan (including NFO reuse
+	// and TMDB details). Empty keeps names as-is.
+	GenreLanguage string
 }
 
 // Result is what a pass produced.
@@ -147,6 +151,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 				continue
 			}
 			applyNFO(it)
+			it.Genres = NormalizeGenreNames(it.Genres, opts.GenreLanguage)
 		}
 	}
 	if complete && len(all) == 0 && hadItems && scanned == 0 {
@@ -211,7 +216,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 				}
 			}
 		}()
-		matched, failed, messages, warning = matchAll(ctx, opts.Matcher, all, func(done, matched, failed int, current string, it *Item) {
+		matched, failed, messages, warning = matchAll(ctx, opts.Matcher, all, opts.GenreLanguage, func(done, matched, failed int, current string, it *Item) {
 			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: done,
 				Matched: matched, Failed: failed, Current: current})
 			if ctx.Err() == nil {
@@ -462,7 +467,7 @@ const matchWorkers = 4
 // matchAll matches movies and series concurrently and returns the counts.
 // progress is called after each item with the item itself so callers can
 // publish it before the whole pass finishes.
-func matchAll(ctx context.Context, m Matcher, items []*Item, progress func(done, matched, failed int, current string, it *Item)) (matched, failed int, messages []string, warning string) {
+func matchAll(ctx context.Context, m Matcher, items []*Item, genreLang string, progress func(done, matched, failed int, current string, it *Item)) (matched, failed int, messages []string, warning string) {
 	if len(items) == 0 {
 		return 0, 0, nil, ""
 	}
@@ -517,6 +522,7 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, progress func(done,
 					}
 				} else {
 					errStreak = 0
+					it.Genres = NormalizeGenreNames(it.Genres, genreLang)
 					if it.State == MatchAuto {
 						matched++
 					}
@@ -1348,6 +1354,47 @@ func SortedPaths(paths []string) []string {
 	out := append([]string(nil), paths...)
 	sort.Slice(out, func(i, j int) bool { return qualityRank(out[i]) > qualityRank(out[j]) })
 	return out
+}
+
+// BackfillArtwork fills missing poster/backdrop/logo paths for matched movies
+// and series from their TMDB detail. NFO-reused items skip the normal match
+// request, so without this pass their shelves stay image-less; existing
+// artwork is never overwritten.
+func BackfillArtwork(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingArtwork(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		var poster, backdrop, logo string
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				poster, backdrop, logo = d.PosterPath, d.Backdrop, d.Logo
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				poster, backdrop, logo = d.PosterPath, d.Backdrop, d.Logo
+			}
+		}
+		changed := (it.Poster == "" && poster != "") ||
+			(it.Backdrop == "" && backdrop != "") ||
+			(it.Logo == "" && logo != "")
+		if !changed {
+			continue
+		}
+		if err := st.SetItemArtwork(it.ID, poster, backdrop, logo); err == nil {
+			done++
+		}
+	}
+	return done, nil
 }
 
 // BackfillLogos fetches title logos for matched movies and series that were

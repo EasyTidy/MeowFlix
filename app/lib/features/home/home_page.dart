@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart' show PointerScrollEvent;
+import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent;
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -732,7 +733,12 @@ class _ShelfState extends ConsumerState<_Shelf> {
               const Spacer(),
               if (shelf.total != null)
                 Text(
-                  i18n.t('home.shelfCount', {'n': shelf.total}),
+                  i18n.t(
+                    shelf.kind == 'collections'
+                        ? 'home.shelfCountItems'
+                        : 'home.shelfCount',
+                    {'n': shelf.total},
+                  ),
                   style: LumenType.caption.copyWith(
                     color: p.textTertiary,
                     fontFeatures: const [FontFeature.tabularFigures()],
@@ -761,20 +767,29 @@ class _ShelfState extends ConsumerState<_Shelf> {
                 child: Stack(
                   children: [
                     Listener(
-                      // A vertical wheel over a horizontal shelf should scroll
-                      // the shelf sideways; without this the wheel does nothing.
+                      // Plain vertical wheel belongs to the page. On desktop
+                      // mice, Shift + wheel is the explicit way to scroll a
+                      // shelf sideways (trackpads already send horizontal dx
+                      // natively); claim the signal so the page does not also
+                      // scroll vertically.
                       onPointerSignal: (event) {
-                        if (event is PointerScrollEvent &&
-                            _scroll.hasClients) {
-                          final delta = event.scrollDelta.dy != 0
-                              ? event.scrollDelta.dy
-                              : event.scrollDelta.dx;
-                          if (delta == 0) return;
-                          final pos = _scroll.position;
-                          final target = (pos.pixels + delta)
-                              .clamp(0.0, pos.maxScrollExtent);
-                          if (target != pos.pixels) _scroll.jumpTo(target);
+                        if (event is! PointerScrollEvent ||
+                            !HardwareKeyboard.instance.isShiftPressed ||
+                            event.scrollDelta.dy == 0) {
+                          return;
                         }
+                        GestureBinding.instance.pointerSignalResolver.register(
+                          event,
+                          (resolved) {
+                            if (!mounted || !_scroll.hasClients) return;
+                            final delta =
+                                (resolved as PointerScrollEvent).scrollDelta.dy;
+                            final pos = _scroll.position;
+                            final target = (pos.pixels + delta)
+                                .clamp(0.0, pos.maxScrollExtent);
+                            if (target != pos.pixels) _scroll.jumpTo(target);
+                          },
+                        );
                       },
                       child: ListView.separated(
                         controller: _scroll,

@@ -1,6 +1,6 @@
 # MeowFlix · 开发与运行指南（HANDOFF）
 
-> 更新于 2026-12-19 · MiniMax Code
+> 更新于 2026-12-19（晚）· Claude Code（Trakt 真实联调、UI/媒体库修复、vNext 设计稿）
 
 ## 环境要求
 
@@ -99,6 +99,138 @@ scripts/build-shared.sh      # FFI 共享库 + 头文件
 - 元数据与图片：`POST /api/local/item/metadata`、`GET /api/local/item/{id}/images`、`POST /api/local/item/images`、`DELETE /api/local/item/{id}`。
 - Emby 浏览：`GET /api/library/home`、`/api/library/genres`、`/api/library/continue`、`/api/library/items`、`/api/library/item/{id}`、`/api/library/episodes/{series}`、`/api/library/persons`、`POST /api/library/favorite`、`POST /api/library/watched`。
 
+## Trakt 双向同步（2026-12-19，分支 `feat/trakt-two-way-sync`）
+
+### 架构速览
+
+- 引擎：`internal/traktsync`（`merge.go` 纯合并/策略、`engine.go` 拉取-合并-应用-推送与首次预览/冲突裁决、`backfill.go` 剧集补齐、`settings.go` 设置、`remote.go` 适配 `internal/trakt` 客户端）。daemon 侧调度与生命周期在 `internal/daemon/traktsync.go`，PKCE 授权在 `internal/daemon/trakt_auth.go`。
+- Trakt 客户端：`internal/trakt/trakt.go`（API base `https://api.trakt.tv`、OAuth base `https://auth.trakt.tv`，自动 token refresh）与 `api_ext.go`（`LastActivities`、`HistorySince`、`Playback`、`DeletePlayback`、`SetRatings`、`RemoveRatings`）。
+- 本地变更捕获：`LocalWatched`、`EditLocalItem`（`user_rating`）、`saveLocalProgress`、`LocalClearProgress` 仅在 `syncOwnsWrites = trakt.sync.enabled && trakt_sync_meta.first_sync_done == "1"` 时写 `trakt_outbox`；首次确认前（或关闭/重置后）保留旧实时 scrobble / 直接已看推送且不写 outbox。确认后旧 `startTraktScrobble` / `traktPushWatched` 直接返回；断开、换凭据、账号重置（`first_sync_done=0`）恢复旧行为（若仍连接）。
+- `LocalWatched(false)`（含剧集展开）与剧集补齐 `local`/`sync` 会删除对应实体的 pending `progress` outbox；`saveLocalProgress` 仅在进度从 `watched=false` 跨到 `>=95%` 时入队 `watched.set`、在入队成功时删除 pending `progress` 并触发同步，重复 `>=95%` tick 不再刷新 `watched_at` 或重复入队。
+
+### 设置键（SQLite `settings` 表，`trakt.sync.*` 共 7 个）
+
+| 键 | 取值 | 默认 |
+|---|---|---|
+| `trakt.sync.enabled` | `true` / `false` | `true`（连接 Trakt 后） |
+| `trakt.sync.interval_minutes` | `0`（仅手动）/ `5` / `15` / `30` / `60` | `15` |
+| `trakt.sync.progress_policy` | `farthest` / `latest` / `local` / `remote` / `ask` | `farthest` |
+| `trakt.sync.watched_policy` | `watched_wins` / `latest` / `local` / `remote` / `ask` | `watched_wins` |
+| `trakt.sync.rating_policy` | `latest` / `local` / `remote` / `ask` | `latest` |
+| `trakt.sync.allow_reset` | `true` / `false`（显式重置是否允许降低远端进度） | `true` |
+| `trakt.sync.series_backfill` | `ask` / `off` / `local` / `sync` | `ask` |
+| `trakt.sync.realtime_status` | `true` / `false`（双向同步时用 Trakt Check-in 显示正在观看） | `true` |
+
+其它相关 settings 键：`trakt.client_id`（空 = 内置应用）、`trakt.client_secret`（可选、旧应用）、`trakt.access_token` / `trakt.refresh_token` / `trakt.expires_at`、`trakt.account_id`（用于账号身份/换绑检测，token 刷新不重置同步状态）。HTTP `GET/PUT /api/trakt/sync` 使用 `traktsync.Settings` JSON：`enabled`、`interval_minutes`、`progress_policy`、`watched_policy`、`rating_policy`、`allow_reset`、`series_backfill`、`realtime_status`（不是 `trakt.sync.*` 字面键）。
+
+实时观看状态（Check-in）：
+- 双向同步确认后、`trakt.sync.realtime_status=true` 时，本机播放首个进度回调发送 `POST /checkin`，只设置 Trakt「正在观看」，不携带进度、不写 `/sync/playback`、不写 history/rating、不写 outbox/baseline；`DELETE /checkin` 取消。未开启开关/未确认同步时回落旧实时 scrobble。
+- 停止/退出/切集/本机达到 95% 时取消本次 Check-in；只删除本次成功创建的 Check-in，`POST /checkin` 返回 409（其他设备/手动 Check-in 已存在）时静默跳过，不删除别人的 Check-in。
+- 播放停止回调保存最终进度后，经 outbox 触发一次立即同步（取消 Check-in 完成后，绕过 4 秒防抖/定时周期，仍走单飞/退避/合并策略）；不足 1% 的进度仍按 Trakt 下限跳过。
+- 重看看完（已看状态再次达到 95%）会删除 pending progress outbox，并在存在远端进度时入队 `progress.clear` 后触发同步，保持已看不变。
+- Check-in 在影片时长走完后可能被 Trakt 自动标记已看；本机在停止/95% 时取消以减少冲突，残留冲突按现有已看同步策略自动合并（默认 `watched_wins`），设置页开关下方有说明文案。分集 Check-in 的 `show.tmdb + episode.season/number` 请求体在真实账号联调中已调用并触发 Trakt 的 elapsed playback（见文末联调记录）；完整 Probe 4 清单仍待复核。
+- Trakt 在 `DELETE /checkin` 时会按 elapsed time 自动保存（或覆盖）一条 paused playback 进度，可能与本机实际进度不同；daemon 对成功 Check-in 的实体记录 echo 抑制，同步引擎在该 Check-in 活跃期间及停止后的下一轮成功同步前忽略远端 playback 进度变化（仅同步 TraktID 用于清理），停止时以本机最终进度覆盖或清理（不足 1%/达到 95% 时入队 `progress.clear`），不再产生冲突记录；成功同步后清除抑制。实时状态开启时播放中的非最终进度 tick 只写本地，停止时 final 保存才入队一次进度。
+
+### HTTP 路由
+
+认证：
+- `POST /api/trakt/auth/start`（需 session）→ `{url, redirect_uri}`，用系统浏览器打开；等待回调期间 `trakt` 事件推送状态。
+- `GET /oauth/trakt/callback?code=&state=`（无需 session，public；仍受 loopback Host 约束）→ 成功/失败 HTML 页。
+- `GET /api/trakt/status` → `configured/connected/builtin_available/using_builtin/redirect_uri/...` 与 `sync` 摘要（`enabled/syncing/last_sync_at/last_error/pending/pending_conflicts/backfill_candidates/needs_initial_sync/first_sync_done/backfill_skipped/next_retry_at`）。
+- `POST /api/trakt/settings`（原有）、`POST /api/trakt/device` / `POST /api/trakt/device/poll`（旧设备码兼容保留，UI 不再以它为主）、`POST /api/trakt/disconnect`（清 token + 清同步元数据）。
+
+同步：
+- `GET /api/trakt/sync` / `PUT /api/trakt/sync`
+- `POST /api/trakt/sync/run`（立即同步；在飞时排队一次，返回最终 `TraktStatus`）
+- `GET /api/trakt/sync/preview`、`POST /api/trakt/sync/confirm`
+- `GET /api/trakt/sync/conflicts`（`{"conflicts":[...]}`）、`POST /api/trakt/sync/conflicts/{id}/resolve`（`{"choice":"local|remote|farthest|latest"}`）
+- `GET /api/trakt/sync/backfill`（`{"candidates":[...]}`）、`POST /api/trakt/sync/backfill/{library}/{series}/resolve`（`{"choice":"local|sync|dismiss"}`；`series` 为 URL 路径段，Flutter 用 `Uri.encodeComponent`）
+- 常见错误码映射：`ErrInitialSyncPending` → 409 `initial_sync_pending`；`ErrBackoff` → 503 `sync_backoff`；`ErrConflictStale` → 409 `conflict_stale`；参数非法 400；run/preview/confirm 上游错误 502；冲突/补齐读写不可用 503；设置保存失败 422。
+- 个人评分：`POST /api/local/item/metadata` 接受可由选字段 `user_rating`（`0` 清除、`1..10` 设置、缺失/`null` 不改），不覆盖 TMDB `rating`；本地条目 JSON 带 `user_rating`。
+- 本地清进度：`POST /api/local/clear-progress`（body `{"id":<itemID>}`，`Backend.LocalClearProgress`）只清 `position`/`duration`、保留 `watched`/`watched_at`；`syncOwnsWrites` 为真时入队 `progress.clear` 并触发同步（引擎推送 `DELETE /sync/playback/{id}`，不清已看、不调 `RemoveHistory`）。无效/缺少 id 返回 400，后端错误 502。Flutter 卡片「从继续观看移除」改走该接口；`LocalWatched(false)` 仍是取消已看。
+
+### 数据表（SQLite schema v17，`pkg/scrape/store.go` / `sync_store.go`）
+
+- `play_history` 新增 `watched INTEGER NOT NULL DEFAULT 0`、`watched_at INTEGER NOT NULL DEFAULT 0`；迁移把 `position >= duration * 0.95` 的旧行置 `watched=1, watched_at=updated_at, position=0`，其余 `watched=0`。迁移仅在旧 `PRAGMA user_version < 17`（或首次新增列）时执行一次；v17 后续 Open 不再重写（保留远端同步写入的 `watched=0, position>=95%` 记录）。`SetItemWatched` / `SetSeriesWatched` 写 `watched` 并清进度；`SetProgress` 不改已看条目的 `watched`/`watched_at`（重复 ≥95% 保存幂等，仅未看→已看时写 `watched_at`）；`SetSyncedProgress` 只写进度的 position/duration/watched 不强制已看（远端 playback 不误标已看）；`ClearProgress` 只清 position/duration，保留 watched 行（`watched=0` 时删行）。
+- 新增 `item_user_ratings(item_id PK, rating 1..10, updated_at)`：个人评分；历史 `items.rating` 不迁移为个人评分。
+- 新增 `trakt_sync_meta(key, value)`：`first_sync_done`、`last_activities`、`last_sync_at`、`last_error`、`backoff_failures`、`next_retry_at` 等游标/状态（账号 ID 在 `settings.trakt.account_id`）。
+- 新增 `trakt_sync_items`：每个 `entity`（`movie:<tmdb>` / `episode:<show_tmdb>:<season>:<episode>`）的 baseline（含 `base_watched_at`）、远端快照（watched/progress/rating 与时间）、`local_only_watched`。
+- 新增 `trakt_outbox`：`(entity, field)` 唯一，field 为 `watched` / `progress` / `rating`，op 为 `set` / `clear` / `reset_progress`，只保留最新值。
+- 新增 `trakt_conflicts`：自动裁决记录与 `resolution=pending` 的待确认冲突；同一 `(entity, field)` 的新合并结论会把旧 pending 标为 `resolution=superseded`（不再计入待确认、不可再 resolve，`ListConflicts` 仍可显示）。
+- 新增 `trakt_series_backfill`：`(library_id, series_key)` 的补齐水位与 `state`（`pending` / `dismissed` / `done_local` / `done_sync`）。
+- `trakt.account_id` 继续存于 `settings` 表而非 `trakt_sync_meta`（按任务 3 裁定）。
+
+### 排障
+
+- **429 / 限流与退避**：`APIError` 携带 `Retry-After`（秒数或 HTTP 日期）；引擎失败后按 `1m / 5m / 15m / 30m / 1h` 退避，若错误带 `Retry-After` 则取其值；退避期间 `RunOnce` 立即返回 `ErrBackoff`，HTTP `POST /api/trakt/sync/run` 返回 503 `sync_backoff`，设置页显示最后错误/下次重试时间。成功一轮后清空退避计数。取消轮次（断开/重连/关闭）不写 `last_error` 也不计退避。
+- **token refresh**：OAuth 请求走 `https://auth.trakt.tv/oauth/token`（refresh 也带固定 `redirect_uri=https://auth.meowflix.easytidy.net/oauth/trakt/callback`，仅当本地存有 `client_secret` 时附带）；Trakt refresh token 单次有效，客户端保存轮换后的新 `refresh_token`。401 触发一次 refresh；若 refresh 失败则状态需要重新授权/重连，同步轮次报错并暂停。token 刷新不算换账号，保留 baseline。
+- **首次预览**：连接 Trakt 后 `first_sync_done=false` / `needs_initial_sync=true` 时，调度器不会启动/不执行实际同步，手动轮次返回 `ErrInitialSyncPending`（HTTP 409 `initial_sync_pending`），不会写入同步数据；未确认期间旧实时 scrobble / 直接已看推送继续生效且本地 hooks 不入队。设置页先 `GET /api/trakt/sync/preview` 展示计数，用户确认后 `PUT /api/trakt/sync`（如需启用）并 `POST /api/trakt/sync/confirm` 才执行首次合并（已看取并集、进度按策略、评分按 latest，只推本地有而远端无的字段，不删 Trakt 历史）并写 `first_sync_done=1`，随后 `configureTraktSync` 启动调度器。Flutter 首次预览从关闭状态点击开启触发时，取消弹窗会显式 `PUT /api/trakt/sync` 写回 `enabled=false`。断开、更换凭据或授权回调发现账号变化会清空同步元数据并重新要求预览。
+- **PKCE 回调与换绑**：`POST /api/trakt/auth/start` 生成 43 字符 verifier 与随机 nonce，`state=base64url(JSON{"n":nonce,"h":loopbackHost,"p":uiPort})`，pending 在 daemon 内存中 TTL 10 分钟、单次使用；浏览器授权后 Trakt 回调固定地址 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`，Worker 校验 `h ∈ {127.0.0.1, localhost, ::1}` 且 `p` 为 1–65535（缺失即拒绝）后 302 到 `http://<h>:<p>/oauth/trakt/callback?code=&state=`。若 `ui.listen` 不是回环地址，`auth/start` 会报错（Worker 只允许回环）。回调失败页显示脱敏错误（HTML 转义），详细错误看 daemon 日志。state 过期/不匹配/重放会失败，重新点「连接 Trakt」即可。回调取到新账号 ID 后与已存 `trakt.account_id` 比较：不同则先重置全部同步状态并置 `first_sync_done=0` 再写入新 ID（同账号重连保留同步状态），随后 `reconnectTraktSync`。
+- **冲突陈旧**：`ask` pending 冲突在本地再次变更后，旧记录标 `superseded`；`ResolveConflict` 必须找到与记录 `local_value`/`local_at` 完全匹配的当前 outbox，否则返回 `ErrConflictStale`（409 `conflict_stale`），不写远端/本地/baseline。
+- **播放活动字段**：`last_activities` 的播放时间戳按 Trakt v2 的 `paused_at` 解析（兼容旧 `playback_at`），`diffActivities` 使用 `PlaybackAt` 判断是否拉取 `/sync/playback`。
+- **同步无反应**：确认已连接 Trakt、本地库已启用、`trakt.sync.enabled=true` 且 `first_sync_done=1`（首次预览已确认）；间隔为 `0` 时只有手动/本地变更（停止/暂停/已看/评分/补齐「标记并同步」后约 4 秒防抖）触发；`needs_initial_sync=true` 时需先确认首次预览（否则返回 409 `initial_sync_pending`）；处于退避中时 `next_retry_at` 未到会返回 503 `sync_backoff`。分页在 `syncMaxPages` 上限仍是满页时返回 `history/playback/ratings pagination exceeded` 并让本轮失败，不把截断快照当远端删除。
+- **内置网页同步设置**：`GET /api/trakt/sync` 成功前/失败时表单与「保存/立即同步/确认」按钮保持禁用并提示重试（`#trakt-sync-retry`）；读取失败不会用 HTML/默认占位值覆盖已存设置。
+
+### Trakt Production 应用与 Cloudflare Worker 部署（维护者）
+
+1. **Cloudflare Worker**：源码 `deploy/cloudflare/trakt-oauth-worker.js`，说明见 `deploy/cloudflare/README.md`。`deploy/cloudflare/wrangler.toml` 已入库（`name = "meowflix-trakt-oauth"`、`main = "trakt-oauth-worker.js"`、`compatibility_date = "2026-12-19"`、`routes = [{ pattern = "auth.meowflix.easytidy.net", custom_domain = true }]`），在本机联网代理环境执行 `wrangler deploy`；或在 Dashboard 粘贴 Worker 代码后添加 Custom Domain `auth.meowflix.easytidy.net`。Worker 绑定整域名，对 `/oauth/trakt/callback` 以外路径返回 400 错误页；不需要 KV/D1/环境变量/Secret；`meowflix.easytidy.net` 主域可另作官网。
+2. **Trakt Production 应用**：在 Trakt 创建应用 `MeowFlix`，Redirect URI 填 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`，Allowed origins 留空；提交 Production access 申请。审核通过后把 **Production Client ID** 配到 GitHub 仓库变量 `TRAKT_CLIENT_ID`（`.github/workflows/release.yml` 的 Go 构建通过 `-X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=$TRAKT_CLIENT_ID` 注入；`scripts/build.sh`、`scripts/dev.sh` 也读取环境变量 `TRAKT_CLIENT_ID`）。本地开发联调可设 `TRAKT_CLIENT_ID=<Development Client ID>` 再构建；**不要把 Client ID/Secret 写进仓库或文档**。
+3. 使用自定义 Client ID 的高级用户：在自己 Trakt 应用的 Redirect URIs 登记同一地址 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`，在设置页切到「自定义 Client ID」填写即可（PKCE 不需要 Client Secret；旧应用可填 Secret）。
+
+### 手动验证命令与冒烟清单
+
+本地自动检查：
+
+```bash
+go build ./... && GOOS=linux GOARCH=amd64 go build ./... && go vet -unsafeptr=false ./...
+go test -count=1 ./...
+cd app && flutter analyze && flutter test
+node --check internal/ui/web/app.js internal/ui/web/i18n.js
+node --test deploy/cloudflare/worker.test.mjs
+node --check deploy/cloudflare/trakt-oauth-worker.js
+# 真实 Trakt 只读探针（需授权后的 access token；写探针另需 TRAKT_LIVE_WRITE=1 与一次性测试电影 TMDB）
+TRAKT_CLIENT_ID=<id> TRAKT_ACCESS_TOKEN=<token> go test ./internal/trakt -tags traktlive -run TestLiveProbe -v
+```
+
+真实环境冒烟（按 `task-12-brief.md` 步骤 2，**部分执行（2026-12-19 晚）**；Cloudflare Worker 已部署 + 本地 Development Client ID 注入已联调）：
+
+已执行/验证：
+- Cloudflare Worker 部署到 `auth.meowflix.easytidy.net`（custom domain，最新版本 `aa237c02-e6f7-4480-90be-7ca3dfac74cd`）；失败页/成功页已美化（Worker 6 项测试通过，含错误页/空参数隐藏）。
+- Development Client ID（本地 ldflags 注入，不写入仓库）经 PKCE 授权成功；首次遇到 `invalid_grant: this user is not allowed to sign in to this client`，确认是 Development 应用允许名单限制（需把授权账号加入允许列表），非代码/Worker 问题。
+- 首次同步/增量进度同步/已看、手动同步在开发实例跑通；联调发现并修复：<1% 进度被 Trakt `422 progress_too_low` 拒绝、进度舍入伪冲突、Check-in 删除时 Trakt 写入 elapsed playback 导致冲突、Check-in echo 处理。
+- Check-in 实时观看、停止时取消 + 立即同步一次最终进度、播放中仅本地进度；真实账号下有 movie/episode Check-in 调用与 Trakt 状态变化记录。
+- 本地回归：`go test -count=1 ./...` 全绿；`flutter analyze` 无问题；`flutter test` 244 项通过。
+
+仍未逐项确认（不要写成通过）：
+- 内置 Production Client ID + Trakt Production 应用审核/注入 + release 构建（当前只有 Development Client ID 本地注入）；
+- 双设备/断点进度合并（A 5 分钟 vs C 10 分钟两种顺序）、`latest/local/remote/ask` 抽查；重看并存（本地回归覆盖）、剧集补齐三种操作、断开清空/重连预览、关闭双向同步恢复旧实时 scrobble、429 退避（真实服务或注入）、token refresh、`go test ./internal/trakt -tags traktlive -run TestLiveProbe -v` 回填规格 §14。
+
 ## 踩坑补充
 
 - `git fetch` 一次带多个 refspec 时，只要有一个 ref 不存在，整条命令就中止且不更新任何远程跟踪引用；判断远端状态前先看 fetch 是否报错。
+
+## 2026-12-19（晚）追加修复、联调与 vNext 设计
+
+### Trakt 真实联调与授权 UI
+- Cloudflare Worker：源码与 `wrangler.toml` 在 `deploy/cloudflare/`；已部署 `auth.meowflix.easytidy.net`。Worker 失败页改为卡片/深色模式/中文原因提示/折叠技术详情/CSP（提交 `eaa8954`，`worker.test.mjs` 6 项）；本地 daemon `/oauth/trakt/callback` 成功/失败页同步美化并加 CSP（`0e760b8`）。部署/操作网络用了本机代理 `127.0.0.1:10808`：`HTTPS_PROXY=... wrangler deploy`。
+- Development Client ID 只通过本地构建 `-ldflags -X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=...` 注入；仓库/文档不含真实值。Trakt Development 应用只允许所有者 + 被邀请账号；`this user is not allowed to sign in to this client` 需在 Trakt 应用允许名单中处理。
+- 真实 API 行为发现与修复：
+  - `POST /scrobble/pause` 对 <1% 进度返回 `422 progress_too_low`：同步引擎跳过（远端有更高进度时入队 clear），`trakt.Client.Scrobble` 下限 clamp 到 1%（`0e760b8`）。
+  - 本地 pos/dur 浮点尾数与 Trakt 舍入不同会造成伪冲突：进度比较加入 0.005% 容差；冲突记录实体键/进度/同值文案美化（`36887b3`）。
+  - 实时观看 Check-in：`trakt.sync.realtime_status`（默认 true）→ `POST /checkin`，停止/95%/切集/关闭取消；409 不删其他设备 Check-in；设置页 Flutter/Web 开关与提示（`72b3b3f`）。
+  - Trakt 在 `DELETE /checkin` 时把 elapsed time 存为 paused playback，可能与本地实际进度不同：daemon 记录成功 Check-in 实体的 echo 抑制，同步引擎在活跃及停止后首轮成功同步前忽略远端 playback 进度（仅更新 TraktID 用于清理）；停止时本机最终进度覆盖；<1%/95% 时入队 `progress.clear`；重看完成清 pending progress 与远端 playback（修复此前审查 parked 回归）；实时状态开启时播放中进度仅本地、停止时立即同步一次（`72b3b3f`、`168690b`）。
+- 本地回归：`go test -count=1 ./...` 全绿；`flutter test` 244 项通过；Worker 6/6；`node scripts/test-trakt-sync-web.mjs` 通过。
+
+### 本地库 / UI 修复
+- 扫描后页面自动刷新：grid 记录库版本并在重新挂载时刷新；详情/总数/筛选/搜索/首页跟随 revision 或 autoDispose（`73814a9`；main 上也已有）。
+- NFO 复用条目缺海报/背景图：新增 `BackfillArtwork`（只填空字段），扫描/启动补全并 `publishLibrary`；开发库补齐 32 项、20 部 NFO 剧集 0→全部海报（`7637ab1`）。
+- 首页货架与设置页一致：`configDoc` 把旧 `genre_shelves/genre_rows` 解析为显式 shelves；本地首页与 `/api/local/shelves` 共用 `buildLocalShelves`（含去重计数/自动选取类型）；设置页显示货架总数、首页合集单位「个」（`d374a7f`）。
+- 类型名统一：新增 `pkg/scrape/genres.go`，按 TMDB 语言规范化 `Action/动作` 等别名并合并计数；扫描/识别写入时规范化，启动迁移旧行（不改 `updated_at`）；配置/导航类型名同步规范化（`accb358`）。
+- 首页横向货架滚轮：普通纵向滚轮只滚页面；`Shift+滚轮` 用 `PointerSignalResolver` 独占横滚货架；触控板横向原生（`0e66f93`）。
+- 详情页剧集交互：右侧播放图标改为真实 `LumenIconButton`（tooltip 播放/继续观看）；行主体点击进入 `/item/{episodeId}` 单集详情，播放按钮单独播放；单集详情新增「更多来自 第N季」横向卡片列（箭头、Shift+滚轮、点击进详情、hover 播放），剧集行缩略图 hover 增加播放按钮（`0fed36d`、`dd6ddca`、`6c55ad8`）。
+- 详情页数据：`MediaItem` 解析 `series_id/series_name`（本地/Emby 源），新增 `seasonEpisodesProvider` 获取同季剧集并过滤当前集。
+
+### vNext 设计稿（待评审，尚未实现）
+- `docs/superpowers/specs/2026-12-19-builtin-player-subtitles-design.md`：media_kit/libmpv 内置播放器、PlaybackSession API、OSD/队列/快捷键、字幕轨/在线字幕/样式/偏移、HDR 限制与后续路线。
+- `docs/superpowers/specs/2026-12-19-media-sources-library-depth-design.md`：统一 MediaSource、SMB/WebDAV/OpenList/rclone、Stream Bridge、媒体库深度（Extras/Editions/人物页/Next Up/缺集）、STRM 支持、OpenList 授权分层与网盘挂载调研结论。
+- 最新设计提交：`754853a`。开发实例 `dist/local` 运行当前分支构建的 daemon/UI；`ui-v0.0.0-local` 与 `dist/local/meowflix.exe` 已更新（本地开发 Client ID 注入），正式安装版未触碰。

@@ -1,0 +1,8 @@
+name = "meowflix-trakt-oauth"
+main = "trakt-oauth-worker.js"
+compatibility_date = "2026-12-19"
+workers_dev = false
+
+routes = [
+  { pattern = "auth.meowflix.easytidy.net", custom_domain = true },
+]

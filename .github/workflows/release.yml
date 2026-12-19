@@ -167,6 +167,10 @@ jobs:
           CGO_ENABLED: "0"
           VERSION: ${{ github.ref_name }}
           UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+          # Public Client ID of the bundled MeowFlix Trakt application (never a
+          # secret). When the variable is empty the build has no built-in app;
+          # users can still enter their own Client ID in settings.
+          TRAKT_CLIENT_ID: ${{ vars.TRAKT_CLIENT_ID }}
         run: |
           # Reuse the one build script so release builds carry the same flags
           # as local ones (notably -H=windowsgui for the console-less daemon).

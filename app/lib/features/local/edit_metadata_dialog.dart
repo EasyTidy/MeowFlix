@@ -49,6 +49,7 @@ class _EditMetadataDialogState extends ConsumerState<_EditMetadataDialog> {
   late final TextEditingController _endYear;
   late final TextEditingController _status;
   late final TextEditingController _rating;
+  late final TextEditingController _userRating;
   late final TextEditingController _runtime;
   late final TextEditingController _certification;
   late final TextEditingController _overview;
@@ -69,6 +70,9 @@ class _EditMetadataDialogState extends ConsumerState<_EditMetadataDialog> {
     _endYear = TextEditingController(text: item.endYear?.toString() ?? '');
     _status = TextEditingController(text: item.status ?? '');
     _rating = TextEditingController(text: item.rating?.toString() ?? '');
+    _userRating = TextEditingController(
+      text: item.userRating > 0 ? '${item.userRating}' : '',
+    );
     _runtime = TextEditingController(
       text: item.runtimeMinutes?.toString() ?? '',
     );
@@ -97,6 +101,7 @@ class _EditMetadataDialogState extends ConsumerState<_EditMetadataDialog> {
       _endYear,
       _status,
       _rating,
+      _userRating,
       _runtime,
       _certification,
       _overview,
@@ -159,8 +164,13 @@ class _EditMetadataDialogState extends ConsumerState<_EditMetadataDialog> {
     final year = _parseInt(_year.text);
     final endYear = _parseInt(_endYear.text);
     final rating = _parseDouble(_rating.text);
+    final userRating = _parseInt(_userRating.text);
     final runtime = _parseInt(_runtime.text);
     final tmdbId = _parseInt(_tmdbId.text);
+    if (userRating == null || userRating < 0 || userRating > 10) {
+      setState(() => _error = i18n.t('editMetadata.invalidUserRating'));
+      return;
+    }
     if (year == null ||
         endYear == null ||
         rating == null ||
@@ -199,6 +209,7 @@ class _EditMetadataDialogState extends ConsumerState<_EditMetadataDialog> {
               'end_year': endYear,
               'status': _status.text.trim(),
               'rating': rating,
+              'user_rating': userRating,
               'runtime': runtime,
               'certification': _certification.text.trim(),
               'overview': _overview.text.trim(),
@@ -281,7 +292,22 @@ class _EditMetadataDialogState extends ConsumerState<_EditMetadataDialog> {
                       label: i18n.t('editMetadata.rating'),
                       child: SizedBox(
                         width: 160,
-                        child: LumenTextField(controller: _rating),
+                        child: LumenTextField(
+                          key: const ValueKey('edit-metadata-rating'),
+                          controller: _rating,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: LumenSpace.lg),
+                    _Field(
+                      label: i18n.t('editMetadata.userRating'),
+                      child: SizedBox(
+                        width: 160,
+                        child: LumenTextField(
+                          key: const ValueKey('edit-metadata-user-rating'),
+                          controller: _userRating,
+                          hint: i18n.t('editMetadata.userRatingHint'),
+                        ),
                       ),
                     ),
                     const SizedBox(height: LumenSpace.lg),

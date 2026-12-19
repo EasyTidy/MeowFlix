@@ -35,6 +35,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
+	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
@@ -207,6 +208,9 @@ type Backend interface {
 	// LocalWatched marks a local item (series = all episodes) played or
 	// unplayed.
 	LocalWatched(itemID int64, watched bool) error
+	// LocalClearProgress forgets local playback progress without changing the
+	// watched flag or history.
+	LocalClearProgress(itemID int64) error
 	// LocalFavorite sets the favorite flag of a local item.
 	LocalFavorite(itemID int64, favorite bool) error
 	// DeleteLocalItem removes an item from the local index without deleting
@@ -223,7 +227,19 @@ type Backend interface {
 	TraktSaveSettings(clientID, clientSecret string) error
 	TraktStartDevice() (*TraktDevice, error)
 	TraktPollDevice(deviceCode string) (TraktPoll, error)
+	TraktStartAuth() (*TraktAuthStart, error)
+	TraktCompleteAuth(ctx context.Context, code, state string) error
 	TraktDisconnect() error
+	// Two-way Trakt sync settings, status and conflict/backfill actions.
+	TraktSyncSettings() traktsync.Settings
+	SaveTraktSyncSettings(traktsync.Settings) error
+	TraktSyncRun() error
+	TraktSyncPreview(ctx context.Context) (*traktsync.Preview, error)
+	TraktConfirmInitialSync(ctx context.Context) error
+	TraktSyncConflicts() ([]traktsync.Conflict, error)
+	ResolveTraktSyncConflict(id int64, choice string) error
+	TraktBackfillCandidates() ([]traktsync.BackfillCandidate, error)
+	ResolveTraktBackfill(libraryID int64, seriesKey, choice string) error
 	// Agent read side (see internal/ui/agent.go).
 	TraktHistory(ctx context.Context, page, limit int, fresh bool) ([]trakt.HistoryItem, error)
 	TraktRatings(ctx context.Context, page, limit int, fresh bool) ([]trakt.RatingItem, error)
@@ -456,7 +472,7 @@ func (h *handler) recoverer(next http.Handler) http.Handler {
 // "/icons/%2e%2e/app.js" is not treated as a public icon.
 func public(p string) bool {
 	p = cleanPath(p)
-	return p == "/login" || p == "/api/launch" || p == "/api/session" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/") ||
+	return p == "/login" || p == "/api/launch" || p == "/api/session" || p == "/oauth/trakt/callback" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/") ||
 		strings.HasPrefix(p, "/open-settings/")
 }
 
@@ -780,13 +796,56 @@ func (h *handler) configDoc() configDoc {
 	switch {
 	case err == nil:
 		doc.Config, doc.Exists = cfg, true
+		// Show the resolved home-shelf list (including auto-picked legacy
+		// genre rows) so the settings page edits exactly what the home page
+		// renders. The file is untouched until the user saves the form.
+		copied := *cfg
+		var genres []string
+		if st := h.b.LocalLibrary(); st != nil {
+			genres, _ = st.Genres(0)
+		}
+		copied.Library.Shelves = cfg.Library.ResolvedShelves(genres)
+		h.normalizeConfigGenres(&copied)
+		doc.Config = &copied
 	case errors.Is(err, os.ErrNotExist):
+		copied := *doc.Config
+		var genres []string
+		if st := h.b.LocalLibrary(); st != nil {
+			genres, _ = st.Genres(0)
+		}
+		copied.Library.Shelves = copied.Library.ResolvedShelves(genres)
+		h.normalizeConfigGenres(&copied)
+		doc.Config = &copied
 	default:
 		doc.Exists = true
 		doc.ParseError = err.Error()
 	}
 	doc.Revision = configRevision(h.b.ConfigPath())
 	return doc
+}
+
+// normalizeConfigGenres canonicalizes shelf/nav genre names in a config
+// snapshot to the configured metadata language so the settings page shows
+// the same names as the home shelves and filters.
+func (h *handler) normalizeConfigGenres(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	lang := ""
+	if p, ok := h.b.(interface{ GenreLanguage() string }); ok {
+		lang = p.GenreLanguage()
+	}
+	if lang == "" {
+		return
+	}
+	cfg.Library.GenreRows = scrape.NormalizeGenreNames(cfg.Library.GenreRows, lang)
+	cfg.Library.NavGenres = scrape.NormalizeGenreNames(cfg.Library.NavGenres, lang)
+	cfg.Nav.Genres = scrape.NormalizeGenreNames(cfg.Nav.Genres, lang)
+	for i := range cfg.Library.Shelves {
+		if cfg.Library.Shelves[i].Genre != "" {
+			cfg.Library.Shelves[i].Genre = scrape.NormalizeGenreName(cfg.Library.Shelves[i].Genre, lang)
+		}
+	}
 }
 
 func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {

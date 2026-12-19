@@ -27,7 +27,7 @@ var enMessages = map[Key]string{
 	KeyTrayUpdateInstalled:    " · Update installed, restarting when idle",
 	KeyTrayUpdateAvailable:    " · New version %s available",
 	KeyTrayUpToDate:           " · Up to date",
-	KeyTrayOpenSettings:       "Open settings",
+	KeyTrayOpenMain:           "Open main window",
 	KeyTrayInstallUpdate:      "Install new version",
 	KeyTrayInstallVersion:     "Install version %s",
 	KeyTrayCheckUpdate:        "Check for updates",
@@ -129,8 +129,8 @@ var enMessages = map[Key]string{
 	KeyScrapeProxyURLRequired: "proxy address is required",
 	KeyScrapeProxyURLInvalid:  "invalid proxy address: %s",
 
-	KeyTraktMissingCredentials: "fill in the Trakt Client ID and Client Secret",
-	KeyTraktSaveCredentials:    "fill in and save the Trakt Client ID and Client Secret first",
+	KeyTraktMissingCredentials: "fill in a Trakt Client ID (or use the built-in app)",
+	KeyTraktSaveCredentials:    "fill in and save a Trakt Client ID first",
 
 	KeySkipSection:        "Skip intro & outro",
 	KeySkipIntro:          "Skip intro",

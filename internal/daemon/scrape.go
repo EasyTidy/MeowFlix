@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -147,7 +148,8 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		}
 		res, err := engine.Run(ctx, scrape.RunOptions{
 			Root: root, Kind: kind, Matcher: matcher, Exporter: exporter,
-			NoNFOReuse: !d.scrapeConfig().ReuseNFO,
+			NoNFOReuse:    !d.scrapeConfig().ReuseNFO,
+			GenreLanguage: d.scrapeConfig().TMDB.Language,
 			Progress: func(p scrape.Progress) {
 				d.scrapeMu.Lock()
 				d.scrapePhase, d.scrapeTotal, d.scrapeDone = p.Phase, p.Total, p.Done
@@ -192,10 +194,10 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		if warning != "" {
 			// TMDB was unreachable; skip remote backfills so the user sees
 			// the result right away instead of waiting through more timeouts.
-		} else if n, err := scrape.BackfillLogos(ctx, st, matcher, 500); n > 0 {
-			d.log.Info("logo backfill finished", slog.Int("items", n))
+		} else if n, err := scrape.BackfillArtwork(ctx, st, matcher, 500); n > 0 {
+			d.log.Info("artwork backfill finished", slog.Int("items", n))
 		} else if err != nil && ctx.Err() == nil {
-			d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
+			d.log.Warn("artwork backfill stopped", slog.String("err", err.Error()))
 		}
 		if warning == "" {
 			if n, err := scrape.BackfillYears(ctx, st, matcher, 500); n > 0 {
@@ -385,7 +387,9 @@ func imagePaths(list []scrape.Image, current string) []string {
 }
 
 // EditLocalItem saves the user-edited metadata of a local item and publishes
-// the change so open grids and the detail page reload.
+// the change so open grids and the detail page reload. A non-nil UserRating
+// updates the personal rating separately from the TMDB rating and, when it
+// changed, is recorded in the Trakt sync outbox.
 func (d *Daemon) EditLocalItem(itemID int64, meta scrape.ItemMetadata) error {
 	st := d.local.Load()
 	if st == nil {
@@ -394,8 +398,34 @@ func (d *Daemon) EditLocalItem(itemID int64, meta scrape.ItemMetadata) error {
 	if _, err := st.GetItem(itemID); err != nil {
 		return err
 	}
+	oldRating := 0
+	if meta.UserRating != nil {
+		if r := *meta.UserRating; r < 0 || r > 10 {
+			return fmt.Errorf("scrape: user rating %d out of range (0..10)", r)
+		}
+		var err error
+		if oldRating, err = st.UserRating(itemID); err != nil {
+			return err
+		}
+	}
 	if err := st.SetItemMetadata(itemID, meta); err != nil {
 		return err
+	}
+	if meta.UserRating != nil && *meta.UserRating != oldRating {
+		if err := st.SetUserRating(itemID, *meta.UserRating); err != nil {
+			return err
+		}
+		it, err := st.GetItem(itemID)
+		if err != nil {
+			return err
+		}
+		op, value := "clear", 0.0
+		if *meta.UserRating > 0 {
+			op, value = "set", float64(*meta.UserRating)
+		}
+		if _, ok := d.enqueueTraktChange(st, it, "rating", op, value, time.Now().Unix()); ok {
+			d.requestTraktSync()
+		}
 	}
 	d.publishLibrary(itemID)
 	return nil
@@ -733,7 +763,8 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 			Poster: mv.PosterPath, Backdrop: mv.Backdrop, Logo: mv.Logo,
 			CollectionID: collectionID, CollectionName: collectionName,
 			CollectionPoster: collectionPoster, CollectionBackdrop: collectionBackdrop,
-			Rating: mv.Rating, Runtime: mv.Runtime, Genres: scrape.GenreNames(mv.Genres),
+			Rating: mv.Rating, Runtime: mv.Runtime,
+			Genres: scrape.NormalizeGenreNames(scrape.GenreNames(mv.Genres), c.TMDB.Language),
 			People: scrape.PeopleFromCredits(mv.Credits),
 			TMDBID: tmdbID, State: state, Score: 1,
 		}); err != nil {
@@ -744,7 +775,7 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 		it.CollectionChecked = true
 		it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = mv.Title, mv.Overview, mv.PosterPath, mv.Backdrop, mv.Logo
 		it.Year = max(scrape.YearOf(mv.Release), it.Year)
-		it.Rating, it.Runtime, it.Genres, it.People = mv.Rating, mv.Runtime, scrape.GenreNames(mv.Genres), scrape.PeopleFromCredits(mv.Credits)
+		it.Rating, it.Runtime, it.Genres, it.People = mv.Rating, mv.Runtime, scrape.NormalizeGenreNames(scrape.GenreNames(mv.Genres), c.TMDB.Language), scrape.PeopleFromCredits(mv.Credits)
 		it.State, it.TMDBID = state, tmdbID
 		if exporter != nil {
 			exporter.Export(ctx, []*scrape.Item{it}, nil)
@@ -755,7 +786,7 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 		if err != nil {
 			return err
 		}
-		genres := scrape.GenreNames(tv.Genres)
+		genres := scrape.NormalizeGenreNames(scrape.GenreNames(tv.Genres), c.TMDB.Language)
 		if err := st.UpdateMatch(itemID, scrape.MatchUpdate{
 			Title: tv.Name, Year: max(scrape.YearOf(tv.FirstAir), 0), EndYear: max(scrape.YearOf(tv.LastAir), 0),
 			Status: tv.Status, Overview: tv.Overview, Poster: tv.PosterPath, Backdrop: tv.Backdrop, Logo: tv.Logo,

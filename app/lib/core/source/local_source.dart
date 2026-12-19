@@ -235,6 +235,14 @@ class LocalSource implements MediaSource {
   }
 
   @override
+  Future<void> clearProgress(String id) async {
+    await _client.post<void>(
+      'api/local/clear-progress',
+      body: {'id': _requireId(id)},
+    );
+  }
+
+  @override
   Future<void> setFavorite(String id, bool favorite) async {
     await _client.post<void>(
       'api/local/favorite',
@@ -286,6 +294,7 @@ class LocalSource implements MediaSource {
       durationSeconds: (json['duration'] as num?)?.toInt(),
       genres: _strings(json['genres']),
       rating: rating == null || rating <= 0 ? null : rating,
+      userRating: (json['user_rating'] as num?)?.toInt() ?? 0,
       status: json['status'] as String?,
       runtimeMinutes: _minutes(json['runtime_ticks']),
       certification: _nonEmpty(json['certification']),
@@ -295,6 +304,8 @@ class LocalSource implements MediaSource {
       played: json['played'] as bool? ?? false,
       favorite: json['favorite'] as bool? ?? false,
       itemCount: (json['item_count'] as num?)?.toInt(),
+      seriesId: _positive(json['series_id'])?.toString(),
+      seriesName: _nonEmpty(json['series_name']),
     );
   }
 

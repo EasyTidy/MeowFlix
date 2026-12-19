@@ -103,6 +103,9 @@ class _FakeSource implements MediaSource {
   Future<void> setWatched(String id, bool watched) async {}
 
   @override
+  Future<void> clearProgress(String id) async {}
+
+  @override
   Future<void> setFavorite(String id, bool favorite) async {}
 
   @override

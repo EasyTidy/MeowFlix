@@ -31,6 +31,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
+	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 	"github.com/EasyTidy/MeowFlix/internal/tray"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/internal/update"
@@ -161,10 +162,38 @@ type Daemon struct {
 	repairFinished int
 
 	// Trakt integration state.
-	traktMu      sync.Mutex
-	traktErr     string
-	traktCurrent *traktScrobble
-	traktDevice  *trakt.DeviceCode // pending OAuth device challenge
+	traktMu       sync.Mutex
+	traktErr      string
+	traktCurrent  *traktScrobble
+	traktPresence *traktPresence
+	// Entities whose remote playback progress came from our own active/recent
+	// Trakt Check-in. The sync engine ignores their remote progress snapshot
+	// until the next successful round pushes the authoritative local progress.
+	traktPlaybackEcho       map[string]bool
+	traktPlaybackEchoActive string
+	traktDevice             *trakt.DeviceCode // pending OAuth device challenge
+	traktPending            *pendingAuth      // pending PKCE authorization
+	traktAPIBase            string            // test override for the Trakt API base
+	traktAuthBase           string            // test override for the Trakt OAuth base
+	// Auto-backfilled episodes that could not be mapped to Trakt (no TMDB id)
+	// and were only marked locally since the daemon started.
+	backfillSkipped atomic.Int64
+
+	// Two-way Trakt sync scheduler and engine (see internal/daemon/traktsync.go).
+	traktSyncOpsMu         sync.Mutex // serializes configure / reconnect / reset
+	traktSyncMu            sync.Mutex // guards the fields below
+	traktSyncEngine        *traktsync.Engine
+	traktSyncEngineStore   *scrape.Store
+	traktSyncSched         *traktSyncScheduler
+	traktSyncSchedEngine   *traktsync.Engine
+	traktSyncSchedInterval time.Duration
+	// Test seams for the scheduler and engine (nil in production).
+	traktSyncRemote   func(*scrape.Store) traktsync.Remote
+	traktSyncNow      func() time.Time
+	traktSyncTimerFn  func(time.Duration) (<-chan time.Time, func())
+	traktSyncTickerFn func(time.Duration) (<-chan time.Time, func())
+	traktSyncAfterRun func(traktsync.Summary, error)
+	traktSyncDebounce time.Duration // 0 = defaultTraktSyncDebounce
 
 	// Owned by the Run goroutine.
 	cfg        *config.Config                // last valid config (env applied)
@@ -593,6 +622,7 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	if old == nil || !reflect.DeepEqual(old.Library, cfg.Library) {
 		d.libCfg.Store(cfg.Library)
 	}
+	d.configureTraktSync()
 }
 
 func (d *Daemon) configureLog(c config.LogConfig) {
@@ -813,6 +843,7 @@ func (d *Daemon) shutdown() {
 		d.updTimer.Stop()
 		d.updTimer = nil
 	}
+	d.cancelTraktSyncScheduler()
 	d.stopApp()
 	if d.uiSrv != nil {
 		d.uiSrv.Close()
@@ -998,6 +1029,7 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 		c = d.mergeScrapeSettings(st, c)
 		d.imageBase.Store(orDefaultStr(c.TMDB.ImageBase, config.DefaultTMDBImages))
 		d.scrapeCfg.Store(c)
+		d.normalizeStoredGenres(st, c.TMDB.Language)
 		return
 	}
 	if old := d.local.Swap(nil); old != nil {
@@ -1026,12 +1058,36 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 		}
 	})
 	d.log.Info("local library ready", slog.String("db", db))
+	d.normalizeStoredGenres(st, c.TMDB.Language)
 	if c.TMDB.APIKey != "" {
-		d.logoOnce.Do(func() { d.safeGo("logo backfill", func() { d.backfillLogos(st) }) })
+		d.logoOnce.Do(func() { d.safeGo("artwork backfill", func() { d.backfillLogos(st) }) })
 	}
 }
 
-// backfillLogos fills title logos for items indexed before logos were stored.
+// normalizeStoredGenres canonicalizes existing genre names (e.g. English NFO
+// genres vs localized TMDB names) and publishes an update so shelves and
+// filters stop showing the same genre twice.
+func (d *Daemon) normalizeStoredGenres(st *scrape.Store, lang string) {
+	if st == nil {
+		return
+	}
+	if lang == "" {
+		lang = "zh-CN"
+	}
+	n, err := st.NormalizeGenres(lang)
+	if err != nil {
+		d.log.Warn("genre normalization failed", slog.String("err", err.Error()))
+		return
+	}
+	if n > 0 {
+		d.log.Info("normalized stored genres", slog.Int("items", n), slog.String("language", lang))
+		d.publishLibrary()
+	}
+}
+
+// backfillLogos fills missing artwork (posters, backdrops, logos) and other
+// metadata for items indexed before those fields were stored. Any change is
+// published so open pages refresh their images without a manual identify.
 func (d *Daemon) backfillLogos(st *scrape.Store) {
 	m, err := d.newMatcher()
 	if err != nil {
@@ -1039,20 +1095,24 @@ func (d *Daemon) backfillLogos(st *scrape.Store) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	n, err := scrape.BackfillLogos(ctx, st, m, 400)
+	changed := 0
+	n, err := scrape.BackfillArtwork(ctx, st, m, 400)
 	if n > 0 {
-		d.log.Info("logo backfill finished", slog.Int("items", n))
+		changed += n
+		d.log.Info("artwork backfill finished", slog.Int("items", n))
 	}
 	if err != nil && ctx.Err() == nil {
-		d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
+		d.log.Warn("artwork backfill stopped", slog.String("err", err.Error()))
 	}
 	if nc, cerr := scrape.BackfillCertifications(ctx, st, m, 400); nc > 0 {
+		changed += nc
 		d.log.Info("certification backfill finished", slog.Int("items", nc))
 	} else if cerr != nil && ctx.Err() == nil {
 		d.log.Warn("certification backfill stopped", slog.String("err", cerr.Error()))
 	}
 	ny, yerr := scrape.BackfillYears(ctx, st, m, 400)
 	if ny > 0 {
+		changed += ny
 		d.log.Info("year backfill finished", slog.Int("items", ny))
 	}
 	if yerr != nil && ctx.Err() == nil {
@@ -1060,6 +1120,7 @@ func (d *Daemon) backfillLogos(st *scrape.Store) {
 	}
 	np, perr := scrape.BackfillPeople(ctx, st, m, 400)
 	if np > 0 {
+		changed += np
 		d.log.Info("people backfill finished", slog.Int("items", np))
 	}
 	if perr != nil && ctx.Err() == nil {
@@ -1067,10 +1128,14 @@ func (d *Daemon) backfillLogos(st *scrape.Store) {
 	}
 	nc, cerr := scrape.BackfillCollections(ctx, st, m, 400)
 	if nc > 0 {
+		changed += nc
 		d.log.Info("collection backfill finished", slog.Int("items", nc))
 	}
 	if cerr != nil && ctx.Err() == nil {
 		d.log.Warn("collection backfill stopped", slog.String("err", cerr.Error()))
+	}
+	if changed > 0 {
+		d.publishLibrary()
 	}
 }
 
@@ -1276,6 +1341,8 @@ func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
 	}
 	scr := d.startTraktScrobble(st, target, start)
 	d.setScrobble(scr)
+	pres := d.startTraktPresence(st, target)
+	d.setPresence(pres)
 	// Resolve skip markers before playback starts so the intro can be skipped
 	// from the first tick. Failures only disable skipping for this playback.
 	skipCfg := config.SkipConfig{}
@@ -1290,12 +1357,18 @@ func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
 	rcancel()
 	last := time.Now()
 	progressPublished := false
+	// An explicit "play from start" records a reset intent that the first
+	// saved progress below the watched threshold writes as reset_progress.
+	syncState := &progressSyncState{resetPending: first && sess.opts.FromStart}
 	err = a.PlayLocalWithOptions(fmt.Sprint(target.ID), paths, title, start, audio, playOpts, func(pos, dur float64) {
 		if scr != nil {
 			scr.progress(pos, dur)
 		}
+		if pres != nil {
+			pres.progress(pos, dur)
+		}
 		if time.Since(last) >= 3*time.Second || (dur > 0 && pos >= dur-1) {
-			if st.SetProgress(target.ID, pos, dur) == nil {
+			if d.saveLocalProgress(st, target, pos, dur, syncState, false, time.Now()) {
 				last = time.Now()
 				if !progressPublished {
 					progressPublished = true
@@ -1313,11 +1386,18 @@ func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
 		// otherwise lost the last few seconds, and no library event was sent
 		// so the home page kept showing the old continue-watching shelf.
 		if pos > 0 || dur > 0 {
-			_ = st.SetProgress(target.ID, pos, dur)
+			_ = d.saveLocalProgress(st, target, pos, dur, syncState, true, time.Now())
 			progressPublished = true
 		}
 		if progressPublished {
 			d.publishLibrary(target.ID)
+		}
+		// Cancel realtime presence (if any) and push the final progress once
+		// through the sync outbox as soon as the check-in cleanup finishes.
+		if pres != nil {
+			pres.finishAndThen(d.requestTraktSyncNow)
+		} else {
+			d.requestTraktSyncNow()
 		}
 		next := index + 1
 		if next < len(sess.ids) && d.localSessionCurrent(sess) && dur > 0 && pos >= dur*0.9 {
@@ -1416,8 +1496,8 @@ func (d *Daemon) LocalPlaystate(command string, position float64) error {
 	return err
 }
 
-// LocalWatched implements ui.Backend: mark a movie/episode watched (100%
-// progress) or clear its progress; a series marks all its episodes.
+// LocalWatched implements ui.Backend: mark a movie/episode watched (clearing
+// in-progress position) or unwatched; a series marks all its episodes.
 func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 	st := d.local.Load()
 	if st == nil {
@@ -1433,7 +1513,20 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 		err = st.SetItemWatched(itemID, watched)
 	}
 	if err == nil {
-		d.traktPushWatched(st, it, watched)
+		if !watched {
+			// Unwatching must not leave an old rewatch position queued to push
+			// back to Trakt later.
+			d.clearPendingProgressForItem(st, it)
+		}
+		if d.syncOwnsWrites(st) {
+			d.enqueueWatchedChange(st, it, watched, time.Now().Unix())
+			if watched {
+				d.detectBackfillOnWatched(st, itemID)
+			}
+			d.requestTraktSync()
+		} else {
+			d.traktPushWatched(st, it, watched)
+		}
 		if it.Kind == scrape.KindSeries {
 			d.publishLibrary() // all episodes changed
 		} else {
@@ -1441,6 +1534,32 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 		}
 	}
 	return err
+}
+
+// LocalClearProgress implements ui.Backend: forget local playback progress
+// without changing the watched flag or history. When two-way sync owns Trakt
+// writes the clear is queued as progress.clear so the remote playback entry is
+// removed too; watched state is untouched.
+func (d *Daemon) LocalClearProgress(itemID int64) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return err
+	}
+	if err := st.ClearProgress(itemID); err != nil {
+		return err
+	}
+	if d.syncOwnsWrites(st) {
+		now := time.Now().Unix()
+		if _, ok := d.enqueueTraktChange(st, it, "progress", "clear", 0, now); ok {
+			d.requestTraktSync()
+		}
+	}
+	d.publishLibrary(itemID)
+	return nil
 }
 
 // LocalFavorite implements ui.Backend: persist the flag and tell connected
@@ -1483,9 +1602,33 @@ func (d *Daemon) LocalStop() error {
 }
 
 // LocalSettings implements ui.Backend.
+// GenreLanguage reports the configured metadata language used to canonicalize
+// genre names in settings/filters.
+func (d *Daemon) GenreLanguage() string { return d.scrapeConfig().TMDB.Language }
+
+func (d *Daemon) normalizeLibraryGenres(cfg config.LibraryConfig) config.LibraryConfig {
+	lang := d.GenreLanguage()
+	if lang == "" {
+		return cfg
+	}
+	cfg.GenreRows = scrape.NormalizeGenreNames(cfg.GenreRows, lang)
+	cfg.NavGenres = scrape.NormalizeGenreNames(cfg.NavGenres, lang)
+	if len(cfg.Shelves) > 0 {
+		shelves := make([]config.ShelfConfig, len(cfg.Shelves))
+		copy(shelves, cfg.Shelves)
+		for i := range shelves {
+			if shelves[i].Genre != "" {
+				shelves[i].Genre = scrape.NormalizeGenreName(shelves[i].Genre, lang)
+			}
+		}
+		cfg.Shelves = shelves
+	}
+	return cfg
+}
+
 func (d *Daemon) LocalSettings() config.LibraryConfig {
 	if v, ok := d.libCfg.Load().(config.LibraryConfig); ok {
-		return v
+		return d.normalizeLibraryGenres(v)
 	}
 	return config.LibraryConfig{GenreShelves: true}
 }
@@ -1493,7 +1636,11 @@ func (d *Daemon) LocalSettings() config.LibraryConfig {
 // NavSettings implements ui.Backend.
 func (d *Daemon) NavSettings() config.NavConfig {
 	if cfg := d.config(); cfg != nil {
-		return cfg.Nav
+		nav := cfg.Nav
+		if lang := d.GenreLanguage(); lang != "" {
+			nav.Genres = scrape.NormalizeGenreNames(nav.Genres, lang)
+		}
+		return nav
 	}
 	return config.NavConfig{}
 }

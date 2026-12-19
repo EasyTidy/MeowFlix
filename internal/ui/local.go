@@ -51,6 +51,8 @@ type LocalLibrary interface {
 	Certifications(libraryID int64, kind scrape.Kind) ([]string, error)
 	SetItemMetadata(id int64, meta scrape.ItemMetadata) error
 	SetItemImages(id int64, poster, backdrop string) error
+	// UserRating returns the personal rating (1..10) of an item, 0 when unrated.
+	UserRating(itemID int64) (int, error)
 	Settings() (map[string]string, error)
 	SetSettings(map[string]string) error
 
@@ -81,33 +83,36 @@ type LocalLibrary interface {
 // localItem is the JSON shape the library page already understands, with
 // ready-made image URLs so the front end does not need to know the source.
 type localItem struct {
-	ID            int64         `json:"id"`
-	Type          string        `json:"type"` // Movie | Series | Episode
-	Name          string        `json:"name"`
-	Overview      string        `json:"overview,omitempty"`
-	Year          int           `json:"year,omitempty"`
-	YearEnd       int           `json:"year_end,omitempty"`
-	Status        string        `json:"status,omitempty"`
-	Certification string        `json:"certification,omitempty"`
-	Rating        float64       `json:"rating,omitempty"`
-	Season        int           `json:"season,omitempty"`
-	Episode       int           `json:"episode,omitempty"`
-	SeriesKey     string        `json:"series_key,omitempty"`
-	TMDBID        int64         `json:"tmdb_id,omitempty"`
-	RuntimeTicks  int64         `json:"runtime_ticks,omitempty"`
-	MatchState    string        `json:"match_state,omitempty"`
-	Genres        []string      `json:"genres,omitempty"`
-	SeriesID      int64         `json:"series_id,omitempty"`
-	SeriesName    string        `json:"series_name,omitempty"`
-	Position      float64       `json:"position,omitempty"`
-	Duration      float64       `json:"duration,omitempty"`
-	Progress      float64       `json:"played_percentage,omitempty"`
-	Played        bool          `json:"played,omitempty"`
-	PrimaryURL    string        `json:"primary_url,omitempty"`
-	BackdropURL   string        `json:"backdrop_url,omitempty"`
-	ThumbURL      string        `json:"thumb_url,omitempty"`
-	LogoURL       string        `json:"logo_url,omitempty"`
-	People        []localPerson `json:"people,omitempty"`
+	ID            int64   `json:"id"`
+	Type          string  `json:"type"` // Movie | Series | Episode
+	Name          string  `json:"name"`
+	Overview      string  `json:"overview,omitempty"`
+	Year          int     `json:"year,omitempty"`
+	YearEnd       int     `json:"year_end,omitempty"`
+	Status        string  `json:"status,omitempty"`
+	Certification string  `json:"certification,omitempty"`
+	Rating        float64 `json:"rating,omitempty"`
+	// UserRating is the user's personal rating (1..10), 0 when unrated. It is
+	// separate from Rating (TMDB score) and drives Trakt rating sync.
+	UserRating   int           `json:"user_rating"`
+	Season       int           `json:"season,omitempty"`
+	Episode      int           `json:"episode,omitempty"`
+	SeriesKey    string        `json:"series_key,omitempty"`
+	TMDBID       int64         `json:"tmdb_id,omitempty"`
+	RuntimeTicks int64         `json:"runtime_ticks,omitempty"`
+	MatchState   string        `json:"match_state,omitempty"`
+	Genres       []string      `json:"genres,omitempty"`
+	SeriesID     int64         `json:"series_id,omitempty"`
+	SeriesName   string        `json:"series_name,omitempty"`
+	Position     float64       `json:"position,omitempty"`
+	Duration     float64       `json:"duration,omitempty"`
+	Progress     float64       `json:"played_percentage,omitempty"`
+	Played       bool          `json:"played,omitempty"`
+	PrimaryURL   string        `json:"primary_url,omitempty"`
+	BackdropURL  string        `json:"backdrop_url,omitempty"`
+	ThumbURL     string        `json:"thumb_url,omitempty"`
+	LogoURL      string        `json:"logo_url,omitempty"`
+	People       []localPerson `json:"people,omitempty"`
 	// Movie collections. Type "Collection" items are pseudo entries for the
 	// home shelf and the collection grid; ItemCount is then set.
 	CollectionID   int64  `json:"collection_id,omitempty"`
@@ -167,6 +172,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/local/collection/{id}/items/{item}", h.localCollectionRemove)
 	mux.HandleFunc("POST /api/local/favorite", h.localFavorite)
 	mux.HandleFunc("POST /api/local/watched", h.localWatched)
+	mux.HandleFunc("POST /api/local/clear-progress", h.localClearProgress)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/split", h.localSplit)
@@ -356,46 +362,28 @@ type shelfSpec struct {
 // a shelf with enabled: false keeps its place in the list (so the settings
 // page can show it) but is skipped on the home page.
 func homeShelves(settings config.LibraryConfig, genres []string) []shelfSpec {
-	if len(settings.Shelves) > 0 {
-		out := make([]shelfSpec, 0, len(settings.Shelves))
-		for _, s := range settings.Shelves {
-			out = append(out, shelfSpec{kind: s.Kind, genre: s.Genre, limit: s.Limit, enabled: s.IsEnabled()})
-		}
-		return out
+	resolved := settings.ResolvedShelves(genres)
+	out := make([]shelfSpec, 0, len(resolved))
+	for _, s := range resolved {
+		out = append(out, shelfSpec{kind: s.Kind, genre: s.Genre, limit: s.Limit, enabled: s.IsEnabled()})
 	}
-	out := []shelfSpec{
-		{kind: "continue", enabled: true},
-		{kind: "recent", enabled: true},
-		{kind: "favorites", enabled: true},
-		{kind: "collections", enabled: true},
-	}
-	if settings.GenreShelves {
-		chosen := settings.GenreRows
-		if len(chosen) == 0 {
-			if len(genres) > 2 {
-				chosen = genres[:2]
-			} else {
-				chosen = genres
-			}
-		}
-		for _, g := range chosen {
-			out = append(out, shelfSpec{kind: "genre", genre: g, enabled: true})
-		}
-	}
-	return append(out, shelfSpec{kind: "top", enabled: true})
+	return out
 }
 
-func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
-	st := h.b.LocalLibrary()
-	if st == nil {
-		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
-		return
-	}
-	lang := reqLang(r)
-	settings := h.b.LocalSettings()
+// builtShelf is one resolved home shelf with its rendered row (nil when the
+// shelf is disabled or dropped for having too few titles) and its count.
+type builtShelf struct {
+	spec  shelfSpec
+	row   *localRow
+	total int
+}
 
-	featured := h.featuredItems(st)
+// buildLocalShelves constructs the home shelves once for both the home page
+// and the settings shelf list, so the configured order, auto-picked genre
+// rows, de-duplication and counts stay identical between the two.
+func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConfig, lang string) []builtShelf {
 	genres, _ := st.Genres(0)
+	specs := homeShelves(settings, genres)
 
 	// Cross-shelf dedupe: a poster shows only in the first shelf that claims
 	// it. Sorted into shelves in intent order (continue → recent → favorites →
@@ -413,77 +401,123 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-
-	var rows []localRow
-
-	// itemShelf builds one de-duplicated, counted shelf of movies+series. A
-	// row that de-duplication leaves with fewer than six titles is dropped so
-	// the page does not end in a string of near-empty rows.
-	itemShelf := func(kind, title, rule, genre string, q scrape.Query, limit int) {
-		q.Kind = scrape.KindAny
-		q.Exclude = excluded
-		q.Limit = limit
-		list, total, err := st.ListItems(q)
-		if err != nil || len(list) < 6 {
-			return
-		}
-		items := make([]localItem, 0, len(list))
-		for _, it := range list {
-			items = append(items, h.toLocalItem(it))
-		}
-		rows = append(rows, localRow{Kind: kind, Title: title, Genre: genre, Rule: rule, Total: total, Items: items})
-		claim(items)
-	}
-
-	specs := homeShelves(settings, genres)
 	limitOr := func(v, def int) int {
 		if v > 0 {
 			return v
 		}
 		return def
 	}
+	countItems := func(q scrape.Query) int {
+		q.Kind = scrape.KindAny
+		q.Limit = 1
+		_, total, err := st.ListItems(q)
+		if err != nil {
+			return 0
+		}
+		return total
+	}
+	rawTotal := func(s shelfSpec) int {
+		switch s.kind {
+		case "continue":
+			_, total := h.continueItems(st, 0, 1)
+			return total
+		case "recent":
+			return countItems(scrape.Query{Sort: scrape.SortUpdated})
+		case "favorites":
+			return countItems(scrape.Query{Favorite: true})
+		case "collections":
+			if cols, err := st.Collections(0); err == nil {
+				return len(cols)
+			}
+		case "genre":
+			if s.genre == "" {
+				return 0
+			}
+			return countItems(scrape.Query{Genre: s.genre, Sort: scrape.SortUpdated})
+		case "top":
+			return countItems(scrape.Query{Sort: scrape.SortRating})
+		}
+		return 0
+	}
 
+	// itemShelf builds one de-duplicated, counted shelf of movies+series. A
+	// row that de-duplication leaves with fewer than six titles is dropped so
+	// the page does not end in a string of near-empty rows.
+	itemShelf := func(s shelfSpec, kind, title, rule, genre string, q scrape.Query) *localRow {
+		q.Kind = scrape.KindAny
+		q.Exclude = excluded
+		q.Limit = limitOr(s.limit, 12)
+		list, total, err := st.ListItems(q)
+		if err != nil || len(list) < 6 {
+			return nil
+		}
+		items := make([]localItem, 0, len(list))
+		for _, it := range list {
+			items = append(items, h.toLocalItem(it))
+		}
+		claim(items)
+		return &localRow{Kind: kind, Title: title, Genre: genre, Rule: rule, Total: total, Items: items}
+	}
+
+	out := make([]builtShelf, 0, len(specs))
 	for _, s := range specs {
 		if !s.enabled {
+			out = append(out, builtShelf{spec: s, total: rawTotal(s)})
 			continue
 		}
+		var row *localRow
 		switch s.kind {
 		case "continue":
 			if cont, total := h.continueItems(st, 0, limitOr(s.limit, 12)); len(cont) > 0 {
-				rows = append(rows, localRow{Kind: "continue", Title: i18n.T(lang, i18n.KeyLibraryContinueWatching), Total: total, Items: cont})
+				row = &localRow{Kind: "continue", Title: i18n.T(lang, i18n.KeyLibraryContinueWatching), Total: total, Items: cont}
 				claim(cont)
 			}
 		case "recent":
-			itemShelf("recent", i18n.T(lang, i18n.KeyLibraryRecentlyAdded), i18n.T(lang, i18n.KeyLibraryRuleByAdded), "", scrape.Query{Sort: scrape.SortUpdated}, limitOr(s.limit, 12))
+			row = itemShelf(s, "recent", i18n.T(lang, i18n.KeyLibraryRecentlyAdded), i18n.T(lang, i18n.KeyLibraryRuleByAdded), "", scrape.Query{Sort: scrape.SortUpdated})
 		case "favorites":
-			itemShelf("favorites", i18n.T(lang, i18n.KeyLibraryFavorites), "", "", scrape.Query{Sort: scrape.SortUpdated, Favorite: true}, limitOr(s.limit, 12))
+			row = itemShelf(s, "favorites", i18n.T(lang, i18n.KeyLibraryFavorites), "", "", scrape.Query{Sort: scrape.SortUpdated, Favorite: true})
 		case "collections":
 			if cols, err := st.Collections(0); err == nil && len(cols) > 0 {
-				row := localRow{Kind: "collections", Title: i18n.T(lang, i18n.KeyLibraryCollections), Total: len(cols)}
+				row = &localRow{Kind: "collections", Title: i18n.T(lang, i18n.KeyLibraryCollections), Total: len(cols)}
 				for _, c := range cols {
 					row.Items = append(row.Items, h.toLocalCollection(c))
 					if len(row.Items) >= limitOr(s.limit, 12) {
 						break
 					}
 				}
-				rows = append(rows, row)
 			}
 		case "genre":
-			if s.genre == "" {
-				continue
+			if s.genre != "" {
+				row = itemShelf(s, "genre", s.genre, i18n.T(lang, i18n.KeyLibraryRuleGenreNewest), s.genre, scrape.Query{Genre: s.genre, Sort: scrape.SortUpdated})
 			}
-			list, total, err := st.ListItems(scrape.Query{Kind: scrape.KindAny, Genre: s.genre, Sort: scrape.SortUpdated, Exclude: excluded, Limit: limitOr(s.limit, 12)})
-			if err != nil || len(list) < 6 {
-				continue
-			}
-			items := make([]localItem, 0, len(list))
-			for _, it := range list {
-				items = append(items, h.toLocalItem(it))
-			}
-			rows = append(rows, localRow{Kind: "genre", Title: s.genre, Genre: s.genre, Rule: i18n.T(lang, i18n.KeyLibraryRuleGenreNewest), Total: total, Items: items})
-			claim(items)
 		case "top":
-			itemShelf("top", i18n.T(lang, i18n.KeyLibraryTopRated), "", "", scrape.Query{Sort: scrape.SortRating}, limitOr(s.limit, 12))
+			row = itemShelf(s, "top", i18n.T(lang, i18n.KeyLibraryTopRated), "", "", scrape.Query{Sort: scrape.SortRating})
+		}
+		if row != nil {
+			out = append(out, builtShelf{spec: s, row: row, total: row.Total})
+		} else {
+			out = append(out, builtShelf{spec: s, total: rawTotal(s)})
+		}
+	}
+	return out
+}
+
+func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
+		return
+	}
+	lang := reqLang(r)
+	settings := h.b.LocalSettings()
+
+	featured := h.featuredItems(st)
+	genres, _ := st.Genres(0)
+
+	rows := make([]localRow, 0)
+	for _, built := range h.buildLocalShelves(st, settings, lang) {
+		if built.spec.enabled && built.row != nil {
+			rows = append(rows, *built.row)
 		}
 	}
 
@@ -491,9 +525,9 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	if ambient == "" {
 		ambient = "follow"
 	}
-	featured = h.decorateWatch(st, featured)
+	featured = h.decorateUserRatings(st, h.decorateWatch(st, featured))
 	for i := range rows {
-		rows[i].Items = h.decorateWatch(st, rows[i].Items)
+		rows[i].Items = h.decorateUserRatings(st, h.decorateWatch(st, rows[i].Items))
 	}
 	// nav_genres feeds the embedded web rail's type group. It comes from the
 	// nav section now; library.nav_genres is only the pre-nav-section fallback.
@@ -517,13 +551,14 @@ func (h *handler) localContinue(w http.ResponseWriter, r *http.Request) {
 		limit = 60
 	}
 	items, total := h.continueItems(st, start, limit)
-	items = h.decorateWatch(st, items)
+	items = h.decorateUserRatings(st, h.decorateWatch(st, items))
 	writeJSON(w, http.StatusOK, map[string]any{"items": nonNil(items), "total": total})
 }
 
-// localShelves returns the configured home shelves with their counts but not
-// their items: the settings page only needs "this row will show N titles".
-// Disabled shelves are counted too, so toggling one on is not a surprise.
+// localShelves returns the configured home shelves with the same counts the
+// home page displays (including auto-picked legacy genre rows and cross-shelf
+// de-duplication). Disabled shelves are counted too, so toggling one on is not
+// a surprise.
 func (h *handler) localShelves(w http.ResponseWriter, r *http.Request) {
 	st := h.b.LocalLibrary()
 	if st == nil {
@@ -531,8 +566,6 @@ func (h *handler) localShelves(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings := h.b.LocalSettings()
-	genres, _ := st.Genres(0)
-
 	type shelfCount struct {
 		Kind    string `json:"kind"`
 		Genre   string `json:"genre,omitempty"`
@@ -540,40 +573,14 @@ func (h *handler) localShelves(w http.ResponseWriter, r *http.Request) {
 		Total   int    `json:"total"`
 	}
 	out := []shelfCount{}
-	countItems := func(q scrape.Query) int {
-		q.Kind = scrape.KindAny
-		q.Limit = 1
-		_, total, err := st.ListItems(q)
-		if err != nil {
-			return 0
-		}
-		return total
-	}
-
-	for _, s := range homeShelves(settings, genres) {
-		c := shelfCount{Kind: s.kind, Genre: s.genre, Enabled: s.enabled}
-		switch s.kind {
-		case "continue":
-			_, c.Total = h.continueItems(st, 0, 1)
-		case "recent":
-			c.Total = countItems(scrape.Query{Sort: scrape.SortUpdated})
-		case "favorites":
-			c.Total = countItems(scrape.Query{Favorite: true})
-		case "collections":
-			if cols, err := st.Collections(0); err == nil {
-				c.Total = len(cols)
-			}
-		case "genre":
-			if s.genre == "" {
-				continue
-			}
-			c.Total = countItems(scrape.Query{Genre: s.genre, Sort: scrape.SortUpdated})
-		case "top":
-			c.Total = countItems(scrape.Query{Sort: scrape.SortRating})
-		default:
+	for _, built := range h.buildLocalShelves(st, settings, "zh") {
+		if built.spec.kind == "genre" && built.spec.genre == "" {
 			continue
 		}
-		out = append(out, c)
+		out = append(out, shelfCount{
+			Kind: built.spec.kind, Genre: built.spec.genre,
+			Enabled: built.spec.enabled, Total: built.total,
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"shelves": out})
 }
@@ -676,7 +683,7 @@ func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
-	out = h.decorateWatch(st, out)
+	out = h.decorateUserRatings(st, h.decorateWatch(st, out))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"collection": h.toLocalCollection(*c),
 		"items":      out,
@@ -849,6 +856,7 @@ func (h *handler) writeCollectionWithItems(w http.ResponseWriter, r *http.Reques
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
+	out = h.decorateUserRatings(st, out)
 	writeJSON(w, status, map[string]any{
 		"collection": h.toLocalCollection(*c),
 		"items":      nonNil(out),
@@ -886,9 +894,13 @@ func (h *handler) decorateWatch(st LocalLibrary, items []localItem) []localItem 
 				if !ok {
 					continue
 				}
-				items[i].Position, items[i].Duration = w.Position, w.Duration
-				if w.Duration > 0 {
-					items[i].Progress = w.Position / w.Duration * 100
+				// Watched items with no rewatch progress (position 0) have no
+				// progress bar; rewatch progress is shown alongside the mark.
+				if w.Position > 0 && (w.Duration <= 0 || w.Position < w.Duration*0.95) {
+					items[i].Position, items[i].Duration = w.Position, w.Duration
+					if w.Duration > 0 {
+						items[i].Progress = w.Position / w.Duration * 100
+					}
 				}
 				items[i].Played = w.Played()
 			}
@@ -911,6 +923,44 @@ func (h *handler) decorateWatch(st LocalLibrary, items []localItem) []localItem 
 	return items
 }
 
+// decorateUserRatings fills the user's personal rating on local items. It is
+// kept apart from the TMDB Rating so cards and the detail page can show both.
+// Collection pseudo items are skipped: their ids live in a separate space.
+func (h *handler) decorateUserRatings(st LocalLibrary, items []localItem) []localItem {
+	if batch, ok := st.(interface {
+		UserRatings([]int64) (map[int64]int, error)
+	}); ok {
+		ids := make([]int64, 0, len(items))
+		for i := range items {
+			if items[i].ID > 0 && items[i].Type != "Collection" {
+				ids = append(ids, items[i].ID)
+			}
+		}
+		if len(ids) > 0 {
+			if m, err := batch.UserRatings(ids); err == nil {
+				for i := range items {
+					if items[i].Type == "Collection" {
+						continue
+					}
+					if r := m[items[i].ID]; r > 0 {
+						items[i].UserRating = r
+					}
+				}
+			}
+		}
+		return items
+	}
+	for i := range items {
+		if items[i].ID <= 0 || items[i].Type == "Collection" {
+			continue
+		}
+		if r, err := st.UserRating(items[i].ID); err == nil && r > 0 {
+			items[i].UserRating = r
+		}
+	}
+	return items
+}
+
 // localWatched marks a movie/episode/series watched or clears its progress.
 func (h *handler) localWatched(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -926,6 +976,23 @@ func (h *handler) localWatched(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID, "watched": req.Watched})
+}
+
+// localClearProgress forgets playback progress for one item without changing
+// its watched flag, so "remove from continue watching" keeps watched history.
+func (h *handler) localClearProgress(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
+		return
+	}
+	if err := h.b.LocalClearProgress(req.ID); err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID})
 }
 
 // localFavorite toggles the favorite flag of one item. It goes through the
@@ -1015,7 +1082,7 @@ func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
-	out = h.decorateWatch(st, out)
+	out = h.decorateUserRatings(st, h.decorateWatch(st, out))
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": total})
 }
 
@@ -1053,10 +1120,12 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	}
 	switch it.Kind {
 	case scrape.KindMovie, scrape.KindEpisode:
-		if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 {
-			d.Played = dur > 0 && pos >= dur*0.95
-			if !d.Played {
-				d.Position, d.Duration = pos, dur
+		if m, err := st.ProgressBatch([]int64{it.ID}); err == nil {
+			if w, ok := m[it.ID]; ok {
+				d.Played = w.Played()
+				if w.Position > 0 && (w.Duration <= 0 || w.Position < w.Duration*0.95) {
+					d.Position, d.Duration = w.Position, w.Duration
+				}
 			}
 		}
 	case scrape.KindSeries:
@@ -1137,8 +1206,10 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 			}
 			out = append(out, e)
 		}
-		doc["episodes"] = out
+		doc["episodes"] = h.decorateUserRatings(st, out)
 	}
+	d = h.decorateUserRatings(st, []localItem{d})[0]
+	doc["item"] = d
 	writeJSON(w, http.StatusOK, doc)
 }
 
@@ -1197,7 +1268,7 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 			out = append(out, h.toLocalItem(it))
 		}
 	}
-	out = h.decorateWatch(st, out)
+	out = h.decorateUserRatings(st, h.decorateWatch(st, out))
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": len(out)})
 }
 
@@ -1222,7 +1293,7 @@ func (h *handler) localSplit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.toLocalItem(*it))
+	writeJSON(w, http.StatusOK, h.decorateUserRatings(st, []localItem{h.toLocalItem(*it)})[0])
 }
 
 // localCombine merges several local movie or episode rows into one
@@ -1245,7 +1316,7 @@ func (h *handler) localCombine(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.toLocalItem(*it))
+	writeJSON(w, http.StatusOK, h.decorateUserRatings(st, []localItem{h.toLocalItem(*it)})[0])
 }
 
 // localItemChoice is one TMDB image the user can pick, already proxied.
@@ -1340,12 +1411,15 @@ func (h *handler) localItemDelete(w http.ResponseWriter, r *http.Request) {
 // localItemMetadata saves all user-editable metadata fields of a local item.
 func (h *handler) localItemMetadata(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID            int64           `json:"id"`
-		Title         string          `json:"title"`
-		Year          int             `json:"year"`
-		EndYear       int             `json:"end_year"`
-		Status        string          `json:"status"`
-		Rating        float64         `json:"rating"`
+		ID      int64   `json:"id"`
+		Title   string  `json:"title"`
+		Year    int     `json:"year"`
+		EndYear int     `json:"end_year"`
+		Status  string  `json:"status"`
+		Rating  float64 `json:"rating"`
+		// UserRating: omitted/null leaves the personal rating untouched, 0
+		// clears it and 1..10 sets it. Range checks live in the backend.
+		UserRating    *int            `json:"user_rating"`
 		Runtime       int             `json:"runtime"`
 		Certification string          `json:"certification"`
 		Overview      string          `json:"overview"`
@@ -1400,7 +1474,7 @@ func (h *handler) localItemMetadata(w http.ResponseWriter, r *http.Request) {
 	meta := scrape.ItemMetadata{
 		Title: title, Year: req.Year, EndYear: req.EndYear,
 		Status: strings.TrimSpace(req.Status), Overview: strings.TrimSpace(req.Overview),
-		Rating: req.Rating, Runtime: req.Runtime,
+		Rating: req.Rating, UserRating: req.UserRating, Runtime: req.Runtime,
 		Certification: strings.TrimSpace(req.Certification), TMDBID: req.TMDBID,
 		Genres: genres, People: people,
 	}
@@ -1508,7 +1582,7 @@ func (h *handler) localRandom(w http.ResponseWriter, r *http.Request) {
 	}
 	// Decorate the pick with its saved progress so shuffle resumes playback.
 	doc := h.toLocalItem(*it)
-	doc = h.decorateWatch(st, []localItem{doc})[0]
+	doc = h.decorateUserRatings(st, h.decorateWatch(st, []localItem{doc}))[0]
 	writeJSON(w, http.StatusOK, doc)
 }
 

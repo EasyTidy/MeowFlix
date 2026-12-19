@@ -841,6 +841,46 @@ func TestTitleVariants(t *testing.T) {
 	}
 }
 
+func TestBackfillArtworkFillsNfoItemsWithoutOverwriting(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media", "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "s:show", Kind: KindSeries, Title: "Show", Paths: []string{"/tv/show"}, State: MatchNFO, TMDBID: 999},
+		{Key: "m:movie", Kind: KindMovie, Title: "Movie", Paths: []string{"/movies/m.mkv"}, State: MatchNFO, TMDBID: 27205, Poster: "/kept.jpg"},
+		{Key: "m:none", Kind: KindMovie, Title: "None", Paths: []string{"/movies/n.mkv"}, State: MatchUnmatched},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := BackfillArtwork(context.Background(), st, &fakeMatcher{}, 10)
+	if err != nil || n != 2 {
+		t.Fatalf("BackfillArtwork = %d, %v; want 2", n, err)
+	}
+	items, _, err := st.ListItems(Query{Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := map[string]*Item{}
+	for i := range items {
+		byKey[items[i].Key] = &items[i]
+	}
+	if s := byKey["s:show"]; s == nil || s.Poster != "/jm.jpg" || s.Backdrop != "/jm-b.jpg" {
+		t.Fatalf("series artwork = %+v, want poster/backdrop filled", s)
+	}
+	if m := byKey["m:movie"]; m == nil || m.Poster != "/kept.jpg" || m.Backdrop != "/inc-b.jpg" {
+		t.Fatalf("movie artwork = %+v, want existing poster kept and backdrop filled", m)
+	}
+	if n := byKey["m:none"]; n == nil || n.Poster != "" || n.Backdrop != "" {
+		t.Fatalf("unmatched item artwork = %+v, want untouched", n)
+	}
+}
+
 func TestBackfillCertifications(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {

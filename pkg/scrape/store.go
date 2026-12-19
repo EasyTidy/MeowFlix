@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 16
+const schemaVersion = 17
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -74,6 +75,8 @@ CREATE TABLE IF NOT EXISTS play_history (
 	item_id    INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
 	position   REAL NOT NULL DEFAULT 0,
 	duration   REAL NOT NULL DEFAULT 0,
+	watched    INTEGER NOT NULL DEFAULT 0,
+	watched_at INTEGER NOT NULL DEFAULT 0,
 	updated_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS emby_servers (
@@ -148,6 +151,70 @@ CREATE TABLE IF NOT EXISTS skip_markers (
 	confidence  REAL NOT NULL DEFAULT 0,
 	fetched_at  INTEGER NOT NULL,
 	UNIQUE (target_key, source)
+);
+CREATE TABLE IF NOT EXISTS item_user_ratings (
+	item_id    INTEGER PRIMARY KEY,
+	rating     INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trakt_sync_meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trakt_sync_items (
+	entity             TEXT PRIMARY KEY,
+	local_item_id      INTEGER NOT NULL DEFAULT 0,
+	kind               TEXT NOT NULL,
+	tmdb_id            INTEGER NOT NULL DEFAULT 0,
+	season             INTEGER NOT NULL DEFAULT 0,
+	episode            INTEGER NOT NULL DEFAULT 0,
+	trakt_id           INTEGER NOT NULL DEFAULT 0,
+	base_watched       INTEGER NOT NULL DEFAULT 0,
+	base_watched_at    INTEGER NOT NULL DEFAULT 0,
+	base_progress      REAL NOT NULL DEFAULT 0,
+	base_rating        INTEGER NOT NULL DEFAULT 0,
+	base_synced_at     INTEGER NOT NULL DEFAULT 0,
+	remote_watched     INTEGER NOT NULL DEFAULT 0,
+	remote_watched_at  INTEGER NOT NULL DEFAULT 0,
+	remote_progress    REAL NOT NULL DEFAULT 0,
+	remote_progress_at INTEGER NOT NULL DEFAULT 0,
+	remote_rating      INTEGER NOT NULL DEFAULT 0,
+	remote_rated_at    INTEGER NOT NULL DEFAULT 0,
+	local_only_watched INTEGER NOT NULL DEFAULT 0,
+	updated_at         INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS trakt_outbox (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	entity        TEXT NOT NULL,
+	field         TEXT NOT NULL,
+	op            TEXT NOT NULL,
+	value         REAL NOT NULL DEFAULT 0,
+	changed_at    INTEGER NOT NULL,
+	local_item_id INTEGER NOT NULL DEFAULT 0,
+	UNIQUE (entity, field)
+);
+CREATE TABLE IF NOT EXISTS trakt_conflicts (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	entity         TEXT NOT NULL,
+	field          TEXT NOT NULL,
+	local_value    TEXT NOT NULL DEFAULT '',
+	remote_value   TEXT NOT NULL DEFAULT '',
+	local_at       INTEGER NOT NULL DEFAULT 0,
+	remote_at      INTEGER NOT NULL DEFAULT 0,
+	resolution     TEXT NOT NULL DEFAULT 'pending',
+	resolved_value TEXT NOT NULL DEFAULT '',
+	created_at     INTEGER NOT NULL,
+	resolved_at    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS trakt_series_backfill (
+	library_id        INTEGER NOT NULL,
+	series_key        TEXT NOT NULL,
+	series_tmdb       INTEGER NOT NULL DEFAULT 0,
+	watermark_season  INTEGER NOT NULL DEFAULT 0,
+	watermark_episode INTEGER NOT NULL DEFAULT 0,
+	state             TEXT NOT NULL DEFAULT 'pending',
+	updated_at        INTEGER NOT NULL,
+	PRIMARY KEY (library_id, series_key)
 );
 `
 
@@ -274,9 +341,55 @@ func boolInt(b bool) int {
 	return 0
 }
 
+// ErrItemNotFound is returned by GetItem when the item does not exist.
+var ErrItemNotFound = errors.New("scrape: item not found")
+
 // Store is the SQLite-backed media index.
 type Store struct {
 	db *sql.DB
+	tx *sql.Tx // non-nil only for a transaction-scoped Store from WithinTx
+}
+
+// queryer is the subset of *sql.DB and *sql.Tx used by Store methods that can
+// run inside a transaction.
+type queryer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func (s *Store) q() queryer {
+	if s.tx != nil {
+		return s.tx
+	}
+	return s.db
+}
+
+// WithinTx runs fn with a Store bound to one SQLite transaction. A non-nil
+// error from fn rolls back every write made through the transaction Store.
+func (s *Store) WithinTx(fn func(tx *Store) error) error {
+	if s.tx != nil {
+		return errors.New("scrape: nested transaction not supported")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	ts := &Store{db: s.db, tx: tx}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+	if err := fn(ts); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 // Open opens (creating if needed) the index at path and migrates it.
@@ -306,6 +419,11 @@ func Open(path string) (*Store, error) {
 			db.Close()
 			return nil, fmt.Errorf("scrape: %s: %w", pragma, err)
 		}
+	}
+	var oldVersion int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&oldVersion); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("scrape: read schema version: %w", err)
 	}
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
@@ -381,6 +499,37 @@ func Open(path string) (*Store, error) {
 	} else if _, err := db.Exec(`UPDATE emby_servers SET name_auto=1 WHERE name='' OR name=address`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("scrape: migrate emby server auto names: %w", err)
+	}
+	// v17: watched state is stored separately from playback progress so a
+	// rewatch can keep watched=1 while carrying progress again. The legacy
+	// 95%-is-watched rewrite runs only when upgrading an older schema (or when
+	// the columns are actually added); re-running it on every Open would
+	// clobber synced remote progress (watched=0, position>=95%).
+	addedV17Columns := false
+	for _, stmt := range []string{
+		`ALTER TABLE play_history ADD COLUMN watched INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE play_history ADD COLUMN watched_at INTEGER NOT NULL DEFAULT 0`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			if !strings.Contains(err.Error(), "duplicate column") {
+				db.Close()
+				return nil, fmt.Errorf("scrape: migrate play_history: %w", err)
+			}
+		} else {
+			addedV17Columns = true
+		}
+	}
+	if oldVersion < 17 || addedV17Columns {
+		if _, err := db.Exec(`UPDATE play_history SET watched=1, watched_at=updated_at, position=0
+			WHERE duration > 0 AND position >= duration * 0.95`); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("scrape: migrate watched state: %w", err)
+		}
+	}
+	if _, err := db.Exec(`ALTER TABLE trakt_sync_items ADD COLUMN base_watched_at INTEGER NOT NULL DEFAULT 0`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		db.Close()
+		return nil, fmt.Errorf("scrape: migrate trakt sync items: %w", err)
 	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
 		db.Close()
@@ -711,10 +860,11 @@ func (s *Store) MigrateRenamedItems(libraryID int64, renames map[string]string) 
 		if oldID == 0 || newID == 0 {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO play_history (item_id, position, duration, updated_at)
-			SELECT ?, position, duration, updated_at FROM play_history WHERE item_id = ?
+		if _, err := tx.Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
+			SELECT ?, position, duration, watched, watched_at, updated_at FROM play_history WHERE item_id = ?
 			ON CONFLICT(item_id) DO UPDATE SET position = excluded.position,
-				duration = excluded.duration, updated_at = excluded.updated_at`, newID, oldID); err != nil {
+				duration = excluded.duration, watched = excluded.watched,
+				watched_at = excluded.watched_at, updated_at = excluded.updated_at`, newID, oldID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM play_history WHERE item_id = ?`, oldID); err != nil {
@@ -832,21 +982,27 @@ func queryWhere(q Query) (string, []any) {
 	// the episodes that share the series key.
 	const (
 		ownStarted = `EXISTS (SELECT 1 FROM play_history ph
-			WHERE ph.item_id = items.id AND ph.position > 0)`
+			WHERE ph.item_id = items.id AND (ph.watched = 1 OR ph.position > 0))`
 		ownProgress = `EXISTS (SELECT 1 FROM play_history ph
 			WHERE ph.item_id = items.id AND ph.position > 0
 			AND (ph.duration <= 0 OR ph.position < ph.duration * 0.95))`
 		ownPlayed = `EXISTS (SELECT 1 FROM play_history ph
-			WHERE ph.item_id = items.id AND ph.duration > 0
-			AND ph.position >= ph.duration * 0.95)`
+			WHERE ph.item_id = items.id AND ph.watched = 1)`
 		epStarted = `EXISTS (SELECT 1 FROM items e
 			JOIN play_history ph ON ph.item_id = e.id
 			WHERE e.kind = 'episode' AND e.series_key = items.series_key
-			AND ph.position > 0)`
+			AND (ph.watched = 1 OR ph.position > 0))`
 		epUnfinished = `EXISTS (SELECT 1 FROM items e
 			LEFT JOIN play_history ph ON ph.item_id = e.id
 			WHERE e.kind = 'episode' AND e.series_key = items.series_key
-			AND (ph.item_id IS NULL OR NOT (ph.duration > 0 AND ph.position >= ph.duration * 0.95)))`
+			AND (ph.item_id IS NULL OR ph.watched = 0))`
+		// epPartial finds an episode with unfinished progress (including rewatch
+		// progress on a watched episode), independent of epUnfinished.
+		epPartial = `EXISTS (SELECT 1 FROM items e
+			JOIN play_history ph ON ph.item_id = e.id
+			WHERE e.kind = 'episode' AND e.series_key = items.series_key
+			AND ph.position > 0
+			AND (ph.duration <= 0 OR ph.position < ph.duration * 0.95))`
 		epExists = `EXISTS (SELECT 1 FROM items e
 			WHERE e.kind = 'episode' AND e.series_key = items.series_key)`
 	)
@@ -856,7 +1012,7 @@ func queryWhere(q Query) (string, []any) {
 			OR (items.kind = 'series' AND NOT `+epStarted+`))`)
 	case "progress":
 		where = append(where, `((items.kind <> 'series' AND `+ownProgress+`)
-			OR (items.kind = 'series' AND `+epStarted+` AND `+epUnfinished+`))`)
+			OR (items.kind = 'series' AND (`+epPartial+` OR (`+epStarted+` AND `+epUnfinished+`))))`)
 	case "played":
 		where = append(where, `((items.kind <> 'series' AND `+ownPlayed+`)
 			OR (items.kind = 'series' AND `+epExists+` AND NOT `+epUnfinished+`))`)
@@ -982,10 +1138,10 @@ func (s *Store) Certifications(libraryID int64, kind Kind) ([]string, error) {
 
 // GetItem loads one item by id.
 func (s *Store) GetItem(id int64) (*Item, error) {
-	row := s.db.QueryRow(itemColumns+` WHERE id = ?`, id)
+	row := s.q().QueryRow(itemColumns+` WHERE id = ?`, id)
 	it, err := scanItem(row)
 	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("scrape: item %d not found", id)
+		return nil, fmt.Errorf("%w: %d", ErrItemNotFound, id)
 	}
 	if err != nil {
 		return nil, err
@@ -1502,7 +1658,7 @@ func scanItem(r rowScanner) (Item, error) {
 // ItemByKey returns one item by its kind and library key (used to resolve an
 // episode's parent series for the detail page).
 func (s *Store) ItemByKey(kind Kind, key string) (*Item, error) {
-	row := s.db.QueryRow(itemColumns+` WHERE kind = ? AND key = ? LIMIT 1`, string(kind), key)
+	row := s.q().QueryRow(itemColumns+` WHERE kind = ? AND key = ? LIMIT 1`, string(kind), key)
 	it, err := scanItem(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -1559,6 +1715,64 @@ func (s *Store) FinishRun(r *Run) error {
 		now.Unix(), r.Status, r.Total, r.Matched, r.Failed, r.Message, r.ID)
 	r.FinishedAt = now
 	return err
+}
+
+// NormalizeGenres canonicalizes stored genre names in place (e.g. converting
+// English NFO genres to the configured metadata language and merging "Action"
+// with "动作"). It does not touch updated_at, so recently-added ordering is
+// preserved. It returns the number of rows changed.
+func (s *Store) NormalizeGenres(lang string) (int, error) {
+	rows, err := s.db.Query(`SELECT id, genres FROM items WHERE genres NOT IN ('[]', '', 'null')`)
+	if err != nil {
+		return 0, err
+	}
+	type change struct {
+		id  int64
+		raw string
+	}
+	var changes []change
+	for rows.Next() {
+		var id int64
+		var raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		var genres []string
+		if err := json.Unmarshal([]byte(raw), &genres); err != nil {
+			continue
+		}
+		norm := NormalizeGenreNames(genres, lang)
+		if len(norm) == 0 {
+			continue
+		}
+		next := jsonString(norm)
+		if next != raw {
+			changes = append(changes, change{id: id, raw: next})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	if len(changes) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	for _, c := range changes {
+		if _, err := tx.Exec(`UPDATE items SET genres=? WHERE id=?`, c.raw, c.id); err != nil {
+			_ = tx.Rollback()
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(changes), nil
 }
 
 // ---- genres & playback progress ------------------------------------------------
@@ -1659,13 +1873,44 @@ func (s *Store) RandomFeatured(limit int) ([]Item, error) {
 	return out, rows.Err()
 }
 
-// SetProgress records local playback progress for an episode or movie.
+// SetProgress records local playback progress for an episode or movie. Reaching
+// 95% marks the item watched and clears the in-progress position while keeping
+// its duration; progress below that leaves the watched flag untouched so a
+// rewatch of an already watched item still reports progress. Once a row is
+// already watched, repeated >=95% saves leave watched_at/updated_at untouched
+// so polling ticks stay idempotent.
 func (s *Store) SetProgress(itemID int64, position, duration float64) error {
+	now := time.Now().Unix()
+	if duration > 0 && position >= duration*0.95 {
+		_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
+			VALUES (?, 0, ?, 1, ?, ?)
+			ON CONFLICT(item_id) DO UPDATE SET position = 0,
+				duration = excluded.duration, watched = 1,
+				watched_at = CASE WHEN play_history.watched = 1 AND play_history.watched_at > 0
+					THEN play_history.watched_at ELSE excluded.watched_at END,
+				updated_at = CASE WHEN play_history.watched = 1 AND play_history.watched_at > 0
+					THEN play_history.updated_at ELSE excluded.updated_at END`,
+			itemID, duration, now, now)
+		return err
+	}
 	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, updated_at)
 		VALUES (?, ?, ?, ?)
 		ON CONFLICT(item_id) DO UPDATE SET position = excluded.position,
 			duration = excluded.duration, updated_at = excluded.updated_at`,
-		itemID, position, duration, time.Now().Unix())
+		itemID, position, duration, now)
+	return err
+}
+
+// SetSyncedProgress writes playback progress received from Trakt without
+// changing the watched flag or applying the local 95% auto-watched rule. A
+// missing row is inserted as unwatched.
+func (s *Store) SetSyncedProgress(itemID int64, position, duration float64) error {
+	now := time.Now().Unix()
+	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
+		VALUES (?, ?, ?, 0, 0, ?)
+		ON CONFLICT(item_id) DO UPDATE SET position = excluded.position,
+			duration = excluded.duration, updated_at = excluded.updated_at`,
+		itemID, position, duration, now)
 	return err
 }
 
@@ -1769,7 +2014,7 @@ func (s *Store) ResumeEpisode(libraryID int64, seriesKey string) (Item, float64,
 
 // Progress returns the saved local playback position for an item.
 func (s *Store) Progress(itemID int64) (position, duration float64, ok bool) {
-	err := s.db.QueryRow(`SELECT position, duration FROM play_history WHERE item_id = ?`, itemID).
+	err := s.q().QueryRow(`SELECT position, duration FROM play_history WHERE item_id = ?`, itemID).
 		Scan(&position, &duration)
 	return position, duration, err == nil
 }
@@ -1781,7 +2026,7 @@ func (s *Store) ProgressBatch(itemIDs []int64) (map[int64]WatchInfo, error) {
 	if len(itemIDs) == 0 {
 		return out, nil
 	}
-	q := `SELECT item_id, position, duration FROM play_history WHERE item_id IN (` +
+	q := `SELECT item_id, position, duration, watched, watched_at FROM play_history WHERE item_id IN (` +
 		strings.Repeat("?,", len(itemIDs)-1) + `?)`
 	args := make([]any, len(itemIDs))
 	for i, id := range itemIDs {
@@ -1794,10 +2039,12 @@ func (s *Store) ProgressBatch(itemIDs []int64) (map[int64]WatchInfo, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
+		var watched int
 		var w WatchInfo
-		if err := rows.Scan(&id, &w.Position, &w.Duration); err != nil {
+		if err := rows.Scan(&id, &w.Position, &w.Duration, &watched, &w.WatchedAt); err != nil {
 			return nil, err
 		}
+		w.Watched = watched != 0
 		out[id] = w
 	}
 	return out, rows.Err()
@@ -1811,7 +2058,7 @@ func (s *Store) SeriesPlayed(libraryID int64, seriesKeys []string) (map[string]b
 		return out, nil
 	}
 	q := `SELECT e.series_key, COUNT(*),
-		SUM(CASE WHEN h.position > 0 AND h.duration > 0 AND h.position >= h.duration * 0.95 THEN 1 ELSE 0 END)
+		SUM(CASE WHEN h.watched = 1 THEN 1 ELSE 0 END)
 		FROM items e LEFT JOIN play_history h ON h.item_id = e.id
 		WHERE e.kind = 'episode' AND e.library_id = ? AND e.series_key IN (` +
 		strings.Repeat("?,", len(seriesKeys)-1) + `?)
@@ -1837,44 +2084,57 @@ func (s *Store) SeriesPlayed(libraryID int64, seriesKeys []string) (map[string]b
 	return out, rows.Err()
 }
 
-// SetItemWatched marks a movie or episode as watched (100% progress, so it
-// leaves "continue watching") or clears its progress.
+// SetItemWatched marks a movie or episode as watched (clearing any in-progress
+// position) or clears both its watched flag and its progress.
 func (s *Store) SetItemWatched(itemID int64, watched bool) error {
 	if !watched {
-		return s.ClearProgress(itemID)
+		if _, err := s.q().Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID); err != nil {
+			return err
+		}
+		return s.clearLocalOnlyWatched(itemID)
 	}
+	now := time.Now().Unix()
 	dur := 0.0
 	if _, d, ok := s.Progress(itemID); ok && d > 0 {
 		dur = d
 	}
 	if dur <= 0 {
 		var runtime int
-		_ = s.db.QueryRow(`SELECT runtime FROM items WHERE id = ?`, itemID).Scan(&runtime)
+		_ = s.q().QueryRow(`SELECT runtime FROM items WHERE id = ?`, itemID).Scan(&runtime)
 		dur = float64(runtime) * 60
 	}
 	if dur <= 0 {
 		dur = 1
 	}
-	return s.SetProgress(itemID, dur, dur)
+	_, err := s.q().Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
+		VALUES (?, 0, ?, 1, ?, ?)
+		ON CONFLICT(item_id) DO UPDATE SET position = 0,
+			duration = excluded.duration, watched = 1,
+			watched_at = excluded.watched_at, updated_at = excluded.updated_at`,
+		itemID, dur, now, now)
+	return err
 }
 
-// SetSeriesWatched marks every episode of a series watched or clears all of
-// their progress.
+// SetSeriesWatched marks every episode of a series watched (clearing any
+// in-progress position) or clears both watched and progress on every episode.
 func (s *Store) SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error {
 	if !watched {
-		_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id IN
+		if _, err := s.db.Exec(`DELETE FROM play_history WHERE item_id IN
 			(SELECT id FROM items WHERE kind = 'episode' AND library_id = ? AND series_key = ?)`,
-			libraryID, seriesKey)
-		return err
+			libraryID, seriesKey); err != nil {
+			return err
+		}
+		return s.clearSeriesLocalOnly(libraryID, seriesKey)
 	}
-	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, updated_at)
-		SELECT id,
-			CASE WHEN runtime > 0 THEN runtime * 60.0 ELSE 1 END,
-			CASE WHEN runtime > 0 THEN runtime * 60.0 ELSE 1 END, ?
+	now := time.Now().Unix()
+	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
+		SELECT id, 0,
+			CASE WHEN runtime > 0 THEN runtime * 60.0 ELSE 1 END, 1, ?, ?
 		FROM items WHERE kind = 'episode' AND library_id = ? AND series_key = ?
-		ON CONFLICT(item_id) DO UPDATE SET position = excluded.position,
-			duration = excluded.duration, updated_at = excluded.updated_at`,
-		time.Now().Unix(), libraryID, seriesKey)
+		ON CONFLICT(item_id) DO UPDATE SET position = 0,
+			duration = CASE WHEN duration > 0 THEN duration ELSE excluded.duration END,
+			watched = 1, watched_at = excluded.watched_at, updated_at = excluded.updated_at`,
+		now, now, libraryID, seriesKey)
 	return err
 }
 
@@ -1898,6 +2158,44 @@ func (s *Store) ItemsMissingLogo(limit int) ([]Item, error) {
 		out = append(out, it)
 	}
 	return out, rows.Err()
+}
+
+// ItemsMissingArtwork lists matched movies/series whose poster, backdrop or
+// logo has not been stored yet (for example NFO-reused items, whose scan skips
+// the TMDB detail request).
+func (s *Store) ItemsMissingArtwork(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.Query(itemColumns+` WHERE tmdb_id > 0
+		AND kind IN ('movie','series')
+		AND (poster = '' OR backdrop = '' OR logo = '')
+		ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// SetItemArtwork fills only the empty artwork paths of one item, preserving
+// any existing (possibly user-chosen) poster/backdrop/logo.
+func (s *Store) SetItemArtwork(id int64, poster, backdrop, logo string) error {
+	_, err := s.db.Exec(`UPDATE items SET
+		poster = CASE WHEN poster = '' THEN ? ELSE poster END,
+		backdrop = CASE WHEN backdrop = '' THEN ? ELSE backdrop END,
+		logo = CASE WHEN logo = '' THEN ? ELSE logo END,
+		updated_at = ? WHERE id = ?`,
+		poster, backdrop, logo, time.Now().Unix(), id)
+	return err
 }
 
 // SetItemLogo updates only the title logo path of one item.
@@ -2197,9 +2495,13 @@ func (s *Store) SetItemCollection(id, collectionID int64, name, poster, backdrop
 	return err
 }
 
-// ClearProgress forgets local playback progress for an item.
+// ClearProgress forgets local playback progress for an item without clearing a
+// watched mark; rows that are neither watched nor in progress are dropped.
 func (s *Store) ClearProgress(itemID int64) error {
-	_, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID)
+	if _, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ? AND watched = 0`, itemID); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE play_history SET position = 0, duration = 0 WHERE item_id = ?`, itemID)
 	return err
 }
 

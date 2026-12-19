@@ -86,6 +86,7 @@ class MediaItem {
     this.durationSeconds,
     this.genres = const [],
     this.rating,
+    this.userRating = 0,
     this.status,
     this.runtimeMinutes,
     this.certification,
@@ -95,6 +96,8 @@ class MediaItem {
     this.played = false,
     this.favorite = false,
     this.itemCount,
+    this.seriesId,
+    this.seriesName,
   });
 
   final String id;
@@ -118,7 +121,13 @@ class MediaItem {
   final int? positionSeconds;
   final int? durationSeconds;
   final List<String> genres;
+
+  /// TMDB community score (0..10), null when unknown.
   final double? rating;
+
+  /// The user's personal rating (1..10); 0 means unrated. Kept separate from
+  /// [rating] and used for Trakt rating sync.
+  final int userRating;
 
   /// Series status (Continuing / Ended), already displayed as-is.
   final String? status;
@@ -139,6 +148,10 @@ class MediaItem {
   /// Movie count for a collection card ("含 N 部"); null for normal items.
   final int? itemCount;
 
+  /// Parent series id/name for an episode detail (used by "More from season").
+  final String? seriesId;
+  final String? seriesName;
+
   bool get isSeries => type == 'series';
   bool get isEpisode => type == 'episode';
 
@@ -149,8 +162,9 @@ class MediaItem {
   }
 
   /// True when playback stopped part-way through and a Resume button makes
-  /// sense; near-finished items start over instead.
-  bool get resumable => !played && progress > 0 && progress < 0.95;
+  /// sense; near-finished items start over instead. A watched item with rewatch
+  /// progress still resumes so starting over does not reset remote progress.
+  bool get resumable => progress > 0 && progress < 0.95;
 }
 
 /// Everything the detail page needs: the item plus its episodes, in one call.

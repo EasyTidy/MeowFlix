@@ -26,7 +26,7 @@ var zhMessages = map[Key]string{
 	KeyTrayUpdateInstalled:    " · 更新已安装，空闲时重启",
 	KeyTrayUpdateAvailable:    " · 发现新版本 %s",
 	KeyTrayUpToDate:           " · 已是最新版本",
-	KeyTrayOpenSettings:       "打开设置",
+	KeyTrayOpenMain:           "打开主界面",
 	KeyTrayInstallUpdate:      "安装新版本",
 	KeyTrayInstallVersion:     "安装新版本 %s",
 	KeyTrayCheckUpdate:        "检查更新",
@@ -128,8 +128,8 @@ var zhMessages = map[Key]string{
 	KeyScrapeProxyURLRequired: "请填写代理地址",
 	KeyScrapeProxyURLInvalid:  "代理地址格式不正确：%s",
 
-	KeyTraktMissingCredentials: "请填写 Trakt Client ID 和 Client Secret",
-	KeyTraktSaveCredentials:    "请先填写并保存 Trakt Client ID 和 Client Secret",
+	KeyTraktMissingCredentials: "请填写 Trakt Client ID（或使用内置应用）",
+	KeyTraktSaveCredentials:    "请先填写并保存 Trakt Client ID",
 
 	KeySkipSection:        "跳过片头片尾",
 	KeySkipIntro:          "跳过片头",

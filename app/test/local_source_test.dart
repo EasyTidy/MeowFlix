@@ -46,6 +46,9 @@ class _RouteAdapter implements HttpClientAdapter {
     if (uri.path.startsWith('/api/local/collection')) {
       return _json({'ok': true});
     }
+    if (uri.path == '/api/local/clear-progress' && options.method == 'POST') {
+      return _json({'id': 5});
+    }
     if (uri.path == '/api/local/search') {
       return _json({
         'items': [
@@ -131,6 +134,27 @@ void main() {
       expect(item.progress, closeTo(0.25, 1e-9));
     });
 
+    test('maps user_rating separately from the TMDB rating', () {
+      final rated = LocalSource.fromJson(const {
+        'id': 42,
+        'type': 'Movie',
+        'name': '星际穿越',
+        'rating': 8.7,
+        'user_rating': 9,
+      });
+      expect(rated.rating, 8.7);
+      expect(rated.userRating, 9);
+
+      final unrated = LocalSource.fromJson(const {
+        'id': 43,
+        'type': 'Movie',
+        'name': '未评分',
+        'rating': 7.2,
+      });
+      expect(unrated.rating, 7.2);
+      expect(unrated.userRating, 0);
+    });
+
     test('keeps collection pseudo items distinguishable', () {
       final item = LocalSource.fromJson(const {
         'id': 9,
@@ -182,6 +206,22 @@ void main() {
         _source().setWatched('series-key', true),
         throwsA(isA<ApiException>()),
       );
+    });
+
+    test('clearProgress posts to the local clear-progress endpoint', () async {
+      _calls.clear();
+      await _source().clearProgress('5');
+      expect(_calls, ['POST /api/local/clear-progress']);
+    });
+
+    test('clearProgress rejects non-numeric ids before hitting the API',
+        () async {
+      _calls.clear();
+      await expectLater(
+        _source().clearProgress('series-key'),
+        throwsA(isA<ApiException>()),
+      );
+      expect(_calls, isEmpty);
     });
   });
 

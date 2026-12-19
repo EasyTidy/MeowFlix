@@ -70,9 +70,9 @@ type Season struct {
 
 // Client is a Trakt API client. It is safe for concurrent use.
 type Client struct {
-	id, secret, base string
-	hc               *http.Client
-	save             func(Tokens)
+	id, secret, base, authBase string
+	hc                         *http.Client
+	save                       func(Tokens)
 
 	mu     sync.Mutex
 	tokens Tokens
@@ -84,13 +84,21 @@ type Client struct {
 func New(clientID, clientSecret string, tokens Tokens, save func(Tokens)) *Client {
 	return &Client{
 		id: strings.TrimSpace(clientID), secret: strings.TrimSpace(clientSecret),
-		base: DefaultBase, hc: &http.Client{Timeout: 20 * time.Second},
+		base: DefaultBase, authBase: AuthBase, hc: &http.Client{Timeout: 20 * time.Second},
 		tokens: tokens, save: save, now: time.Now,
 	}
 }
 
-// Configured reports whether client credentials are present.
-func (c *Client) Configured() bool { return c.id != "" && c.secret != "" }
+// clientID is the Client ID actually sent to Trakt: the custom one when
+// configured, otherwise the built-in DefaultClientID.
+func (c *Client) clientID() string { return ResolveClientID(c.id) }
+
+// ClientID reports the selected Client ID (custom or built-in).
+func (c *Client) ClientID() string { return c.clientID() }
+
+// Configured reports whether a Client ID (custom or built-in) is present.
+// PKCE applications need no Client Secret.
+func (c *Client) Configured() bool { return c.clientID() != "" }
 
 // Connected reports whether an access token is stored.
 func (c *Client) Connected() bool {
@@ -106,8 +114,16 @@ func (c *Client) Tokens() Tokens {
 	return c.tokens
 }
 
-// SetBase overrides the API base (tests).
-func (c *Client) SetBase(base string) { c.base = strings.TrimRight(base, "/") }
+// SetBase overrides the API base (tests). It also points the OAuth base at the
+// same server; use SetAuthBase afterwards to keep them separate.
+func (c *Client) SetBase(base string) {
+	c.base = strings.TrimRight(base, "/")
+	c.authBase = c.base
+}
+
+// SetAuthBase overrides the OAuth base (authorize/token/device) without
+// changing the API base.
+func (c *Client) SetAuthBase(base string) { c.authBase = strings.TrimRight(base, "/") }
 
 func (c *Client) setTokens(t Tokens) {
 	c.mu.Lock()
@@ -121,9 +137,9 @@ func (c *Client) setTokens(t Tokens) {
 // StartDevice begins the OAuth device flow.
 func (c *Client) StartDevice(ctx context.Context) (*DeviceCode, error) {
 	if !c.Configured() {
-		return nil, errors.New("trakt: client id/secret not configured")
+		return nil, errors.New("trakt: client id not configured")
 	}
-	status, data, err := c.send(ctx, http.MethodPost, "/oauth/device/code", map[string]any{"client_id": c.id}, false)
+	status, data, err := c.sendAuth(ctx, http.MethodPost, "/oauth/device/code", map[string]any{"client_id": c.clientID()})
 	if err != nil {
 		return nil, err
 	}
@@ -143,9 +159,9 @@ func (c *Client) StartDevice(ctx context.Context) (*DeviceCode, error) {
 // PollDevice checks a device code. The returned status is "connected" once the
 // user approved, or "authorization_pending"/"slow_down" while waiting.
 func (c *Client) PollDevice(ctx context.Context, deviceCode string) (string, error) {
-	status, data, err := c.send(ctx, http.MethodPost, "/oauth/device/token", map[string]any{
-		"code": deviceCode, "client_id": c.id, "client_secret": c.secret,
-	}, false)
+	status, data, err := c.sendAuth(ctx, http.MethodPost, "/oauth/device/token", c.oauthBody(map[string]any{
+		"code": deviceCode,
+	}))
 	if err != nil {
 		return "", err
 	}
@@ -171,21 +187,61 @@ func (c *Client) PollDevice(ctx context.Context, deviceCode string) (string, err
 
 // Scrobble reports a playback event ("start", "pause" or "stop") for media.
 // progress is a percentage (0-100); stop at >=80 marks the item watched.
+// Trakt rejects positive progress below 1% on pause with HTTP 422
+// progress_too_low, so a smaller value is clamped to 1%.
 func (c *Client) Scrobble(ctx context.Context, media Media, action string, progress float64) error {
-	if progress < 0.1 {
-		progress = 0.1
+	if progress < 1 {
+		progress = 1
 	}
 	if progress > 100 {
 		progress = 100
 	}
 	body := media.body()
 	body["progress"] = progress
-	status, data, err := c.send(ctx, http.MethodPost, "/scrobble/"+action, body, true)
+	status, data, header, err := c.sendFull(ctx, http.MethodPost, "/scrobble/"+action, body, true)
 	if err != nil {
 		return err
 	}
 	if status < 200 || status >= 300 {
-		return apiError(status, data)
+		return apiErrorH(status, data, header)
+	}
+	return nil
+}
+
+// ErrCheckinConflict means Trakt already has an active check-in (another
+// device or a manual check-in); the caller must not replace or cancel it.
+var ErrCheckinConflict = errors.New("trakt: checkin already in progress")
+
+// Checkin reports that the user is watching media via Trakt's check-in
+// endpoint. It carries no progress value and writes no playback position; it
+// only sets the ephemeral watching-now status. Trakt returns 409 when another
+// check-in is already active, mapped to ErrCheckinConflict.
+func (c *Client) Checkin(ctx context.Context, media Media) error {
+	status, data, header, err := c.sendFull(ctx, http.MethodPost, "/checkin", media.body(), true)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusConflict {
+		return ErrCheckinConflict
+	}
+	if status < 200 || status >= 300 {
+		return apiErrorH(status, data, header)
+	}
+	return nil
+}
+
+// DeleteCheckin cancels the active check-in, if any. A missing check-in (404)
+// is treated as already cleared.
+func (c *Client) DeleteCheckin(ctx context.Context) error {
+	status, data, header, err := c.sendFull(ctx, http.MethodDelete, "/checkin", nil, true)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusNotFound {
+		return nil
+	}
+	if status < 200 || status >= 300 {
+		return apiErrorH(status, data, header)
 	}
 	return nil
 }
@@ -205,12 +261,12 @@ func (c *Client) history(ctx context.Context, path string, h History) error {
 	if len(body) == 0 {
 		return nil
 	}
-	status, data, err := c.send(ctx, http.MethodPost, path, body, true)
+	status, data, header, err := c.sendFull(ctx, http.MethodPost, path, body, true)
 	if err != nil {
 		return err
 	}
 	if status < 200 || status >= 300 {
-		return apiError(status, data)
+		return apiErrorH(status, data, header)
 	}
 	return nil
 }
@@ -257,45 +313,58 @@ func (h History) body() map[string]any {
 	return out
 }
 
-// send performs one HTTP request. When auth is true it attaches the access
-// token, refreshing it first when it is about to expire and retrying once on
-// 401. Status and body are returned for callers that interpret API errors
-// themselves (the device poll).
+// send performs one API request against base. When auth is true it attaches
+// the access token, refreshing it first when it is about to expire and
+// retrying once on 401. Status and body are returned for callers that
+// interpret API errors themselves (the device poll).
 func (c *Client) send(ctx context.Context, method, path string, body any, auth bool) (int, []byte, error) {
+	status, data, _, err := c.sendFull(ctx, method, path, body, auth)
+	return status, data, err
+}
+
+// sendFull is send plus the response headers, for paged endpoints that read
+// X-Pagination-Page-Count.
+func (c *Client) sendFull(ctx context.Context, method, path string, body any, auth bool) (int, []byte, http.Header, error) {
 	if auth {
 		if err := c.ensureToken(ctx); err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 	}
-	status, data, err := c.roundTrip(ctx, method, path, body, auth)
+	status, data, header, err := c.roundTrip(ctx, c.base, method, path, body, auth)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	if auth && status == http.StatusUnauthorized {
 		if rerr := c.refresh(ctx); rerr == nil {
-			return c.roundTrip(ctx, method, path, body, auth)
+			return c.roundTrip(ctx, c.base, method, path, body, auth)
 		}
 	}
-	return status, data, nil
+	return status, data, header, nil
 }
 
-func (c *Client) roundTrip(ctx context.Context, method, path string, body any, auth bool) (int, []byte, error) {
+// sendAuth performs one OAuth request against authBase (no bearer token).
+func (c *Client) sendAuth(ctx context.Context, method, path string, body any) (int, []byte, error) {
+	status, data, _, err := c.roundTrip(ctx, c.authBase, method, path, body, false)
+	return status, data, err
+}
+
+func (c *Client) roundTrip(ctx context.Context, base, method, path string, body any, auth bool) (int, []byte, http.Header, error) {
 	var rdr io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return 0, nil, fmt.Errorf("trakt: encode request: %w", err)
+			return 0, nil, nil, fmt.Errorf("trakt: encode request: %w", err)
 		}
 		rdr = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rdr)
+	req, err := http.NewRequestWithContext(ctx, method, base+path, rdr)
 	if err != nil {
-		return 0, nil, fmt.Errorf("trakt: request: %w", err)
+		return 0, nil, nil, fmt.Errorf("trakt: request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "MeowFlix")
 	req.Header.Set("trakt-api-version", "2")
-	req.Header.Set("trakt-api-key", c.id)
+	req.Header.Set("trakt-api-key", c.clientID())
 	if auth {
 		c.mu.Lock()
 		token := c.tokens.AccessToken
@@ -304,11 +373,11 @@ func (c *Client) roundTrip(ctx context.Context, method, path string, body any, a
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("trakt: %s %s: %w", method, path, err)
+		return 0, nil, nil, fmt.Errorf("trakt: %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return resp.StatusCode, data, nil
+	return resp.StatusCode, data, resp.Header, nil
 }
 
 // ensureToken refreshes the access token when it is missing or about to
@@ -334,13 +403,11 @@ func (c *Client) refresh(ctx context.Context) error {
 	if t.RefreshToken == "" {
 		return errors.New("trakt: no refresh token; reconnect the account")
 	}
-	status, data, err := c.send(ctx, http.MethodPost, "/oauth/token", map[string]any{
+	status, data, err := c.sendAuth(ctx, http.MethodPost, "/oauth/token", c.oauthBody(map[string]any{
 		"refresh_token": t.RefreshToken,
-		"client_id":     c.id,
-		"client_secret": c.secret,
-		"redirect_uri":  "urn:ietf:wg:oauth:2.0:oob",
+		"redirect_uri":  DefaultRedirectURI,
 		"grant_type":    "refresh_token",
-	}, false)
+	}))
 	if err != nil {
 		return err
 	}
@@ -366,15 +433,69 @@ func parseTokens(data []byte) Tokens {
 	return Tokens{AccessToken: tr.AccessToken, RefreshToken: tr.RefreshToken, ExpiresAt: expires}
 }
 
-func apiError(status int, data []byte) error {
+// APIError is a non-2xx Trakt API response. Callers can inspect Status (or
+// StatusCode) to distinguish e.g. 404 from transient failures, and RetryAfter
+// to honor the Retry-After header on 429 responses.
+type APIError struct {
+	Status int
+	Body   string
+	retry  time.Duration
+}
+
+// Error implements error with the historical "trakt: HTTP <status>: <body>"
+// format.
+func (e *APIError) Error() string {
+	msg := e.Body
+	if msg == "" {
+		msg = "HTTP " + strconv.Itoa(e.Status)
+	}
+	return "trakt: HTTP " + strconv.Itoa(e.Status) + ": " + msg
+}
+
+// StatusCode reports the HTTP status code.
+func (e *APIError) StatusCode() int { return e.Status }
+
+// RetryAfter reports the delay requested by a Retry-After response header, or
+// 0 when the response carried none.
+func (e *APIError) RetryAfter() time.Duration { return e.retry }
+
+func newAPIError(status int, data []byte, retryAfter time.Duration) error {
 	msg := strings.TrimSpace(string(data))
 	if len(msg) > 300 {
 		msg = msg[:300]
 	}
-	if msg == "" {
-		msg = "HTTP " + strconv.Itoa(status)
+	return &APIError{Status: status, Body: msg, retry: retryAfter}
+}
+
+func apiError(status int, data []byte) error {
+	return newAPIError(status, data, 0)
+}
+
+// apiErrorH builds an APIError that also captures a Retry-After header.
+func apiErrorH(status int, data []byte, header http.Header) error {
+	return newAPIError(status, data, parseRetryAfter(header))
+}
+
+func parseRetryAfter(header http.Header) time.Duration {
+	if header == nil {
+		return 0
 	}
-	return fmt.Errorf("trakt: HTTP %d: %s", status, msg)
+	v := strings.TrimSpace(header.Get("Retry-After"))
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		if secs > 0 {
+			return time.Duration(secs) * time.Second
+		}
+		return 0
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 // HistoryItem is one watched entry from /sync/history.
@@ -398,6 +519,8 @@ type RatingItem struct {
 	Year      int
 	MovieTMDB int64
 	ShowTMDB  int64
+	Season    int
+	Episode   int
 }
 
 // syncPage builds a paged /sync path. Trakt caps limit at 100.
@@ -465,19 +588,20 @@ func (c *Client) History(ctx context.Context, page, limit int) ([]HistoryItem, e
 
 // Ratings returns one page of the user's own ratings (1-10), newest first.
 func (c *Client) Ratings(ctx context.Context, page, limit int) ([]RatingItem, error) {
-	status, data, err := c.send(ctx, http.MethodGet, syncPage("/sync/ratings", page, limit), nil, true)
+	status, data, header, err := c.sendFull(ctx, http.MethodGet, syncPage("/sync/ratings", page, limit), nil, true)
 	if err != nil {
 		return nil, err
 	}
 	if status < 200 || status >= 300 {
-		return nil, apiError(status, data)
+		return nil, apiErrorH(status, data, header)
 	}
 	var raw []struct {
-		RatedAt time.Time  `json:"rated_at"`
-		Rating  int        `json:"rating"`
-		Type    string     `json:"type"`
-		Movie   *syncMedia `json:"movie"`
-		Show    *syncMedia `json:"show"`
+		RatedAt time.Time    `json:"rated_at"`
+		Rating  int          `json:"rating"`
+		Type    string       `json:"type"`
+		Movie   *syncMedia   `json:"movie"`
+		Show    *syncMedia   `json:"show"`
+		Episode *syncEpisode `json:"episode"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("trakt: decode ratings: %w", err)
@@ -490,6 +614,9 @@ func (c *Client) Ratings(ctx context.Context, page, limit int) ([]RatingItem, er
 			it.Title, it.Year, it.MovieTMDB = e.Movie.Title, e.Movie.Year, e.Movie.IDs.TMDB
 		case e.Show != nil:
 			it.Title, it.Year, it.ShowTMDB = e.Show.Title, e.Show.Year, e.Show.IDs.TMDB
+		}
+		if e.Episode != nil {
+			it.Season, it.Episode = e.Episode.Season, e.Episode.Number
 		}
 		out = append(out, it)
 	}

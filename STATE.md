@@ -1,8 +1,8 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-19 · MiniMax Code
-- 当前分支：`main`（跟踪 `upstream/main` = EasyTidy/MeowFlix）· 最新 commit：`088d829`（`fix(shell)` 顶部导航遵循 `nav.items`），本地领先 `upstream/main` 3 个提交（`77964e4` 文档同步、`70b61d5` mpv 连播结束判定、`088d829` 顶部导航开关）；本机 clone 在 `E:\coding\MeowFlixEmby`
-- 这一棒想达成：冒烟验收与修复收尾，准备切版本发 Release 并在生产环境更新。
+- 最后更新：2026-12-19 · Claude Code（Trakt 真实联调、UI/媒体库修复与 vNext 设计稿）
+- 当前分支：`feat/trakt-two-way-sync`（基于 `main` 的 `d52aa35`，并合并 `main` 的 `73814a9`；worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/trakt-two-way-sync`）。Trakt 双向同步 + 本轮 UI/媒体库修复均已提交在该分支，**尚未合并到 `main`**；`main` 当前为 `73814a9`（含扫描后页面刷新修复），不包含后续 UI/媒体库修复与 Trakt 功能。
+- 这一棒想达成：Trakt 已完成 Cloudflare Worker 部署和真实开发账号联调（授权、首次同步、进度/Check-in 联调）；本轮 UI/媒体库问题已修复；vNext（内置播放器/字幕、直接媒体来源/媒体库深度）设计稿已完成，待评审后进入实现；Trakt 完整冒烟与 Production Client ID 注入后合并发版。
 
 ## 进度
 
@@ -11,7 +11,17 @@
 - [x] PR #35 合入 `main`（`f086ea5` / `a3a0159`，2026-12-16）：命名播放列表（`playlists` / `playlist_items`）、元数据编辑扩展（单集剧照、类型、演职员、评分、外部 ID）、卡片与详情操作（播放、从这里开始连播、标记已看、从继续观看移除、从媒体库移除）
 - [x] PR #36 合入 `main`（`f3e8c02` / `b5baaf7` + `75b8f1b`，2026-12-17）：Emby 媒体库与本地功能对齐（genres、分页继续观看、可恢复筛选、首页 billboard 与货架/高分榜、切换来源自动刷新、自动命名服务器显示名更新）
 - [x] CHANGELOG 补齐 PR #33–#36 记录并推到上游（`c56b69f`，2026-12-18）；本地 `main` 已快进到该提交
-- [x] 当前 schema v16（`pkg/scrape/store.go`），含 `skip_markers`、`playlists`、`playlist_items`、`hidden_items` 等表
+- [x] Trakt 双向同步（分支 `feat/trakt-two-way-sync`，任务 0–11 实现 + 任务 12 文档/回归 + 最终边界修复波次）
+  - schema v17（`pkg/scrape/store.go`）：`play_history` 增加 `watched` / `watched_at`（迁移旧数据按 95% 阈值置已看并清进度；该 95% 迁移仅在 v16→v17 升级时执行一次，后续 Open 不重写同步写入的 `watched=0, position>=95%` 数据）；新增 `item_user_ratings`、`trakt_sync_meta`、`trakt_sync_items`（含 `base_watched_at`）、`trakt_outbox`、`trakt_conflicts`、`trakt_series_backfill`。
+  - 最终边界修复（2026-12-19）：`last_activities` 读取 `paused_at`（兼容 `playback_at`）；新增 `POST /api/local/clear-progress` / `LocalClearProgress` 清进度保留已看（Flutter「移除继续观看」改走）；写入所有权改为 `enabled && first_sync_done=1`（确认前/取消/断开/重置恢复旧 scrobble 与直接已看推送）；PKCE 回调换账号清空同步状态；pending 冲突 superseded 与陈旧 resolve 拒绝；≥95% tick 幂等与 enqueue 失败不删 progress；补齐「标记并同步」触发同步；Flutter 已看+重看进度可续播；分页触顶报错不误删；网页同步表单未加载时禁用保存并提示重试。
+  - 引擎 `internal/traktsync`：合并（`merge.go`）、增量同步/首次预览确认/冲突裁决（`engine.go`）、剧集补齐（`backfill.go`）、7 个 `trakt.sync.*` 设置（`settings.go`）；daemon 生命周期/调度/HTTP（`internal/daemon/traktsync.go`、`trakt_auth.go`、`internal/ui/trakt.go`）。
+  - Trakt 客户端：PKCE 登录（`internal/trakt/auth_pkce.go`）、扩展 API（`api_ext.go`：last_activities / history / playback / ratings / DELETE playback）、`live_probe_test.go`（`-tags traktlive`，需真实 token）。
+  - 登录两条腿：内置 Production Client ID（`TRAKT_CLIENT_ID` ldflags 注入；GitHub `release.yml` 与 `scripts/build.sh`/`dev.sh` 读取）+ 自定义 Client ID；Cloudflare Worker `deploy/cloudflare/trakt-oauth-worker.js` 处理 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`（`node --test deploy/cloudflare/worker.test.mjs` 5 项通过）。
+  - UI：Flutter Trakt 设置页同步/冲突/补齐与首次预览确认、个人评分编辑与详情展示；内置网页设置页同步区与个人评分。
+  - 实时观看（Check-in，2026-12-19 追加）：双向同步确认后按 `trakt.sync.realtime_status`（默认 true）在播放时发送 `POST /checkin` 仅上报「正在观看」（无进度、不写 outbox/baseline），停止/切集/95% 时 `DELETE /checkin`；播放中进度 tick 仅写本地，停止时经 outbox 立即同步一次最终进度；Trakt 在删除 Check-in 时按 elapsed time 保存 paused playback 进度，daemon 用 echo 抑制在 Check-in 活跃及停止后的首轮成功同步前忽略该远端进度变化，并以本机最终进度覆盖或清理（<1%/95% 入队 clear），避免虚假冲突记录；设置页有开关与已看冲突说明，残留冲突按已看策略自动合并。分集 Check-in 请求体待真实账号探针确认。
+  - 本地回归证据（2026-12-19，最终边界修复后）：`go build ./...`、`GOOS=linux GOARCH=amd64 go build ./...`、`go vet -unsafeptr=false ./...`、`go test -count=1 ./...` 全部通过；`flutter analyze` 无问题；`flutter test` 234 项全部通过；`node --check internal/ui/web/app.js internal/ui/web/i18n.js` 通过；`node --test deploy/cloudflare/worker.test.mjs` 5/5 通过；`node scripts/test-trakt-sync-web.mjs` 通过。
+  - **真实 Trakt/Cloudflare 冒烟：已部分执行（2026-12-19 晚）**：Cloudflare Worker 已部署到 `auth.meowflix.easytidy.net`；本地版本注入 Development Client ID 后完成 PKCE 授权、首次同步、真实进度写入与 Check-in 联调，联调中发现并修复了 `progress_too_low`（<1%）、进度浮点舍入冲突、Check-in 删除时 Trakt 写入 elapsed playback 等问题（详见文末「2026-12-19 本轮：Trakt 真实联调…」）。Trakt Production 应用/Production Client ID 还未配置；完整冒烟清单中的双设备、ask 冲突、三种补齐、断开重连、关闭同步恢复实时 scrobble、429/退避、`live_probe` 等仍未逐项确认（见 HANDOFF）。
+- [x] 当前 schema v17（`pkg/scrape/store.go`，分支 `feat/trakt-two-way-sync`），含 `item_user_ratings`、`trakt_sync_*` 系列表（见上）；`main` 仍为 v16，含 `skip_markers`、`playlists`、`playlist_items`、`hidden_items` 等表
 - [x] 2026-12-19：四份接力文档同步到 HEAD（本轮）
 - [x] 2026-12-19：mpv 连播结束判定修复提交（`70b61d5`）
 - [x] 2026-12-19：顶部导航遵循 `nav.items` 入口开关与排序（`088d829`）；`nav.search` / `nav.genres` 仅作用于侧边栏
@@ -40,14 +50,34 @@
 
 ## 下一步
 
-1. PR #37 已合入 `upstream/main`（`4a44e54`）并发布 `v1.8.0.20261219`；PR 合入后追加的更新错误提示、Windows exe 图标、CLI 输出修复与 AI 开关控制 CLI 已整理到 PR #38（`SaboZhang:fix/post-release-fixes`），等待合入后重新发版。
-2. 切版本发 Release：建议 `v1.8.0.20261219`（格式 `v<major>.<minor>.<patch>.<YYYYMMDD>`）；`CHANGELOG.md` 的 `[Unreleased]` 落成该版本号并补日期，推 `v*` tag 触发 `.github/workflows/release.yml`。
-3. 打包/CI 通过后在真实（生产）环境更新并冒烟验证。
-4. 发版后再评估：补高风险包测试、在线字幕、跳过片头增强。
-5. 投屏条目的 ProviderIDs 若只有单集 IMDb（非剧集 IMDb），external 查询可能查不到；可后续用本地库按路径/标题关联，或补充 series IMDb 获取。
-6. 连播结束判定修复（`70b61d5`）与顶部导航开关修复（`088d829`）均已提交并通过验证。
+0. **Trakt 双向同步上线前（分支 `feat/trakt-two-way-sync`）**：
+   - 已完成：Cloudflare Worker 部署（`auth.meowflix.easytidy.net`，custom domain，含美化失败页/成功页）；Development Client ID 本地构建联调（不写入仓库）；PKCE 授权、首次同步、`<1%` 进度跳过、Check-in 实时观看 + echo 抑制、停止立即同步、重看完成清理；本地回归（Go 全绿、Flutter 244 项通过）。
+   - 还需：注册/通过 Trakt Production 应用 `MeowFlix`（Redirect URI `https://auth.meowflix.easytidy.net/oauth/trakt/callback`），把 Production Client ID 配到 GitHub 仓库变量 `TRAKT_CLIENT_ID` 并用于 release 构建；按 `HANDOFF.md` 完成剩余真实冒烟（双设备进度合并、重看进度并存、剧集补齐三种操作、断开清空/重连预览、关闭双向同步恢复实时 scrobble、429/退避、token refresh、`go test ./internal/trakt -tags traktlive -run TestLiveProbe -v`）。
+   - 冒烟通过后再合并到 `main` 并切版本发版；当前分支还包含未合入 main 的 UI/媒体库修复（见文末）。
+1. **vNext 设计评审**：两份设计稿见 `docs/superpowers/specs/2026-12-19-builtin-player-subtitles-design.md`（内置播放器 + 字幕）与 `docs/superpowers/specs/2026-12-19-media-sources-library-depth-design.md`（直接来源 + 媒体库深度 + OpenList 深度集成/授权策略/STRM），待评审后按分阶段计划实现。
+2. PR #37 已合入 `upstream/main`（`4a44e54`）并发布 `v1.8.0.20261219`；PR 合入后追加的更新错误提示、Windows exe 图标、CLI 输出修复、AI 开关控制 CLI 与扫描刷新修复在 `main`（`73814a9`），PR #38 状态待确认后重新发版。
+3. 切版本发 Release：`CHANGELOG.md` 的 `[Unreleased]` 落成版本号并补日期，推 `v*` tag 触发 `.github/workflows/release.yml`。
+4. 打包/CI 通过后在真实（生产）环境更新并冒烟验证。
+5. 发版后再评估：补高风险包测试、在线字幕、跳过片头增强。
+6. 投屏条目的 ProviderIDs 若只有单集 IMDb（非剧集 IMDb），external 查询可能查不到；可后续用本地库按路径/标题关联，或补充 series IMDb 获取。
+7. 连播结束判定修复（`70b61d5`）、顶部导航开关修复（`088d829`）与扫描后刷新修复（`73814a9`）均已提交并通过验证。
 
 ## 悬而未决 / 待验证
+
+### Trakt 双向同步（2026-12-19）
+
+- **真实 Trakt/Cloudflare 冒烟部分执行**：Worker 已部署、Development Client ID 下 PKCE 授权/首次同步/进度/Check-in 已联调（发现问题已修）；**Production 应用/Client ID、双设备、ask 冲突、三种补齐、断开重连、关闭同步恢复 scrobble、429 退避、token refresh 与 live_probe 仍未逐项验证**。未验证项不得写成已确认。
+- 已知限制 / 设计取舍（按实现事实）：
+  - 双向同步确认后旧的实时 scrobble 停用（确认前/关闭/账号重置恢复旧行为）；`trakt.sync.realtime_status=true`（默认）时改为 Trakt Check-in 上报「正在观看」，停止/95% 取消并用 `POST /scrobble/pause` 经 outbox 推送最终进度（停止时立即同步一次，仍遵守 <1% 下限与退避）。Trakt 删除 Check-in 会按 elapsed time 写入 paused playback 进度，daemon 用 echo 抑制在 Check-in 活跃期间及停止后的首轮成功同步前忽略该远端进度；确认前/关闭同步时仍恢复旧实时 scrobble。
+  - Emby 投屏观看状态仍交给服务器端 Trakt 插件，不在双向同步范围内；未匹配 TMDB 的本地条目不参与同步，只在状态中计数/提示。
+  - watchlist / collection / lists / 评论、多次观看计数与完整历史明细不在 v1；剧集级/整剧级远端历史会展开为本地已知集（排除 S00）。
+  - 本地补齐的「仅本地标记」集（`local_only_watched`）不会被远端 absence 清除；本地手动取消已看后标记清除。整剧标记已看不触发补齐检测（仅单集/播放路径触发，见任务 8 报告）。
+  - Web 内置设置页只提供同步设置、状态、立即同步与首次确认；冲突逐条裁决与剧集补齐操作在 Flutter 设置页提供（Web 仅显示计数）。Flutter 冲突值显示为百分比/已看/未看/数字，实体名直接显示 `movie:<tmdb>` / `episode:...` 键。
+  - 内置网页媒体库（`internal/ui/web/library-core.js`、`library-detail.js`）对「已看 + 重看进度」仅显示已看标记、隐藏进度条（既有前端逻辑，未在本次范围）；个人评分仅在详情页与元数据编辑弹窗展示，卡片未显示。
+  - `internal/trakt/live_probe_test.go` 写探针会打印响应摘要/可能含账号数据，仅在一次性测试账号上运行。
+  - 若干审查遗留 minor 记录在 SDD `progress.md`（如 `TraktSaveSettings` 空 `client_id` 语义变化旧客户端需知、解析失败静默回退默认设置、部分大文件可拆分等）。
+
+### 其它既有待验证
 
 - IntroDB 公开读取仅接受 `imdb_id`（OpenAPI 见 `https://api.introdb.app/openapi.json`）；本地无 IMDb 时用 TMDB `/external_ids` 现查，需用户配置 TMDB API Key，且受 TMDB 限流影响（无缓存到目标本身，随 external 7 天 TTL 缓存结果）。
 - 投屏条目 ProviderIds 可能缺失或只带单集 IMDb：v1 接受，查不到则回退 manual/chapters。
@@ -118,3 +148,39 @@
   - 规则确认（2026-12-19）：`nav.items` 的入口开关与排序对顶部导航和侧边栏都生效；`nav.search` / `nav.genres`（侧边栏元素）只作用于侧边栏，顶栏搜索图标保持不变。
 - 测试证据：`flutter analyze` 无问题；`flutter test` 206 项全部通过（新增顶栏开关/排序、`navSearch` 不影响顶栏两条用例）；`go build ./...`、`go vet -unsafeptr=false ./...`、`go test -count=1 ./...` 全绿。
 - 冒烟环境：`%TEMP%\meowflix-smoke` 已切 `ui.shell: flutter` 并部署新构建的 `ui-dev/meowflix_ui.exe`（daemon 端口 18197，Flutter 窗口已打开）。
+
+## 2026-12-19 本轮：Trakt 真实联调 / UI 与媒体库修复 / vNext 设计
+
+### 已完成并提交（分支 `feat/trakt-two-way-sync`）
+
+- Trakt 真实联调与 Cloudflare：
+  - Cloudflare Worker 部署到 `auth.meowflix.easytidy.net`（custom domain，`wrangler.toml` 入库；失败页/成功页已美化，Worker 测试 6 项通过）；最新 Worker 版本 `aa237c02-e6f7-4480-90be-7ca3dfac74cd`。
+  - 开发版本地构建通过 `TRAKT_CLIENT_ID` 注入 Development Client ID（不写入仓库）完成 PKCE 授权；遇到的 `invalid_grant: this user is not allowed to sign in to this client` 是 Trakt Development 应用允许名单限制，不是代码/Worker 问题。
+  - 真实账号联调发现：`/scrobble/pause` 对 <1% 返回 `422 progress_too_low`；Trakt Check-in 删除时会按 elapsed time 保存 paused playback；本地/远端进度舍入会制造伪冲突；均已修复（`0e760b8`、`36887b3`、`72b3b3f`、`168690b`）。
+  - Check-in 实时观看：`POST /checkin`/`DELETE /checkin`、409 不干扰其他设备、播放中进度只写本地、停止经 outbox 立即同步一次、95%/停止取消、重看完成清远端进度（同时修复此前最终审查 parked 的 rewatch 回归）、echo 抑制。
+  - 授权结果页（本地 daemon `/oauth/trakt/callback`）美化为卡片样式并补 CSP；`trakt.sync.realtime_status` 设置（Flutter/Web）默认开启。
+- 本地库/UI 修复：
+  - 扫描完成页面自动刷新（`73814a9`：grid/detail/search/home 按 library revision 失效；详情/总数自动释放）。
+  - NFO 复用条目缺失海报/背景图：新增 `BackfillArtwork`（只填空字段），扫描与启动执行并发布 library 事件；开发库补齐 32 项，20 部 NFO 剧集海报全部补齐（`7637ab1`）。
+  - 首页货架与设置页一致：配置接口解析旧 `genre_shelves/genre_rows` 为显式 shelves；首页与 `/api/local/shelves` 共用构建逻辑与去重计数；设置页显示货架总数，首页合集单位改「个」（`d374a7f`）。
+  - 类型中英文统一：`Action/动作`、`Adventure/冒险` 等 TMDB 类型按配置语言规范化并迁移旧数据（不改 `updated_at`），货架/配置类型名同步规范化（`accb358`）。
+  - 横向货架滚轮：普通纵向滚轮只滚页面，`Shift+滚轮` 横滚货架并独占，触控板横向滚动保持原生（`0e66f93`）。
+  - 详情页交互：剧集行右侧播放图标改为真实 `LumenIconButton`（tooltip 播放/继续观看）；行主体点击进入单集详情页，播放按钮独立播放（`0fed36d`、`dd6ddca`）；单集详情新增「更多来自 第N季」横向卡片列（箭头、Shift+滚轮、点击进详情、hover 播放），剧集列表缩略图 hover 增加播放按钮（`6c55ad8`）。
+- vNext 设计稿（待评审，未实现）：
+  - `docs/superpowers/specs/2026-12-19-builtin-player-subtitles-design.md`
+  - `docs/superpowers/specs/2026-12-19-media-sources-library-depth-design.md`（含 OpenList 深度集成、rclone/SMB/WebDAV、授权分层、`.strm` 支持）
+  - 设计稿最新提交：`754853a`；分支 HEAD 含全部 UI 修复与设计稿（进度/交接文档随后提交）。
+
+### 验证证据（本轮最新）
+
+- `go test -count=1 ./...` 全部通过（2026-12-19，含 genre/checkin/track 回归）。
+- `flutter analyze` 无问题；`flutter test` 244 项全部通过。
+- `node --test deploy/cloudflare/worker.test.mjs` 6/6 通过；`node --check internal/ui/web/app.js internal/ui/web/i18n.js` 通过；`node scripts/test-trakt-sync-web.mjs` 通过。
+- 开发实例 `dist/local`：daemon 与 Flutter UI 已用当前分支构建并部署（含 `TRAKT_CLIENT_ID` 开发 ID）；本轮 UI/同步修复已在开发版验证/复现。
+
+### 仍待处理
+
+- Trakt 完整真实冒烟（见「悬而未决」）；Production Client ID 注入与 release；分支合并/发版。
+- vNext 两份设计稿待用户评审；评审通过后按计划实现。
+- 设计稿相关背景结论：网盘匹配/挂载采用「OpenList 为主 + rclone 可选 + SMB/WebDAV 原生」，不代办网盘 OAuth、不做中央 token 代理；`.strm` 与直接来源同批支持。
+- 已知未清理：旧开发测试产生的 Trakt 冲突历史已从开发库删掉；`dist/local` 里旧 exe 备份若干；`.superpowers/sdd` 账本为本机未跟踪目录。

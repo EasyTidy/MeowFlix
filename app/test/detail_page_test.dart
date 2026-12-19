@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meowflix_ui/core/api/api_client.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
@@ -10,6 +12,8 @@ import 'package:meowflix_ui/core/models/media.dart';
 import 'package:meowflix_ui/core/providers.dart';
 import 'package:meowflix_ui/core/source/media_source.dart';
 import 'package:meowflix_ui/core/theme/tokens.dart';
+import 'package:meowflix_ui/core/widgets/lumen.dart';
+import 'package:meowflix_ui/core/widgets/media_card.dart';
 import 'package:meowflix_ui/features/detail/detail_page.dart';
 
 const _series = MediaDetail(
@@ -49,9 +53,10 @@ const _series = MediaDetail(
 );
 
 class _DetailSource extends EmptyMediaSource {
-  _DetailSource(this.result);
+  _DetailSource(this.result, {this.seasonEpisodes = const []});
 
   final MediaDetail? result;
+  final List<MediaItem> seasonEpisodes;
   final List<String> played = [];
   final List<String> choices = [];
   final List<String> watched = [];
@@ -59,6 +64,10 @@ class _DetailSource extends EmptyMediaSource {
 
   @override
   Future<MediaDetail?> detail(String id) async => result;
+
+  @override
+  Future<List<MediaItem>> episodes(String seriesId, {String? seasonId}) async =>
+      seasonEpisodes;
 
   @override
   Future<void> play(
@@ -116,8 +125,13 @@ class _EmptyCache extends app.ImageCache {
   Future<Uint8List?> load(Uri uri) async => null;
 }
 
-Future<_DetailSource> _pump(WidgetTester tester) async {
-  final source = _DetailSource(_series);
+Future<_DetailSource> _pump(
+  WidgetTester tester, {
+  MediaDetail detail = _series,
+  String id = '7',
+  List<MediaItem> seasonEpisodes = const [],
+}) async {
+  final source = _DetailSource(detail, seasonEpisodes: seasonEpisodes);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -129,7 +143,7 @@ Future<_DetailSource> _pump(WidgetTester tester) async {
         theme: meowTheme(MeowTheme.darkWarm),
         // Scaffold supplies the Material ancestor the ink wells and the
         // selectable file paths need.
-        home: const Scaffold(body: DetailPage(id: '7')),
+        home: Scaffold(body: DetailPage(id: id)),
       ),
     ),
   );
@@ -183,6 +197,134 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(source.played, ['7/true']);
+  });
+
+  testWidgets('tapping an episode row opens that episode detail page', (
+    tester,
+  ) async {
+    final source = _DetailSource(_series);
+    final router = GoRouter(
+      initialLocation: '/item/7',
+      routes: [
+        GoRoute(
+          path: '/item/:id',
+          builder: (_, state) =>
+              Scaffold(body: DetailPage(id: state.pathParameters['id'] ?? '')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          mediaSourceProvider.overrideWithValue(source),
+          app.imageCacheProvider.overrideWithValue(_EmptyCache()),
+          i18nProvider.overrideWithValue(I18n('zh')),
+        ],
+        child: MaterialApp.router(
+          theme: meowTheme(MeowTheme.darkWarm),
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('试播集'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('试播集'));
+    await tester.pumpAndSettle();
+    expect(
+      router.routerDelegate.currentConfiguration.uri.path,
+      '/item/11',
+    );
+    expect(source.played, isEmpty, reason: 'row tap opens detail, not playback');
+  });
+
+  testWidgets('episode play icon is a real button and plays that episode', (
+    tester,
+  ) async {
+    final source = await _pump(tester);
+
+    // The trailing play glyph next to the edit-intro button is a real
+    // button with a tooltip, not a decorative icon.
+    final play = find.byTooltip('播放').first;
+    await tester.ensureVisible(play);
+    await tester.pumpAndSettle();
+    await tester.tap(play);
+    await tester.pumpAndSettle();
+    expect(source.played, ['11/true']);
+  });
+
+  testWidgets('episode detail shows More from season with sibling cards', (
+    tester,
+  ) async {
+    const ep1 = MediaItem(
+      id: '11',
+      title: '试播集',
+      type: 'episode',
+      season: 1,
+      episode: 1,
+      seriesId: '7',
+      seriesName: '示例剧',
+    );
+    const siblings = [
+      ep1,
+      MediaItem(
+        id: '12',
+        title: '第二集',
+        type: 'episode',
+        season: 1,
+        episode: 2,
+      ),
+      MediaItem(
+        id: '21',
+        title: '第二季首集',
+        type: 'episode',
+        season: 2,
+        episode: 1,
+      ),
+    ];
+    await _pump(
+      tester,
+      id: '11',
+      detail: const MediaDetail(item: ep1),
+      seasonEpisodes: siblings,
+    );
+
+    await tester.ensureVisible(find.text('更多来自 第1季'));
+    await tester.pumpAndSettle();
+    expect(find.text('更多来自 第1季'), findsOneWidget);
+    // The current episode is not repeated in its own shelf; other seasons are
+    // filtered out by the provider.
+    expect(find.text('2. 第二集'), findsOneWidget);
+    expect(find.text('1. 试播集'), findsNothing);
+    expect(find.text('第二季首集'), findsNothing);
+    final card = tester.widget<MediaCard>(find.byType(MediaCard).first);
+    expect(card.onPlay, isNotNull, reason: 'hover play must be wired');
+  });
+
+  testWidgets('hovering an episode row reveals a thumbnail play button', (
+    tester,
+  ) async {
+    final source = await _pump(tester);
+    final row = find.text('试播集');
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await gesture.moveTo(tester.getCenter(row));
+    await tester.pumpAndSettle();
+    final visiblePlays = tester
+        .widgetList<LumenHoverPlay>(find.byType(LumenHoverPlay))
+        .where((w) => w.visible)
+        .toList();
+    expect(visiblePlays, isNotEmpty);
+
+    await tester.tap(find.byType(LumenHoverPlay).first);
+    await tester.pumpAndSettle();
+    expect(source.played, ['11/true']);
   });
 
   testWidgets('shows file versions, audio tracks and chapters',
@@ -247,5 +389,33 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('这个条目已经不存在'), findsOneWidget);
+  });
+
+  testWidgets('personal rating is rendered separately from the TMDB rating', (
+    tester,
+  ) async {
+    const rated = MediaDetail(
+      item: MediaItem(
+        id: '8',
+        title: '评分剧',
+        type: 'series',
+        year: 2021,
+        rating: 8.1,
+        userRating: 8,
+      ),
+    );
+    await _pump(tester, detail: rated);
+
+    // The TMDB score comes from LumenRating, the personal score is its own
+    // labelled figure so the two can never be confused.
+    expect(find.text('8.1'), findsOneWidget);
+    expect(find.text('我的评分'), findsOneWidget);
+    expect(find.text('8'), findsOneWidget);
+  });
+
+  testWidgets('an unrated item shows no personal rating', (tester) async {
+    await _pump(tester);
+
+    expect(find.text('我的评分'), findsNothing);
   });
 }
