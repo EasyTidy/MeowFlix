@@ -36,7 +36,7 @@
 
 ## 下一步
 
-1. 把本地领先 `upstream/main` 的 3 个提交（`77964e4`、`70b61d5`、`088d829`）经 `forkold` 分支开 PR 合入 `EasyTidy/MeowFlix`。
+1. PR #37（`SaboZhang:fix/playback-nav`）已开，包含本地领先 `upstream/main` 的 4 个提交（`77964e4`、`70b61d5`、`088d829`、`20086de`）；等待 CI 并合入 `EasyTidy/MeowFlix`。
 2. 切版本发 Release：建议 `v1.8.0.20261219`（格式 `v<major>.<minor>.<patch>.<YYYYMMDD>`）；`CHANGELOG.md` 的 `[Unreleased]` 落成该版本号并补日期，推 `v*` tag 触发 `.github/workflows/release.yml`。
 3. 打包/CI 通过后在真实（生产）环境更新并冒烟验证。
 4. 发版后再评估：补高风险包测试、在线字幕、跳过片头增强。
