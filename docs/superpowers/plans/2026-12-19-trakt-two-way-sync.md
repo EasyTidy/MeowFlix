@@ -24,6 +24,10 @@
 - 同步范围仅本地库的已看/进度/个人评分；Emby 投屏、watchlist/collection/lists 不做；未匹配 TMDB 条目跳过并计数。
 - 开启双向同步后停用旧 `start/stop` 实时 scrobble；关闭（`trakt.sync.enabled=false`）恢复旧行为。
 - 策略键前缀 `trakt.sync.*`，存放在 SQLite `settings` 表（与 Trakt 凭证一致），不新增 YAML 配置段。
+- OAuth 端点（authorize/token/refresh/device）使用 `https://auth.trakt.tv`；业务 API 仍用 `https://api.trakt.tv`；测试通过 `SetBase`/`SetAuthBase` 指向 httptest。
+- Trakt 登录两条腿：内置 Production Client ID 通过 ldflags `-X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=<id>` 注入（GitHub 变量 `TRAKT_CLIENT_ID`）；用户可在设置页填自定义 Client ID（空 = 用内置）；不内置、不强制 Client Secret。
+- 固定 Redirect URI：`https://meowflix.easytidy.net/oauth/trakt/callback`（Cloudflare Worker 处理，Worker 只允许 302 到 loopback）；PKCE 强制 S256，`code_verifier` 仅存 daemon 内存，state 单次使用 10 分钟过期。
+- 部署资产：`deploy/cloudflare/trakt-oauth-worker.js`（路由自定义域 `meowflix.easytidy.net`）+ `deploy/cloudflare/README.md`；`release.yml` 注入 `TRAKT_CLIENT_ID`，`scripts/build.sh` 读取同名环境变量。
 
 ## 审查重点（Review Focus）
 
@@ -38,6 +42,9 @@
 ## 文件结构
 
 **新建**
+- `deploy/cloudflare/trakt-oauth-worker.js`、`worker.test.mjs`、`README.md`：Cloudflare Worker 回调跳转与部署说明
+- `internal/trakt/auth_pkce.go`：PKCE 工具、授权 URL、授权码/刷新 token 交换、`DefaultClientID`/`ResolveClientID`
+- `internal/daemon/trakt_auth.go`：pending state 管理、`TraktStartAuth`、`TraktAuthCallback`
 - `internal/trakt/api_ext.go`：Trakt 同步所需 API（last_activities、history 分页/时间过滤、playback、ratings 写入/移除、账号信息）
 - `internal/traktsync/types.go`：Entity、策略、Settings、基线/远端/outbox/Decision 类型与默认值
 - `internal/traktsync/settings.go`：`trakt.sync.*` 键解析、校验与序列化
@@ -51,10 +58,110 @@
 **修改**
 - `pkg/scrape/store.go` / `model.go`：schema v17（watched 列、`item_user_ratings`、`trakt_sync_*` 表）、store 方法、现有查询适配
 - `internal/daemon/daemon.go`、`internal/daemon/trakt.go`、`internal/daemon/scrape.go`：本地变更捕获、停用/恢复旧 scrobble、评分/已看/进度 hooks、同步器启动与触发
-- `internal/ui/trakt.go`、`internal/ui/server.go`（Backend 接口）、`internal/ui/agent.go`（WatchInfo 适配）
+- `internal/trakt/trakt.go`：authBase 拆分、device flow 省略空 secret、刷新 token 使用固定 Redirect URI
+- `internal/ui/trakt.go`、`internal/ui/server.go`（Backend 接口与 `/oauth/trakt/callback` 公共路径）、`internal/ui/agent.go`（WatchInfo 适配）
+- `scripts/build.sh`、`.github/workflows/release.yml`、`scripts/dev.sh`（`TRAKT_CLIENT_ID` 注入）
+- `app/lib/core/models/trakt.dart`、`app/lib/features/settings/trakt_page.dart`、`app/lib/core/i18n/translations/{zh,en}.dart`（认证区 UI）
+- `internal/ui/web/app.js`、`index.html`、`i18n.js`（Trakt 认证区）
 - `app/lib/core/models/trakt.dart`、`app/lib/features/settings/trakt_page.dart`、`app/lib/features/local/edit_metadata_dialog.dart`、`app/lib/features/detail/detail_page.dart`、`app/lib/core/i18n/translations/{zh,en}.dart`
 - `internal/ui/web/app.js`、`internal/ui/web/index.html`、`internal/ui/web/i18n.js`
 - `CHANGELOG.md`、`STATE.md`、`HANDOFF.md`、规格文档 §14（记录实测 API 结论）
+
+---
+
+### 任务 0：Trakt 登录改造（PKCE + 内置 Client ID + Cloudflare 回调）
+
+**文件：**
+- 创建：`deploy/cloudflare/trakt-oauth-worker.js`、`deploy/cloudflare/worker.test.mjs`、`deploy/cloudflare/README.md`
+- 创建：`internal/trakt/auth_pkce.go`、`internal/trakt/auth_pkce_test.go`
+- 创建：`internal/daemon/trakt_auth.go`、`internal/daemon/trakt_auth_test.go`
+- 修改：`internal/trakt/trakt.go`、`internal/daemon/trakt.go`、`internal/ui/trakt.go`、`internal/ui/server.go`、`scripts/build.sh`、`.github/workflows/release.yml`、`scripts/dev.sh`
+- 修改：`app/lib/core/models/trakt.dart`、`app/lib/features/settings/trakt_page.dart`、`app/lib/core/i18n/translations/{zh,en}.dart`、`app/test/trakt_page_test.dart`、`internal/ui/web/{app.js,index.html,i18n.js}`
+- 测试：`deploy/cloudflare/worker.test.mjs`、`internal/trakt/auth_pkce_test.go`、`internal/daemon/trakt_auth_test.go`、`internal/ui/trakt_auth_test.go`
+
+**交付物：** 普通用户使用内置 Production Client ID 点「连接 Trakt」即可通过浏览器 PKCE 授权；自定义 Client ID 可用；Cloudflare Worker 静态回调安全跳回本机；无 Client Secret。
+
+- [ ] **步骤 1：编写并运行 Worker 测试**
+
+`deploy/cloudflare/worker.test.mjs`（`node --test deploy/cloudflare/worker.test.mjs`，Node 18+ 提供 Request/Response；Worker 默认导出 `{ fetch(request) }` 且导出可测的 `callbackRedirect(url)` 纯函数）：
+- `test valid state redirects to loopback`：state = base64url(`{"n":"n1","h":"127.0.0.1","p":18096}`)，请求 `https://meowflix.easytidy.net/oauth/trakt/callback?code=CODE&state=<state>` → 302，`Location` 精确等于 `http://127.0.0.1:18096/oauth/trakt/callback?code=CODE&state=<原 state>`。
+- `test rejects non-loopback host`：`h:"evil.example"` → 400/403，无 `Location`（防 open redirect）。
+- `test rejects bad state/port/code`：非法 base64、`p:70000`、缺 `code`、缺 `state` → 400，响应 HTML 转义 `<script>` 输入。
+- `test default port when p missing`：state `{"n":"n1"}` 回退 18096（或按实现拒绝——二选一写进测试并保持 Worker 与文档一致；推荐拒绝，避免隐式端口）。
+运行确认测试失败（Worker 不存在）。
+
+- [ ] **步骤 2：实现 Worker 与部署说明**
+
+`deploy/cloudflare/trakt-oauth-worker.js`：在 `/oauth/trakt/callback` 读取 query `code/state`；base64url 解码 state（URL-safe、无 padding）；要求 `h ∈ {"127.0.0.1","localhost","::1"}`（IPv6 用 `[::1]` 拼 URL）、`p ∈ [1,65535]`、`n` 非空；无 `code` 或非法 → 400 纯文本/转义 HTML，不输出任何跳转；合法 → `Response.redirect("http://<h>:<p>/oauth/trakt/callback?code=...&state=...", 302)`。Worker 不记录/不存储/不向其它 origin 转发 code。
+
+`deploy/cloudflare/README.md`：说明 Cloudflare Worker 路由 `meowflix.easytidy.net/oauth/trakt/callback`、自定义域绑定 `meowflix.easytidy.net`、无需 KV/密钥、部署命令（`wrangler deploy` 或 Dashboard 粘贴）与 Trakt Production 应用的 Redirect URI 一致性要求。运行 `node --test deploy/cloudflare/worker.test.mjs` 与 `node --check deploy/cloudflare/trakt-oauth-worker.js` → PASS。
+
+- [ ] **步骤 3：编写 PKCE / token 客户端测试**
+
+`internal/trakt/auth_pkce_test.go`：
+- `TestPKCEChallengeRFCVector`：verifier `"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"` → `S256Challenge` 等于 `"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"`；`NewPKCE()` 的 verifier 长度 43–128 且字符集合法。
+- `TestAuthURL`：`AuthorizationURL(baseAuth, clientID, redirectURI, state, challenge)` 含 `response_type=code`、`client_id`、`redirect_uri=https://meowflix.easytidy.net/oauth/trakt/callback`、`state`、`code_challenge`、`code_challenge_method=S256`。
+- `TestExchangeCodePKCE`：httptest 断言请求打到 `/oauth/token`（authBase），body 含 `code/code_verifier/redirect_uri/grant_type=authorization_code/client_id`，**不含 `client_secret` 键**（secret 为空）；secret 非空时保留兼容字段；返回 token 存到 Client。
+- `TestRefreshTokenUsesAuthBaseAndRedirectURI`：刷新请求打到 authBase `/oauth/token`，body 含 `refresh_token/grant_type=refresh_token/client_id/redirect_uri=https://meowflix.easytidy.net/oauth/trakt/callback`，不含空 secret；保存轮换后的 refresh_token。
+- `TestAuthBaseSeparateFromAPIBase`：OAuth 请求使用 `SetAuthBase` 指定地址，API 请求（如 `/sync/history`）使用 `SetBase` 地址；`SetBase` 同时设置两者（保持旧测试兼容）。
+- `TestDeviceFlowOptionalSecret`：`client_secret` 为空时 device token body 不含该键，非空时包含。
+- `TestResolveClientID`：自定义非空优先；为空时返回 `DefaultClientID`；两者都空时 `Configured()==false`。
+
+运行确认失败。
+
+- [ ] **步骤 4：实现 auth 客户端与构建注入**
+
+- `internal/trakt/auth_pkce.go`：
+  ```go
+  const DefaultRedirectURI = "https://meowflix.easytidy.net/oauth/trakt/callback"
+  const AuthBase = "https://auth.trakt.tv"
+  var DefaultClientID = "" // ldflags 注入
+  func ResolveClientID(custom string) string // custom 非空则 custom，否则 DefaultClientID
+  func NewPKCE() (verifier, challenge string, err error)
+  func S256Challenge(verifier string) string
+  func AuthorizationURL(redirectURI, state, challenge string) string // 使用 c.id (当前选中 client_id)
+  func (c *Client) StartAuth(ctx context.Context, redirectURI string) (*AuthStart, error) // 生成 verifier/challenge/state? state 由 daemon 生成；签名按实现拆分：NewPKCE/AuthURL/ExchangeCode/Refresh
+  func (c *Client) ExchangeCode(ctx context.Context, code, verifier, redirectURI string) error
+  ```
+  `trakt.go`：`Client` 增加 `authBase` 字段（默认 `AuthBase`）；`SetAuthBase`；`send` 增加参数或单独 `sendAuth` 使用 authBase；`refresh` 改为 authBase `/oauth/token` + 固定 `redirect_uri`、省略空 secret；`PollDevice` body 省略空 secret；`Configured()` 改为 `ResolveClientID(c.id) != ""`（id 可来自内置）。
+- `scripts/build.sh`：`if [ -n "${TRAKT_CLIENT_ID:-}" ]; then LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=${TRAKT_CLIENT_ID}"; fi`；`scripts/dev.sh` 同样支持；`.github/workflows/release.yml` binary 构建步骤 env 增加 `TRAKT_CLIENT_ID: ${{ vars.TRAKT_CLIENT_ID }}`（并在注释说明为空时仍可用自定义 Client ID）。
+
+- [ ] **步骤 5：编写 daemon 授权流程与回调测试**
+
+`internal/daemon/trakt_auth_test.go` / `internal/ui/trakt_auth_test.go`：
+- `TestStartAuthUsesPendingState`：`TraktStartAuth()` 返回 `{url, redirect_uri}`，URL 指向 auth.trakt.tv authorize 且含 S256 challenge/固定 redirect/state；再次 start 覆盖旧 pending；10 分钟后过期。
+- `TestAuthCallbackExchangesCode`：使用 httptest 假 auth 服务（SetAuthBase）返回 token；`TraktAuthCallback(ctx, "code", validState)` 成功后 tokens 写入 SQLite、pending 清除、发布 `trakt` 事件、拉取 account id 保存 meta（可 stub）；无效/过期/重放 state 返回错误且不调 token 接口。
+- `TestTraktSaveSettingsAllowsBuiltinAndNoSecret`：`DefaultClientID="builtin-id"` 时保存 `("", "")` 成功且 `using_builtin=true`、`Configured()==true`；保存自定义 `("custom-id","")` 成功；无内置且两者皆空返回 422。
+- `TestTraktStatusAuthFields`：`TraktStatus` JSON 含 `builtin_available`、`using_builtin`、`redirect_uri`。
+- `TestOAuthCallbackRouteIsPublicAndValidatesState`：`GET /oauth/trakt/callback?code=&state=` 不带 session cookie 可到达（错误 state 返回 400 页面）；`POST /api/trakt/auth/start` 无 session 仍 401；成功 state 返回 200 成功 HTML。
+
+运行确认失败。
+
+- [ ] **步骤 6：实现 daemon pending/state、回调路由与设置 API**
+
+- `internal/daemon/trakt_auth.go`：`pendingAuth{verifier, state, clientID, expires}` 受 mutex 保护；`TraktStartAuth() (*ui.TraktAuthStart, error)` 生成 PKCE + `state=base64url(JSON{"n":nonce,"h":"127.0.0.1","p":<port>})`（端口从配置 ui.listen 解析，默认 18096；非 loopback 报错）；`TraktAuthCallback(ctx, code, state) error` 校验 state、取 pending、调用 `ExchangeCode`、写 token、清 pending、获取账号 ID（可先留空/失败不阻塞已连接，后续引擎校验时补）；`TraktSaveSettings` 允许空 secret、空 clientID（有内置时），改变 ID 时继续丢弃旧 token 并清同步状态；`TraktStatus` 增加字段；`TraktDisconnect` 保持清 token + 同步元数据。
+- `internal/ui/trakt.go`：新增 `POST /api/trakt/auth/start`（返回 `{url}`）；`internal/ui/server.go`：`public(p)` 放行 `/oauth/trakt/callback`，注册 `GET /oauth/trakt/callback` 到 handler，调用 Backend 新方法 `TraktCompleteAuth(ctx, code, state) error`，成功/失败返回简单 HTML（带转义），不需要 session；保留旧 device 路由。
+- `internal/ui/server.go` Backend 接口增加 `TraktStartAuth() (*traktsync-free DTO, error)` 与 `TraktCompleteAuth(ctx, code, state) error`；fakeBackend 补齐；测试通过。
+- 注意 `RedirectURI` 常量在 UI/daemon/worker 文案中保持一致 `https://meowflix.easytidy.net/oauth/trakt/callback`。
+
+- [ ] **步骤 7：实现 Flutter 与 Web 认证 UI**
+
+- Flutter `trakt.dart`：`TraktStatus` 加 `builtinAvailable/usingBuiltin/redirectUri`；`TraktAuthStart{url}`。
+- `trakt_page.dart`：认证区（见规格 §8.1）：默认内置应用（若 `builtinAvailable`）；切自定义 Client ID 显示输入与可选 Client Secret；显示 Redirect URI + 复制；「连接 Trakt」POST `api/trakt/auth/start` 后用 `url_launcher` 打开 url，显示等待授权；`trakt` 事件/状态刷新后显示已连接；旧设备码 UI 改为隐藏兼容（或保留旧接口但不展示）。
+- i18n zh/en 新增认证区文案；更新 `app/test/trakt_page_test.dart` 对应旧设备码测试为新授权 UI 测试（内置连接按钮打开 URL、自定义 ID 保存、Redirect URI 展示）。
+- Web 设置页 Trakt 区：按旧版结构同步最小改动（隐藏 Client Secret 必填、显示内置/自定义/Redirect URI、连接按钮调用 `api/trakt/auth/start` 并 `window.open`/`location.href`），`node --check`。
+
+- [ ] **步骤 8：运行验证并提交**
+
+```bash
+node --test deploy/cloudflare/worker.test.mjs
+node --check deploy/cloudflare/trakt-oauth-worker.js internal/ui/web/app.js internal/ui/web/i18n.js
+go test ./internal/trakt ./internal/daemon ./internal/ui -count=1
+go build ./...
+cd app && flutter analyze && flutter test
+git add deploy/cloudflare internal/trakt/auth_pkce.go internal/trakt/auth_pkce_test.go internal/trakt/trakt.go internal/daemon/trakt_auth.go internal/daemon/trakt_auth_test.go internal/daemon/trakt.go internal/ui/trakt.go internal/ui/trakt_auth_test.go internal/ui/server.go internal/ui/server_test.go scripts/build.sh scripts/dev.sh .github/workflows/release.yml app/lib/core/models/trakt.dart app/lib/features/settings/trakt_page.dart app/lib/core/i18n/translations app/test/trakt_page_test.dart internal/ui/web
+git commit -m "feat(trakt): PKCE 登录、内置应用与 Cloudflare 回调"
+```
 
 ---
 
@@ -723,6 +830,7 @@ node --check internal/ui/web/app.js internal/ui/web/i18n.js
 - [ ] **步骤 2：真实 Trakt 冒烟（需用户已连接 Trakt 账号或提供测试 token）**
 
 手工核对：
+0. 内置应用连接：点「连接 Trakt」→ 浏览器授权 → 经 `https://meowflix.easytidy.net/oauth/trakt/callback` 跳回本机成功页 → 状态已连接；再测自定义 Client ID（自己在 Trakt Development 应用里登记同一 Redirect URI）。
 1. 首次开启双向同步 → 预览计数 → 确认；本地与 Trakt 已看并集合并；已有本地已看被推送；Trakt 旧历史被拉回。
 2. 双设备/模拟双设备：A 停在 5 分钟、C 停在 10 分钟（先 C 后 A 与先 A 后 C 两种顺序）→ 两端最终 10 分钟。
 3. 重看：已看条目看到 10% → 两端保留已看且进度同步；看完后进度清空。
@@ -735,7 +843,7 @@ node --check internal/ui/web/app.js internal/ui/web/i18n.js
 
 - `CHANGELOG.md` `[Unreleased]` 增加 Added/Changed/Fixed 条目（双向同步、冲突策略、重看进度并存、剧集补齐、个人评分分离）。
 - `STATE.md` 更新进度、schema v17、已知限制（API 实测结论、未做项）。
-- `HANDOFF.md` 记录 `trakt.sync.*` 键、API 路由、数据表、排障（rate limit、token refresh、首次预览）与手动验证命令。
+- `HANDOFF.md` 记录 `trakt.sync.*` 键、API 路由、数据表、排障（rate limit、token refresh、首次预览）、Trakt Production 应用/Cloudflare Worker 部署（`meowflix.easytidy.net`、`TRAKT_CLIENT_ID`）与手动验证命令。
 
 - [ ] **步骤 4：Commit**
 
@@ -748,7 +856,7 @@ git commit -m "docs: 记录 Trakt 双向同步实现与验证"
 
 ## 依赖顺序与并行说明
 
-- 任务 1 可与任务 2/3 并行（无代码依赖，仅规格 §14 结论影响推送细节）。
+- 任务 0（PKCE 登录/内置 Client ID/Cloudflare 回调）是所有真实 Trakt 连接的前置；任务 1 可与任务 2/3 并行（无代码依赖，仅规格 §14 结论影响推送细节）。
 - 任务 2 → 任务 3 → 任务 4 可顺序/并行（3 独立于 2 的表；4 仅依赖类型）。
 - 任务 5 依赖 2/3/4；任务 6 依赖 3/4/5（Remote 接口来自任务 1）；任务 7/8 依赖 6；任务 9 依赖 5/6/7/8；任务 10/11 依赖 9；任务 12 最后。
 - 每个任务结束都保持 `go build ./...` 与受影响包测试通过。
