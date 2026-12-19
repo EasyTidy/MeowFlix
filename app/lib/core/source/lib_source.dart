@@ -341,6 +341,12 @@ class LibSource implements MediaSource {
       people: _people(json['people']),
       played: json['played'] as bool? ?? false,
       favorite: json['favorite'] as bool? ?? false,
+      seriesId: (json['series_id'] as String?)?.trim().isNotEmpty == true
+          ? (json['series_id'] as String).trim()
+          : null,
+      seriesName: (json['series_name'] as String?)?.trim().isNotEmpty == true
+          ? (json['series_name'] as String).trim()
+          : null,
     );
   }
 

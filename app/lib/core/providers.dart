@@ -718,6 +718,22 @@ final localShelvesProvider = FutureProvider.autoDispose<Map<String, int>>((
   return out;
 }, dependencies: [apiClientProvider, sessionProvider]);
 
+/// Sibling episodes of one season for an episode detail page's "More from
+/// season" shelf. Fetches the series episodes and filters client-side so both
+/// the local index and a media server (which needs a season id rather than a
+/// season number) work through the same MediaSource API.
+final seasonEpisodesProvider = FutureProvider.autoDispose
+    .family<List<MediaItem>, ({String seriesId, int season})>((ref, key) async {
+      ref.watch(libraryRevisionProvider);
+      final all = await ref
+          .watch(mediaSourceProvider)
+          .episodes(key.seriesId);
+      return [
+        for (final ep in all)
+          if (ep.season == key.season) ep,
+      ];
+    }, dependencies: [mediaSourceProvider, sessionProvider]);
+
 /// Movie collections in the library.
 final collectionsProvider = FutureProvider.autoDispose<List<MediaItem>>((ref) {
   return ref.watch(mediaSourceProvider).collections();

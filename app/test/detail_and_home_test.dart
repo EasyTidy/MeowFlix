@@ -97,6 +97,20 @@ void main() {
     });
   });
 
+  test('episode detail keeps its parent series identity', () {
+    final ep = LocalSource.fromJson(const {
+      'id': 11,
+      'type': 'Episode',
+      'name': '试播集',
+      'season': 1,
+      'episode': 1,
+      'series_id': 7,
+      'series_name': '示例剧',
+    });
+    expect(ep.seriesId, '7');
+    expect(ep.seriesName, '示例剧');
+  });
+
   group('MediaDetail seasons', () {
     test('groups episodes and puts specials last', () {
       final detail = LocalSource.detailFromJson(_detailJson)!;

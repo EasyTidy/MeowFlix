@@ -29,6 +29,8 @@ class MediaCard extends ConsumerStatefulWidget {
     this.continueWatching = false,
     this.onTap,
     this.onPlay,
+    this.titleOverride,
+    this.subtitleOverride,
   });
 
   final MediaItem item;
@@ -48,6 +50,10 @@ class MediaCard extends ConsumerStatefulWidget {
 
   /// Shows a play button over the artwork on hover; null hides it.
   final VoidCallback? onPlay;
+
+  /// Optional caption overrides, e.g. "2. 第二集" on a More-from-season card.
+  final String? titleOverride;
+  final String? subtitleOverride;
 
   @override
   ConsumerState<MediaCard> createState() => _MediaCardState();
@@ -307,7 +313,7 @@ class _MediaCardState extends ConsumerState<MediaCard> {
     final i18n = ref.read(i18nProvider);
     final subtitle = _subtitleText(i18n);
     return _CardMenu(
-      title: widget.item.title,
+      title: widget.titleOverride ?? widget.item.title,
       subtitle: subtitle.isEmpty ? null : subtitle,
       thumb: widget.item.poster,
       close: close,
@@ -340,7 +346,8 @@ class _MediaCardState extends ConsumerState<MediaCard> {
   @override
   Widget build(BuildContext context) {
     final i18n = ref.watch(i18nProvider);
-    final subtitle = _subtitleText(i18n);
+    final title = widget.titleOverride ?? widget.item.title;
+    final subtitle = widget.subtitleOverride ?? _subtitleText(i18n);
 
     final open = widget.onTap ?? () => context.go('/item/${widget.item.id}');
     final selection = ref.watch(multiSelectProvider);
@@ -357,7 +364,7 @@ class _MediaCardState extends ConsumerState<MediaCard> {
     final Widget card;
     if (widget.wide) {
       card = LumenWideCard(
-        title: widget.item.title,
+        title: title,
         subtitle: subtitle.isEmpty ? null : subtitle,
         ref: widget.item.still ?? widget.item.backdrop ?? widget.item.poster,
         progress: widget.item.progress,
@@ -375,7 +382,7 @@ class _MediaCardState extends ConsumerState<MediaCard> {
       );
     } else {
       card = LumenPosterCard(
-        title: widget.item.title,
+        title: title,
         subtitle: subtitle.isEmpty ? null : subtitle,
         ref: widget.item.poster ?? widget.item.still,
         progress: widget.item.progress,

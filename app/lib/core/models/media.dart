@@ -96,6 +96,8 @@ class MediaItem {
     this.played = false,
     this.favorite = false,
     this.itemCount,
+    this.seriesId,
+    this.seriesName,
   });
 
   final String id;
@@ -145,6 +147,10 @@ class MediaItem {
 
   /// Movie count for a collection card ("含 N 部"); null for normal items.
   final int? itemCount;
+
+  /// Parent series id/name for an episode detail (used by "More from season").
+  final String? seriesId;
+  final String? seriesName;
 
   bool get isSeries => type == 'series';
   bool get isEpisode => type == 'episode';
