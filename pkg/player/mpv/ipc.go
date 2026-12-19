@@ -45,6 +45,8 @@ type ipcEvent struct {
 	Name   string          `json:"name"` // property name for property-change
 	Data   json.RawMessage `json:"data"`
 	Reason string          `json:"reason"` // for end-file
+	// PlaylistEntryID is the playlist index of the file that ended (end-file).
+	PlaylistEntryID *int `json:"playlist_entry_id"`
 }
 
 // newIPCClient wraps an established connection and starts the read loop.

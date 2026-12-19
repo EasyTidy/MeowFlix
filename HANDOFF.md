@@ -1,6 +1,6 @@
 # MeowFlix · 开发与运行指南（HANDOFF）
 
-> 更新于 2026-12-15 · claude-code
+> 更新于 2026-12-19 · MiniMax Code
 
 ## 环境要求
 
@@ -55,14 +55,14 @@ scripts/build-shared.sh      # FFI 共享库 + 头文件
 
 ## 仓库与协作
 
-- 上游/当前工作区远端：`origin` = `https://github.com/EasyTidy/MeowFlix.git`，主分支 `main`。
-- PR 可能来自 contributor fork（例如 `SaboZhang/MeowFlixEmby`）；上游没有对应分支时，更新那个 PR 要推送到 fork 的 head 分支，不能推到 `origin`。
+- 本机 clone（`E:\coding\MeowFlixEmby`）的远端：`upstream` = `https://github.com/EasyTidy/MeowFlix.git`（主仓库，`main` 跟踪 `upstream/main`）、`forkold` = `https://github.com/SaboZhang/MeowFlixEmby.git`（PR 源）、`origin` = `https://github.com/SaboZhang/MeowFlix.git`（旧仓库，main 停在 `f93e13f`）。
+- PR 来自 fork `forkold`：更新 PR 用 `git push forkold <local-branch>:<pr-branch>`，不要推到 `upstream`。
 - 推送仍需正常权限确认；上一条记录里曾用 `git push https://github.com/SaboZhang/MeowFlixEmby.git <local-branch>:<pr-branch>` 快进更新 PR。
 - 本地曾执行 `git fetch origin '+refs/pull/*/head:refs/remotes/pull/*'` 拉取过全部 PR refs，属本地缓存，可忽略。
 
 ## 开发环境实测坑
 
-- **本机（Windows）没有 WSL / `gh` CLI**：想跑 Linux 测试只能靠 CI 或交叉编译；看 PR 状态可用 `curl https://api.github.com/repos/EasyTidy/MeowFlix/pulls/<n>`。
+- **本机（Windows）已有 `gh` CLI**（2.106.1，WinGet 安装）：看 PR 状态可直接 `gh pr view <n>`；WSL 未确认，需要 Linux 测试仍靠 CI 或交叉编译。
 - **非 Windows 与 Windows 的实现容易漂移**：`internal/install` 的 `install_windows.go` 与 `install_other.go` 必须保持同一套身份规则（`currentName()` 区分 `MeowFlix` / `MeowFlixDev`；`MigrateLegacy` 在 `Dev()` 时直接返回）。PR #31 的 Linux CI 失败就是 `install_other.go` 写死 `AppName` 导致的。
 - **`go vet` 需要 `-unsafeptr=false`**：`internal/window` 的标准 Win32 消息参数用法会触发 unsafeptr 警告。
 - **Git 自动换行**：提交文档可能出现 `LF will be replaced by CRLF` 警告，不影响内容。
@@ -78,3 +78,22 @@ scripts/build-shared.sh      # FFI 共享库 + 头文件
 - Windows 系统代理读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable`/`ProxyServer`；不解析 PAC；macOS 读取 `scutil --proxy`；其他平台回退 `HTTP_PROXY`/`HTTPS_PROXY`。
 - NFO 复用：默认 `scrape.reuse_nfo: true`，CLI 可用 `-no-nfo-reuse` 临时关闭；NFO 命中状态 `nfo`，手工匹配 `manual` 不会被覆盖；旧版 Flutter/Web 客户端 PUT `/api/library/settings` 不带新字段时后端保留原值。
 - UI 静态文件在 `internal/ui/web`（需 `go build` 重新嵌入），Flutter 在 `app/`；改动后分别跑 `node --check internal/ui/web/app.js internal/ui/web/i18n.js` 与 `cd app && flutter analyze && flutter test`。
+
+## 本机冒烟环境（2026-12-19 实测）
+
+- Go 1.26.4（`go version`）、Flutter（`D:\ProgramData\flutter\bin\flutter.bat`）。
+- ffprobe / ffmpeg 在 `D:\ffmpeg\bin`（已在 PATH），可用于造测试影片与章节。
+- mpv 在 `E:\Program Files (x86)\mpv_config-2026.04.14\mpv.exe`（不在 PATH，配置里写绝对路径）。
+- 仓库根有未跟踪的 `meowflix.local.yaml`（被 `.gitignore` 的 `meowflix.*.yaml` 忽略）：指向真实 Emby 测试服与 openlist，字段名 `server.address` / `server.username` / `server.password` / `openlist.token`，**不要把值写进文档或提交**。
+- 开发版实例：端口 18197、配置 `meowflix-dev.yaml`、数据目录 `%LOCALAPPDATA%\MeowFlixDev`、自动更新关闭；与已安装的发布版互不干扰。
+
+## PR #33–#36 新增接口速查
+
+- 跳过片头片尾：`GET /api/skip/markers?item_id=|target=`、`PUT /api/skip/markers`、`POST /api/local/skip`。
+- 播放列表：`GET/POST /api/local/playlists`、`GET/PUT/DELETE /api/local/playlists/{id}`、`POST /api/local/playlists/{id}/items`、`DELETE /api/local/playlists/{id}/items/{item}`、`PUT /api/local/playlists/{id}/order`。
+- 元数据与图片：`POST /api/local/item/metadata`、`GET /api/local/item/{id}/images`、`POST /api/local/item/images`、`DELETE /api/local/item/{id}`。
+- Emby 浏览：`GET /api/library/home`、`/api/library/genres`、`/api/library/continue`、`/api/library/items`、`/api/library/item/{id}`、`/api/library/episodes/{series}`、`/api/library/persons`、`POST /api/library/favorite`、`POST /api/library/watched`。
+
+## 踩坑补充
+
+- `git fetch` 一次带多个 refspec 时，只要有一个 ref 不存在，整条命令就中止且不更新任何远程跟踪引用；判断远端状态前先看 fetch 是否报错。

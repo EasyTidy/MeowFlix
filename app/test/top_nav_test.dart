@@ -7,6 +7,7 @@ import 'package:meowflix_ui/core/api/api_client.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
 import 'package:meowflix_ui/core/image/image_cache.dart' as app;
 import 'package:meowflix_ui/core/models/emby_server.dart';
+import 'package:meowflix_ui/core/models/status.dart';
 import 'package:meowflix_ui/core/providers.dart';
 import 'package:meowflix_ui/core/source/media_source.dart';
 import 'package:meowflix_ui/core/theme/tokens.dart';
@@ -60,6 +61,15 @@ const _servers = EmbyServers(
   currentId: 1,
 );
 
+class _FixedStatus extends StatusNotifier {
+  _FixedStatus(this.value);
+
+  final DaemonStatus value;
+
+  @override
+  DaemonStatus? build() => value;
+}
+
 class _NullCache extends app.ImageCache {
   _NullCache() : super(ApiClient(baseUrl: 'http://test/', language: 'zh'));
 
@@ -72,6 +82,7 @@ Future<ProviderContainer> _pump(
   SourceMode mode = SourceMode.local,
   EmbyServers servers = _servers,
   MediaSource? mediaSource,
+  DaemonStatus? status,
 }) async {
   tester.view.physicalSize = const Size(1200, 800);
   tester.view.devicePixelRatio = 1;
@@ -87,6 +98,8 @@ Future<ProviderContainer> _pump(
         mediaSource ?? const EmptyMediaSource(),
       ),
       app.imageCacheProvider.overrideWithValue(_NullCache()),
+      if (status != null)
+        statusProvider.overrideWith(() => _FixedStatus(status)),
     ],
   );
   addTearDown(container.dispose);
@@ -201,6 +214,60 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(container.read(sourceModeProvider), SourceMode.lib);
+  });
+
+  testWidgets('nav.items switches hide entries and set their order in the top '
+      'bar', (tester) async {
+    await _pump(
+      tester,
+      status: const DaemonStatus(
+        apiLevel: 1,
+        version: 'dev',
+        state: 'running',
+        language: 'zh',
+        theme: 'dark',
+        nav: 'top',
+        navItems: [
+          NavEntry(path: '/tv', on: true),
+          NavEntry(path: '/movies', on: false),
+          NavEntry(path: '/collections', on: true),
+          NavEntry(path: '/recent', on: true),
+        ],
+      ),
+    );
+
+    expect(find.text('电影'), findsNothing);
+    expect(find.text('首页'), findsOneWidget);
+    expect(find.text('剧集'), findsOneWidget);
+    expect(find.text('合集'), findsOneWidget);
+    expect(find.text('最近添加'), findsOneWidget);
+    final home = tester.getCenter(find.text('首页')).dx;
+    final tv = tester.getCenter(find.text('剧集')).dx;
+    final collections = tester.getCenter(find.text('合集')).dx;
+    final recent = tester.getCenter(find.text('最近添加')).dx;
+    expect(home, lessThan(tv));
+    expect(tv, lessThan(collections));
+    expect(collections, lessThan(recent));
+  });
+
+  testWidgets('nav.search is a side-rail switch and leaves the top bar alone',
+      (tester) async {
+    await _pump(
+      tester,
+      status: const DaemonStatus(
+        apiLevel: 1,
+        version: 'dev',
+        state: 'running',
+        language: 'zh',
+        theme: 'dark',
+        nav: 'top',
+        navSearch: false,
+      ),
+    );
+
+    // The search tool icon stays; it is not turned into a row entry.
+    expect(find.byIcon(Icons.search), findsOneWidget);
+    expect(find.text('搜索'), findsNothing);
   });
 
   test('shelf lists reached from home count as inner pages', () {

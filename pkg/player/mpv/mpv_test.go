@@ -72,3 +72,15 @@ func TestStartArgsPassesRequestedPosition(t *testing.T) {
 		t.Fatalf("queue placement: %v", args)
 	}
 }
+
+// TestStartArgsDisablesIdle: an mpv.conf with idle=yes keeps mpv running after
+// the file ends, so the app would never see playback finish. The launch must
+// override the user's config.
+func TestStartArgsDisablesIdle(t *testing.T) {
+	p := New(Options{})
+	args := p.startArgs(player.PlayRequest{MediaPath: "/media/movie.mkv"}, "ipc")
+
+	if !hasArg(args, "--idle=no") {
+		t.Fatalf("missing --idle=no: %v", args)
+	}
+}
