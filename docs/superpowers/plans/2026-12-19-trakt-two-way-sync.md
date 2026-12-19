@@ -26,8 +26,8 @@
 - 策略键前缀 `trakt.sync.*`，存放在 SQLite `settings` 表（与 Trakt 凭证一致），不新增 YAML 配置段。
 - OAuth 端点（authorize/token/refresh/device）使用 `https://auth.trakt.tv`；业务 API 仍用 `https://api.trakt.tv`；测试通过 `SetBase`/`SetAuthBase` 指向 httptest。
 - Trakt 登录两条腿：内置 Production Client ID 通过 ldflags `-X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=<id>` 注入（GitHub 变量 `TRAKT_CLIENT_ID`）；用户可在设置页填自定义 Client ID（空 = 用内置）；不内置、不强制 Client Secret。
-- 固定 Redirect URI：`https://meowflix.easytidy.net/oauth/trakt/callback`（Cloudflare Worker 处理，Worker 只允许 302 到 loopback）；PKCE 强制 S256，`code_verifier` 仅存 daemon 内存，state 单次使用 10 分钟过期。
-- 部署资产：`deploy/cloudflare/trakt-oauth-worker.js`（路由自定义域 `meowflix.easytidy.net`）+ `deploy/cloudflare/README.md`；`release.yml` 注入 `TRAKT_CLIENT_ID`，`scripts/build.sh` 读取同名环境变量。
+- 固定 Redirect URI：`https://auth.meowflix.easytidy.net/oauth/trakt/callback`（Cloudflare Worker 处理，Worker 只允许 302 到 loopback）；PKCE 强制 S256，`code_verifier` 仅存 daemon 内存，state 单次使用 10 分钟过期。
+- 部署资产：`deploy/cloudflare/trakt-oauth-worker.js`（路由自定义域 `auth.meowflix.easytidy.net`）+ `deploy/cloudflare/README.md`；`release.yml` 注入 `TRAKT_CLIENT_ID`，`scripts/build.sh` 读取同名环境变量。
 
 ## 审查重点（Review Focus）
 
@@ -84,7 +84,7 @@
 - [ ] **步骤 1：编写并运行 Worker 测试**
 
 `deploy/cloudflare/worker.test.mjs`（`node --test deploy/cloudflare/worker.test.mjs`，Node 18+ 提供 Request/Response；Worker 默认导出 `{ fetch(request) }` 且导出可测的 `callbackRedirect(url)` 纯函数）：
-- `test valid state redirects to loopback`：state = base64url(`{"n":"n1","h":"127.0.0.1","p":18096}`)，请求 `https://meowflix.easytidy.net/oauth/trakt/callback?code=CODE&state=<state>` → 302，`Location` 精确等于 `http://127.0.0.1:18096/oauth/trakt/callback?code=CODE&state=<原 state>`。
+- `test valid state redirects to loopback`：state = base64url(`{"n":"n1","h":"127.0.0.1","p":18096}`)，请求 `https://auth.meowflix.easytidy.net/oauth/trakt/callback?code=CODE&state=<state>` → 302，`Location` 精确等于 `http://127.0.0.1:18096/oauth/trakt/callback?code=CODE&state=<原 state>`。
 - `test rejects non-loopback host`：`h:"evil.example"` → 400/403，无 `Location`（防 open redirect）。
 - `test rejects bad state/port/code`：非法 base64、`p:70000`、缺 `code`、缺 `state` → 400，响应 HTML 转义 `<script>` 输入。
 - `test default port when p missing`：state `{"n":"n1"}` 回退 18096（或按实现拒绝——二选一写进测试并保持 Worker 与文档一致；推荐拒绝，避免隐式端口）。
@@ -94,15 +94,15 @@
 
 `deploy/cloudflare/trakt-oauth-worker.js`：在 `/oauth/trakt/callback` 读取 query `code/state`；base64url 解码 state（URL-safe、无 padding）；要求 `h ∈ {"127.0.0.1","localhost","::1"}`（IPv6 用 `[::1]` 拼 URL）、`p ∈ [1,65535]`、`n` 非空；无 `code` 或非法 → 400 纯文本/转义 HTML，不输出任何跳转；合法 → `Response.redirect("http://<h>:<p>/oauth/trakt/callback?code=...&state=...", 302)`。Worker 不记录/不存储/不向其它 origin 转发 code。
 
-`deploy/cloudflare/README.md`：说明 Cloudflare Worker 路由 `meowflix.easytidy.net/oauth/trakt/callback`、自定义域绑定 `meowflix.easytidy.net`、无需 KV/密钥、部署命令（`wrangler deploy` 或 Dashboard 粘贴）与 Trakt Production 应用的 Redirect URI 一致性要求。运行 `node --test deploy/cloudflare/worker.test.mjs` 与 `node --check deploy/cloudflare/trakt-oauth-worker.js` → PASS。
+`deploy/cloudflare/README.md`：说明 Cloudflare Worker 路由 `auth.meowflix.easytidy.net/oauth/trakt/callback`、自定义域绑定 `auth.meowflix.easytidy.net`、无需 KV/密钥、部署命令（`wrangler deploy` 或 Dashboard 粘贴）与 Trakt Production 应用的 Redirect URI 一致性要求。运行 `node --test deploy/cloudflare/worker.test.mjs` 与 `node --check deploy/cloudflare/trakt-oauth-worker.js` → PASS。
 
 - [ ] **步骤 3：编写 PKCE / token 客户端测试**
 
 `internal/trakt/auth_pkce_test.go`：
 - `TestPKCEChallengeRFCVector`：verifier `"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"` → `S256Challenge` 等于 `"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"`；`NewPKCE()` 的 verifier 长度 43–128 且字符集合法。
-- `TestAuthURL`：`AuthorizationURL(baseAuth, clientID, redirectURI, state, challenge)` 含 `response_type=code`、`client_id`、`redirect_uri=https://meowflix.easytidy.net/oauth/trakt/callback`、`state`、`code_challenge`、`code_challenge_method=S256`。
+- `TestAuthURL`：`AuthorizationURL(baseAuth, clientID, redirectURI, state, challenge)` 含 `response_type=code`、`client_id`、`redirect_uri=https://auth.meowflix.easytidy.net/oauth/trakt/callback`、`state`、`code_challenge`、`code_challenge_method=S256`。
 - `TestExchangeCodePKCE`：httptest 断言请求打到 `/oauth/token`（authBase），body 含 `code/code_verifier/redirect_uri/grant_type=authorization_code/client_id`，**不含 `client_secret` 键**（secret 为空）；secret 非空时保留兼容字段；返回 token 存到 Client。
-- `TestRefreshTokenUsesAuthBaseAndRedirectURI`：刷新请求打到 authBase `/oauth/token`，body 含 `refresh_token/grant_type=refresh_token/client_id/redirect_uri=https://meowflix.easytidy.net/oauth/trakt/callback`，不含空 secret；保存轮换后的 refresh_token。
+- `TestRefreshTokenUsesAuthBaseAndRedirectURI`：刷新请求打到 authBase `/oauth/token`，body 含 `refresh_token/grant_type=refresh_token/client_id/redirect_uri=https://auth.meowflix.easytidy.net/oauth/trakt/callback`，不含空 secret；保存轮换后的 refresh_token。
 - `TestAuthBaseSeparateFromAPIBase`：OAuth 请求使用 `SetAuthBase` 指定地址，API 请求（如 `/sync/history`）使用 `SetBase` 地址；`SetBase` 同时设置两者（保持旧测试兼容）。
 - `TestDeviceFlowOptionalSecret`：`client_secret` 为空时 device token body 不含该键，非空时包含。
 - `TestResolveClientID`：自定义非空优先；为空时返回 `DefaultClientID`；两者都空时 `Configured()==false`。
@@ -113,7 +113,7 @@
 
 - `internal/trakt/auth_pkce.go`：
   ```go
-  const DefaultRedirectURI = "https://meowflix.easytidy.net/oauth/trakt/callback"
+  const DefaultRedirectURI = "https://auth.meowflix.easytidy.net/oauth/trakt/callback"
   const AuthBase = "https://auth.trakt.tv"
   var DefaultClientID = "" // ldflags 注入
   func ResolveClientID(custom string) string // custom 非空则 custom，否则 DefaultClientID
@@ -142,7 +142,7 @@
 - `internal/daemon/trakt_auth.go`：`pendingAuth{verifier, state, clientID, expires}` 受 mutex 保护；`TraktStartAuth() (*ui.TraktAuthStart, error)` 生成 PKCE + `state=base64url(JSON{"n":nonce,"h":"127.0.0.1","p":<port>})`（端口从配置 ui.listen 解析，默认 18096；非 loopback 报错）；`TraktAuthCallback(ctx, code, state) error` 校验 state、取 pending、调用 `ExchangeCode`、写 token、清 pending、获取账号 ID（可先留空/失败不阻塞已连接，后续引擎校验时补）；`TraktSaveSettings` 允许空 secret、空 clientID（有内置时），改变 ID 时继续丢弃旧 token 并清同步状态；`TraktStatus` 增加字段；`TraktDisconnect` 保持清 token + 同步元数据。
 - `internal/ui/trakt.go`：新增 `POST /api/trakt/auth/start`（返回 `{url}`）；`internal/ui/server.go`：`public(p)` 放行 `/oauth/trakt/callback`，注册 `GET /oauth/trakt/callback` 到 handler，调用 Backend 新方法 `TraktCompleteAuth(ctx, code, state) error`，成功/失败返回简单 HTML（带转义），不需要 session；保留旧 device 路由。
 - `internal/ui/server.go` Backend 接口增加 `TraktStartAuth() (*traktsync-free DTO, error)` 与 `TraktCompleteAuth(ctx, code, state) error`；fakeBackend 补齐；测试通过。
-- 注意 `RedirectURI` 常量在 UI/daemon/worker 文案中保持一致 `https://meowflix.easytidy.net/oauth/trakt/callback`。
+- 注意 `RedirectURI` 常量在 UI/daemon/worker 文案中保持一致 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`。
 
 - [ ] **步骤 7：实现 Flutter 与 Web 认证 UI**
 
@@ -830,7 +830,7 @@ node --check internal/ui/web/app.js internal/ui/web/i18n.js
 - [ ] **步骤 2：真实 Trakt 冒烟（需用户已连接 Trakt 账号或提供测试 token）**
 
 手工核对：
-0. 内置应用连接：点「连接 Trakt」→ 浏览器授权 → 经 `https://meowflix.easytidy.net/oauth/trakt/callback` 跳回本机成功页 → 状态已连接；再测自定义 Client ID（自己在 Trakt Development 应用里登记同一 Redirect URI）。
+0. 内置应用连接：点「连接 Trakt」→ 浏览器授权 → 经 `https://auth.meowflix.easytidy.net/oauth/trakt/callback` 跳回本机成功页 → 状态已连接；再测自定义 Client ID（自己在 Trakt Development 应用里登记同一 Redirect URI）。
 1. 首次开启双向同步 → 预览计数 → 确认；本地与 Trakt 已看并集合并；已有本地已看被推送；Trakt 旧历史被拉回。
 2. 双设备/模拟双设备：A 停在 5 分钟、C 停在 10 分钟（先 C 后 A 与先 A 后 C 两种顺序）→ 两端最终 10 分钟。
 3. 重看：已看条目看到 10% → 两端保留已看且进度同步；看完后进度清空。
@@ -843,7 +843,7 @@ node --check internal/ui/web/app.js internal/ui/web/i18n.js
 
 - `CHANGELOG.md` `[Unreleased]` 增加 Added/Changed/Fixed 条目（双向同步、冲突策略、重看进度并存、剧集补齐、个人评分分离）。
 - `STATE.md` 更新进度、schema v17、已知限制（API 实测结论、未做项）。
-- `HANDOFF.md` 记录 `trakt.sync.*` 键、API 路由、数据表、排障（rate limit、token refresh、首次预览）、Trakt Production 应用/Cloudflare Worker 部署（`meowflix.easytidy.net`、`TRAKT_CLIENT_ID`）与手动验证命令。
+- `HANDOFF.md` 记录 `trakt.sync.*` 键、API 路由、数据表、排障（rate limit、token refresh、首次预览）、Trakt Production 应用/Cloudflare Worker 部署（`auth.meowflix.easytidy.net`、`TRAKT_CLIENT_ID`）与手动验证命令。
 
 - [ ] **步骤 4：Commit**
 

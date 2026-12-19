@@ -65,21 +65,21 @@ Trakt 已对新应用默认启用 PKCE，不再发放 Client Secret；OAuth 路�
 ### 3.1.1 两条腿
 
 - **内置应用（默认，普通用户开箱即用）**：项目 owner 注册 Trakt Production 应用 `MeowFlix`，公开的 Client ID 在构建时通过 `-X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=<id>` 注入（GitHub Actions 仓库变量 `TRAKT_CLIENT_ID`；本地开发可由 `scripts/build.sh` 从环境变量读取）。客户端无需任何 Client Secret。
-- **自定义 Client ID（备用，高级用户 / 自建 fork）**：设置页填写自己的 Client ID（Trakt Development 应用即可，Development 状态只有自己用、无 16 人限制问题）。在 Trakt 应用的 Redirect URIs 里登记 `https://meowflix.easytidy.net/oauth/trakt/callback`；没有 Client Secret 也可以走 PKCE。旧的带 secret 应用仍可填 secret（PKCE 流程不发送）。
+- **自定义 Client ID（备用，高级用户 / 自建 fork）**：设置页填写自己的 Client ID（Trakt Development 应用即可，Development 状态只有自己用、无 16 人限制问题）。在 Trakt 应用的 Redirect URIs 里登记 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`；没有 Client Secret 也可以走 PKCE。旧的带 secret 应用仍可填 secret（PKCE 流程不发送）。
 
 设置存储：继续用 SQLite `settings` 的 `trakt.client_id`（空 = 使用内置 ID）、`trakt.client_secret`（可选、已废弃）、`trakt.access_token` / `refresh_token` / `expires_at`；`TraktStatus` 增加 `builtin_available`、`using_builtin`、`redirect_uri`。`TraktSaveSettings(clientID, clientSecret)`：允许空 secret；内置可用时允许空 Client ID。
 
 ### 3.1.2 Redirect URI 与 Cloudflare Worker
 
-- **固定 Redirect URI**：`https://meowflix.easytidy.net/oauth/trakt/callback`
-  - 子域：`meowflix.easytidy.net`（自定义域绑定到 Cloudflare Worker）
+- **固定 Redirect URI**：`https://auth.meowflix.easytidy.net/oauth/trakt/callback`
+  - 子域：`auth.meowflix.easytidy.net`（自定义域绑定到 Cloudflare Worker）
   - Worker 源码：`deploy/cloudflare/trakt-oauth-worker.js`；部署说明：`deploy/cloudflare/README.md`
 - Worker 只做一件事：读取 Trakt 回传的 `code` 与 `state`，把 `state` base64url 解码为 `{n, h, p}`（nonce、loopback 主机、端口），校验 `h` 仅允许 `127.0.0.1` / `localhost` / `::1`、`p` 为 1–65535，成功后 `302` 跳转到 `http://<h>:<p>/oauth/trakt/callback?code=...&state=...`；非法输入返回 400 错误页（HTML 转义，不记录、不转发 code 到其它地址）。这样不会引入 open redirect，Worker 也不持有任何密钥。
 
 ### 3.1.3 PKCE 授权码流程
 
 1. `POST /api/trakt/auth/start`（本地设置服务，需 session）：daemon 生成 `code_verifier`（RFC 7636，43–128 字符）、`code_challenge = BASE64URL(SHA256(verifier))`、随机 state nonce；`state = base64url(JSON{"n":nonce,"h":"127.0.0.1","p":<设置服务端口>})`；pending 存内存（TTL 10 分钟、单飞，同一时刻只保留一个 pending 或按 state 索引）；返回 `{url}`：
-   `https://auth.trakt.tv/oauth/authorize?response_type=code&client_id=<选中ID>&redirect_uri=https%3A%2F%2Fmeowflix.easytidy.net%2Foauth%2Ftrakt%2Fcallback&state=<state>&code_challenge=<challenge>&code_challenge_method=S256`
+   `https://auth.trakt.tv/oauth/authorize?response_type=code&client_id=<选中ID>&redirect_uri=https%3A%2F%2Fauth.meowflix.easytidy.net%2Foauth%2Ftrakt%2Fcallback&state=<state>&code_challenge=<challenge>&code_challenge_method=S256`
 2. 设置页用系统浏览器打开该 URL，显示「等待浏览器授权…」；daemon 授权完成后发布 `trakt` 事件刷新状态。
 3. 用户在 Trakt 授权 → 回调 Cloudflare Worker → 302 到本机 `GET /oauth/trakt/callback?code=&state=`（添加到设置服务 `public()`，无需 session；Host 仍受 loopback guard 约束）。
 4. daemon 校验 state 与 pending 匹配且未过期/未使用；`POST https://auth.trakt.tv/oauth/token` JSON：`code`、`client_id`（当前选中的内置或自定义 ID）、`redirect_uri`（上面的固定 Cloudflare URI）、`grant_type=authorization_code`、`code_verifier`；仅当 `trakt.client_secret` 非空时附带 `client_secret`。成功后保存 token、清除 pending、拉取账号 ID（`/users/settings`，api.trakt.tv）、发布 `trakt` 事件，返回成功 HTML 页（失败返回失败页并保留错误日志）。
@@ -90,8 +90,8 @@ Trakt 已对新应用默认启用 PKCE，不再发放 Client Secret；OAuth 路�
 
 ### 3.1.4 部署与配置（维护者）
 
-- 在 Trakt 创建 Production 应用：名称 `MeowFlix`，描述用申请文案，Redirect URI 填 `https://meowflix.easytidy.net/oauth/trakt/callback`，Allowed origins 留空；提交 Production access 申请，通过后把 Production Client ID 配到 GitHub 仓库变量 `TRAKT_CLIENT_ID`（release workflow 的 Go 构建 ldflags 注入；`scripts/build.sh` 也读取 `TRAKT_CLIENT_ID` 环境变量）。
-- Cloudflare Worker：绑定自定义域 `meowflix.easytidy.net`，路由 `/oauth/trakt/callback`，部署 `deploy/cloudflare/trakt-oauth-worker.js`；无需 KV/D1/密钥。
+- 在 Trakt 创建 Production 应用：名称 `MeowFlix`，描述用申请文案，Redirect URI 填 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`，Allowed origins 留空；提交 Production access 申请，通过后把 Production Client ID 配到 GitHub 仓库变量 `TRAKT_CLIENT_ID`（release workflow 的 Go 构建 ldflags 注入；`scripts/build.sh` 也读取 `TRAKT_CLIENT_ID` 环境变量）。
+- Cloudflare Worker：绑定自定义域 `auth.meowflix.easytidy.net`，路由 `/oauth/trakt/callback`，部署 `deploy/cloudflare/trakt-oauth-worker.js`；无需 KV/D1/密钥。
 - 普通用户：安装/更新 MeowFlix 后直接在 Trakt 设置页点「连接 Trakt」即可；需要自定义应用的用户在设置页切换「自定义 Client ID」，按其屏幕显示的 Redirect URI 配置自己的 Trakt 应用。
 
 ## 4. 数据模型
@@ -385,7 +385,7 @@ Trakt 设置页（Flutter，内置网页设置页同步补齐或至少展示状�
 
 ### 8.1 认证区（在双向同步区之上）
 
-- 未连接时：默认选中「使用 MeowFlix 内置应用」；可切换「自定义 Client ID」→ 显示 Client ID 输入、可选 Client Secret（旧应用，留空即可，默认不展示高级项）、只读 Redirect URI + 复制按钮（`https://meowflix.easytidy.net/oauth/trakt/callback`）
+- 未连接时：默认选中「使用 MeowFlix 内置应用」；可切换「自定义 Client ID」→ 显示 Client ID 输入、可选 Client Secret（旧应用，留空即可，默认不展示高级项）、只读 Redirect URI + 复制按钮（`https://auth.meowflix.easytidy.net/oauth/trakt/callback`）
 -「连接 Trakt」按钮 → `POST /api/trakt/auth/start` → 系统浏览器打开授权页；页面显示等待授权，`trakt` 事件到达后刷新为已连接；取消/超时给出重试提示
 - 已连接：显示当前账号（如有）与断开按钮（断开清空同步元数据，见 §6.8）
 - 保留旧的 `POST /api/trakt/device` 路由兼容，但 Flutter/Web 设置页不再以设备码 UI 为主
@@ -496,7 +496,7 @@ Trakt 设置页（Flutter，内置网页设置页同步补齐或至少展示状�
 - 已看与重看进度并存：本地新增独立 watched 状态（迁移现有数据），重看进度照常双向同步
 - 开启双向同步后由同步引擎独占 Trakt 写入：停用旧的实时 start/stop scrobble；关闭双向同步时恢复旧行为
 - Trakt 登录采用两条腿：内置 Production 应用 Client ID（默认，普通用户无忧）+ 自定义 Client ID（备用）；PKCE 授权码流程，不内置/不要求 Client Secret
-- 回调由 Cloudflare Worker 处理，固定域名：`https://meowflix.easytidy.net/oauth/trakt/callback`（子域 `meowflix.easytidy.net`）
+- 回调由 Cloudflare Worker 处理，固定域名：`https://auth.meowflix.easytidy.net/oauth/trakt/callback`（子域 `auth.meowflix.easytidy.net`）
 
 ### 由设计确定的实现决定（非用户拍板，可评审）
 
