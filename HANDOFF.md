@@ -1,6 +1,6 @@
 # MeowFlix · 开发与运行指南（HANDOFF）
 
-> 更新于 2026-12-19 · Claude Code（任务 12 补充 Trakt 双向同步；最终边界修复）
+> 更新于 2026-12-19（晚）· Claude Code（Trakt 真实联调、UI/媒体库修复、vNext 设计稿）
 
 ## 环境要求
 
@@ -128,7 +128,7 @@ scripts/build-shared.sh      # FFI 共享库 + 头文件
 - 停止/退出/切集/本机达到 95% 时取消本次 Check-in；只删除本次成功创建的 Check-in，`POST /checkin` 返回 409（其他设备/手动 Check-in 已存在）时静默跳过，不删除别人的 Check-in。
 - 播放停止回调保存最终进度后，经 outbox 触发一次立即同步（取消 Check-in 完成后，绕过 4 秒防抖/定时周期，仍走单飞/退避/合并策略）；不足 1% 的进度仍按 Trakt 下限跳过。
 - 重看看完（已看状态再次达到 95%）会删除 pending progress outbox，并在存在远端进度时入队 `progress.clear` 后触发同步，保持已看不变。
-- Check-in 在影片时长走完后可能被 Trakt 自动标记已看；本机在停止/95% 时取消以减少冲突，残留冲突按现有已看同步策略自动合并（默认 `watched_wins`），设置页开关下方有说明文案。分集 Check-in 的 `show.tmdb + episode.season/number` 请求体已按现有 scrobble 媒体结构实现，**仍待真实 Trakt 账号探针确认**（`internal/trakt/live_probe_test.go` Probe 4）。
+- Check-in 在影片时长走完后可能被 Trakt 自动标记已看；本机在停止/95% 时取消以减少冲突，残留冲突按现有已看同步策略自动合并（默认 `watched_wins`），设置页开关下方有说明文案。分集 Check-in 的 `show.tmdb + episode.season/number` 请求体在真实账号联调中已调用并触发 Trakt 的 elapsed playback（见文末联调记录）；完整 Probe 4 清单仍待复核。
 - Trakt 在 `DELETE /checkin` 时会按 elapsed time 自动保存（或覆盖）一条 paused playback 进度，可能与本机实际进度不同；daemon 对成功 Check-in 的实体记录 echo 抑制，同步引擎在该 Check-in 活跃期间及停止后的下一轮成功同步前忽略远端 playback 进度变化（仅同步 TraktID 用于清理），停止时以本机最终进度覆盖或清理（不足 1%/达到 95% 时入队 `progress.clear`），不再产生冲突记录；成功同步后清除抑制。实时状态开启时播放中的非最终进度 tick 只写本地，停止时 final 保存才入队一次进度。
 
 ### HTTP 路由
@@ -173,7 +173,7 @@ scripts/build-shared.sh      # FFI 共享库 + 头文件
 
 ### Trakt Production 应用与 Cloudflare Worker 部署（维护者）
 
-1. **Cloudflare Worker**：源码 `deploy/cloudflare/trakt-oauth-worker.js`，说明见 `deploy/cloudflare/README.md`。用 Wrangler 在 `deploy/cloudflare/` 建 `wrangler.toml`（`name = "meowflix-trakt-oauth"`、`main = "trakt-oauth-worker.js"`、`compatibility_date = "2026-12-19"`、`routes = [{ pattern = "auth.meowflix.easytidy.net", custom_domain = true }]`）后 `wrangler deploy`；或在 Dashboard 粘贴 Worker 代码后添加 Custom Domain `auth.meowflix.easytidy.net`。Worker 绑定整域名，对 `/oauth/trakt/callback` 以外路径返回 400 错误页；不需要 KV/D1/环境变量/Secret；`meowflix.easytidy.net` 主域可另作官网。
+1. **Cloudflare Worker**：源码 `deploy/cloudflare/trakt-oauth-worker.js`，说明见 `deploy/cloudflare/README.md`。`deploy/cloudflare/wrangler.toml` 已入库（`name = "meowflix-trakt-oauth"`、`main = "trakt-oauth-worker.js"`、`compatibility_date = "2026-12-19"`、`routes = [{ pattern = "auth.meowflix.easytidy.net", custom_domain = true }]`），在本机联网代理环境执行 `wrangler deploy`；或在 Dashboard 粘贴 Worker 代码后添加 Custom Domain `auth.meowflix.easytidy.net`。Worker 绑定整域名，对 `/oauth/trakt/callback` 以外路径返回 400 错误页；不需要 KV/D1/环境变量/Secret；`meowflix.easytidy.net` 主域可另作官网。
 2. **Trakt Production 应用**：在 Trakt 创建应用 `MeowFlix`，Redirect URI 填 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`，Allowed origins 留空；提交 Production access 申请。审核通过后把 **Production Client ID** 配到 GitHub 仓库变量 `TRAKT_CLIENT_ID`（`.github/workflows/release.yml` 的 Go 构建通过 `-X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=$TRAKT_CLIENT_ID` 注入；`scripts/build.sh`、`scripts/dev.sh` 也读取环境变量 `TRAKT_CLIENT_ID`）。本地开发联调可设 `TRAKT_CLIENT_ID=<Development Client ID>` 再构建；**不要把 Client ID/Secret 写进仓库或文档**。
 3. 使用自定义 Client ID 的高级用户：在自己 Trakt 应用的 Redirect URIs 登记同一地址 `https://auth.meowflix.easytidy.net/oauth/trakt/callback`，在设置页切到「自定义 Client ID」填写即可（PKCE 不需要 Client Secret；旧应用可填 Secret）。
 
@@ -192,18 +192,45 @@ node --check deploy/cloudflare/trakt-oauth-worker.js
 TRAKT_CLIENT_ID=<id> TRAKT_ACCESS_TOKEN=<token> go test ./internal/trakt -tags traktlive -run TestLiveProbe -v
 ```
 
-真实环境冒烟（按 `task-12-brief.md` 步骤 2，**当前未执行**；需先完成上方 Worker 部署 + Trakt 应用 + `TRAKT_CLIENT_ID` 注入）：
+真实环境冒烟（按 `task-12-brief.md` 步骤 2，**部分执行（2026-12-19 晚）**；Cloudflare Worker 已部署 + 本地 Development Client ID 注入已联调）：
 
-0. 内置应用连接：点「连接 Trakt」→ 浏览器授权 → 经 `https://auth.meowflix.easytidy.net/oauth/trakt/callback` 跳回本机成功页 → 状态已连接；再测自定义 Client ID（在 Trakt Development 应用登记同一 Redirect URI）。
-1. 首次开启双向同步 → 预览计数 → 确认；本地与 Trakt 已看并集合并；已有本地已看被推送；Trakt 旧历史被拉回。
-2. 双设备/模拟双设备：A 停在 5 分钟、C 停在 10 分钟（先 C 后 A 与先 A 后 C 两种顺序）→ 两端最终 10 分钟；切 `latest`/`local`/`remote`/`ask` 抽查。
-3. 重看：已看条目看到 10% → 两端保留已看且进度同步；看完后进度清空。
-4. 剧集补齐：Trakt 仅有 S01E05 → 设置页出现候选 → 分别验证「仅本地标记」「标记并同步」「忽略」（以及重新扫描/刷新后状态正确）。
-5. 断开 Trakt → 同步元数据清空；重连重新预览。
-6. 关闭双向同步 → 旧实时 scrobble 恢复（Trakt 网页可见正在观看）。
-7. 顺带核对：`ask` 冲突进入待确认列表并能裁决、冲突记录展示、429 退避（可用假服务或人为限流）、token 过期自动 refresh 后继续同步。
-8. 把结果与偏差记录到规格 §14 / STATE；未执行项不得写成通过。
+已执行/验证：
+- Cloudflare Worker 部署到 `auth.meowflix.easytidy.net`（custom domain，最新版本 `aa237c02-e6f7-4480-90be-7ca3dfac74cd`）；失败页/成功页已美化（Worker 6 项测试通过，含错误页/空参数隐藏）。
+- Development Client ID（本地 ldflags 注入，不写入仓库）经 PKCE 授权成功；首次遇到 `invalid_grant: this user is not allowed to sign in to this client`，确认是 Development 应用允许名单限制（需把授权账号加入允许列表），非代码/Worker 问题。
+- 首次同步/增量进度同步/已看、手动同步在开发实例跑通；联调发现并修复：<1% 进度被 Trakt `422 progress_too_low` 拒绝、进度舍入伪冲突、Check-in 删除时 Trakt 写入 elapsed playback 导致冲突、Check-in echo 处理。
+- Check-in 实时观看、停止时取消 + 立即同步一次最终进度、播放中仅本地进度；真实账号下有 movie/episode Check-in 调用与 Trakt 状态变化记录。
+- 本地回归：`go test -count=1 ./...` 全绿；`flutter analyze` 无问题；`flutter test` 244 项通过。
+
+仍未逐项确认（不要写成通过）：
+- 内置 Production Client ID + Trakt Production 应用审核/注入 + release 构建（当前只有 Development Client ID 本地注入）；
+- 双设备/断点进度合并（A 5 分钟 vs C 10 分钟两种顺序）、`latest/local/remote/ask` 抽查；重看并存（本地回归覆盖）、剧集补齐三种操作、断开清空/重连预览、关闭双向同步恢复旧实时 scrobble、429 退避（真实服务或注入）、token refresh、`go test ./internal/trakt -tags traktlive -run TestLiveProbe -v` 回填规格 §14。
 
 ## 踩坑补充
 
 - `git fetch` 一次带多个 refspec 时，只要有一个 ref 不存在，整条命令就中止且不更新任何远程跟踪引用；判断远端状态前先看 fetch 是否报错。
+
+## 2026-12-19（晚）追加修复、联调与 vNext 设计
+
+### Trakt 真实联调与授权 UI
+- Cloudflare Worker：源码与 `wrangler.toml` 在 `deploy/cloudflare/`；已部署 `auth.meowflix.easytidy.net`。Worker 失败页改为卡片/深色模式/中文原因提示/折叠技术详情/CSP（提交 `eaa8954`，`worker.test.mjs` 6 项）；本地 daemon `/oauth/trakt/callback` 成功/失败页同步美化并加 CSP（`0e760b8`）。部署/操作网络用了本机代理 `127.0.0.1:10808`：`HTTPS_PROXY=... wrangler deploy`。
+- Development Client ID 只通过本地构建 `-ldflags -X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=...` 注入；仓库/文档不含真实值。Trakt Development 应用只允许所有者 + 被邀请账号；`this user is not allowed to sign in to this client` 需在 Trakt 应用允许名单中处理。
+- 真实 API 行为发现与修复：
+  - `POST /scrobble/pause` 对 <1% 进度返回 `422 progress_too_low`：同步引擎跳过（远端有更高进度时入队 clear），`trakt.Client.Scrobble` 下限 clamp 到 1%（`0e760b8`）。
+  - 本地 pos/dur 浮点尾数与 Trakt 舍入不同会造成伪冲突：进度比较加入 0.005% 容差；冲突记录实体键/进度/同值文案美化（`36887b3`）。
+  - 实时观看 Check-in：`trakt.sync.realtime_status`（默认 true）→ `POST /checkin`，停止/95%/切集/关闭取消；409 不删其他设备 Check-in；设置页 Flutter/Web 开关与提示（`72b3b3f`）。
+  - Trakt 在 `DELETE /checkin` 时把 elapsed time 存为 paused playback，可能与本地实际进度不同：daemon 记录成功 Check-in 实体的 echo 抑制，同步引擎在活跃及停止后首轮成功同步前忽略远端 playback 进度（仅更新 TraktID 用于清理）；停止时本机最终进度覆盖；<1%/95% 时入队 `progress.clear`；重看完成清 pending progress 与远端 playback（修复此前审查 parked 回归）；实时状态开启时播放中进度仅本地、停止时立即同步一次（`72b3b3f`、`168690b`）。
+- 本地回归：`go test -count=1 ./...` 全绿；`flutter test` 244 项通过；Worker 6/6；`node scripts/test-trakt-sync-web.mjs` 通过。
+
+### 本地库 / UI 修复
+- 扫描后页面自动刷新：grid 记录库版本并在重新挂载时刷新；详情/总数/筛选/搜索/首页跟随 revision 或 autoDispose（`73814a9`；main 上也已有）。
+- NFO 复用条目缺海报/背景图：新增 `BackfillArtwork`（只填空字段），扫描/启动补全并 `publishLibrary`；开发库补齐 32 项、20 部 NFO 剧集 0→全部海报（`7637ab1`）。
+- 首页货架与设置页一致：`configDoc` 把旧 `genre_shelves/genre_rows` 解析为显式 shelves；本地首页与 `/api/local/shelves` 共用 `buildLocalShelves`（含去重计数/自动选取类型）；设置页显示货架总数、首页合集单位「个」（`d374a7f`）。
+- 类型名统一：新增 `pkg/scrape/genres.go`，按 TMDB 语言规范化 `Action/动作` 等别名并合并计数；扫描/识别写入时规范化，启动迁移旧行（不改 `updated_at`）；配置/导航类型名同步规范化（`accb358`）。
+- 首页横向货架滚轮：普通纵向滚轮只滚页面；`Shift+滚轮` 用 `PointerSignalResolver` 独占横滚货架；触控板横向原生（`0e66f93`）。
+- 详情页剧集交互：右侧播放图标改为真实 `LumenIconButton`（tooltip 播放/继续观看）；行主体点击进入 `/item/{episodeId}` 单集详情，播放按钮单独播放；单集详情新增「更多来自 第N季」横向卡片列（箭头、Shift+滚轮、点击进详情、hover 播放），剧集行缩略图 hover 增加播放按钮（`0fed36d`、`dd6ddca`、`6c55ad8`）。
+- 详情页数据：`MediaItem` 解析 `series_id/series_name`（本地/Emby 源），新增 `seasonEpisodesProvider` 获取同季剧集并过滤当前集。
+
+### vNext 设计稿（待评审，尚未实现）
+- `docs/superpowers/specs/2026-12-19-builtin-player-subtitles-design.md`：media_kit/libmpv 内置播放器、PlaybackSession API、OSD/队列/快捷键、字幕轨/在线字幕/样式/偏移、HDR 限制与后续路线。
+- `docs/superpowers/specs/2026-12-19-media-sources-library-depth-design.md`：统一 MediaSource、SMB/WebDAV/OpenList/rclone、Stream Bridge、媒体库深度（Extras/Editions/人物页/Next Up/缺集）、STRM 支持、OpenList 授权分层与网盘挂载调研结论。
+- 最新设计提交：`754853a`。开发实例 `dist/local` 运行当前分支构建的 daemon/UI；`ui-v0.0.0-local` 与 `dist/local/meowflix.exe` 已更新（本地开发 Client ID 注入），正式安装版未触碰。
