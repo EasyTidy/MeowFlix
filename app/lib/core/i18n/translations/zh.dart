@@ -306,7 +306,8 @@ const Map<String, String> zhMessages = {
   'settings.agentUsage': 'CLI 与 MCP 用法',
   'settings.agentSkillsSection': '连接 AI 助手（Agent Skills）',
   'settings.agentSkills': '开启 AI 功能',
-  'settings.agentSkillsHint': '读取用户主目录下各 Coding Agent 的 skills 配置',
+  'settings.agentSkillsHint':
+      '开启后 AI 可通过 meowflix CLI 访问媒体库，并可读取各 Coding Agent 的 skills 配置；关闭时 CLI 会提示先开启',
   'settings.agentSkillsConfirmTitle': '开启 AI 功能',
   'settings.agentSkillsConfirmBody':
       '开启后，用户可读取本机可用的 Agent Skills 配置，并用于 AI 对话。',

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/EasyTidy/MeowFlix/internal/agentclient"
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
 )
 
 func writeLibError(w io.Writer, err error) int {
@@ -47,6 +48,24 @@ func libClient(configPath, remote, token string) (*agentclient.Client, error) {
 		return agentclient.NewRemote(remote, token), nil
 	}
 	return agentclient.New(configPath)
+}
+
+// gateLocalCLI refuses to serve a local CLI call while agent.skills.enabled is
+// off, with a message that tells the AI to confirm with the user and how to
+// enable it.
+func gateLocalCLI(c *agentclient.Client) error {
+	enabled, err := c.SkillsEnabled(context.Background())
+	if err != nil {
+		return err
+	}
+	if enabled {
+		return nil
+	}
+	link := strings.TrimRight(c.Base(), "/") + "/open-settings/agent"
+	return &agentclient.Error{
+		Code:    "skills_disabled",
+		Message: i18n.T(i18n.Default(), i18n.KeyAgentSkillsDisabled, link),
+	}
 }
 
 func printLib(raw []byte, table bool) error {
@@ -163,6 +182,13 @@ func runLib(args []string) int {
 	c, err := libClient(o.configPath, o.remote, o.token)
 	if err != nil {
 		return writeLibError(os.Stderr, err)
+	}
+	// Local CLI access is gated by the daemon's "Enable AI features" switch;
+	// remote clients go through the LAN listener, which has its own switch.
+	if o.remote == "" && os.Getenv("MEOWFLIX_AGENT_URL") == "" {
+		if err := gateLocalCLI(c); err != nil {
+			return writeLibError(os.Stderr, err)
+		}
 	}
 	q := url.Values{}
 	add := func(key, value string) {

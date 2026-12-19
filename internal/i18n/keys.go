@@ -55,6 +55,28 @@ const (
 	KeyTrayQuit           Key = "tray.menu.quit"
 )
 
+// AI access: the CLI refuses while the "Enable AI features" switch is off.
+const (
+	KeyAgentSkillsDisabled Key = "agent.skillsDisabled"
+)
+
+// Updates: check/install failures shown on the settings page and in API errors.
+const (
+	KeyUpdateCheckFailed   Key = "update.checkFailed"
+	KeyUpdateInstallFailed Key = "update.installFailed"
+	KeyUpdateErrTimeout    Key = "update.error.timeout"
+	KeyUpdateErrDNS        Key = "update.error.dns"
+	KeyUpdateErrRefused    Key = "update.error.refused"
+	KeyUpdateErrNetwork    Key = "update.error.network"
+	KeyUpdateErrTLS        Key = "update.error.tls"
+	KeyUpdateErrHTTP       Key = "update.error.http"
+	KeyUpdateErrChecksum   Key = "update.error.checksum"
+	KeyUpdateErrSignature  Key = "update.error.signature"
+	KeyUpdateErrDisk       Key = "update.error.disk"
+	KeyUpdateErrBusy       Key = "update.error.busy"
+	KeyUpdateErrUnknown    Key = "update.error.unknown"
+)
+
 // Start methods: Windows service, autostart, shortcuts.
 const (
 	KeyStartServiceBothInstalled       Key = "start.service.bothInstalled"

@@ -357,8 +357,8 @@ Object.assign(window.meowLang.EN, {
 
   // ---- AI access ----
   "AI 接入": "AI access", "MCP、CLI 与局域网": "MCP, CLI and LAN",
-  "把本地媒体库与播放能力开放给 AI 客户端（CLI / MCP）。只读能力始终可用；播放与局域网需显式打开，均默认关闭。":
-    "Expose the local library and playback to AI clients (CLI / MCP). Read-only tools always work; playback and LAN access are opt-in and off by default.",
+  "把本地媒体库与播放能力开放给 AI 客户端（CLI / MCP）。需先开启「开启 AI 功能」；播放与局域网还需显式打开，均默认关闭。":
+    "Expose the local library and playback to AI clients (CLI / MCP). Turn on \"Enable AI features\" first; playback and LAN access are also opt-in and off by default.",
   "MCP 端点": "MCP endpoint",
   "CLI 与 MCP 用法": "CLI and MCP usage",
   "未启用 TLS，局域网流量为明文。建议同时配置 tls_cert 与 tls_key。":
@@ -370,6 +370,9 @@ Object.assign(window.meowLang.EN, {
   "监听地址为 0.0.0.0 时，请把端点里的 <局域网 IP> 换成本机实际地址。":
     "With a 0.0.0.0 listener, replace <LAN IP> in the endpoint with this machine's actual address.",
   "局域网 IP": "LAN IP",
+  "开启 AI 功能": "Enable AI features",
+  "开启后 AI 可通过 meowflix CLI 访问媒体库，并可读取本机 Coding Agent 的 skills 配置；关闭时 CLI 会提示先开启":
+    "Lets AI access the library through the meowflix CLI and read the coding agents' skills configuration; when off, the CLI asks you to enable it first",
   "允许 AI 控制播放": "Allow AI to control playback",
   "开启后 MCP / CLI 可暂停、继续、跳转或发起播放；关闭时只读工具照常":
     "When on, MCP / CLI can pause, resume, seek or start playback; read-only tools work either way",
