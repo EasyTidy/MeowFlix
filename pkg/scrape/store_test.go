@@ -1055,6 +1055,52 @@ func TestStorePlayStatusSeries(t *testing.T) {
 	}
 }
 
+// TestStorePlayStatusSeriesRewatchProgress: once every episode is watched, a
+// rewatch progress row on one episode puts the series back in "progress" just
+// like a movie with watched=1 and partial progress (and it stays "played").
+func TestStorePlayStatusSeriesRewatchProgress(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, _ := st.AddLibrary("/media/tv", "auto")
+	sk := "s:show"
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: sk, Kind: KindSeries, Title: "Show", SeriesKey: sk, Paths: []string{"/show"}, State: MatchAuto},
+		{Key: "e1", Kind: KindEpisode, Title: "E1", SeriesKey: sk, Season: 1, Episode: 1, Paths: []string{"/e1.mkv"}, State: MatchAuto},
+		{Key: "e2", Kind: KindEpisode, Title: "E2", SeriesKey: sk, Season: 1, Episode: 2, Paths: []string{"/e2.mkv"}, State: MatchAuto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSeriesWatched(lib.ID, sk, true); err != nil {
+		t.Fatal(err)
+	}
+	eps, _, _ := st.ListItems(Query{Kind: KindEpisode, SeriesKey: sk, Sort: SortSeasonEp})
+	if len(eps) != 2 {
+		t.Fatalf("episodes = %d, want 2", len(eps))
+	}
+	if err := st.SetProgress(eps[0].ID, 30, 100); err != nil {
+		t.Fatal(err)
+	}
+	count := func(status string) int {
+		items, _, err := st.ListItems(Query{Kind: KindSeries, PlayStatus: status})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(items)
+	}
+	if got := count("progress"); got != 1 {
+		t.Fatalf("progress series = %d, want 1 (all watched with one rewatch in progress)", got)
+	}
+	if got := count("played"); got != 1 {
+		t.Fatalf("played series = %d, want 1 (all episodes watched)", got)
+	}
+	if got := count("unplayed"); got != 0 {
+		t.Fatalf("unplayed series = %d, want 0", got)
+	}
+}
+
 func TestStoreCertificationFilter(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {

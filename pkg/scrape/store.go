@@ -865,6 +865,13 @@ func queryWhere(q Query) (string, []any) {
 			LEFT JOIN play_history ph ON ph.item_id = e.id
 			WHERE e.kind = 'episode' AND e.series_key = items.series_key
 			AND (ph.item_id IS NULL OR ph.watched = 0))`
+		// epPartial finds an episode with unfinished progress (including rewatch
+		// progress on a watched episode), independent of epUnfinished.
+		epPartial = `EXISTS (SELECT 1 FROM items e
+			JOIN play_history ph ON ph.item_id = e.id
+			WHERE e.kind = 'episode' AND e.series_key = items.series_key
+			AND ph.position > 0
+			AND (ph.duration <= 0 OR ph.position < ph.duration * 0.95))`
 		epExists = `EXISTS (SELECT 1 FROM items e
 			WHERE e.kind = 'episode' AND e.series_key = items.series_key)`
 	)
@@ -874,7 +881,7 @@ func queryWhere(q Query) (string, []any) {
 			OR (items.kind = 'series' AND NOT `+epStarted+`))`)
 	case "progress":
 		where = append(where, `((items.kind <> 'series' AND `+ownProgress+`)
-			OR (items.kind = 'series' AND `+epStarted+` AND `+epUnfinished+`))`)
+			OR (items.kind = 'series' AND (`+epPartial+` OR (`+epStarted+` AND `+epUnfinished+`))))`)
 	case "played":
 		where = append(where, `((items.kind <> 'series' AND `+ownPlayed+`)
 			OR (items.kind = 'series' AND `+epExists+` AND NOT `+epUnfinished+`))`)
