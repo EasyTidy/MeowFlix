@@ -213,6 +213,44 @@ GET|HEAD /api/stream/{token}
 - 远程网络慢：扫描并发限制、每来源独立状态（`scanning/error/last_scan_at`）、可后台继续与取消；
 - 大库（5,000+ 条目）分页/节流发布 `library` 事件，沿用现有前端刷新机制。
 
+### 5.3 STRM 文件支持（与远程来源同批实现）
+
+STRM 是 Emby/Jellyfin/Infuse 生态中「文件本身只保存播放目标 URL」的轻量媒体条目，大量云盘工具（alist-strm 等）会为网盘资源生成 `.strm` 目录。MeowFlix 现有 `pkg/resolver` 对媒体服务器的 `strm/http` 源已有 `DirectURL` 直连逻辑，但本地/OpenList 扫描器目前不把 `.strm` 当视频文件，需要补齐。
+
+**vNext 纳入范围：**
+
+1. **扫描识别**
+   - `videoExts` 增加 `.strm`（大小写不敏感）；文件名仍按现有规则解析电影/剧集/季集，`Show.S01E01.strm` 与视频文件同权；
+   - 同目录/同 basename 的 `.nfo`、海报/背景图继续复用；NFO 的解析与元数据优先级不变；
+   - 远程来源（OpenList/WebDAV/SMB/rclone）中的 `.strm` 通过统一 VFS `ReadFile` 读取内容，无需下载整个文件。
+
+2. **内容解析**
+   - 读取限制 64KB；取第一行非空、非注释内容，去掉 BOM/首尾空白/引号；
+   - vNext 接受 `http://` / `https://` URL；其他 scheme（`file://`、`javascript:` 等）与非 URL 文本拒绝并标记为不可播放源，避免本地任意文件读取与注入；
+   - 记录解析后的目标 URL 供播放/诊断使用（URL 中的 token/query 脱敏，不进日志）。
+
+3. **播放解析**
+   - 选中路径扩展名为 `.strm` 时，先通过所属 `MediaSource` 读取内容，再生成播放描述：
+     - 普通 http(s) URL：`MethodDirectURL`，内置播放器/外部 mpv 直接打开（支持 Range/seek 的服务器）；
+     - URL 指向已配置 OpenList 时：优先刷新/使用 OpenList `raw_url`，失效回退本地 Stream Bridge；
+     - 需要鉴权 Header 的 URL：经 Stream Bridge 加上请求头后代理，避免把凭据写进播放器参数；
+   - `.strm` 与真实视频文件可同时作为同一影片的多版本路径，现有版本选择规则继续适用；
+   - 不要求 `.strm` 目标可被 ffprobe 立即探测：时长/章节未知时播放器运行中获取，详情页可显示「STRM 源」标签与目标 host（不展示 token）。
+
+4. **业务一致性**
+   - `.strm` 条目正常参与 TMDB 匹配、NFO、已看/继续观看、进度保存、片头片尾标记与 Trakt 双向同步（进度写入规则与普通本地条目一致，不依赖远端文件可读）；
+   - 远端链接失效/403 时给出明确可操作错误（"STRM 目标无法访问，请检查网盘授权或重新生成 STRM"），不污染本地索引。
+
+5. **与直接来源的关系**
+   - OpenList/WebDAV/SMB 直接扫描云盘目录和扫描「本地/远端已有 .strm 目录」是两条互补路径：前者无需生成中间文件，后者兼容用户已有 strm 媒体库（包括 alist-strm 生成的 Emby/Jellyfin 目录）；
+   - 两者共用同一来源、扫描器、索引和播放管线，不需要为 .strm 单独建库。
+
+6. **测试**
+   - 扫描器包含 `.strm` 并正确识别 SxxExx / 年份 / 多版本；NFO 与侧车文件匹配；
+   - STRM 内容解析：BOM、空行、注释、超长行、非 http(s)、空文件；
+   - 本地/远程来源读取 `.strm`（OpenList VFS）；播放决策返回直连 URL 或 bridge URL；OpenList raw_url 失效回退；
+   - 进度/已看/Trakt 同步与普通条目一致；日志不泄露 STRM URL 中的 query token。
+
 ## 6. 凭据与安全
 
 - 凭据不写入公开日志、不进入错误详情、不返回给 Flutter（API 返回 `password_set: true` 等掩码字段）；
@@ -321,13 +359,14 @@ playback:
 7. 人物页：点击演职员可打开人物页并列出本库相关作品。
 8. Next Up/缺集：继续观看的剧集在 Home「接下来观看」正确排序；详情页显示缺集提示（有 TMDB 数据时）。
 9. 旧库迁移无数据丢失，原有本地扫描、Emby 投屏、Trakt 同步、字幕优先级回归通过。
+10. `.strm` 目录（本地或 OpenList 远端）可扫描入库，点击播放解析目标 URL，NFO/进度/Trakt 行为与普通视频一致；非法 URL 给出明确不可播放提示。
 
 ## 11. 实施拆分（建议）
 
 | 阶段 | 内容 |
 |---|---|
 | M1 | 统一 `MediaSource` + SQLite v18 来源表 + Stream Bridge（local/WebDAV/SMB/OpenList）；来源设置页与浏览 |
-| M2 | OpenList 一等来源迁移 + rclone `serve webdav` 适配；扫描进度/错误/取消；来源筛选与聚合 |
+| M2 | OpenList 一等来源迁移 + rclone `serve webdav` 适配；`.strm` 扫描/解析/播放；扫描进度/错误/取消；来源筛选与聚合 |
 | M3 | 媒体库深度：本地 Extras + TMDB 预告片；Editions 标签与版本选择；Next Up/缺集 |
 | M4 | 人物页与索引；性能压测（5k 条目/远程慢网/大文件 seek）；安全与凭据审计 |
 | 后续 | NFS/DLNA/FTP、smart collections、备用元数据源、系统盘符挂载引导 |
