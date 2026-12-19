@@ -193,10 +193,10 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		if warning != "" {
 			// TMDB was unreachable; skip remote backfills so the user sees
 			// the result right away instead of waiting through more timeouts.
-		} else if n, err := scrape.BackfillLogos(ctx, st, matcher, 500); n > 0 {
-			d.log.Info("logo backfill finished", slog.Int("items", n))
+		} else if n, err := scrape.BackfillArtwork(ctx, st, matcher, 500); n > 0 {
+			d.log.Info("artwork backfill finished", slog.Int("items", n))
 		} else if err != nil && ctx.Err() == nil {
-			d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
+			d.log.Warn("artwork backfill stopped", slog.String("err", err.Error()))
 		}
 		if warning == "" {
 			if n, err := scrape.BackfillYears(ctx, st, matcher, 500); n > 0 {

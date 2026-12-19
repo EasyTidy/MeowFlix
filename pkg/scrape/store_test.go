@@ -648,6 +648,38 @@ func TestStoreCombineAcrossLibraries(t *testing.T) {
 	}
 }
 
+func TestStoreSetItemArtworkFillsOnlyEmptyFields(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media", "tv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{{
+		Key: "s:a", Kind: KindSeries, Title: "A", State: MatchNFO, TMDBID: 1,
+		Poster: "/manual.jpg",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	items, _, err := st.ListItems(Query{Kind: KindSeries})
+	if err != nil || len(items) != 1 {
+		t.Fatalf("items = %+v, %v", items, err)
+	}
+	if err := st.SetItemArtwork(items[0].ID, "/ignored.jpg", "/bd.jpg", "/logo.png"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetItem(items[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Poster != "/manual.jpg" || got.Backdrop != "/bd.jpg" || got.Logo != "/logo.png" {
+		t.Fatalf("artwork = poster %q backdrop %q logo %q", got.Poster, got.Backdrop, got.Logo)
+	}
+}
+
 func TestStoreSetItemMetadataAndImages(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {

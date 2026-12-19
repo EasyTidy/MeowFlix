@@ -1350,6 +1350,47 @@ func SortedPaths(paths []string) []string {
 	return out
 }
 
+// BackfillArtwork fills missing poster/backdrop/logo paths for matched movies
+// and series from their TMDB detail. NFO-reused items skip the normal match
+// request, so without this pass their shelves stay image-less; existing
+// artwork is never overwritten.
+func BackfillArtwork(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
+	if st == nil || m == nil {
+		return 0, nil
+	}
+	items, err := st.ItemsMissingArtwork(limit)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		var poster, backdrop, logo string
+		switch it.Kind {
+		case KindMovie:
+			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
+				poster, backdrop, logo = d.PosterPath, d.Backdrop, d.Logo
+			}
+		case KindSeries:
+			if d, err := m.TV(ctx, it.TMDBID); err == nil {
+				poster, backdrop, logo = d.PosterPath, d.Backdrop, d.Logo
+			}
+		}
+		changed := (it.Poster == "" && poster != "") ||
+			(it.Backdrop == "" && backdrop != "") ||
+			(it.Logo == "" && logo != "")
+		if !changed {
+			continue
+		}
+		if err := st.SetItemArtwork(it.ID, poster, backdrop, logo); err == nil {
+			done++
+		}
+	}
+	return done, nil
+}
+
 // BackfillLogos fetches title logos for matched movies and series that were
 // stored without one (for example when a detail request failed during a
 // scan). It is safe to call repeatedly; only rows with an empty logo are read.

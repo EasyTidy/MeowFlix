@@ -2102,6 +2102,44 @@ func (s *Store) ItemsMissingLogo(limit int) ([]Item, error) {
 	return out, rows.Err()
 }
 
+// ItemsMissingArtwork lists matched movies/series whose poster, backdrop or
+// logo has not been stored yet (for example NFO-reused items, whose scan skips
+// the TMDB detail request).
+func (s *Store) ItemsMissingArtwork(limit int) ([]Item, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.Query(itemColumns+` WHERE tmdb_id > 0
+		AND kind IN ('movie','series')
+		AND (poster = '' OR backdrop = '' OR logo = '')
+		ORDER BY updated_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Item
+	for rows.Next() {
+		it, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// SetItemArtwork fills only the empty artwork paths of one item, preserving
+// any existing (possibly user-chosen) poster/backdrop/logo.
+func (s *Store) SetItemArtwork(id int64, poster, backdrop, logo string) error {
+	_, err := s.db.Exec(`UPDATE items SET
+		poster = CASE WHEN poster = '' THEN ? ELSE poster END,
+		backdrop = CASE WHEN backdrop = '' THEN ? ELSE backdrop END,
+		logo = CASE WHEN logo = '' THEN ? ELSE logo END,
+		updated_at = ? WHERE id = ?`,
+		poster, backdrop, logo, time.Now().Unix(), id)
+	return err
+}
+
 // SetItemLogo updates only the title logo path of one item.
 func (s *Store) SetItemLogo(id int64, logo string) error {
 	_, err := s.db.Exec(`UPDATE items SET logo=?, updated_at=? WHERE id=?`, logo, time.Now().Unix(), id)

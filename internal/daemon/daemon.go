@@ -1058,11 +1058,13 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 	})
 	d.log.Info("local library ready", slog.String("db", db))
 	if c.TMDB.APIKey != "" {
-		d.logoOnce.Do(func() { d.safeGo("logo backfill", func() { d.backfillLogos(st) }) })
+		d.logoOnce.Do(func() { d.safeGo("artwork backfill", func() { d.backfillLogos(st) }) })
 	}
 }
 
-// backfillLogos fills title logos for items indexed before logos were stored.
+// backfillLogos fills missing artwork (posters, backdrops, logos) and other
+// metadata for items indexed before those fields were stored. Any change is
+// published so open pages refresh their images without a manual identify.
 func (d *Daemon) backfillLogos(st *scrape.Store) {
 	m, err := d.newMatcher()
 	if err != nil {
@@ -1070,20 +1072,24 @@ func (d *Daemon) backfillLogos(st *scrape.Store) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	n, err := scrape.BackfillLogos(ctx, st, m, 400)
+	changed := 0
+	n, err := scrape.BackfillArtwork(ctx, st, m, 400)
 	if n > 0 {
-		d.log.Info("logo backfill finished", slog.Int("items", n))
+		changed += n
+		d.log.Info("artwork backfill finished", slog.Int("items", n))
 	}
 	if err != nil && ctx.Err() == nil {
-		d.log.Warn("logo backfill stopped", slog.String("err", err.Error()))
+		d.log.Warn("artwork backfill stopped", slog.String("err", err.Error()))
 	}
 	if nc, cerr := scrape.BackfillCertifications(ctx, st, m, 400); nc > 0 {
+		changed += nc
 		d.log.Info("certification backfill finished", slog.Int("items", nc))
 	} else if cerr != nil && ctx.Err() == nil {
 		d.log.Warn("certification backfill stopped", slog.String("err", cerr.Error()))
 	}
 	ny, yerr := scrape.BackfillYears(ctx, st, m, 400)
 	if ny > 0 {
+		changed += ny
 		d.log.Info("year backfill finished", slog.Int("items", ny))
 	}
 	if yerr != nil && ctx.Err() == nil {
@@ -1091,6 +1097,7 @@ func (d *Daemon) backfillLogos(st *scrape.Store) {
 	}
 	np, perr := scrape.BackfillPeople(ctx, st, m, 400)
 	if np > 0 {
+		changed += np
 		d.log.Info("people backfill finished", slog.Int("items", np))
 	}
 	if perr != nil && ctx.Err() == nil {
@@ -1098,10 +1105,14 @@ func (d *Daemon) backfillLogos(st *scrape.Store) {
 	}
 	nc, cerr := scrape.BackfillCollections(ctx, st, m, 400)
 	if nc > 0 {
+		changed += nc
 		d.log.Info("collection backfill finished", slog.Int("items", nc))
 	}
 	if cerr != nil && ctx.Err() == nil {
 		d.log.Warn("collection backfill stopped", slog.String("err", cerr.Error()))
+	}
+	if changed > 0 {
+		d.publishLibrary()
 	}
 }
 
