@@ -188,6 +188,21 @@ void main() {
     expect(source.played, ['7/true']);
   });
 
+  testWidgets('episode play icon is a real button and plays that episode', (
+    tester,
+  ) async {
+    final source = await _pump(tester);
+
+    // The trailing play glyph next to the edit-intro button is a real
+    // button with a tooltip, not a decorative icon.
+    final play = find.byTooltip('播放').first;
+    await tester.ensureVisible(play);
+    await tester.pumpAndSettle();
+    await tester.tap(play);
+    await tester.pumpAndSettle();
+    expect(source.played, ['11/true']);
+  });
+
   testWidgets('shows file versions, audio tracks and chapters',
       (tester) async {
     await _pump(tester);

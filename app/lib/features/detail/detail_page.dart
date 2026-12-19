@@ -1242,10 +1242,12 @@ class _EpisodeTile extends ConsumerWidget {
                 title: episode.title,
               ),
             ),
-            Icon(
-              Icons.play_circle_outline,
-              size: 22,
-              color: p.textSecondary,
+            LumenIconButton(
+              icon: Icons.play_circle_outline,
+              tooltip: i18n.t(
+                episode.resumable ? 'common.resume' : 'common.play',
+              ),
+              onTap: onTap,
             ),
           ],
         ),
