@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/models/status.dart';
 import '../../core/providers.dart';
 
 /// One entry in the navigation bar.
@@ -77,8 +78,29 @@ List<NavItem> navItems(WidgetRef ref) {
       ),
     const NavItem(labelKey: 'nav.recent', path: '/recent', icon: Icons.history),
     // The top bar shows these two as icons on the right; the side bar has no
-    // toolbar of its own, so it keeps them as entries.
+    // toolbar of its own, so it keeps them as entries (nav.search decides
+    // whether the search entry is replaced by the rail's search field).
     const NavItem(labelKey: 'nav.search', path: '/search', icon: Icons.search),
     const NavItem(labelKey: 'nav.settings', path: '/settings', icon: Icons.settings_outlined),
   ];
+}
+
+/// Applies `nav.items` (order and on/off switches) to [items]. Home stays
+/// pinned first and is never turned off; an entry the daemon does not list
+/// keeps its default place after the configured ones.
+List<NavItem> arrangedNavItems(List<NavItem> items, List<NavEntry> entries) {
+  final byPath = {for (final item in items) item.path: item};
+  final out = <NavItem>[];
+  if (byPath['/home'] case final home?) out.add(home);
+  for (final entry in entries) {
+    if (!entry.on || entry.path == '/home') continue;
+    final item = byPath[entry.path];
+    if (item != null) out.add(item);
+  }
+  for (final item in items) {
+    if (item.path == '/home') continue;
+    if (entries.any((e) => e.path == item.path)) continue;
+    out.add(item);
+  }
+  return out;
 }

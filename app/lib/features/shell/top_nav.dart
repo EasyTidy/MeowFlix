@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/brand.dart';
 import '../../core/image/image_cache.dart';
 import '../../core/models/media.dart';
+import '../../core/models/status.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/theme/tokens.dart';
@@ -66,8 +67,15 @@ class TopNav extends ConsumerWidget {
     final mica = ref.watch(micaEnabledProvider);
     final shell = ref.watch(windowShellProvider);
     final insets = shell.titleBarInsets;
+    // nav.items decides which entries appear and in which order. nav.search
+    // and nav.genres are side-rail elements, so the top bar keeps its search
+    // tool icon regardless.
+    final arranged = arrangedNavItems(
+      items,
+      status?.railEntries ?? defaultNavEntries,
+    );
     final centred = [
-      for (final item in items)
+      for (final item in arranged)
         if (!_toolbarPaths.contains(item.path)) item,
     ];
 
