@@ -1717,6 +1717,64 @@ func (s *Store) FinishRun(r *Run) error {
 	return err
 }
 
+// NormalizeGenres canonicalizes stored genre names in place (e.g. converting
+// English NFO genres to the configured metadata language and merging "Action"
+// with "动作"). It does not touch updated_at, so recently-added ordering is
+// preserved. It returns the number of rows changed.
+func (s *Store) NormalizeGenres(lang string) (int, error) {
+	rows, err := s.db.Query(`SELECT id, genres FROM items WHERE genres NOT IN ('[]', '', 'null')`)
+	if err != nil {
+		return 0, err
+	}
+	type change struct {
+		id  int64
+		raw string
+	}
+	var changes []change
+	for rows.Next() {
+		var id int64
+		var raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		var genres []string
+		if err := json.Unmarshal([]byte(raw), &genres); err != nil {
+			continue
+		}
+		norm := NormalizeGenreNames(genres, lang)
+		if len(norm) == 0 {
+			continue
+		}
+		next := jsonString(norm)
+		if next != raw {
+			changes = append(changes, change{id: id, raw: next})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	if len(changes) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	for _, c := range changes {
+		if _, err := tx.Exec(`UPDATE items SET genres=? WHERE id=?`, c.raw, c.id); err != nil {
+			_ = tx.Rollback()
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(changes), nil
+}
+
 // ---- genres & playback progress ------------------------------------------------
 
 // Genres lists genres present in the library, most common first.

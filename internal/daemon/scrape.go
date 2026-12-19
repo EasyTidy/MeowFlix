@@ -148,7 +148,8 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		}
 		res, err := engine.Run(ctx, scrape.RunOptions{
 			Root: root, Kind: kind, Matcher: matcher, Exporter: exporter,
-			NoNFOReuse: !d.scrapeConfig().ReuseNFO,
+			NoNFOReuse:    !d.scrapeConfig().ReuseNFO,
+			GenreLanguage: d.scrapeConfig().TMDB.Language,
 			Progress: func(p scrape.Progress) {
 				d.scrapeMu.Lock()
 				d.scrapePhase, d.scrapeTotal, d.scrapeDone = p.Phase, p.Total, p.Done
@@ -762,7 +763,8 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 			Poster: mv.PosterPath, Backdrop: mv.Backdrop, Logo: mv.Logo,
 			CollectionID: collectionID, CollectionName: collectionName,
 			CollectionPoster: collectionPoster, CollectionBackdrop: collectionBackdrop,
-			Rating: mv.Rating, Runtime: mv.Runtime, Genres: scrape.GenreNames(mv.Genres),
+			Rating: mv.Rating, Runtime: mv.Runtime,
+			Genres: scrape.NormalizeGenreNames(scrape.GenreNames(mv.Genres), c.TMDB.Language),
 			People: scrape.PeopleFromCredits(mv.Credits),
 			TMDBID: tmdbID, State: state, Score: 1,
 		}); err != nil {
@@ -773,7 +775,7 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 		it.CollectionChecked = true
 		it.Title, it.Overview, it.Poster, it.Backdrop, it.Logo = mv.Title, mv.Overview, mv.PosterPath, mv.Backdrop, mv.Logo
 		it.Year = max(scrape.YearOf(mv.Release), it.Year)
-		it.Rating, it.Runtime, it.Genres, it.People = mv.Rating, mv.Runtime, scrape.GenreNames(mv.Genres), scrape.PeopleFromCredits(mv.Credits)
+		it.Rating, it.Runtime, it.Genres, it.People = mv.Rating, mv.Runtime, scrape.NormalizeGenreNames(scrape.GenreNames(mv.Genres), c.TMDB.Language), scrape.PeopleFromCredits(mv.Credits)
 		it.State, it.TMDBID = state, tmdbID
 		if exporter != nil {
 			exporter.Export(ctx, []*scrape.Item{it}, nil)
@@ -784,7 +786,7 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 		if err != nil {
 			return err
 		}
-		genres := scrape.GenreNames(tv.Genres)
+		genres := scrape.NormalizeGenreNames(scrape.GenreNames(tv.Genres), c.TMDB.Language)
 		if err := st.UpdateMatch(itemID, scrape.MatchUpdate{
 			Title: tv.Name, Year: max(scrape.YearOf(tv.FirstAir), 0), EndYear: max(scrape.YearOf(tv.LastAir), 0),
 			Status: tv.Status, Overview: tv.Overview, Poster: tv.PosterPath, Backdrop: tv.Backdrop, Logo: tv.Logo,

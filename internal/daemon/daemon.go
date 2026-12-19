@@ -1029,6 +1029,7 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 		c = d.mergeScrapeSettings(st, c)
 		d.imageBase.Store(orDefaultStr(c.TMDB.ImageBase, config.DefaultTMDBImages))
 		d.scrapeCfg.Store(c)
+		d.normalizeStoredGenres(st, c.TMDB.Language)
 		return
 	}
 	if old := d.local.Swap(nil); old != nil {
@@ -1057,8 +1058,30 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 		}
 	})
 	d.log.Info("local library ready", slog.String("db", db))
+	d.normalizeStoredGenres(st, c.TMDB.Language)
 	if c.TMDB.APIKey != "" {
 		d.logoOnce.Do(func() { d.safeGo("artwork backfill", func() { d.backfillLogos(st) }) })
+	}
+}
+
+// normalizeStoredGenres canonicalizes existing genre names (e.g. English NFO
+// genres vs localized TMDB names) and publishes an update so shelves and
+// filters stop showing the same genre twice.
+func (d *Daemon) normalizeStoredGenres(st *scrape.Store, lang string) {
+	if st == nil {
+		return
+	}
+	if lang == "" {
+		lang = "zh-CN"
+	}
+	n, err := st.NormalizeGenres(lang)
+	if err != nil {
+		d.log.Warn("genre normalization failed", slog.String("err", err.Error()))
+		return
+	}
+	if n > 0 {
+		d.log.Info("normalized stored genres", slog.Int("items", n), slog.String("language", lang))
+		d.publishLibrary()
 	}
 }
 
@@ -1579,9 +1602,33 @@ func (d *Daemon) LocalStop() error {
 }
 
 // LocalSettings implements ui.Backend.
+// GenreLanguage reports the configured metadata language used to canonicalize
+// genre names in settings/filters.
+func (d *Daemon) GenreLanguage() string { return d.scrapeConfig().TMDB.Language }
+
+func (d *Daemon) normalizeLibraryGenres(cfg config.LibraryConfig) config.LibraryConfig {
+	lang := d.GenreLanguage()
+	if lang == "" {
+		return cfg
+	}
+	cfg.GenreRows = scrape.NormalizeGenreNames(cfg.GenreRows, lang)
+	cfg.NavGenres = scrape.NormalizeGenreNames(cfg.NavGenres, lang)
+	if len(cfg.Shelves) > 0 {
+		shelves := make([]config.ShelfConfig, len(cfg.Shelves))
+		copy(shelves, cfg.Shelves)
+		for i := range shelves {
+			if shelves[i].Genre != "" {
+				shelves[i].Genre = scrape.NormalizeGenreName(shelves[i].Genre, lang)
+			}
+		}
+		cfg.Shelves = shelves
+	}
+	return cfg
+}
+
 func (d *Daemon) LocalSettings() config.LibraryConfig {
 	if v, ok := d.libCfg.Load().(config.LibraryConfig); ok {
-		return v
+		return d.normalizeLibraryGenres(v)
 	}
 	return config.LibraryConfig{GenreShelves: true}
 }
@@ -1589,7 +1636,11 @@ func (d *Daemon) LocalSettings() config.LibraryConfig {
 // NavSettings implements ui.Backend.
 func (d *Daemon) NavSettings() config.NavConfig {
 	if cfg := d.config(); cfg != nil {
-		return cfg.Nav
+		nav := cfg.Nav
+		if lang := d.GenreLanguage(); lang != "" {
+			nav.Genres = scrape.NormalizeGenreNames(nav.Genres, lang)
+		}
+		return nav
 	}
 	return config.NavConfig{}
 }

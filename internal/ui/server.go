@@ -805,6 +805,7 @@ func (h *handler) configDoc() configDoc {
 			genres, _ = st.Genres(0)
 		}
 		copied.Library.Shelves = cfg.Library.ResolvedShelves(genres)
+		h.normalizeConfigGenres(&copied)
 		doc.Config = &copied
 	case errors.Is(err, os.ErrNotExist):
 		copied := *doc.Config
@@ -813,6 +814,7 @@ func (h *handler) configDoc() configDoc {
 			genres, _ = st.Genres(0)
 		}
 		copied.Library.Shelves = copied.Library.ResolvedShelves(genres)
+		h.normalizeConfigGenres(&copied)
 		doc.Config = &copied
 	default:
 		doc.Exists = true
@@ -820,6 +822,30 @@ func (h *handler) configDoc() configDoc {
 	}
 	doc.Revision = configRevision(h.b.ConfigPath())
 	return doc
+}
+
+// normalizeConfigGenres canonicalizes shelf/nav genre names in a config
+// snapshot to the configured metadata language so the settings page shows
+// the same names as the home shelves and filters.
+func (h *handler) normalizeConfigGenres(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	lang := ""
+	if p, ok := h.b.(interface{ GenreLanguage() string }); ok {
+		lang = p.GenreLanguage()
+	}
+	if lang == "" {
+		return
+	}
+	cfg.Library.GenreRows = scrape.NormalizeGenreNames(cfg.Library.GenreRows, lang)
+	cfg.Library.NavGenres = scrape.NormalizeGenreNames(cfg.Library.NavGenres, lang)
+	cfg.Nav.Genres = scrape.NormalizeGenreNames(cfg.Nav.Genres, lang)
+	for i := range cfg.Library.Shelves {
+		if cfg.Library.Shelves[i].Genre != "" {
+			cfg.Library.Shelves[i].Genre = scrape.NormalizeGenreName(cfg.Library.Shelves[i].Genre, lang)
+		}
+	}
 }
 
 func (h *handler) getConfig(w http.ResponseWriter, r *http.Request) {

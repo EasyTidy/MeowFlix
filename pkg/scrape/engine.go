@@ -41,6 +41,10 @@ type RunOptions struct {
 	// NoNFOReuse disables reusing metadata from existing local .nfo files.
 	// Zero value keeps the default: reuse local NFO when present.
 	NoNFOReuse bool
+	// GenreLanguage is the configured TMDB language (e.g. zh-CN/en-US) used
+	// to canonicalize genre names written by the scan (including NFO reuse
+	// and TMDB details). Empty keeps names as-is.
+	GenreLanguage string
 }
 
 // Result is what a pass produced.
@@ -147,6 +151,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 				continue
 			}
 			applyNFO(it)
+			it.Genres = NormalizeGenreNames(it.Genres, opts.GenreLanguage)
 		}
 	}
 	if complete && len(all) == 0 && hadItems && scanned == 0 {
@@ -211,7 +216,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 				}
 			}
 		}()
-		matched, failed, messages, warning = matchAll(ctx, opts.Matcher, all, func(done, matched, failed int, current string, it *Item) {
+		matched, failed, messages, warning = matchAll(ctx, opts.Matcher, all, opts.GenreLanguage, func(done, matched, failed int, current string, it *Item) {
 			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: done,
 				Matched: matched, Failed: failed, Current: current})
 			if ctx.Err() == nil {
@@ -462,7 +467,7 @@ const matchWorkers = 4
 // matchAll matches movies and series concurrently and returns the counts.
 // progress is called after each item with the item itself so callers can
 // publish it before the whole pass finishes.
-func matchAll(ctx context.Context, m Matcher, items []*Item, progress func(done, matched, failed int, current string, it *Item)) (matched, failed int, messages []string, warning string) {
+func matchAll(ctx context.Context, m Matcher, items []*Item, genreLang string, progress func(done, matched, failed int, current string, it *Item)) (matched, failed int, messages []string, warning string) {
 	if len(items) == 0 {
 		return 0, 0, nil, ""
 	}
@@ -517,6 +522,7 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, progress func(done,
 					}
 				} else {
 					errStreak = 0
+					it.Genres = NormalizeGenreNames(it.Genres, genreLang)
 					if it.State == MatchAuto {
 						matched++
 					}

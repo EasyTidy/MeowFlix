@@ -1586,3 +1586,49 @@ func TestEmbyServerAutoName(t *testing.T) {
 		t.Fatalf("custom name = %q auto=%v", custom.Name, custom.NameAuto)
 	}
 }
+
+func TestStoreNormalizeGenresMergesAliases(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/media", "movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:a", Kind: KindMovie, Title: "A", State: MatchNFO, TMDBID: 1, Genres: []string{"Action", "动作", "Sci-Fi", "Science Fiction"}},
+		{Key: "m:b", Kind: KindMovie, Title: "B", State: MatchAuto, TMDBID: 2, Genres: []string{"Drama"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, _, _ := st.ListItems(Query{Kind: KindMovie, Sort: SortUpdated})
+	updatedAt := map[string]time.Time{}
+	for _, it := range before {
+		updatedAt[it.Key] = it.UpdatedAt
+	}
+	n, err := st.NormalizeGenres("zh-CN")
+	if err != nil || n != 2 {
+		t.Fatalf("NormalizeGenres = %d, %v; want 2 changed", n, err)
+	}
+	items, _, _ := st.ListItems(Query{Kind: KindMovie, Sort: SortUpdated})
+	byKey := map[string]*Item{}
+	for i := range items {
+		it := items[i]
+		byKey[it.Key] = &it
+		if it.UpdatedAt != updatedAt[it.Key] {
+			t.Fatalf("%s updated_at changed from %v to %v", it.Key, updatedAt[it.Key], it.UpdatedAt)
+		}
+	}
+	if got := byKey["m:a"].Genres; len(got) != 2 || got[0] != "动作" || got[1] != "科幻" {
+		t.Fatalf("normalized genres = %v, want [动作 科幻]", got)
+	}
+	if got := byKey["m:b"].Genres; len(got) != 1 || got[0] != "剧情" {
+		t.Fatalf("drama genres = %v, want [剧情]", got)
+	}
+	// Second pass is a no-op.
+	if n, err := st.NormalizeGenres("zh-CN"); err != nil || n != 0 {
+		t.Fatalf("second NormalizeGenres = %d, %v; want 0", n, err)
+	}
+}
