@@ -19,6 +19,10 @@ type BackfillCandidate struct {
 	WatermarkSeason  int
 	WatermarkEpisode int
 	Earlier          []int64
+	// Skipped counts earlier episodes that were marked watched locally by an
+	// automatic local/sync backfill but have no TMDB mapping and therefore
+	// cannot be pushed to Trakt.
+	Skipped int
 }
 
 func normalizeBackfillPolicy(s Settings) BackfillPolicy {
@@ -128,7 +132,13 @@ func earlierUnwatched(st *scrape.Store, libraryID int64, seriesKey string, tmdb 
 // without consulting the stored backfill state or policy.
 func detectBackfillCandidate(st *scrape.Store, itemID int64) (*BackfillCandidate, error) {
 	it, err := st.GetItem(itemID)
-	if err != nil || it == nil {
+	if err != nil {
+		if errors.Is(err, scrape.ErrItemNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if it == nil {
 		return nil, nil
 	}
 	if it.Kind != scrape.KindEpisode || it.SeriesKey == "" || it.Season <= 0 || it.Episode <= 0 {
@@ -237,102 +247,123 @@ func DetectBackfill(st *scrape.Store, itemID int64, s Settings) (*BackfillCandid
 		}
 		return cand, nil
 	case BackfillLocal, BackfillSync:
-		if err := applyBackfillStore(st, *cand, string(policy), now); err != nil {
+		skipped, err := applyBackfillStore(st, *cand, string(policy), now)
+		if err != nil {
 			return nil, err
 		}
+		cand.Skipped = skipped
 		return cand, nil
 	}
 	return nil, nil
 }
 
 // applyBackfillStore performs the local/outbox writes and records the new
-// state for a backfill choice.
-func applyBackfillStore(st *scrape.Store, candidate BackfillCandidate, choice string, now int64) error {
+// state for a backfill choice atomically inside one SQLite transaction. It
+// returns the number of earlier episodes that were marked locally but could
+// not be mapped to Trakt (and therefore were not pushed/enqueued).
+func applyBackfillStore(st *scrape.Store, candidate BackfillCandidate, choice string, now int64) (int, error) {
 	switch choice {
-	case "dismiss":
-		return st.UpsertBackfill(scrape.BackfillRecord{
+	case "local", "sync", "dismiss":
+	default:
+		return 0, fmt.Errorf("trakt sync: invalid backfill choice %q (expected local, sync or dismiss)", choice)
+	}
+	skipped := 0
+	err := st.WithinTx(func(tx *scrape.Store) error {
+		if choice == "dismiss" {
+			return tx.UpsertBackfill(scrape.BackfillRecord{
+				LibraryID:        candidate.LibraryID,
+				SeriesKey:        candidate.SeriesKey,
+				SeriesTMDB:       candidate.SeriesTMDB,
+				WatermarkSeason:  candidate.WatermarkSeason,
+				WatermarkEpisode: candidate.WatermarkEpisode,
+				State:            "dismissed",
+				UpdatedAt:        now,
+			})
+		}
+		localOnly := choice == "local"
+		for _, id := range candidate.Earlier {
+			ep, err := tx.GetItem(id)
+			if err != nil {
+				if errors.Is(err, scrape.ErrItemNotFound) {
+					continue
+				}
+				return err
+			}
+			if ep == nil || ep.Kind != scrape.KindEpisode || ep.Season <= 0 || ep.Episode <= 0 {
+				continue
+			}
+			watched, err := tx.WatchedState(id)
+			if err != nil {
+				return err
+			}
+			if watched {
+				continue
+			}
+			if err := tx.SetItemWatched(id, true); err != nil {
+				return err
+			}
+			tmdb := candidate.SeriesTMDB
+			if tmdb <= 0 {
+				resolved, exists, err := seriesTMDBForLibraryKey(tx, ep.LibraryID, ep.SeriesKey)
+				if err != nil {
+					return err
+				}
+				if exists {
+					tmdb = resolved
+				}
+			}
+			if tmdb <= 0 {
+				// Unmatched series: local marking only; nothing can be pushed.
+				skipped++
+				continue
+			}
+			entity := EpisodeEntity(tmdb, ep.Season, ep.Episode)
+			it, err := tx.GetSyncItem(entity)
+			if err != nil {
+				return err
+			}
+			if it == nil {
+				created, ok := newSyncItem(entity, []int64{id})
+				if !ok {
+					continue
+				}
+				it = created
+			}
+			it.LocalOnlyWatched = localOnly
+			if localOnly {
+				it.BaseWatched = true
+				if it.BaseWatchedAt == 0 {
+					it.BaseWatchedAt = now
+				}
+			}
+			it.UpdatedAt = now
+			if err := tx.UpsertSyncItem(*it); err != nil {
+				return err
+			}
+			if choice == "sync" {
+				if err := tx.EnqueueOutbox(entity, "watched", "set", 1, now, id); err != nil {
+					return err
+				}
+			}
+		}
+		state := "done_local"
+		if choice == "sync" {
+			state = "done_sync"
+		}
+		return tx.UpsertBackfill(scrape.BackfillRecord{
 			LibraryID:        candidate.LibraryID,
 			SeriesKey:        candidate.SeriesKey,
 			SeriesTMDB:       candidate.SeriesTMDB,
 			WatermarkSeason:  candidate.WatermarkSeason,
 			WatermarkEpisode: candidate.WatermarkEpisode,
-			State:            "dismissed",
+			State:            state,
 			UpdatedAt:        now,
 		})
-	case "local", "sync":
-	default:
-		return fmt.Errorf("trakt sync: invalid backfill choice %q (expected local, sync or dismiss)", choice)
-	}
-	localOnly := choice == "local"
-	for _, id := range candidate.Earlier {
-		ep, err := st.GetItem(id)
-		if err != nil || ep == nil || ep.Kind != scrape.KindEpisode || ep.Season <= 0 || ep.Episode <= 0 {
-			continue
-		}
-		watched, err := st.WatchedState(id)
-		if err != nil {
-			return err
-		}
-		if watched {
-			continue
-		}
-		if err := st.SetItemWatched(id, true); err != nil {
-			return err
-		}
-		tmdb := candidate.SeriesTMDB
-		if tmdb <= 0 {
-			resolved, exists, err := seriesTMDBForLibraryKey(st, ep.LibraryID, ep.SeriesKey)
-			if err != nil {
-				return err
-			}
-			if exists {
-				tmdb = resolved
-			}
-		}
-		if tmdb <= 0 {
-			// Unmatched series: local marking only; nothing can be pushed.
-			continue
-		}
-		entity := EpisodeEntity(tmdb, ep.Season, ep.Episode)
-		it, err := st.GetSyncItem(entity)
-		if err != nil {
-			return err
-		}
-		if it == nil {
-			created, ok := newSyncItem(entity, []int64{id})
-			if !ok {
-				continue
-			}
-			it = created
-		}
-		it.LocalOnlyWatched = localOnly
-		it.BaseWatched = true
-		if it.BaseWatchedAt == 0 {
-			it.BaseWatchedAt = now
-		}
-		it.UpdatedAt = now
-		if err := st.UpsertSyncItem(*it); err != nil {
-			return err
-		}
-		if choice == "sync" {
-			if err := st.EnqueueOutbox(entity, "watched", "set", 1, now, id); err != nil {
-				return err
-			}
-		}
-	}
-	state := "done_local"
-	if choice == "sync" {
-		state = "done_sync"
-	}
-	return st.UpsertBackfill(scrape.BackfillRecord{
-		LibraryID:        candidate.LibraryID,
-		SeriesKey:        candidate.SeriesKey,
-		SeriesTMDB:       candidate.SeriesTMDB,
-		WatermarkSeason:  candidate.WatermarkSeason,
-		WatermarkEpisode: candidate.WatermarkEpisode,
-		State:            state,
-		UpdatedAt:        now,
 	})
+	if err != nil {
+		return 0, err
+	}
+	return skipped, nil
 }
 
 // ApplyBackfill executes the user's choice ("local", "sync" or "dismiss") for
@@ -347,7 +378,8 @@ func ApplyBackfill(ctx context.Context, e *Engine, candidate BackfillCandidate, 
 	default:
 		return fmt.Errorf("trakt sync: invalid backfill choice %q (expected local, sync or dismiss)", choice)
 	}
-	return applyBackfillStore(e.store, candidate, choice, e.now().Unix())
+	_, err := applyBackfillStore(e.store, candidate, choice, e.now().Unix())
+	return err
 }
 
 // BackfillCandidates returns the pending backfill candidates with their
@@ -439,40 +471,11 @@ func (e *Engine) handleBackfillEvents(ctx context.Context, s Settings, itemIDs [
 		if cand == nil {
 			continue
 		}
-		if policy == BackfillLocal || policy == BackfillSync {
-			skipped, err := countUnmappedBackfillEpisodes(e.store, *cand)
-			if err != nil {
-				return err
-			}
-			if sum != nil {
-				sum.Skipped += skipped
-			}
+		if (policy == BackfillLocal || policy == BackfillSync) && sum != nil {
+			sum.Skipped += cand.Skipped
 		}
 	}
 	return nil
-}
-
-func countUnmappedBackfillEpisodes(st *scrape.Store, cand BackfillCandidate) (int, error) {
-	skipped := 0
-	for _, id := range cand.Earlier {
-		ep, err := st.GetItem(id)
-		if err != nil || ep == nil || ep.Kind != scrape.KindEpisode || ep.Season <= 0 || ep.Episode <= 0 {
-			skipped++
-			continue
-		}
-		tmdb := cand.SeriesTMDB
-		if tmdb <= 0 {
-			resolved, _, err := seriesTMDBForLibraryKey(st, ep.LibraryID, ep.SeriesKey)
-			if err != nil {
-				return 0, err
-			}
-			tmdb = resolved
-		}
-		if tmdb <= 0 {
-			skipped++
-		}
-	}
-	return skipped, nil
 }
 
 // previewBackfill counts the series (and episodes) that have earlier unwatched

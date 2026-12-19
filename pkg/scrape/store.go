@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -340,9 +341,55 @@ func boolInt(b bool) int {
 	return 0
 }
 
+// ErrItemNotFound is returned by GetItem when the item does not exist.
+var ErrItemNotFound = errors.New("scrape: item not found")
+
 // Store is the SQLite-backed media index.
 type Store struct {
 	db *sql.DB
+	tx *sql.Tx // non-nil only for a transaction-scoped Store from WithinTx
+}
+
+// queryer is the subset of *sql.DB and *sql.Tx used by Store methods that can
+// run inside a transaction.
+type queryer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func (s *Store) q() queryer {
+	if s.tx != nil {
+		return s.tx
+	}
+	return s.db
+}
+
+// WithinTx runs fn with a Store bound to one SQLite transaction. A non-nil
+// error from fn rolls back every write made through the transaction Store.
+func (s *Store) WithinTx(fn func(tx *Store) error) error {
+	if s.tx != nil {
+		return errors.New("scrape: nested transaction not supported")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	ts := &Store{db: s.db, tx: tx}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+	if err := fn(ts); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 // Open opens (creating if needed) the index at path and migrates it.
@@ -1076,10 +1123,10 @@ func (s *Store) Certifications(libraryID int64, kind Kind) ([]string, error) {
 
 // GetItem loads one item by id.
 func (s *Store) GetItem(id int64) (*Item, error) {
-	row := s.db.QueryRow(itemColumns+` WHERE id = ?`, id)
+	row := s.q().QueryRow(itemColumns+` WHERE id = ?`, id)
 	it, err := scanItem(row)
 	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("scrape: item %d not found", id)
+		return nil, fmt.Errorf("%w: %d", ErrItemNotFound, id)
 	}
 	if err != nil {
 		return nil, err
@@ -1596,7 +1643,7 @@ func scanItem(r rowScanner) (Item, error) {
 // ItemByKey returns one item by its kind and library key (used to resolve an
 // episode's parent series for the detail page).
 func (s *Store) ItemByKey(kind Kind, key string) (*Item, error) {
-	row := s.db.QueryRow(itemColumns+` WHERE kind = ? AND key = ? LIMIT 1`, string(kind), key)
+	row := s.q().QueryRow(itemColumns+` WHERE kind = ? AND key = ? LIMIT 1`, string(kind), key)
 	it, err := scanItem(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -1889,7 +1936,7 @@ func (s *Store) ResumeEpisode(libraryID int64, seriesKey string) (Item, float64,
 
 // Progress returns the saved local playback position for an item.
 func (s *Store) Progress(itemID int64) (position, duration float64, ok bool) {
-	err := s.db.QueryRow(`SELECT position, duration FROM play_history WHERE item_id = ?`, itemID).
+	err := s.q().QueryRow(`SELECT position, duration FROM play_history WHERE item_id = ?`, itemID).
 		Scan(&position, &duration)
 	return position, duration, err == nil
 }
@@ -1963,7 +2010,7 @@ func (s *Store) SeriesPlayed(libraryID int64, seriesKeys []string) (map[string]b
 // position) or clears both its watched flag and its progress.
 func (s *Store) SetItemWatched(itemID int64, watched bool) error {
 	if !watched {
-		if _, err := s.db.Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID); err != nil {
+		if _, err := s.q().Exec(`DELETE FROM play_history WHERE item_id = ?`, itemID); err != nil {
 			return err
 		}
 		return s.clearLocalOnlyWatched(itemID)
@@ -1975,13 +2022,13 @@ func (s *Store) SetItemWatched(itemID int64, watched bool) error {
 	}
 	if dur <= 0 {
 		var runtime int
-		_ = s.db.QueryRow(`SELECT runtime FROM items WHERE id = ?`, itemID).Scan(&runtime)
+		_ = s.q().QueryRow(`SELECT runtime FROM items WHERE id = ?`, itemID).Scan(&runtime)
 		dur = float64(runtime) * 60
 	}
 	if dur <= 0 {
 		dur = 1
 	}
-	_, err := s.db.Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
+	_, err := s.q().Exec(`INSERT INTO play_history (item_id, position, duration, watched, watched_at, updated_at)
 		VALUES (?, 0, ?, 1, ?, ?)
 		ON CONFLICT(item_id) DO UPDATE SET position = 0,
 			duration = excluded.duration, watched = 1,

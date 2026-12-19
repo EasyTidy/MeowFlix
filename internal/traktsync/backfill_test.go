@@ -3,6 +3,7 @@ package traktsync
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -315,8 +316,8 @@ func TestBackfillSyncMarksAndPushes(t *testing.T) {
 		}
 		entity := fmt.Sprintf("episode:500:1:%d", i)
 		it := env.syncItem(entity)
-		if it == nil || it.LocalOnlyWatched || !it.BaseWatched || it.RemoteWatched {
-			t.Fatalf("%s sync item = %+v, want base watched, not local-only", entity, it)
+		if it == nil || it.LocalOnlyWatched || it.BaseWatched || it.RemoteWatched {
+			t.Fatalf("%s sync item = %+v, want baseline preserved (unwatched) and not local-only", entity, it)
 		}
 		ob, ok := entries[entity+"|watched"]
 		if !ok || ob.Op != "set" || ob.Value != 1 || ob.LocalItemID != ids[epSpec{1, i}] {
@@ -330,6 +331,12 @@ func TestBackfillSyncMarksAndPushes(t *testing.T) {
 	}
 	if sum.Pushed != 4 {
 		t.Fatalf("Pushed = %d, want 4", sum.Pushed)
+	}
+	if sum.Conflicts != 0 {
+		t.Fatalf("Conflicts = %d, want 0", sum.Conflicts)
+	}
+	if conflicts, err := env.st.ListConflicts(50); err != nil || len(conflicts) != 0 {
+		t.Fatalf("conflict records = %+v, %v; want none", conflicts, err)
 	}
 	if out := engOutbox(t, env.st); len(out) != 0 {
 		t.Fatalf("outbox = %+v, want empty", out)
@@ -359,6 +366,50 @@ func TestBackfillSyncMarksAndPushes(t *testing.T) {
 	if sum2 != (Summary{}) || env.fake.writeCallCount() != writes {
 		t.Fatalf("second RunOnce = %+v, writes %d -> %d; want no-op", sum2, writes, env.fake.writeCallCount())
 	}
+
+	t.Run("watched_policy_remote still pushes and keeps local watched", func(t *testing.T) {
+		env := newEngineEnv(t)
+		ids := addSeriesWithEpisodes(t, env, "s:500", 500, seasonOne(5))
+		if err := env.st.SetItemWatched(ids[epSpec{1, 5}], true); err != nil {
+			t.Fatal(err)
+		}
+		cand, err := DetectBackfill(env.st, ids[epSpec{1, 5}], DefaultSettings())
+		if err != nil || cand == nil {
+			t.Fatalf("DetectBackfill = %+v, %v; want candidate", cand, err)
+		}
+		if err := env.eng.ResolveBackfill(context.Background(), env.libID, "s:500", "sync"); err != nil {
+			t.Fatalf("ResolveBackfill sync: %v", err)
+		}
+		s := DefaultSettings()
+		s.Watched = WatchedRemote
+		sum, err := env.run(s)
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+		if sum.Pushed != 4 || sum.Conflicts != 0 {
+			t.Fatalf("summary = %+v, want Pushed=4 Conflicts=0", sum)
+		}
+		for i := 1; i <= 4; i++ {
+			if w := engWatch(t, env.st, ids[epSpec{1, i}]); !w.Watched {
+				t.Fatalf("E%02d watched = %+v, want still watched under remote policy", i, w)
+			}
+			entity := fmt.Sprintf("episode:500:1:%d", i)
+			it := env.syncItem(entity)
+			if it == nil || !it.BaseWatched || !it.RemoteWatched || it.LocalOnlyWatched {
+				t.Fatalf("%s sync item = %+v, want pushed baseline/remote watched", entity, it)
+			}
+		}
+		adds := env.fake.addHistories()
+		want := trakt.History{
+			Shows: []trakt.Show{{TMDB: 500, Seasons: []trakt.Season{{Number: 1, Episodes: []int{1, 2, 3, 4}}}}},
+		}
+		if len(adds) != 1 || !reflect.DeepEqual(adds[0], want) {
+			t.Fatalf("AddHistory = %+v, want [%+v]", adds, want)
+		}
+		if out := engOutbox(t, env.st); len(out) != 0 {
+			t.Fatalf("outbox = %+v, want empty", out)
+		}
+	})
 }
 
 func TestBackfillDismissAndWatermark(t *testing.T) {
@@ -506,13 +557,17 @@ func TestBackfillPolicyAuto(t *testing.T) {
 		if sum1.Pushed != 0 {
 			t.Fatalf("first Pushed = %d, want 0 (backfill enqueued for next round)", sum1.Pushed)
 		}
+		if sum1.Conflicts != 0 {
+			t.Fatalf("first Conflicts = %d, want 0", sum1.Conflicts)
+		}
 		for i := 1; i <= 4; i++ {
 			if w := engWatch(t, env.st, ids[epSpec{1, i}]); !w.Watched {
 				t.Fatalf("E%02d watched = %+v, want auto sync watched", i, w)
 			}
 			entity := fmt.Sprintf("episode:500:1:%d", i)
-			if it := env.syncItem(entity); it == nil || it.LocalOnlyWatched || !it.BaseWatched {
-				t.Fatalf("%s sync item = %+v, want synced watched", entity, it)
+			it := env.syncItem(entity)
+			if it == nil || it.LocalOnlyWatched || it.BaseWatched || it.RemoteWatched {
+				t.Fatalf("%s sync item = %+v, want baseline preserved (unwatched) before push", entity, it)
 			}
 		}
 		requireBackfillRecord(t, env.st, env.libID, "s:500", "done_sync", 1, 5)
@@ -526,12 +581,22 @@ func TestBackfillPolicyAuto(t *testing.T) {
 		if sum2.Pushed != 4 {
 			t.Fatalf("second Pushed = %d, want 4", sum2.Pushed)
 		}
+		if sum2.Conflicts != 0 {
+			t.Fatalf("second Conflicts = %d, want 0", sum2.Conflicts)
+		}
 		adds := env.fake.addHistories()
 		want := trakt.History{
 			Shows: []trakt.Show{{TMDB: 500, Seasons: []trakt.Season{{Number: 1, Episodes: []int{1, 2, 3, 4}}}}},
 		}
 		if len(adds) != 1 || !reflect.DeepEqual(adds[0], want) {
 			t.Fatalf("AddHistory = %+v, want [%+v]", adds, want)
+		}
+		for i := 1; i <= 4; i++ {
+			entity := fmt.Sprintf("episode:500:1:%d", i)
+			it := env.syncItem(entity)
+			if it == nil || !it.BaseWatched || !it.RemoteWatched || it.LocalOnlyWatched {
+				t.Fatalf("%s sync item = %+v, want pushed baseline/remote watched", entity, it)
+			}
 		}
 		if out := engOutbox(t, env.st); len(out) != 0 {
 			t.Fatalf("outbox after push = %+v, want empty", out)
@@ -711,4 +776,145 @@ func TestBackfillOnFirstSyncConfirm(t *testing.T) {
 			t.Fatalf("backfill records = %+v, %v; want none", recs, err)
 		}
 	})
+}
+
+func TestBackfillApplyRollsBackOnFailureAndRetries(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := addSeriesWithEpisodes(t, env, "s:500", 500, seasonOne(5))
+	if err := env.st.SetItemWatched(ids[epSpec{1, 5}], true); err != nil {
+		t.Fatal(err)
+	}
+	cand, err := DetectBackfill(env.st, ids[epSpec{1, 5}], DefaultSettings())
+	if err != nil || cand == nil {
+		t.Fatalf("DetectBackfill = %+v, %v; want candidate", cand, err)
+	}
+	requireBackfillRecord(t, env.st, env.libID, "s:500", "pending", 1, 5)
+
+	if _, err := env.st.DB().Exec(`CREATE TRIGGER fail_outbox BEFORE INSERT ON trakt_outbox
+		WHEN NEW.entity = 'episode:500:1:4'
+		BEGIN SELECT RAISE(ABORT, 'injected outbox failure'); END`); err != nil {
+		t.Fatalf("create failure trigger: %v", err)
+	}
+	if err := env.eng.ResolveBackfill(context.Background(), env.libID, "s:500", "sync"); err == nil {
+		t.Fatal("ResolveBackfill sync succeeded despite injected outbox failure")
+	}
+	// Everything written before the failure must have been rolled back.
+	requireBackfillRecord(t, env.st, env.libID, "s:500", "pending", 1, 5)
+	for i := 1; i <= 4; i++ {
+		if w := engWatch(t, env.st, ids[epSpec{1, i}]); w.Watched {
+			t.Fatalf("E%02d watched after rollback = %+v, want untouched", i, w)
+		}
+	}
+	if out := engOutbox(t, env.st); len(out) != 0 {
+		t.Fatalf("outbox after rollback = %+v, want empty", out)
+	}
+	if items, err := env.st.ListSyncItems(); err != nil || len(items) != 0 {
+		t.Fatalf("sync items after rollback = %+v, %v; want none", items, err)
+	}
+
+	if _, err := env.st.DB().Exec(`DROP TRIGGER fail_outbox`); err != nil {
+		t.Fatalf("drop failure trigger: %v", err)
+	}
+	if err := env.eng.ResolveBackfill(context.Background(), env.libID, "s:500", "sync"); err != nil {
+		t.Fatalf("ResolveBackfill sync after retry: %v", err)
+	}
+	requireBackfillRecord(t, env.st, env.libID, "s:500", "done_sync", 1, 5)
+	if out := engOutbox(t, env.st); len(out) != 4 {
+		t.Fatalf("outbox after retry = %+v, want 4 watched.set rows", out)
+	}
+	for i := 1; i <= 4; i++ {
+		if w := engWatch(t, env.st, ids[epSpec{1, i}]); !w.Watched {
+			t.Fatalf("E%02d watched after retry = %+v, want watched", i, w)
+		}
+	}
+}
+
+func TestBackfillReturnsDatabaseErrorsWithoutWritingDone(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := addSeriesWithEpisodes(t, env, "s:500", 500, seasonOne(5))
+	if err := env.st.SetItemWatched(ids[epSpec{1, 5}], true); err != nil {
+		t.Fatal(err)
+	}
+	cand, err := DetectBackfill(env.st, ids[epSpec{1, 5}], DefaultSettings())
+	if err != nil || cand == nil {
+		t.Fatalf("DetectBackfill = %+v, %v; want candidate", cand, err)
+	}
+	requireBackfillRecord(t, env.st, env.libID, "s:500", "pending", 1, 5)
+
+	if _, err := env.st.DB().Exec(`ALTER TABLE items RENAME TO items_unavailable`); err != nil {
+		t.Fatalf("hide items table: %v", err)
+	}
+	if err := ApplyBackfill(context.Background(), env.eng, *cand, "sync"); err == nil {
+		t.Fatal("ApplyBackfill succeeded despite unavailable items table")
+	}
+	requireBackfillRecord(t, env.st, env.libID, "s:500", "pending", 1, 5)
+	if out := engOutbox(t, env.st); len(out) != 0 {
+		t.Fatalf("outbox = %+v, want empty", out)
+	}
+	if items, err := env.st.ListSyncItems(); err != nil || len(items) != 0 {
+		t.Fatalf("sync items = %+v, %v; want none", items, err)
+	}
+	if _, err := env.st.DB().Exec(`ALTER TABLE items_unavailable RENAME TO items`); err != nil {
+		t.Fatalf("restore items table: %v", err)
+	}
+	if err := ApplyBackfill(context.Background(), env.eng, *cand, "sync"); err != nil {
+		t.Fatalf("ApplyBackfill after restoring items: %v", err)
+	}
+	requireBackfillRecord(t, env.st, env.libID, "s:500", "done_sync", 1, 5)
+}
+
+func TestBackfillDetectReturnsStoreErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "backfill_closed.db")
+	st, err := scrape.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := st.AddLibrary(filepath.Join(t.TempDir(), "media"), "tv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertItems(lib.ID, []*scrape.Item{
+		seriesItem("s:500", 500),
+		episodeItem("e:s:500:1:1", "s:500", 1, 1),
+		episodeItem("e:s:500:1:2", "s:500", 1, 2),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	byKey, err := st.ItemsByLibrary(lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e2 := byKey["e:s:500:1:2"].ID
+	if err := st.SetItemWatched(e2, true); err != nil {
+		t.Fatal(err)
+	}
+	cand, err := DetectBackfill(st, e2, DefaultSettings())
+	if err != nil || cand == nil {
+		t.Fatalf("DetectBackfill = %+v, %v; want candidate", cand, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DetectBackfill(st, e2, DefaultSettings()); err == nil || got != nil {
+		t.Fatalf("DetectBackfill on closed store = %+v, %v; want error", got, err)
+	}
+	if err := ApplyBackfill(context.Background(), New(Options{Store: st}), *cand, "sync"); err == nil {
+		t.Fatal("ApplyBackfill on closed store succeeded")
+	}
+
+	reopened, err := scrape.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	rec, err := reopened.GetBackfill(lib.ID, "s:500")
+	if err != nil || rec == nil || rec.State != "pending" {
+		t.Fatalf("backfill record = %+v, %v; want pending after failed apply", rec, err)
+	}
+	if w, err := reopened.WatchedState(byKey["e:s:500:1:1"].ID); err != nil || w {
+		t.Fatalf("E01 watched = %v, %v; want false", w, err)
+	}
+	if items, err := reopened.ListSyncItems(); err != nil || len(items) != 0 {
+		t.Fatalf("sync items = %+v, %v; want none", items, err)
+	}
 }

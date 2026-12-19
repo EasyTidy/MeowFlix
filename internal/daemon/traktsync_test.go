@@ -526,3 +526,53 @@ func TestLocalWatchedTriggersSeriesBackfill(t *testing.T) {
 		t.Fatalf("episode 1 watched state = %+v, %v; want untouched by ask policy", info, err)
 	}
 }
+
+func TestLocalWatchedAutoBackfillUnmatchedSeriesCountsSkipped(t *testing.T) {
+	for _, policy := range []traktsync.BackfillPolicy{traktsync.BackfillLocal, traktsync.BackfillSync} {
+		t.Run(string(policy), func(t *testing.T) {
+			d, st := newSyncTestDaemon(t)
+			lib, err := st.AddLibrary(filepath.Join(t.TempDir(), "unmatched"), "tv")
+			if err != nil {
+				t.Fatal(err)
+			}
+			items := []*scrape.Item{
+				{Key: "s:unmatched", Kind: scrape.KindSeries, Title: "Unmatched", SeriesKey: "s:unmatched"},
+				{Key: "e:s:unmatched:1:1", Kind: scrape.KindEpisode, Title: "E1", SeriesKey: "s:unmatched", Season: 1, Episode: 1},
+				{Key: "e:s:unmatched:1:2", Kind: scrape.KindEpisode, Title: "E2", SeriesKey: "s:unmatched", Season: 1, Episode: 2},
+				{Key: "e:s:unmatched:1:3", Kind: scrape.KindEpisode, Title: "E3", SeriesKey: "s:unmatched", Season: 1, Episode: 3},
+			}
+			if err := st.ReplaceItems(lib.ID, items); err != nil {
+				t.Fatal(err)
+			}
+			byKey, err := st.ItemsByLibrary(lib.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := traktsync.DefaultSettings()
+			s.SeriesBackfill = policy
+			mustSaveSyncSettings(t, d, s)
+			if err := d.LocalWatched(byKey["e:s:unmatched:1:3"].ID, true); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"e:s:unmatched:1:1", "e:s:unmatched:1:2"} {
+				if info, err := st.ProgressBatch([]int64{byKey[key].ID}); err != nil || !info[byKey[key].ID].Watched {
+					t.Fatalf("%s watched state = %+v, %v; want watched locally", key, info, err)
+				}
+			}
+			if out := syncOutbox(t, st); len(out) != 0 {
+				t.Fatalf("outbox = %+v, want empty for unmatched series", out)
+			}
+			if items, err := st.ListSyncItems(); err != nil || len(items) != 0 {
+				t.Fatalf("sync items = %+v, %v; want none for unmatched series", items, err)
+			}
+			if got := d.TraktBackfillSkipped(); got != 2 {
+				t.Fatalf("TraktBackfillSkipped = %d, want 2", got)
+			}
+			recs, err := st.ListBackfill()
+			wantState := "done_" + string(policy)
+			if err != nil || len(recs) != 1 || recs[0].State != wantState || recs[0].WatermarkEpisode != 3 {
+				t.Fatalf("backfill records = %+v, %v; want one %s S01E03 record", recs, err, wantState)
+			}
+		})
+	}
+}

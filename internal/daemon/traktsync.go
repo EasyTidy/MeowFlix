@@ -152,6 +152,7 @@ func (d *Daemon) enqueueWatchedChange(st *scrape.Store, it *scrape.Item, watched
 // item when two-way sync is enabled. Matched episodes are also detected by the
 // sync engine when their outbox is pushed; running it here handles local events
 // immediately and covers unmatched series, which never enter the outbox.
+// Episodes auto-marked locally without a TMDB mapping are counted as skipped.
 func (d *Daemon) detectBackfillOnWatched(st *scrape.Store, itemID int64) {
 	if st == nil || !d.syncEnabled(st) {
 		return
@@ -160,10 +161,28 @@ func (d *Daemon) detectBackfillOnWatched(st *scrape.Store, itemID int64) {
 	if s.SeriesBackfill == traktsync.BackfillOff {
 		return
 	}
-	if _, err := traktsync.DetectBackfill(st, itemID, s); err != nil && d.log != nil {
-		d.log.Warn("trakt sync: backfill detection failed",
-			slog.Int64("item_id", itemID), slog.String("err", err.Error()))
+	cand, err := traktsync.DetectBackfill(st, itemID, s)
+	if err != nil {
+		if d.log != nil {
+			d.log.Warn("trakt sync: backfill detection failed",
+				slog.Int64("item_id", itemID), slog.String("err", err.Error()))
+		}
+		return
 	}
+	if cand != nil && cand.Skipped > 0 {
+		total := d.backfillSkipped.Add(int64(cand.Skipped))
+		if d.log != nil {
+			d.log.Info("trakt sync: backfill skipped unmatched episodes",
+				slog.Int64("item_id", itemID), slog.Int("skipped", cand.Skipped), slog.Int64("total_skipped", total))
+		}
+	}
+}
+
+// TraktBackfillSkipped reports how many automatically backfilled episodes could
+// not be mapped to Trakt (and so were only marked locally) since the daemon
+// started.
+func (d *Daemon) TraktBackfillSkipped() int64 {
+	return d.backfillSkipped.Load()
 }
 
 // progressSyncState tracks one item's playback session for outbox capture:

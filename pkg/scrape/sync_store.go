@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -218,7 +219,7 @@ func scanSyncItem(r rowScanner) (SyncItem, error) {
 
 // GetSyncItem loads one sync item by entity; nil when missing.
 func (s *Store) GetSyncItem(entity string) (*SyncItem, error) {
-	it, err := scanSyncItem(s.db.QueryRow(syncItemColumns+` WHERE entity = ?`, entity))
+	it, err := scanSyncItem(s.q().QueryRow(syncItemColumns+` WHERE entity = ?`, entity))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -230,7 +231,7 @@ func (s *Store) GetSyncItem(entity string) (*SyncItem, error) {
 
 // UpsertSyncItem inserts or replaces the sync item for its entity.
 func (s *Store) UpsertSyncItem(it SyncItem) error {
-	_, err := s.db.Exec(`INSERT INTO trakt_sync_items
+	_, err := s.q().Exec(`INSERT INTO trakt_sync_items
 		(entity, local_item_id, kind, tmdb_id, season, episode, trakt_id,
 		 base_watched, base_watched_at, base_progress, base_rating, base_synced_at,
 		 remote_watched, remote_watched_at, remote_progress, remote_progress_at,
@@ -301,7 +302,7 @@ func (s *Store) Outbox() ([]OutboxEntry, error) {
 // EnqueueOutbox records a local change for one entity field. A newer change for
 // the same (entity, field) replaces the pending row.
 func (s *Store) EnqueueOutbox(entity, field, op string, value float64, at int64, localItemID int64) error {
-	_, err := s.db.Exec(`INSERT INTO trakt_outbox (entity, field, op, value, changed_at, local_item_id)
+	_, err := s.q().Exec(`INSERT INTO trakt_outbox (entity, field, op, value, changed_at, local_item_id)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(entity, field) DO UPDATE SET
 			op = excluded.op, value = excluded.value,
@@ -529,7 +530,7 @@ func (s *Store) SeriesEpisodesByKey(libraryID int64, seriesKey string) ([]Item, 
 // WatchedState reports whether an item is marked watched in play_history.
 func (s *Store) WatchedState(itemID int64) (bool, error) {
 	var watched int
-	err := s.db.QueryRow(`SELECT watched FROM play_history WHERE item_id = ?`, itemID).Scan(&watched)
+	err := s.q().QueryRow(`SELECT watched FROM play_history WHERE item_id = ?`, itemID).Scan(&watched)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -544,7 +545,7 @@ func (s *Store) SeriesInLibrary(libraryID int64, seriesKey string) (*Item, error
 	if seriesKey == "" {
 		return nil, nil
 	}
-	row := s.db.QueryRow(itemColumns+` WHERE kind = 'series' AND library_id = ? AND key = ? LIMIT 1`,
+	row := s.q().QueryRow(itemColumns+` WHERE kind = 'series' AND library_id = ? AND key = ? LIMIT 1`,
 		libraryID, seriesKey)
 	it, err := scanItem(row)
 	if err == sql.ErrNoRows {
@@ -563,7 +564,7 @@ func (s *Store) seriesTMDBForKey(libraryID int64, seriesKey string) (int64, erro
 		return 0, nil
 	}
 	var tmdb int64
-	err := s.db.QueryRow(`SELECT tmdb_id FROM items WHERE kind = 'series' AND key = ? AND tmdb_id > 0
+	err := s.q().QueryRow(`SELECT tmdb_id FROM items WHERE kind = 'series' AND key = ? AND tmdb_id > 0
 		ORDER BY (library_id = ?) DESC, id LIMIT 1`, seriesKey, libraryID).Scan(&tmdb)
 	if err == sql.ErrNoRows {
 		return 0, nil
@@ -579,7 +580,13 @@ func (s *Store) seriesTMDBForKey(libraryID int64, seriesKey string) (int64, erro
 // unmapped series is a no-op.
 func (s *Store) clearLocalOnlyWatched(itemID int64) error {
 	it, err := s.GetItem(itemID)
-	if err != nil || it == nil || it.Kind != KindEpisode || it.SeriesKey == "" || it.Season < 0 || it.Episode <= 0 {
+	if err != nil {
+		if errors.Is(err, ErrItemNotFound) {
+			return nil
+		}
+		return err
+	}
+	if it == nil || it.Kind != KindEpisode || it.SeriesKey == "" || it.Season < 0 || it.Episode <= 0 {
 		return nil
 	}
 	tmdb, err := s.seriesTMDBForKey(it.LibraryID, it.SeriesKey)
@@ -587,7 +594,7 @@ func (s *Store) clearLocalOnlyWatched(itemID int64) error {
 		return err
 	}
 	entity := "episode:" + strconv.FormatInt(tmdb, 10) + ":" + strconv.Itoa(it.Season) + ":" + strconv.Itoa(it.Episode)
-	_, err = s.db.Exec(`UPDATE trakt_sync_items SET local_only_watched = 0, updated_at = ?
+	_, err = s.q().Exec(`UPDATE trakt_sync_items SET local_only_watched = 0, updated_at = ?
 		WHERE entity = ? AND local_only_watched != 0`, time.Now().Unix(), entity)
 	return err
 }
@@ -614,7 +621,7 @@ func (s *Store) clearSeriesLocalOnly(libraryID int64, seriesKey string) error {
 // no record exists.
 func (s *Store) GetBackfill(libraryID int64, seriesKey string) (*BackfillRecord, error) {
 	var b BackfillRecord
-	err := s.db.QueryRow(`SELECT library_id, series_key, series_tmdb, watermark_season, watermark_episode,
+	err := s.q().QueryRow(`SELECT library_id, series_key, series_tmdb, watermark_season, watermark_episode,
 		state, updated_at FROM trakt_series_backfill WHERE library_id = ? AND series_key = ?`,
 		libraryID, seriesKey).Scan(&b.LibraryID, &b.SeriesKey, &b.SeriesTMDB, &b.WatermarkSeason, &b.WatermarkEpisode,
 		&b.State, &b.UpdatedAt)
@@ -634,7 +641,7 @@ func (s *Store) UpsertBackfill(b BackfillRecord) error {
 	if state == "" {
 		state = "pending"
 	}
-	_, err := s.db.Exec(`INSERT INTO trakt_series_backfill
+	_, err := s.q().Exec(`INSERT INTO trakt_series_backfill
 		(library_id, series_key, series_tmdb, watermark_season, watermark_episode, state, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(library_id, series_key) DO UPDATE SET

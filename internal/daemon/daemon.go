@@ -168,6 +168,9 @@ type Daemon struct {
 	traktPending  *pendingAuth      // pending PKCE authorization
 	traktAPIBase  string            // test override for the Trakt API base
 	traktAuthBase string            // test override for the Trakt OAuth base
+	// Auto-backfilled episodes that could not be mapped to Trakt (no TMDB id)
+	// and were only marked locally since the daemon started.
+	backfillSkipped atomic.Int64
 
 	// Owned by the Run goroutine.
 	cfg        *config.Config                // last valid config (env applied)
