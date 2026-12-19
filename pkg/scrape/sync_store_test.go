@@ -599,3 +599,51 @@ func TestSetSyncedProgressKeepsWatchedFlag(t *testing.T) {
 		t.Fatalf("new item synced progress at 96%% = %+v, want unwatched", w)
 	}
 }
+
+func TestLocalUpdatedAtQueries(t *testing.T) {
+	st := openSyncStore(t)
+	lib, err := st.AddLibrary("/media/sync", "movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertItems(lib.ID, []*Item{{
+		Key: "m:10", Kind: KindMovie, Title: "m:10", Paths: []string{"/m:10.mkv"}, State: MatchAuto,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	byKey, err := st.ItemsByLibrary(lib.ID)
+	if err != nil || byKey["m:10"] == nil {
+		t.Fatalf("items = %+v, %v", byKey, err)
+	}
+	id := byKey["m:10"].ID
+
+	if at, ok, err := st.ProgressUpdatedAt(id); err != nil || ok || at != 0 {
+		t.Fatalf("missing progress timestamp = %d, %v, %v; want 0, false, nil", at, ok, err)
+	}
+	if at, ok, err := st.UserRatingUpdatedAt(id); err != nil || ok || at != 0 {
+		t.Fatalf("missing rating timestamp = %d, %v, %v; want 0, false, nil", at, ok, err)
+	}
+
+	if err := st.SetProgress(id, 30, 100); err != nil {
+		t.Fatalf("SetProgress: %v", err)
+	}
+	at, ok, err := st.ProgressUpdatedAt(id)
+	if err != nil || !ok || at <= 0 {
+		t.Fatalf("progress timestamp = %d, %v, %v; want positive ok", at, ok, err)
+	}
+
+	if err := st.SetUserRating(id, 8); err != nil {
+		t.Fatalf("SetUserRating: %v", err)
+	}
+	ratAt, ok, err := st.UserRatingUpdatedAt(id)
+	if err != nil || !ok || ratAt <= 0 {
+		t.Fatalf("rating timestamp = %d, %v, %v; want positive ok", ratAt, ok, err)
+	}
+
+	if err := st.SetUserRating(id, 0); err != nil {
+		t.Fatalf("clear rating: %v", err)
+	}
+	if at, ok, err := st.UserRatingUpdatedAt(id); err != nil || ok || at != 0 {
+		t.Fatalf("cleared rating timestamp = %d, %v, %v; want 0, false, nil", at, ok, err)
+	}
+}

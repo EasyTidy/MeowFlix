@@ -26,6 +26,11 @@ var ErrInitialSyncPending = errors.New("trakt: initial sync confirmation require
 // in the future (see design §10). No Remote method is called while backing off.
 var ErrBackoff = errors.New("trakt: sync backing off after failure")
 
+// ErrConflictStale is returned by ResolveConflict when a newer local change
+// superseded the pending conflict. The new outbox row, the pending conflict
+// and the stored baseline are left untouched.
+var ErrConflictStale = errors.New("trakt sync: conflict superseded by a newer local change")
+
 const (
 	metaFirstSyncDone   = "first_sync_done"
 	metaLastActivities  = "last_activities"
@@ -97,6 +102,7 @@ type Engine struct {
 
 	mu      sync.Mutex
 	syncing bool
+	done    chan struct{}
 }
 
 // New builds an Engine from opts. Missing Now/Log fall back to time.Now and
@@ -127,12 +133,35 @@ func (e *Engine) acquire() bool {
 		return false
 	}
 	e.syncing = true
+	e.done = make(chan struct{})
 	return true
+}
+
+// acquireWait claims the single-flight slot, waiting for an in-flight sync
+// operation to finish first. ResetAll uses it so a running round cannot write
+// stale sync state back after the reset.
+func (e *Engine) acquireWait() {
+	for {
+		e.mu.Lock()
+		if !e.syncing {
+			e.syncing = true
+			e.done = make(chan struct{})
+			e.mu.Unlock()
+			return
+		}
+		ch := e.done
+		e.mu.Unlock()
+		<-ch
+	}
 }
 
 func (e *Engine) release() {
 	e.mu.Lock()
 	e.syncing = false
+	if e.done != nil {
+		close(e.done)
+		e.done = nil
+	}
 	e.mu.Unlock()
 }
 
@@ -516,12 +545,14 @@ func (e *Engine) Preview(ctx context.Context, s Settings) (*Preview, error) {
 }
 
 type localEntityState struct {
-	entity    string
-	watched   bool
-	watchedAt int64
-	progress  float64
-	rating    int
-	itemIDs   []int64
+	entity     string
+	watched    bool
+	watchedAt  int64
+	progress   float64
+	progressAt int64
+	rating     int
+	ratingAt   int64
+	itemIDs    []int64
 }
 
 // localSyncState reads the current watched/progress/rating state of every
@@ -616,9 +647,26 @@ func (e *Engine) localSyncState() (map[string]*localEntityState, int, error) {
 				if pct > st.progress {
 					st.progress = pct
 				}
+				at, ok, serr := e.store.ProgressUpdatedAt(it.ID)
+				if serr != nil {
+					return nil, 0, serr
+				}
+				if ok && at > st.progressAt {
+					st.progressAt = at
+				}
 			}
-			if r := ratings[it.ID]; r > 0 && st.rating == 0 {
-				st.rating = r
+			if r := ratings[it.ID]; r > 0 {
+				at, ok, serr := e.store.UserRatingUpdatedAt(it.ID)
+				if serr != nil {
+					return nil, 0, serr
+				}
+				if !ok {
+					at = 0
+				}
+				if st.rating == 0 || at >= st.ratingAt {
+					st.rating = r
+					st.ratingAt = at
+				}
 			}
 		}
 	}
@@ -652,8 +700,10 @@ type initialPlan struct {
 	pushRatingVal int
 	pendingRating bool
 
-	localProgress float64
-	localRating   int
+	localProgress   float64
+	localRating     int
+	localProgressAt int64
+	localRatingAt   int64
 
 	conflicts []scrape.ConflictRecord
 }
@@ -682,6 +732,17 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 	s = normalizeSyncPolicies(s)
 	now := e.now().Unix()
 
+	// Fetch the cursor before the snapshots (same order as run) so changes
+	// that happen while the initial snapshot is being pulled are picked up by
+	// the next incremental round instead of being skipped permanently.
+	lastActs, err := e.remote.LastActivities(ctx)
+	if err != nil {
+		return fmt.Errorf("trakt sync: last activities: %w", err)
+	}
+	if lastActs == nil {
+		lastActs = &trakt.LastActivities{}
+	}
+
 	histEvents, err := e.fetchHistory(ctx)
 	if err != nil {
 		return fmt.Errorf("trakt sync: initial history: %w", err)
@@ -703,13 +764,6 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 	locals, _, err := e.localSyncState()
 	if err != nil {
 		return err
-	}
-	lastActs, err := e.remote.LastActivities(ctx)
-	if err != nil {
-		return fmt.Errorf("trakt sync: last activities: %w", err)
-	}
-	if lastActs == nil {
-		lastActs = &trakt.LastActivities{}
 	}
 
 	// Start the initial baseline from a clean sync state; local media state
@@ -750,9 +804,11 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 			continue
 		}
 		lw, lwat, lp, lr := false, int64(0), 0.0, 0
+		lpat, lrat := int64(0), int64(0)
 		if loc != nil {
 			lw, lwat = loc.watched, loc.watchedAt
 			lp, lr = clampPercent(loc.progress), clampRating(loc.rating)
+			lpat, lrat = loc.progressAt, loc.ratingAt
 		}
 		rw, rwat := false, int64(0)
 		if ts, ok := hist[entity]; ok {
@@ -775,6 +831,7 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 			remProgress: rp, remProgressAt: rpat,
 			remRating: rr, remRatedAt: rrat,
 			localProgress: lp, localRating: lr,
+			localProgressAt: lpat, localRatingAt: lrat,
 		}
 
 		// Watched: first-sync union. Local-only watched is pushed; remote-only
@@ -825,7 +882,7 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 				p.conflicts = append(p.conflicts, scrape.ConflictRecord{
 					Entity: entity, Field: "progress",
 					LocalValue: formatPercent(lp), RemoteValue: formatPercent(rp),
-					LocalAt: now, RemoteAt: rpat, Resolution: "pending", CreatedAt: now,
+					LocalAt: lpat, RemoteAt: rpat, Resolution: "pending", CreatedAt: now,
 				})
 			} else {
 				winnerLocal := false
@@ -834,17 +891,17 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 					if math.Abs(lp-rp) > progressEpsilon {
 						winnerLocal = lp > rp
 					} else {
-						winnerLocal = now >= rpat
+						winnerLocal = lpat > 0 && lpat >= rpat
 					}
 				case ProgressLatest:
-					winnerLocal = now >= rpat
+					winnerLocal = lpat > 0 && lpat >= rpat
 				case ProgressLocal:
 					winnerLocal = true
 				}
 				rec := scrape.ConflictRecord{
 					Entity: entity, Field: "progress",
 					LocalValue: formatPercent(lp), RemoteValue: formatPercent(rp),
-					LocalAt: now, RemoteAt: rpat,
+					LocalAt: lpat, RemoteAt: rpat,
 					Resolution: "auto:" + string(s.Progress), CreatedAt: now, ResolvedAt: now,
 				}
 				if winnerLocal {
@@ -886,20 +943,20 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 				p.conflicts = append(p.conflicts, scrape.ConflictRecord{
 					Entity: entity, Field: "rating",
 					LocalValue: formatRating(lr), RemoteValue: formatRating(rr),
-					LocalAt: now, RemoteAt: rrat, Resolution: "pending", CreatedAt: now,
+					LocalAt: lrat, RemoteAt: rrat, Resolution: "pending", CreatedAt: now,
 				})
 			} else {
 				winnerLocal := false
 				switch s.Rating {
 				case RatingLatest:
-					winnerLocal = now >= rrat
+					winnerLocal = lrat > 0 && lrat >= rrat
 				case RatingLocal:
 					winnerLocal = true
 				}
 				rec := scrape.ConflictRecord{
 					Entity: entity, Field: "rating",
 					LocalValue: formatRating(lr), RemoteValue: formatRating(rr),
-					LocalAt: now, RemoteAt: rrat,
+					LocalAt: lrat, RemoteAt: rrat,
 					Resolution: "auto:" + string(s.Rating), CreatedAt: now, ResolvedAt: now,
 				}
 				if winnerLocal {
@@ -1004,12 +1061,12 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 			localItemID = p.ids[0]
 		}
 		if p.pendingProgress {
-			if err := e.store.EnqueueOutbox(it.Entity, "progress", "set", p.localProgress, now, localItemID); err != nil {
+			if err := e.store.EnqueueOutbox(it.Entity, "progress", "set", p.localProgress, p.localProgressAt, localItemID); err != nil {
 				return err
 			}
 		}
 		if p.pendingRating {
-			if err := e.store.EnqueueOutbox(it.Entity, "rating", "set", float64(p.localRating), now, localItemID); err != nil {
+			if err := e.store.EnqueueOutbox(it.Entity, "rating", "set", float64(p.localRating), p.localRatingAt, localItemID); err != nil {
 				return err
 			}
 		}
@@ -1027,6 +1084,8 @@ func (e *Engine) ResetAll() error {
 	if e == nil || e.store == nil {
 		return errors.New("trakt sync: engine not configured")
 	}
+	e.acquireWait()
+	defer e.release()
 	return e.store.ResetTraktSyncState()
 }
 
@@ -1066,41 +1125,90 @@ func parseConflictValue(field, raw string) (conflictValue, error) {
 }
 
 func pickConflictWinner(rec scrape.ConflictRecord, lv, rv conflictValue, mode string) (bool, error) {
+	switch mode {
+	case "local":
+		return true, nil
+	case "remote":
+		return false, nil
+	case "farthest", "latest":
+	default:
+		return false, fmt.Errorf("trakt sync: unsupported conflict choice %q", mode)
+	}
+	// A known local timestamp wins ties (>=); when the local time is unknown
+	// (0) the conservative choice is the remote value.
+	localNewer := rec.LocalAt > 0 && rec.LocalAt >= rec.RemoteAt
 	switch rec.Field {
 	case "watched":
-		switch mode {
-		case "farthest":
-			if lv.watched != rv.watched {
-				return lv.watched, nil
-			}
-			return rec.LocalAt >= rec.RemoteAt, nil
-		case "latest":
-			return rec.LocalAt >= rec.RemoteAt, nil
+		if mode == "farthest" && lv.watched != rv.watched {
+			return lv.watched, nil
 		}
+		return localNewer, nil
 	case "progress":
-		switch mode {
-		case "farthest":
-			if math.Abs(lv.progress-rv.progress) > progressEpsilon {
-				return lv.progress > rv.progress, nil
-			}
-			return rec.LocalAt >= rec.RemoteAt, nil
-		case "latest":
-			return rec.LocalAt >= rec.RemoteAt, nil
+		if mode == "farthest" && math.Abs(lv.progress-rv.progress) > progressEpsilon {
+			return lv.progress > rv.progress, nil
 		}
+		return localNewer, nil
 	case "rating":
-		switch mode {
-		case "farthest":
-			if lv.rating != rv.rating {
-				return lv.rating > rv.rating, nil
-			}
-			return rec.LocalAt >= rec.RemoteAt, nil
-		case "latest":
-			return rec.LocalAt >= rec.RemoteAt, nil
+		if mode == "farthest" && lv.rating != rv.rating {
+			return lv.rating > rv.rating, nil
 		}
+		return localNewer, nil
 	default:
 		return false, fmt.Errorf("trakt sync: unknown conflict field %q", rec.Field)
 	}
-	return false, fmt.Errorf("trakt sync: unsupported conflict choice %q", mode)
+}
+
+// outboxValueForConflict interprets an outbox row as the canonical conflict
+// value of its field (same semantics as Merge).
+func outboxValueForConflict(ob scrape.OutboxEntry) conflictValue {
+	switch ob.Field {
+	case "watched":
+		switch ob.Op {
+		case "clear":
+			return conflictValue{watched: false}
+		case "set":
+			return conflictValue{watched: true}
+		default:
+			return conflictValue{watched: ob.Value != 0}
+		}
+	case "progress":
+		if ob.Op == "clear" {
+			return conflictValue{progress: 0}
+		}
+		return conflictValue{progress: clampPercent(ob.Value)}
+	case "rating":
+		if ob.Op == "clear" {
+			return conflictValue{rating: 0}
+		}
+		return conflictValue{rating: ratingFromFloat(ob.Value)}
+	}
+	return conflictValue{}
+}
+
+func conflictValuesEqual(field string, a, b conflictValue) bool {
+	switch field {
+	case "watched":
+		return a.watched == b.watched
+	case "progress":
+		return math.Abs(a.progress-b.progress) <= progressEpsilon
+	case "rating":
+		return a.rating == b.rating
+	}
+	return false
+}
+
+// currentOutbox returns the pending outbox row for one entity field, if any.
+func (e *Engine) currentOutbox(entity, field string) (*scrape.OutboxEntry, error) {
+	list, err := e.store.Outbox()
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if list[i].Entity == entity && list[i].Field == field {
+			return &list[i], nil
+		}
+	}
+	return nil, nil
 }
 
 // ResolveConflict applies the user's choice to a pending conflict. Choosing
@@ -1121,6 +1229,9 @@ func (e *Engine) ResolveConflict(ctx context.Context, id int64, choice string) e
 		return errors.New("trakt sync: sync already in progress")
 	}
 	defer e.release()
+	if err := e.checkAccount(ctx); err != nil {
+		return err
+	}
 
 	pending, err := e.store.PendingConflicts()
 	if err != nil {
@@ -1144,16 +1255,22 @@ func (e *Engine) ResolveConflict(ctx context.Context, id int64, choice string) e
 	if err != nil {
 		return err
 	}
-	winner := choice
-	if choice == "farthest" || choice == "latest" {
-		localWins, werr := pickConflictWinner(*rec, lv, rv, choice)
-		if werr != nil {
-			return werr
+	ob, err := e.currentOutbox(rec.Entity, rec.Field)
+	if err != nil {
+		return err
+	}
+	if ob != nil {
+		if ob.ChangedAt > rec.LocalAt || !conflictValuesEqual(rec.Field, outboxValueForConflict(*ob), lv) {
+			return ErrConflictStale
 		}
-		winner = "remote"
-		if localWins {
-			winner = "local"
-		}
+	}
+	localWins, err := pickConflictWinner(*rec, lv, rv, choice)
+	if err != nil {
+		return err
+	}
+	winner := "remote"
+	if localWins {
+		winner = "local"
 	}
 
 	ids, err := e.store.LocalItemsForEntity(rec.Entity)
@@ -1298,12 +1415,18 @@ func (e *Engine) ResolveConflict(ctx context.Context, id int64, choice string) e
 			return err
 		}
 	}
+	if ob != nil {
+		ok, derr := e.store.DeleteOutboxIf(rec.Entity, rec.Field, ob.Op, ob.Value, ob.ChangedAt)
+		if derr != nil {
+			return derr
+		}
+		if !ok {
+			return ErrConflictStale
+		}
+	}
 	it.BaseSyncedAt = now
 	it.UpdatedAt = now
 	if err := e.store.UpsertSyncItem(*it); err != nil {
-		return err
-	}
-	if err := e.store.DeleteOutbox(rec.Entity, rec.Field); err != nil {
 		return err
 	}
 	return e.store.ResolveConflict(id, choice, resolvedVal, now)

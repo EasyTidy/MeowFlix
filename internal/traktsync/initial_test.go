@@ -3,12 +3,71 @@ package traktsync
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
+	"reflect"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
+
+// orderRemote wraps a Remote and records the order of read calls.
+type orderRemote struct {
+	Remote
+	mu    sync.Mutex
+	order []string
+}
+
+func (o *orderRemote) note(name string) {
+	o.mu.Lock()
+	o.order = append(o.order, name)
+	o.mu.Unlock()
+}
+
+func (o *orderRemote) calls() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]string(nil), o.order...)
+}
+
+func (o *orderRemote) AccountID(ctx context.Context) (string, error) {
+	o.note("account")
+	return o.Remote.AccountID(ctx)
+}
+
+func (o *orderRemote) LastActivities(ctx context.Context) (*trakt.LastActivities, error) {
+	o.note("last_activities")
+	return o.Remote.LastActivities(ctx)
+}
+
+func (o *orderRemote) HistorySince(ctx context.Context, page, limit int, startAt time.Time) ([]trakt.HistoryEvent, int, error) {
+	o.note("history")
+	return o.Remote.HistorySince(ctx, page, limit, startAt)
+}
+
+func (o *orderRemote) Playback(ctx context.Context, page, limit int) ([]trakt.PlaybackEntry, int, error) {
+	o.note("playback")
+	return o.Remote.Playback(ctx, page, limit)
+}
+
+func (o *orderRemote) Ratings(ctx context.Context, page, limit int) ([]trakt.RatingItem, error) {
+	o.note("ratings")
+	return o.Remote.Ratings(ctx, page, limit)
+}
+
+func (e *engineEnv) rebuildEngineWithRemote(remote Remote) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	e.eng = New(Options{
+		Store:        e.st,
+		Remote:       remote,
+		Now:          func() time.Time { return e.now },
+		Log:          logger,
+		ActiveEntity: func() string { return e.active },
+	})
+}
 
 // initialEnv builds an engine whose first sync has not been confirmed yet.
 func initialEnv(t *testing.T) *engineEnv {
@@ -436,6 +495,24 @@ func TestAskConflictBlocksOnlyThatField(t *testing.T) {
 		}
 		if out := engOutbox(t, env.st); len(out) != 1 || out[0].Entity != "movie:501" {
 			t.Fatalf("outbox = %+v, want only conflicted field retained", out)
+		}
+
+		// A second round while suspended must not duplicate the pending conflict.
+		writesBeforeRerun := env.fake.writeCallCount()
+		if _, err := env.run(s); err != nil {
+			t.Fatalf("second RunOnce while pending: %v", err)
+		}
+		if again, _ := env.st.PendingConflicts(); len(again) != 1 || again[0].ID != pending[0].ID {
+			t.Fatalf("pending after rerun = %+v, want the same single conflict", again)
+		}
+		if conflicts, _ := env.st.ListConflicts(10); len(conflicts) != 1 {
+			t.Fatalf("conflicts after rerun = %+v, want no duplicate", conflicts)
+		}
+		if out := engOutbox(t, env.st); len(out) != 1 {
+			t.Fatalf("outbox after rerun = %+v, want retained", out)
+		}
+		if env.fake.writeCallCount() != writesBeforeRerun {
+			t.Fatalf("rerun while pending wrote to remote")
 		}
 
 		if err := env.eng.ResolveConflict(context.Background(), pending[0].ID, "remote"); err != nil {
@@ -921,4 +998,603 @@ func TestResolveConflictWatchedAndRating(t *testing.T) {
 			t.Fatalf("pending after resolve = %+v, want empty", pending)
 		}
 	})
+}
+
+func TestConfirmInitialLocalTimestamps(t *testing.T) {
+	t.Run("rating remote newer wins latest", func(t *testing.T) {
+		env := initialEnv(t)
+		ids := env.addItems(movieItem("m:1001", 1001))
+		if err := env.st.SetUserRating(ids["m:1001"], 8); err != nil {
+			t.Fatal(err)
+		}
+		ratedAt := time.Unix(env.now.Unix()+3600, 0)
+		env.fake.setRatings(trakt.RatingItem{
+			Type: "movie", MovieTMDB: 1001, Rating: 9, RatedAt: ratedAt,
+		})
+		if err := env.eng.ConfirmInitial(context.Background(), DefaultSettings()); err != nil {
+			t.Fatalf("ConfirmInitial: %v", err)
+		}
+		if r, _ := env.st.UserRating(ids["m:1001"]); r != 9 {
+			t.Fatalf("local rating = %d, want remote 9 (newer rated_at)", r)
+		}
+		if sets := env.fake.setRatingCalls(); len(sets) != 0 {
+			t.Fatalf("SetRatings = %+v, want no push when remote wins", sets)
+		}
+		it := env.syncItem("movie:1001")
+		if it == nil || it.BaseRating != 9 || it.RemoteRating != 9 {
+			t.Fatalf("sync item = %+v, want rating 9/9", it)
+		}
+		conflicts, err := env.st.ListConflicts(10)
+		if err != nil || len(conflicts) != 1 || conflicts[0].Resolution != "auto:latest" ||
+			conflicts[0].ResolvedValue != "9" || conflicts[0].LocalAt <= 0 || conflicts[0].RemoteAt != ratedAt.Unix() {
+			t.Fatalf("conflicts = %+v, %v; want auto:latest resolved 9 with real local time", conflicts, err)
+		}
+	})
+
+	t.Run("rating local newer wins latest", func(t *testing.T) {
+		env := initialEnv(t)
+		ids := env.addItems(movieItem("m:1002", 1002))
+		if err := env.st.SetUserRating(ids["m:1002"], 8); err != nil {
+			t.Fatal(err)
+		}
+		env.fake.setRatings(trakt.RatingItem{
+			Type: "movie", MovieTMDB: 1002, Rating: 9, RatedAt: time.Unix(1_700_000_100, 0),
+		})
+		if err := env.eng.ConfirmInitial(context.Background(), DefaultSettings()); err != nil {
+			t.Fatalf("ConfirmInitial: %v", err)
+		}
+		if r, _ := env.st.UserRating(ids["m:1002"]); r != 8 {
+			t.Fatalf("local rating = %d, want local 8", r)
+		}
+		sets := env.fake.setRatingCalls()
+		if len(sets) != 1 || len(sets[0]) != 1 || sets[0][0].MovieTMDB != 1002 || sets[0][0].Rating != 8 {
+			t.Fatalf("SetRatings = %+v, want local rating 8 pushed", sets)
+		}
+		it := env.syncItem("movie:1002")
+		if it == nil || it.BaseRating != 8 || it.RemoteRating != 8 {
+			t.Fatalf("sync item = %+v, want rating 8/8", it)
+		}
+		conflicts, _ := env.st.ListConflicts(10)
+		if len(conflicts) != 1 || conflicts[0].Resolution != "auto:latest" || conflicts[0].ResolvedValue != "8" {
+			t.Fatalf("conflicts = %+v, want auto:latest resolved 8", conflicts)
+		}
+	})
+
+	t.Run("progress latest remote newer wins", func(t *testing.T) {
+		env := initialEnv(t)
+		ids := env.addItems(movieItem("m:1003", 1003))
+		if err := env.st.SetProgress(ids["m:1003"], 20, 100); err != nil {
+			t.Fatal(err)
+		}
+		pausedAt := time.Unix(env.now.Unix()+3600, 0)
+		env.fake.setPlayback(trakt.PlaybackEntry{
+			ID: 101, Type: "movie", Progress: 40, PausedAt: pausedAt, MovieTMDB: 1003,
+		})
+		s := DefaultSettings()
+		s.Progress = ProgressLatest
+		if err := env.eng.ConfirmInitial(context.Background(), s); err != nil {
+			t.Fatalf("ConfirmInitial: %v", err)
+		}
+		if pos, dur, ok := env.st.Progress(ids["m:1003"]); !ok || pos != 40 || dur != 100 {
+			t.Fatalf("local progress = %v/%v ok=%v, want remote 40/100", pos, dur, ok)
+		}
+		if scrobs := env.fake.scrobbles(); len(scrobs) != 0 {
+			t.Fatalf("scrobbles = %+v, want none when remote wins", scrobs)
+		}
+		it := env.syncItem("movie:1003")
+		if it == nil || it.BaseProgress != 40 || it.RemoteProgress != 40 {
+			t.Fatalf("sync item = %+v, want progress 40/40", it)
+		}
+		conflicts, _ := env.st.ListConflicts(10)
+		if len(conflicts) != 1 || conflicts[0].Resolution != "auto:latest" ||
+			conflicts[0].ResolvedValue != "40" || conflicts[0].LocalAt <= 0 || conflicts[0].RemoteAt != pausedAt.Unix() {
+			t.Fatalf("conflicts = %+v, want auto:latest resolved 40", conflicts)
+		}
+	})
+
+	t.Run("progress latest local newer wins", func(t *testing.T) {
+		env := initialEnv(t)
+		ids := env.addItems(movieItem("m:1004", 1004))
+		if err := env.st.SetProgress(ids["m:1004"], 20, 100); err != nil {
+			t.Fatal(err)
+		}
+		env.fake.setPlayback(trakt.PlaybackEntry{
+			ID: 102, Type: "movie", Progress: 40, PausedAt: time.Unix(1_700_000_200, 0), MovieTMDB: 1004,
+		})
+		s := DefaultSettings()
+		s.Progress = ProgressLatest
+		if err := env.eng.ConfirmInitial(context.Background(), s); err != nil {
+			t.Fatalf("ConfirmInitial: %v", err)
+		}
+		if pos, dur, ok := env.st.Progress(ids["m:1004"]); !ok || pos != 20 || dur != 100 {
+			t.Fatalf("local progress = %v/%v ok=%v, want local 20/100", pos, dur, ok)
+		}
+		scrobs := env.fake.scrobbles()
+		want := fakeScrobble{media: trakt.Media{MovieTMDB: 1004}, action: "pause", progress: 20}
+		if len(scrobs) != 1 || scrobs[0] != want {
+			t.Fatalf("scrobbles = %+v, want [%+v]", scrobs, want)
+		}
+		it := env.syncItem("movie:1004")
+		if it == nil || it.BaseProgress != 20 || it.RemoteProgress != 20 {
+			t.Fatalf("sync item = %+v, want progress 20/20", it)
+		}
+		conflicts, _ := env.st.ListConflicts(10)
+		if len(conflicts) != 1 || conflicts[0].Resolution != "auto:latest" || conflicts[0].ResolvedValue != "20" {
+			t.Fatalf("conflicts = %+v, want auto:latest resolved 20", conflicts)
+		}
+	})
+}
+
+func TestConfirmInitialFetchesCursorBeforeSnapshots(t *testing.T) {
+	env := initialEnv(t)
+	env.addItems(movieItem("m:1101", 1101))
+	env.fake.setHistory(trakt.HistoryEvent{Type: "movie", MovieTMDB: 1101, PlayedAt: time.Unix(1_700_000_100, 0)})
+	rec := &orderRemote{Remote: env.fake}
+	env.rebuildEngineWithRemote(rec)
+
+	if err := env.eng.ConfirmInitial(context.Background(), DefaultSettings()); err != nil {
+		t.Fatalf("ConfirmInitial: %v", err)
+	}
+	calls := rec.calls()
+	if len(calls) < 5 || calls[0] != "account" || calls[1] != "last_activities" {
+		t.Fatalf("call order = %v, want account then last_activities first", calls)
+	}
+	pos := map[string]int{}
+	for i, c := range calls {
+		if _, exists := pos[c]; !exists {
+			pos[c] = i
+		}
+	}
+	for _, snap := range []string{"history", "playback", "ratings"} {
+		if p, ok := pos[snap]; !ok || p < pos["last_activities"] {
+			t.Fatalf("call order = %v, want %s after last_activities", calls, snap)
+		}
+	}
+	if env.fake.readSummary().lastActivitiesCalls != 1 {
+		t.Fatalf("last_activities calls = %d, want 1", env.fake.readSummary().lastActivitiesCalls)
+	}
+	meta, _ := env.st.SyncMeta("last_activities")
+	if meta == "" {
+		t.Fatal("last_activities cursor not stored")
+	}
+}
+
+func TestResolveConflictStaleOutbox(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:1201", 1201))
+	id := ids["m:1201"]
+	if err := env.st.SetProgress(id, 20, 100); err != nil {
+		t.Fatal(err)
+	}
+	engEnqueue(t, env.st, "movie:1201", "progress", "set", 20, 100, id)
+	env.fake.setPlayback(trakt.PlaybackEntry{
+		ID: 111, Type: "movie", Progress: 40, PausedAt: time.Unix(1_700_000_200, 0), MovieTMDB: 1201,
+	})
+	s := DefaultSettings()
+	s.Progress = ProgressAsk
+	if _, err := env.run(s); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	pending, err := env.st.PendingConflicts()
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending = %+v, %v; want 1", pending, err)
+	}
+	idConflict := pending[0].ID
+	itemBefore := env.syncItem("movie:1201")
+	if itemBefore == nil {
+		t.Fatal("sync item missing before stale check")
+	}
+
+	// A newer local edit lands while the conflict is pending.
+	if err := env.st.SetProgress(id, 50, 100); err != nil {
+		t.Fatal(err)
+	}
+	engEnqueue(t, env.st, "movie:1201", "progress", "set", 50, 200, id)
+
+	if err := env.eng.ResolveConflict(context.Background(), idConflict, "remote"); !errors.Is(err, ErrConflictStale) {
+		t.Fatalf("ResolveConflict with newer outbox: err = %v, want ErrConflictStale", err)
+	}
+	out := engOutbox(t, env.st)
+	if len(out) != 1 || out[0].Value != 50 || out[0].ChangedAt != 200 {
+		t.Fatalf("outbox after stale resolve = %+v, want newer 50@200 retained", out)
+	}
+	if pos, dur, ok := env.st.Progress(id); !ok || pos != 50 || dur != 100 {
+		t.Fatalf("local progress after stale resolve = %v/%v ok=%v, want untouched 50/100", pos, dur, ok)
+	}
+	if pending, _ := env.st.PendingConflicts(); len(pending) != 1 || pending[0].ID != idConflict {
+		t.Fatalf("pending after stale resolve = %+v, want original still pending", pending)
+	}
+	itemAfter := env.syncItem("movie:1201")
+	if itemAfter == nil || *itemAfter != *itemBefore {
+		t.Fatalf("sync item changed by stale resolve: before=%+v after=%+v", itemBefore, itemAfter)
+	}
+	if n := env.fake.writeCallCount(); n != 0 {
+		t.Fatalf("remote writes after stale resolve = %d, want 0", n)
+	}
+
+	// Same/older timestamp but mismatched local value is stale as well.
+	engEnqueue(t, env.st, "movie:1201", "progress", "set", 60, 50, id)
+	if err := env.eng.ResolveConflict(context.Background(), idConflict, "local"); !errors.Is(err, ErrConflictStale) {
+		t.Fatalf("ResolveConflict with mismatched value: err = %v, want ErrConflictStale", err)
+	}
+	if out := engOutbox(t, env.st); len(out) != 1 || out[0].Value != 60 || out[0].ChangedAt != 50 {
+		t.Fatalf("outbox after mismatched resolve = %+v, want 60@50 retained", out)
+	}
+	if pending, _ := env.st.PendingConflicts(); len(pending) != 1 {
+		t.Fatalf("pending after mismatched resolve = %+v, want still pending", pending)
+	}
+	if n := env.fake.writeCallCount(); n != 0 {
+		t.Fatalf("remote writes after mismatched resolve = %d, want 0", n)
+	}
+}
+
+func TestResetAllWaitsForInflightSync(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:1301", 1301))
+	env.fake.setHistory(trakt.HistoryEvent{Type: "movie", MovieTMDB: 1301, PlayedAt: time.Unix(1_700_000_100, 0)})
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	env.fake.mu.Lock()
+	env.fake.enteredLastActs = entered
+	env.fake.blockLastActs = gate
+	env.fake.mu.Unlock()
+
+	runDone := make(chan error, 1)
+	go func() {
+		_, err := env.run(DefaultSettings())
+		runDone <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunOnce did not reach LastActivities")
+	}
+
+	resetStarted := make(chan struct{})
+	resetDone := make(chan error, 1)
+	go func() {
+		close(resetStarted)
+		resetDone <- env.eng.ResetAll()
+	}()
+	<-resetStarted
+	select {
+	case err := <-resetDone:
+		t.Fatalf("ResetAll returned before in-flight RunOnce finished: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(gate)
+	select {
+	case err := <-runDone:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunOnce did not finish")
+	}
+	select {
+	case err := <-resetDone:
+		if err != nil {
+			t.Fatalf("ResetAll: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ResetAll did not finish after RunOnce")
+	}
+
+	if items, err := env.st.ListSyncItems(); err != nil || len(items) != 0 {
+		t.Fatalf("sync items after ResetAll = %+v, %v; want empty", items, err)
+	}
+	if meta := metaKeys(t, env.st); !mapsEqual(meta, map[string]string{
+		"first_sync_done": "", "last_activities": "", "last_sync_at": "", "last_error": "",
+		"backoff_failures": "", "next_retry_at": "", "device_id": "", "trakt_account_id": "",
+	}) {
+		t.Fatalf("sync meta after ResetAll = %v, want empty", meta)
+	}
+	if out := engOutbox(t, env.st); len(out) != 0 {
+		t.Fatalf("outbox after ResetAll = %+v, want empty", out)
+	}
+	if w := engWatch(t, env.st, ids["m:1301"]); !w.Watched {
+		t.Fatalf("local watched from finished run lost: %+v", w)
+	}
+	status := env.eng.Status()
+	if status.Syncing || !status.NeedsInitialSync || status.FirstSyncDone {
+		t.Fatalf("Status() after ResetAll = %+v, want not syncing and needs initial", status)
+	}
+}
+
+func TestResolveConflictChecksAccount(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:1401", 1401))
+	id := ids["m:1401"]
+	if err := env.st.SetProgress(id, 20, 100); err != nil {
+		t.Fatal(err)
+	}
+	engEnqueue(t, env.st, "movie:1401", "progress", "set", 20, 100, id)
+	env.fake.setPlayback(trakt.PlaybackEntry{
+		ID: 121, Type: "movie", Progress: 40, PausedAt: time.Unix(1_700_000_200, 0), MovieTMDB: 1401,
+	})
+	s := DefaultSettings()
+	s.Progress = ProgressAsk
+	if _, err := env.run(s); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	pending, err := env.st.PendingConflicts()
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending = %+v, %v; want 1", pending, err)
+	}
+
+	env.fake.setAccountID("acct-2")
+	if err := env.eng.ResolveConflict(context.Background(), pending[0].ID, "remote"); !errors.Is(err, ErrInitialSyncPending) {
+		t.Fatalf("ResolveConflict after account switch: err = %v, want ErrInitialSyncPending", err)
+	}
+	if pending, _ := env.st.PendingConflicts(); len(pending) != 0 {
+		t.Fatalf("old account pending conflicts survived switch: %+v", pending)
+	}
+	if it := env.syncItem("movie:1401"); it != nil {
+		t.Fatalf("old account sync item survived switch: %+v", it)
+	}
+	if out := engOutbox(t, env.st); len(out) != 0 {
+		t.Fatalf("old outbox survived switch: %+v", out)
+	}
+	kv, _ := env.st.Settings()
+	if kv["trakt.account_id"] != "acct-2" {
+		t.Fatalf("trakt.account_id = %q, want acct-2", kv["trakt.account_id"])
+	}
+	if v, _ := env.st.SyncMeta("first_sync_done"); v != "0" {
+		t.Fatalf("first_sync_done = %q, want 0", v)
+	}
+	if pos, dur, ok := env.st.Progress(id); !ok || pos != 20 || dur != 100 {
+		t.Fatalf("local progress after reset = %v/%v ok=%v, want 20/100", pos, dur, ok)
+	}
+	if n := env.fake.writeCallCount(); n != 0 {
+		t.Fatalf("remote writes = %d, want 0", n)
+	}
+}
+
+func TestInitialSyncEpisodes(t *testing.T) {
+	t.Run("single episode history pushes nested local episode", func(t *testing.T) {
+		env := initialEnv(t)
+		ids := env.addItems(
+			seriesItem("s:900", 900),
+			episodeItem("e:900:1:1", "s:900", 1, 1),
+			episodeItem("e:900:1:2", "s:900", 1, 2),
+			episodeItem("e:900:1:3", "s:900", 1, 3),
+		)
+		if err := env.st.SetItemWatched(ids["e:900:1:2"], true); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.st.SetProgress(ids["e:900:1:3"], 0, 100); err != nil {
+			t.Fatal(err)
+		}
+		playedAt := time.Unix(1_700_003_000, 0)
+		pauseAt := time.Unix(1_700_004_000, 0)
+		rateAt := time.Unix(1_700_005_000, 0)
+		env.fake.setHistory(trakt.HistoryEvent{Type: "episode", ShowTMDB: 900, Season: 1, Episode: 1, PlayedAt: playedAt})
+		env.fake.setPlayback(trakt.PlaybackEntry{
+			ID: 91, Type: "episode", ShowTMDB: 900, Season: 1, Episode: 3, Progress: 40, PausedAt: pauseAt,
+		})
+		env.fake.setRatings(trakt.RatingItem{
+			Type: "episode", ShowTMDB: 900, Season: 1, Episode: 3, Rating: 8, RatedAt: rateAt,
+		})
+
+		pv, err := env.eng.Preview(context.Background(), DefaultSettings())
+		if err != nil {
+			t.Fatalf("Preview: %v", err)
+		}
+		if pv.WatchedRemote != 1 || pv.WatchedLocal != 1 || pv.Unmatched != 0 ||
+			pv.ProgressConflicts != 0 || pv.RatingConflicts != 0 {
+			t.Fatalf("Preview = %+v, want WatchedRemote=1 WatchedLocal=1 no conflicts", pv)
+		}
+
+		if err := env.eng.ConfirmInitial(context.Background(), DefaultSettings()); err != nil {
+			t.Fatalf("ConfirmInitial: %v", err)
+		}
+		if w := engWatch(t, env.st, ids["e:900:1:1"]); !w.Watched {
+			t.Fatalf("e1 local watched = %+v, want watched from remote episode history", w)
+		}
+		if w := engWatch(t, env.st, ids["e:900:1:2"]); !w.Watched {
+			t.Fatalf("e2 local watched = %+v, want preserved local watched", w)
+		}
+		if w := engWatch(t, env.st, ids["e:900:1:3"]); w.Watched {
+			t.Fatalf("e3 local watched = %+v, want unwatched", w)
+		}
+		if pos, dur, ok := env.st.Progress(ids["e:900:1:3"]); !ok || pos != 40 || dur != 100 {
+			t.Fatalf("e3 local progress = %v/%v ok=%v, want 40/100", pos, dur, ok)
+		}
+		if r, _ := env.st.UserRating(ids["e:900:1:3"]); r != 8 {
+			t.Fatalf("e3 local rating = %d, want 8", r)
+		}
+
+		adds := env.fake.addHistories()
+		wantHist := trakt.History{
+			Shows: []trakt.Show{{TMDB: 900, Seasons: []trakt.Season{{Number: 1, Episodes: []int{2}}}}},
+		}
+		if len(adds) != 1 || !reflect.DeepEqual(adds[0], wantHist) {
+			t.Fatalf("AddHistory = %+v, want [%+v]", adds, wantHist)
+		}
+		if got := env.fake.scrobbles(); len(got) != 0 {
+			t.Fatalf("scrobbles = %+v, want none", got)
+		}
+		if got := env.fake.setRatingCalls(); len(got) != 0 {
+			t.Fatalf("SetRatings = %+v, want none", got)
+		}
+
+		it1 := env.syncItem("episode:900:1:1")
+		if it1 == nil || !it1.BaseWatched || !it1.RemoteWatched ||
+			it1.BaseWatchedAt != playedAt.Unix() || it1.RemoteWatchedAt != playedAt.Unix() {
+			t.Fatalf("e1 sync item = %+v, want watched baseline at remote time", it1)
+		}
+		it2 := env.syncItem("episode:900:1:2")
+		if it2 == nil || !it2.BaseWatched || !it2.RemoteWatched || it2.BaseWatchedAt == 0 {
+			t.Fatalf("e2 sync item = %+v, want watched baseline after local push", it2)
+		}
+		it3 := env.syncItem("episode:900:1:3")
+		if it3 == nil || it3.BaseWatched || it3.BaseProgress != 40 || it3.RemoteProgress != 40 ||
+			it3.BaseRating != 8 || it3.RemoteRating != 8 || it3.TraktID != 91 ||
+			it3.RemoteProgressAt != pauseAt.Unix() || it3.RemoteRatedAt != rateAt.Unix() {
+			t.Fatalf("e3 sync item = %+v, want progress/rating baseline+remote on episode entity", it3)
+		}
+	})
+
+	t.Run("whole show history expands local episodes", func(t *testing.T) {
+		env := initialEnv(t)
+		ids := env.addItems(
+			seriesItem("s:901", 901),
+			episodeItem("e:901:1:1", "s:901", 1, 1),
+			episodeItem("e:901:1:2", "s:901", 1, 2),
+			episodeItem("e:901:0:1", "s:901", 0, 1),
+		)
+		playedAt := time.Unix(1_700_006_000, 0)
+		env.fake.setHistory(trakt.HistoryEvent{Type: "show", ShowTMDB: 901, PlayedAt: playedAt})
+
+		pv, err := env.eng.Preview(context.Background(), DefaultSettings())
+		if err != nil {
+			t.Fatalf("Preview: %v", err)
+		}
+		if pv.WatchedRemote != 2 || pv.WatchedLocal != 0 || pv.Unmatched != 0 {
+			t.Fatalf("Preview = %+v, want WatchedRemote=2 WatchedLocal=0", pv)
+		}
+		if err := env.eng.ConfirmInitial(context.Background(), DefaultSettings()); err != nil {
+			t.Fatalf("ConfirmInitial: %v", err)
+		}
+		for _, key := range []string{"e:901:1:1", "e:901:1:2"} {
+			if w := engWatch(t, env.st, ids[key]); !w.Watched {
+				t.Fatalf("%s watched = %+v, want watched", key, w)
+			}
+		}
+		if w := engWatch(t, env.st, ids["e:901:0:1"]); w.Watched {
+			t.Fatalf("special S00E01 watched = %+v, want unwatched", w)
+		}
+		if got := env.fake.addHistories(); len(got) != 0 {
+			t.Fatalf("AddHistory = %+v, want none (remote already covers both)", got)
+		}
+		for _, entity := range []string{"episode:901:1:1", "episode:901:1:2"} {
+			it := env.syncItem(entity)
+			if it == nil || !it.BaseWatched || !it.RemoteWatched || it.BaseWatchedAt != playedAt.Unix() {
+				t.Fatalf("%s sync item = %+v, want watched baseline at remote time", entity, it)
+			}
+		}
+		if it := env.syncItem("episode:901:0:1"); it != nil {
+			t.Fatalf("special sync item = %+v, want none", it)
+		}
+	})
+}
+
+func TestPickConflictWinnerTable(t *testing.T) {
+	type row struct {
+		name      string
+		field     string
+		local     string
+		remote    string
+		mode      string
+		localAt   int64
+		remoteAt  int64
+		wantLocal bool
+		wantErr   bool
+	}
+	rows := []row{
+		// watched
+		{"watched local true -> local", "watched", "true", "false", "local", 100, 200, true, false},
+		{"watched local true -> remote", "watched", "true", "false", "remote", 100, 200, false, false},
+		{"watched farthest true wins", "watched", "true", "false", "farthest", 100, 200, true, false},
+		{"watched farthest false loses", "watched", "false", "true", "farthest", 200, 100, false, false},
+		{"watched latest local newer", "watched", "false", "true", "latest", 200, 100, true, false},
+		{"watched latest remote newer", "watched", "true", "false", "latest", 100, 200, false, false},
+		{"watched latest tie local", "watched", "true", "false", "latest", 100, 100, true, false},
+		{"watched latest local unknown remote", "watched", "true", "false", "latest", 0, 100, false, false},
+		// progress
+		{"progress local farther", "progress", "30", "10", "farthest", 100, 200, true, false},
+		{"progress remote farther", "progress", "10", "40", "farthest", 200, 100, false, false},
+		{"progress local wins local", "progress", "30", "10", "local", 100, 200, true, false},
+		{"progress remote wins remote", "progress", "30", "10", "remote", 100, 200, false, false},
+		{"progress latest local newer", "progress", "10", "40", "latest", 300, 200, true, false},
+		{"progress latest remote newer", "progress", "30", "10", "latest", 100, 200, false, false},
+		{"progress latest tie local", "progress", "30", "10", "latest", 200, 200, true, false},
+		{"progress latest local unknown remote", "progress", "30", "10", "latest", 0, 0, false, false},
+		{"progress farthest equal local newer", "progress", "20", "20", "farthest", 300, 100, true, false},
+		{"progress farthest equal remote newer", "progress", "20", "20", "farthest", 100, 300, false, false},
+		// rating
+		{"rating farthest higher wins", "rating", "8", "9", "farthest", 300, 100, false, false},
+		{"rating farthest local higher wins", "rating", "9", "8", "farthest", 100, 300, true, false},
+		{"rating local choice", "rating", "8", "9", "local", 100, 200, true, false},
+		{"rating remote choice", "rating", "8", "9", "remote", 200, 100, false, false},
+		{"rating latest local newer", "rating", "8", "9", "latest", 300, 100, true, false},
+		{"rating latest remote newer", "rating", "8", "9", "latest", 100, 300, false, false},
+		{"rating latest tie local", "rating", "8", "9", "latest", 100, 100, true, false},
+		{"rating latest local unknown remote", "rating", "8", "9", "latest", 0, 100, false, false},
+		{"rating clear local wins local", "rating", "0", "9", "local", 100, 200, true, false},
+		{"rating clear remote farthest", "rating", "0", "9", "farthest", 200, 100, false, false},
+		{"rating clear latest local unknown remote", "rating", "0", "9", "latest", 0, 100, false, false},
+		// errors
+		{"invalid mode", "progress", "10", "20", "bogus", 100, 100, false, true},
+		{"unknown field", "foo", "1", "2", "farthest", 100, 100, false, true},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			lv, err := parseConflictValue(r.field, r.local)
+			if err != nil && !r.wantErr {
+				t.Fatalf("parse local: %v", err)
+			}
+			rv, err := parseConflictValue(r.field, r.remote)
+			if err != nil && !r.wantErr {
+				t.Fatalf("parse remote: %v", err)
+			}
+			rec := scrape.ConflictRecord{Entity: "movie:1", Field: r.field, LocalValue: r.local, RemoteValue: r.remote, LocalAt: r.localAt, RemoteAt: r.remoteAt}
+			got, err := pickConflictWinner(rec, lv, rv, r.mode)
+			if r.wantErr {
+				if err == nil {
+					t.Fatalf("pickConflictWinner(%s, %s) = %v, nil; want error", r.field, r.mode, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("pickConflictWinner: %v", err)
+			}
+			if got != r.wantLocal {
+				t.Fatalf("pickConflictWinner(%s, %s, local=%s/%d, remote=%s/%d) = %v, want %v",
+					r.field, r.mode, r.local, r.localAt, r.remote, r.remoteAt, got, r.wantLocal)
+			}
+		})
+	}
+}
+
+func TestResolveConflictRatingClearLocal(t *testing.T) {
+	env := newEngineEnv(t)
+	ids := env.addItems(movieItem("m:1501", 1501))
+	id := ids["m:1501"]
+	engEnqueue(t, env.st, "movie:1501", "rating", "clear", 0, 100, id)
+	env.fake.setRatings(trakt.RatingItem{
+		Type: "movie", MovieTMDB: 1501, Rating: 9, RatedAt: time.Unix(1_700_000_200, 0),
+	})
+	s := DefaultSettings()
+	s.Rating = RatingAsk
+	if _, err := env.run(s); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	pending, err := env.st.PendingConflicts()
+	if err != nil || len(pending) != 1 || pending[0].Field != "rating" ||
+		pending[0].LocalValue != "0" || pending[0].RemoteValue != "9" {
+		t.Fatalf("pending = %+v, %v; want rating 0 vs 9", pending, err)
+	}
+	if err := env.eng.ResolveConflict(context.Background(), pending[0].ID, "local"); err != nil {
+		t.Fatalf("ResolveConflict local clear: %v", err)
+	}
+	removes := env.fake.removeRatingCalls()
+	if len(removes) != 1 || len(removes[0]) != 1 || removes[0][0].MovieTMDB != 1501 || removes[0][0].Rating != 0 {
+		t.Fatalf("RemoveRatings = %+v, want movie 1501 clear", removes)
+	}
+	if r, _ := env.st.UserRating(id); r != 0 {
+		t.Fatalf("local rating = %d, want cleared 0", r)
+	}
+	it := env.syncItem("movie:1501")
+	if it == nil || it.BaseRating != 0 || it.RemoteRating != 0 {
+		t.Fatalf("sync item = %+v, want rating 0/0", it)
+	}
+	conflicts, _ := env.st.ListConflicts(10)
+	if len(conflicts) == 0 || conflicts[0].Resolution != "local" || conflicts[0].ResolvedValue != "0" {
+		t.Fatalf("conflict records = %+v, want resolved local 0", conflicts)
+	}
+	if pending, _ := env.st.PendingConflicts(); len(pending) != 0 {
+		t.Fatalf("pending after resolve = %+v, want empty", pending)
+	}
 }

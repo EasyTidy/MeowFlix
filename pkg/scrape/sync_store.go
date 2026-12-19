@@ -108,6 +108,20 @@ func (s *Store) SetUserRating(itemID int64, rating int) error {
 	return err
 }
 
+// UserRatingUpdatedAt returns the item_user_ratings.updated_at timestamp and
+// whether the item has a saved rating row.
+func (s *Store) UserRatingUpdatedAt(itemID int64) (int64, bool, error) {
+	var at int64
+	err := s.db.QueryRow(`SELECT updated_at FROM item_user_ratings WHERE item_id = ?`, itemID).Scan(&at)
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return at, true, nil
+}
+
 // UserRatings returns the personal ratings of the given items; unrated items
 // are absent from the map.
 func (s *Store) UserRatings(itemIDs []int64) (map[int64]int, error) {
@@ -135,6 +149,20 @@ func (s *Store) UserRatings(itemIDs []int64) (map[int64]int, error) {
 		out[id] = rating
 	}
 	return out, rows.Err()
+}
+
+// ProgressUpdatedAt returns the play_history.updated_at timestamp and whether
+// the item has a play_history row.
+func (s *Store) ProgressUpdatedAt(itemID int64) (int64, bool, error) {
+	var at int64
+	err := s.db.QueryRow(`SELECT updated_at FROM play_history WHERE item_id = ?`, itemID).Scan(&at)
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return at, true, nil
 }
 
 // ---- sync metadata ------------------------------------------------------------
