@@ -33,7 +33,7 @@ var ErrRestartRequired = errors.New("tray: re-enabling the tray icon takes effec
 type Options struct {
 	Tooltip         string
 	Icon            string // logo style, see Icon
-	OnOpenSettings  func() // also the left-click action
+	OnOpenMain      func() // also the left-click action
 	OnCheckUpdate   func()
 	OnInstallUpdate func()
 	OnReload        func()

@@ -87,7 +87,7 @@ func (t *winTray) build(opts Options) {
 		}()
 		return item
 	}
-	add(i18n.KeyTrayOpenSettings, opts.OnOpenSettings)
+	add(i18n.KeyTrayOpenMain, opts.OnOpenMain)
 	t.install = add(i18n.KeyTrayInstallUpdate, opts.OnInstallUpdate)
 	if t.install != nil {
 		t.install.Hide()
@@ -98,7 +98,7 @@ func (t *winTray) build(opts Options) {
 	systray.AddSeparator()
 	add(i18n.KeyTrayQuit, opts.OnQuit)
 
-	if fn := opts.OnOpenSettings; fn != nil {
+	if fn := opts.OnOpenMain; fn != nil {
 		// Runs on the message-loop thread: never block it.
 		systray.SetOnTapped(func() { go fn() })
 	}

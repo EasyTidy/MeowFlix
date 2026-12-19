@@ -26,7 +26,7 @@ var zhMessages = map[Key]string{
 	KeyTrayUpdateInstalled:    " · 更新已安装，空闲时重启",
 	KeyTrayUpdateAvailable:    " · 发现新版本 %s",
 	KeyTrayUpToDate:           " · 已是最新版本",
-	KeyTrayOpenSettings:       "打开设置",
+	KeyTrayOpenMain:           "打开主界面",
 	KeyTrayInstallUpdate:      "安装新版本",
 	KeyTrayInstallVersion:     "安装新版本 %s",
 	KeyTrayCheckUpdate:        "检查更新",

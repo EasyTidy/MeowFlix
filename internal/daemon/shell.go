@@ -73,14 +73,14 @@ func (d *Daemon) maybeHealShell() {
 	})
 }
 
-// openUIShell starts the Flutter shell if this build has one. It returns false
-// when the caller should use the embedded page instead.
-func (d *Daemon) openUIShell() bool {
+// openUIShellRoute starts the Flutter shell on route if this build has one.
+// It returns false when the caller should use the embedded page instead.
+func (d *Daemon) openUIShellRoute(route string) bool {
 	uiExe := d.uiShellExecutable()
 	if uiExe == "" {
 		return false
 	}
-	if _, err := instance.SpawnUI(uiExe, d.opts.ConfigPath, "/settings", install.Dev()); err != nil {
+	if _, err := instance.SpawnUI(uiExe, d.opts.ConfigPath, route, install.Dev()); err != nil {
 		d.log.Warn("cannot start the Flutter interface; falling back to the browser",
 			slog.String("err", err.Error()))
 		return false

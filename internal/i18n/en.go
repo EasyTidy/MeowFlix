@@ -27,7 +27,7 @@ var enMessages = map[Key]string{
 	KeyTrayUpdateInstalled:    " · Update installed, restarting when idle",
 	KeyTrayUpdateAvailable:    " · New version %s available",
 	KeyTrayUpToDate:           " · Up to date",
-	KeyTrayOpenSettings:       "Open settings",
+	KeyTrayOpenMain:           "Open main window",
 	KeyTrayInstallUpdate:      "Install new version",
 	KeyTrayInstallVersion:     "Install version %s",
 	KeyTrayCheckUpdate:        "Check for updates",

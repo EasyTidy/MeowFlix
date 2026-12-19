@@ -109,7 +109,7 @@ func (d *Daemon) configureTray(c config.TrayConfig) {
 		t, err := tray.Start(tray.Options{
 			Tooltip:         "MeowFlix",
 			Icon:            c.IconStyle(),
-			OnOpenSettings:  d.openSettings,
+			OnOpenMain:      d.openMainWindow,
 			OnCheckUpdate:   func() { _, _ = d.CheckUpdate(d.ctx) },
 			OnInstallUpdate: func() { _ = d.InstallUpdate(d.ctx) },
 			OnReload:        d.Reload,
@@ -213,8 +213,16 @@ func (d *Daemon) refreshTray() {
 }
 
 // openSettings opens the settings page with a fresh login link. Called from
-// tray callbacks and from Run (double-click start).
-func (d *Daemon) openSettings() {
+// Run when started with -settings / double-click.
+func (d *Daemon) openSettings() { d.openUIPage("/settings") }
+
+// openMainWindow opens the Flutter main interface (library home). The tray
+// icon uses it; without a desktop shell it falls back to the settings page.
+func (d *Daemon) openMainWindow() { d.openUIPage("/home") }
+
+// openUIPage shows the desktop shell on route, falling back to the WebView2
+// settings window or a browser login link when no shell is installed.
+func (d *Daemon) openUIPage(route string) {
 	d.mu.Lock()
 	srv := d.st.ui
 	d.mu.Unlock()
@@ -224,7 +232,7 @@ func (d *Daemon) openSettings() {
 	}
 	// The Flutter shell is its own process and talks to the loopback API with
 	// the launch key from the instance record; it needs no login link.
-	if d.openUIShell() {
+	if d.openUIShellRoute(route) {
 		return
 	}
 	// Our own window process (WebView2); it asks us for a login link. The
