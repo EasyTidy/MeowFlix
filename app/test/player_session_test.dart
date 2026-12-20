@@ -4,12 +4,15 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meowflix_ui/core/api/api_client.dart';
+import 'package:meowflix_ui/core/player/playback_api.dart';
 import 'package:meowflix_ui/core/player/playback_session.dart';
 import 'package:meowflix_ui/core/source/local_source.dart';
 
 final _calls = <String>[];
 final _bodies = <Map<String, dynamic>>[];
 var _failSession = false;
+var _advanceDone = false;
+var _skipMissing = false;
 
 class _Adapter implements HttpClientAdapter {
   @override
@@ -42,6 +45,21 @@ class _Adapter implements HttpClientAdapter {
     }
     if (uri.path == '/api/local/play' && options.method == 'POST') {
       return _json({'status': 'playing'});
+    }
+    if (uri.path == '/api/playback/sessions/s1/next') {
+      if (_advanceDone) return _json({'done': true});
+      return _json({
+        'id': 's1', 'item_id': 8, 'title': '下一集', 'media_url': '/n.mkv',
+        'position': 0, 'player': 'builtin', 'queue_len': 2, 'queue_index': 1,
+        'chapters': [
+          {'start': 0, 'end': 20, 'title': 'OP'},
+        ],
+        'audio_track': 2,
+      });
+    }
+    if (uri.path == '/api/playback/sessions/s1/skip') {
+      if (_skipMissing) return _json({'error': 'no skip', 'code': 'no_skip'}, status: 409);
+      return _json({'kind': 'intro', 'seek_to': 90, 'notify': '跳过'});
     }
     return _json({'error': 'not found', 'code': 'not_found'}, status: 404);
   }
@@ -78,6 +96,8 @@ void main() {
     _calls.clear();
     _bodies.clear();
     _failSession = false;
+    _advanceDone = false;
+    _skipMissing = false;
   });
 
   test('PlaybackSession.fromJson maps the daemon session document', () {
@@ -147,6 +167,43 @@ void main() {
       throwsStateError,
     );
     expect(_calls, ['POST /api/playback/sessions']);
+  });
+
+  test('PlaybackSession parses chapters and audio_track', () {
+    final s = PlaybackSession.fromJson(const {
+      'id': 's1', 'item_id': 8, 'title': 'T', 'media_url': '/n.mkv',
+      'position': 0, 'player': 'builtin',
+      'chapters': [
+        {'start': 0, 'end': 20, 'title': 'OP'},
+      ],
+      'audio_track': 2,
+    });
+    expect(s.chapters.single.title, 'OP');
+    expect(s.chapters.single.end, 20);
+    expect(s.audioTrack, 2);
+  });
+
+  test('PlaybackApi advance returns the next session or null when done', () async {
+    final api = PlaybackApi(ApiClient(
+      baseUrl: 'http://test/', language: 'zh',
+      dio: Dio()..httpClientAdapter = _Adapter(),
+    ));
+    final next = await api.advance('s1', delta: 1, position: 96, duration: 100);
+    expect(next?.queueIndex, 1);
+    expect(next?.chapters.single.title, 'OP');
+    _advanceDone = true;
+    expect(await api.advance('s1', delta: 1, position: 100, duration: 100), isNull);
+  });
+
+  test('PlaybackApi skip returns null on 409', () async {
+    final api = PlaybackApi(ApiClient(
+      baseUrl: 'http://test/', language: 'zh',
+      dio: Dio()..httpClientAdapter = _Adapter(),
+    ));
+    final action = await api.skip('s1', 'intro');
+    expect(action?.seekTo, 90);
+    _skipMissing = true;
+    expect(await api.skip('s1', 'outro'), isNull);
   });
 
   test('PlaybackProgressResult parses a skip action', () {

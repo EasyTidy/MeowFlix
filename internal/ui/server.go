@@ -208,6 +208,10 @@ type Backend interface {
 	PlaybackSession(id string) (*PlaybackSession, error)
 	ReportPlaybackProgress(id string, req PlaybackProgressRequest) (PlaybackProgressResult, error)
 	StopPlaybackSession(id string, position, duration float64) error
+	// AdvancePlaybackSession moves within the built-in queue; nil means the
+	// queue is exhausted and the session ended.
+	AdvancePlaybackSession(id string, delta int, position, duration float64) (*PlaybackSession, error)
+	SkipPlaybackSession(id, kind string) (PlaybackSkipAction, error)
 	// LogTail returns the last lines of the daemon log file. It fails when
 	// logging goes to the console (no log.file configured).
 	LogTail(lines int) (string, error)

@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 内置播放器（P1）
+
+#### Added
+- 内置会话队列 API：`POST /api/playback/sessions/{id}/next`、`/previous`（同一会话 id 切换并结算旧条目，队列耗尽返回 `{"done":true}`）、`/skip`（手动片头/片尾跳过）；`PlaybackSession` 新增 `chapters` 与 `audio_track`。
+- Flutter 内置播放器自动连播、上一集/下一集按钮、片头片尾手动跳过、章节列表与跳转、音轨切换面板；OSD 章节/音轨入口，键盘 `A`、Shift+方向键 ±1s、`1–9` 百分比跳转。
+
 ### 内置播放器（P0）
 
 #### Added

@@ -1,8 +1,16 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-20 · Claude Code（内置播放器 P0 实现）
+- 最后更新：2026-12-20 · Claude Code（内置播放器 P0/P1 实现）
 - 当前分支：`feat/builtin-player`（worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/builtin-player`，基于已合入 PR #39/#40 的 `main` `b411e29`）。Trakt 双向同步与隐私政策已合入 `upstream/main`（PR #39 `a83f8d8`、PR #40 `b411e29`）。
 - 这一棒想达成：按已评审的内置播放器设计完成 P0（会话 API + media_kit 内置播放 + 基础 OSD + 进度保存），P1（队列/下一集/章节/音轨/片头片尾完整回归）与 P2（字幕全链路）后续继续。
+
+## 2026-12-20 内置播放器 P1（分支 `feat/builtin-player-p1`，基于 P0）
+
+- [x] daemon：`/api/playback/sessions/{id}/next|previous` 同 id 队列切换并结算旧条目（95% 已看/收尾 Trakt/CDN），`/skip` 手动跳过（无标记 409），`PlaybackSession` 增加 `chapters`（ffprobe）与 `audio_track`；队列耗尽返回 `{"done":true}`
+- [x] Flutter：控制器完成时调用 `advance` 自动连播，上一集/下一集、手动跳过、章节跳转、音轨切换（media_kit `setAudioTrack` + 初始音轨序号）；OSD 增加对应按钮与章节/音轨面板，键盘 `A`、Shift+方向键 ±1s、`1–9` 跳转
+- [x] 验证：`go build ./...`、`go vet -unsafeptr=false ./...`、`go test -count=1 ./...`、`flutter analyze`、`flutter test` 268 项全部通过
+- [x] 本机 GUI 冒烟（2026-12-20，隔离 dev 实例 18197，`players.default=builtin`）：点击继续观看启动内置播放，确认内嵌视频+内嵌字幕渲染、OSD（标题/进度/上一集/±10s/暂停/下一集/章节/音轨/音量/全屏）、无外部 mpv 进程；暂停后 `now_playing.paused=true`；Esc 退出后 `now_playing=null`，SQLite `play_history` 保存位置 418.793/3448.96；未发现崩溃或 daemon 错误
+- 下一步：PR #41 评审/合并；随后 P2（字幕全链路，schema v18）与「直接媒体来源与媒体库深度」（v19）计划
 
 ## 2026-12-20 内置播放器 P0（分支 `feat/builtin-player`）
 

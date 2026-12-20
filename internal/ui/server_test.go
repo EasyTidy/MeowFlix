@@ -102,6 +102,17 @@ type fakeBackend struct {
 	playStopPos     float64
 	playStopDur     float64
 	playStopErr     error
+	playAdvanceReq  struct {
+		id string
+		delta int
+		pos, dur float64
+	}
+	playAdvanceRes *PlaybackSession
+	playAdvanceErr error
+	playSkipID     string
+	playSkipKind   string
+	playSkipRes    PlaybackSkipAction
+	playSkipErr    error
 }
 
 func (f *fakeBackend) Status(string) Status {
@@ -181,6 +192,17 @@ func (f *fakeBackend) ReportPlaybackProgress(_ string, req PlaybackProgressReque
 func (f *fakeBackend) StopPlaybackSession(id string, position, duration float64) error {
 	f.playStopID, f.playStopPos, f.playStopDur = id, position, duration
 	return f.playStopErr
+}
+func (f *fakeBackend) AdvancePlaybackSession(id string, delta int, position, duration float64) (*PlaybackSession, error) {
+	f.playAdvanceReq.id, f.playAdvanceReq.delta, f.playAdvanceReq.pos, f.playAdvanceReq.dur = id, delta, position, duration
+	if f.playAdvanceErr != nil {
+		return nil, f.playAdvanceErr
+	}
+	return f.playAdvanceRes, nil
+}
+func (f *fakeBackend) SkipPlaybackSession(id, kind string) (PlaybackSkipAction, error) {
+	f.playSkipID, f.playSkipKind = id, kind
+	return f.playSkipRes, f.playSkipErr
 }
 func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
 	f.localCmd, f.localPos = command, position

@@ -758,4 +758,13 @@ const Map<String, String> enMessages = {
   'player.pause': 'Pause',
   'player.mute': 'Mute',
   'player.exit': 'Exit player',
+  'player.previous': 'Previous',
+  'player.next': 'Next',
+  'player.skipIntro': 'Skip intro',
+  'player.skipOutro': 'Skip outro',
+  'player.chapters': 'Chapters',
+  'player.audio': 'Audio tracks',
+  'player.noChapters': 'No chapters',
+  'player.noAudio': 'No audio tracks',
+  'player.fullscreen': 'Fullscreen',
 };

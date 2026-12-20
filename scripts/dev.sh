@@ -73,6 +73,9 @@ if [ "$build_ui" = "1" ]; then
   trap - EXIT
   mkdir -p "$UI_DIR"
   cp -R "$ROOT/app/build/windows/x64/runner/Release/." "$UI_DIR/"
+  # Newer libmpv for TrueHD audio decoding (see scripts/fetch-libmpv.sh).
+  "$ROOT/scripts/fetch-libmpv.sh" "$DEST/cache/libmpv-2.dll"
+  cp -f "$DEST/cache/libmpv-2.dll" "$UI_DIR/libmpv-2.dll"
 fi
 
 if [ ! -f "$CFG" ]; then

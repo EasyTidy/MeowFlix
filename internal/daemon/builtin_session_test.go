@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"testing"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
+	"github.com/EasyTidy/MeowFlix/internal/ffprobe"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
@@ -337,5 +339,107 @@ func TestBuiltinProgressAndStopConcurrent(t *testing.T) {
 	}
 	if !info[ids["m:1"]].Watched {
 		t.Fatalf("stop at 96%% did not mark watched: %+v", info)
+	}
+}
+
+func TestBuiltinSessionChaptersAndAudioTrack(t *testing.T) {
+	old := probeChaptersFile
+	probeChaptersFile = func(context.Context, string) ([]ffprobe.Chapter, error) {
+		return []ffprobe.Chapter{{Start: 0, End: 30, Title: "Opening"}, {Start: 30, End: 100, Title: "Main"}}, nil
+	}
+	t.Cleanup(func() { probeChaptersFile = old })
+	d, _, ids := newBuiltinTestDaemon(t)
+	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"], Audio: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.AudioTrack != 2 || len(sess.Chapters) != 2 || sess.Chapters[0].Title != "Opening" {
+		t.Fatalf("chapters/audio = %+v audio=%d", sess.Chapters, sess.AudioTrack)
+	}
+}
+
+func TestBuiltinSessionAdvanceSettlesPreviousItem(t *testing.T) {
+	d, st, ids := newBuiltinTestDaemon(t)
+	p, err := st.CreatePlaylist("List")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{ids["m:1"], ids["m:2"]} {
+		if _, err := st.AddToPlaylist(p.ID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"], PlaylistID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.QueueLen != 2 || sess.QueueIndex != 0 {
+		t.Fatalf("queue = %d/%d", sess.QueueIndex, sess.QueueLen)
+	}
+	if _, err := d.ReportPlaybackProgress(sess.ID, ui.PlaybackProgressRequest{Position: 96, Duration: 100}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := d.AdvancePlaybackSession(sess.ID, 1, 96, 100)
+	if err != nil || next == nil {
+		t.Fatalf("next = %+v err=%v", next, err)
+	}
+	if next.ID != sess.ID || next.ItemID != ids["m:2"] || next.QueueIndex != 1 || next.Position != 0 || next.MediaURL != "/m2.mkv" {
+		t.Fatalf("next session = %+v", next)
+	}
+	info, err := st.ProgressBatch([]int64{ids["m:1"]})
+	if err != nil || !info[ids["m:1"]].Watched {
+		t.Fatalf("previous item watched = %+v err=%v", info, err)
+	}
+	// Queue exhausted: next returns done and settles the session.
+	done, err := d.AdvancePlaybackSession(sess.ID, 1, 30, 100)
+	if err != nil || done != nil {
+		t.Fatalf("last next = %+v err=%v, want done", done, err)
+	}
+	if err := d.StopPlaybackSession(sess.ID, 0, 0); err != nil {
+		t.Fatalf("stop after done: %v", err)
+	}
+	if _, err := d.ReportPlaybackProgress(sess.ID, ui.PlaybackProgressRequest{Position: 1}); !errors.Is(err, ui.ErrPlaybackSessionStale) {
+		t.Fatalf("progress after done err = %v, want stale", err)
+	}
+}
+
+func TestBuiltinSessionPreviousAtFirst(t *testing.T) {
+	d, _, ids := newBuiltinTestDaemon(t)
+	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.AdvancePlaybackSession(sess.ID, -1, 0, 0); !errors.Is(err, ui.ErrPlaybackSessionNoSibling) {
+		t.Fatalf("previous at first err = %v, want no sibling", err)
+	}
+}
+
+func TestBuiltinSessionManualSkip(t *testing.T) {
+	d, st, ids := newBuiltinTestDaemon(t)
+	all, _, err := st.ListItems(scrape.Query{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var movie *scrape.Item
+	for i := range all {
+		if all[i].ID == ids["m:1"] {
+			movie = &all[i]
+			break
+		}
+	}
+	start, end := 10.0, 90.0
+	if err := st.SaveSkipMarker(scrape.SkipMarkerRow{TargetKey: localSkipTarget(movie).Key, Source: "manual", IntroStart: &start, IntroEnd: &end}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, err := d.SkipPlaybackSession(sess.ID, "intro")
+	if err != nil || action.Kind != "intro" || action.SeekTo != 90 {
+		t.Fatalf("manual skip = %+v err=%v", action, err)
+	}
+	if _, err := d.SkipPlaybackSession(sess.ID, "outro"); !errors.Is(err, ui.ErrPlaybackSessionNoSkip) {
+		t.Fatalf("skip outro err = %v, want no skip", err)
 	}
 }

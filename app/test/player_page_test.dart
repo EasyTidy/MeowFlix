@@ -18,6 +18,7 @@ class FakePlayerEngine implements PlayerEngine {
   final _playing = StreamController<bool>.broadcast();
   final _completed = StreamController<void>.broadcast();
   final _error = StreamController<String>.broadcast();
+  final _audio = StreamController<List<PlaybackAudioTrack>>.broadcast();
 
   bool openFails = false;
   bool emitErrorOnOpen = false;
@@ -35,6 +36,8 @@ class FakePlayerEngine implements PlayerEngine {
   void emitPlaying(bool p) => _playing.add(p);
   void emitCompleted() => _completed.add(null);
   void emitError(String message) => _error.add(message);
+  void emitAudioTracks(List<PlaybackAudioTrack> tracks) => _audio.add(tracks);
+  int? selectedAudio;
 
   @override
   Stream<Duration> get positionStream => _position.stream;
@@ -46,6 +49,8 @@ class FakePlayerEngine implements PlayerEngine {
   Stream<void> get completedStream => _completed.stream;
   @override
   Stream<String> get errorStream => _error.stream;
+  @override
+  Stream<List<PlaybackAudioTrack>> get audioTracksStream => _audio.stream;
 
   @override
   Widget buildVideo() => const SizedBox(key: Key('fake-video'));
@@ -67,6 +72,8 @@ class FakePlayerEngine implements PlayerEngine {
   Future<void> seek(Duration position) async => seeked = position;
   @override
   Future<void> setVolume(double v) async => volume = v;
+  @override
+  Future<void> selectAudioTrack(int id) async => selectedAudio = id;
   @override
   Future<void> dispose() async {
     disposeCalls++;
@@ -100,6 +107,24 @@ class FakePlaybackClient implements PlaybackSessionClient {
   Future<void> stop(String id, {double position = 0, double duration = 0}) async {
     stopCalls++;
   }
+
+  @override
+  Future<PlaybackSession?> advance(
+    String id, {
+    required int delta,
+    required double position,
+    required double duration,
+  }) async {
+    advanceCalls.add({'delta': delta, 'position': position, 'duration': duration});
+    return nextSession;
+  }
+
+  @override
+  Future<PlaybackSkipAction?> skip(String id, String kind) async => skipResult;
+
+  final advanceCalls = <Map<String, Object>>[];
+  PlaybackSession? nextSession;
+  PlaybackSkipAction? skipResult;
 }
 
 const _session = PlaybackSession(
@@ -119,15 +144,48 @@ BuiltinPlayerController _controller(
   FakePlayerEngine engine,
   FakePlaybackClient api, {
   Duration openTimeout = const Duration(seconds: 15),
+  PlaybackSession session = _session,
 }) =>
     BuiltinPlayerController(
       engine: engine,
       api: api,
-      session: _session,
+      session: session,
       tick: const Duration(milliseconds: 10),
       openTimeout: openTimeout,
     );
 
+
+
+const _queueSession = PlaybackSession(
+  id: 's1',
+  itemId: 7,
+  title: '测试电影',
+  mediaUrl: '/m.mkv',
+  position: 0,
+  duration: 0,
+  paused: false,
+  player: 'builtin',
+  queueLen: 2,
+  queueIndex: 0,
+);
+
+const _nextSession = PlaybackSession(
+  id: 's1',
+  itemId: 8,
+  title: '下一集',
+  mediaUrl: '/n.mkv',
+  position: 0,
+  duration: 0,
+  paused: false,
+  player: 'builtin',
+  queueLen: 2,
+  queueIndex: 1,
+  chapters: [
+    PlaybackChapter(start: 0, end: 20, title: 'OP'),
+    PlaybackChapter(start: 20, end: 100, title: 'Main'),
+  ],
+  audioTrack: 2,
+);
 
 Widget _app(Widget home) {
   final client = ApiClient(baseUrl: 'http://test/', language: 'zh');
@@ -187,7 +245,7 @@ void main() {
     expect(engine.disposeCalls, 1);
   });
 
-  test('completion sends ended and closes the session', () async {
+  test('completion advances then closes when the queue is done', () async {
     final engine = FakePlayerEngine();
     final api = FakePlaybackClient();
     final c = _controller(engine, api);
@@ -196,7 +254,8 @@ void main() {
     engine.emitDuration(const Duration(seconds: 100));
     engine.emitCompleted();
     await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(api.progressCalls.any((call) => call['state'] == 'ended'), isTrue);
+    expect(api.advanceCalls.single['delta'], 1);
+    expect(api.advanceCalls.single['position'], 100.0);
     expect(api.stopCalls, 1);
     expect(engine.disposeCalls, 1);
   });
@@ -269,5 +328,121 @@ void main() {
     expect(find.textContaining('cannot open media'), findsOneWidget);
     expect(failingApi.stopCalls, 1);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  test('completion advances to the next queue item', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()..nextSession = _nextSession;
+    final c = _controller(engine, api);
+    await c.start();
+    engine.emitPosition(const Duration(seconds: 99));
+    engine.emitDuration(const Duration(seconds: 100));
+    engine.emitCompleted();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(api.advanceCalls.single['delta'], 1);
+    expect(api.advanceCalls.single['position'], 100.0);
+    expect(c.session.queueIndex, 1);
+    expect(c.session.title, '下一集');
+    expect(engine.openedPath, '/n.mkv');
+    expect(c.hasNext, isFalse);
+    expect(c.hasPrevious, isTrue);
+    expect(c.closed, isFalse);
+    await c.close();
+  });
+
+  test('completion at the last item closes the session', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient();
+    final c = _controller(engine, api);
+    await c.start();
+    engine.emitPosition(const Duration(seconds: 100));
+    engine.emitDuration(const Duration(seconds: 100));
+    engine.emitCompleted();
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    expect(c.ended, isTrue);
+    expect(c.closed, isTrue);
+    expect(api.stopCalls, 1);
+    expect(engine.disposeCalls, 1);
+  });
+
+  test('next and previous advance with the delta', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()..nextSession = _nextSession;
+    final c = _controller(engine, api, session: _queueSession);
+    await c.start();
+    expect(c.hasPrevious, isFalse);
+    await c.next();
+    expect(c.session.queueIndex, 1);
+    await c.previous();
+    expect(api.advanceCalls.last['delta'], -1);
+    await c.close();
+  });
+
+  test('manual skip seeks and shows the notice', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()
+      ..skipResult = const PlaybackSkipAction(
+        kind: 'intro',
+        seekTo: 90,
+        notify: '已跳过片头',
+      );
+    final c = _controller(engine, api);
+    await c.start();
+    await c.skip('intro');
+    expect(engine.seeked, const Duration(seconds: 90));
+    expect(c.notice, '已跳过片头');
+    await c.close();
+  });
+
+  test('chapters resolve the current chapter and seek', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()..nextSession = _nextSession;
+    final c = _controller(engine, api, session: _queueSession);
+    await c.start();
+    await c.next();
+    engine.emitPosition(const Duration(seconds: 25));
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    expect(c.currentChapter, 1);
+    await c.jumpToChapter(0);
+    expect(engine.seeked, Duration.zero);
+    await c.close();
+  });
+
+  test('unsupported TrueHD decoder switches to another audio track',
+      () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient();
+    final c = _controller(engine, api);
+    await c.start();
+    engine.emitAudioTracks(const [
+      PlaybackAudioTrack(id: 1, title: '英语', codec: 'truehd', selected: true),
+      PlaybackAudioTrack(id: 2, title: '英语 AC3', codec: 'ac3'),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    engine.emitError("Failed to initialize a decoder for codec 'truehd'.");
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(engine.selectedAudio, 2);
+    expect(c.closed, isFalse);
+    expect(c.error, isNull);
+    expect(c.notice, contains('英语 AC3'));
+    await c.close();
+  });
+
+  test('audio tracks apply the initial ordinal and switch tracks', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()..nextSession = _nextSession;
+    final c = _controller(engine, api, session: _queueSession);
+    await c.start();
+    await c.next();
+    engine.emitAudioTracks(const [
+      PlaybackAudioTrack(id: 1, title: 'English'),
+      PlaybackAudioTrack(id: 2, title: 'Japanese'),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    expect(engine.selectedAudio, 2);
+    await c.selectAudioTrack(1);
+    expect(engine.selectedAudio, 1);
+    expect(c.audioTracks.firstWhere((t) => t.id == 1).selected, isTrue);
+    await c.close();
   });
 }

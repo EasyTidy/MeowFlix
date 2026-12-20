@@ -731,4 +731,13 @@ const Map<String, String> zhMessages = {
   'player.pause': '暂停',
   'player.mute': '静音',
   'player.exit': '退出播放',
+  'player.previous': '上一集',
+  'player.next': '下一集',
+  'player.skipIntro': '跳过片头',
+  'player.skipOutro': '跳过片尾',
+  'player.chapters': '章节',
+  'player.audio': '音轨',
+  'player.noChapters': '暂无章节',
+  'player.noAudio': '暂无音轨',
+  'player.fullscreen': '全屏',
 };

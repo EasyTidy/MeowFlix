@@ -250,3 +250,12 @@ TRAKT_CLIENT_ID=<id> TRAKT_ACCESS_TOKEN=<token> go test ./internal/trakt -tags t
   - `main.dart` 调用 `MediaKit.ensureInitialized()`；`flutter test` 无 Developer Mode 时需按 `.flutter-plugins-dependencies` 在 `app/{windows,linux,macos}/.../.plugin_symlinks` 预建 junction（见本机记忆）。
 - 验证：`go build ./...`、`go vet -unsafeptr=false ./...`、`GOOS=linux GOARCH=amd64 go build ./...`、`go test -count=1 ./...`、`cd app && flutter analyze && flutter test`（256 项）全绿。
 - 待办：本机 GUI 冒烟（`./scripts/dev.sh --ui` + `players.default=builtin` 播本地电影，验证进度/退出/无外置 mpv）；首次 `flutter build windows --debug --no-pub` 400s 超时未完成，需要时延长超时重跑；P1/P2 计划待写。
+
+
+## 内置播放器 P1（2026-12-20，分支 `feat/builtin-player-p1`）
+
+- daemon API：`POST /api/playback/sessions/{id}/next|previous`（body 可空 `{position,duration}`；返回同会话新条目或 `{"done":true}`）、`POST /api/playback/sessions/{id}/skip`（body `{kind:"intro"|"outro"}`，无标记 409）；`PlaybackSession` 新增 `chapters[]`、`audio_track`。
+- 行为：切换条目在 `saveMu` 下结算旧条目最终进度与 Trakt 钩子；准备失败自动跳到下一候选；队列耗尽结束会话。章节由 `ffprobe.ProbeChapters` 获取（文件不存在/失败忽略；测试可覆盖 `probeChaptersFile`）。
+- Flutter：完成时调 `PlaybackSessionClient.advance`（last 返回 null → 结束）；控制器支持 `next/previous/skip/currentChapter/jumpToChapter/audioTracks/selectAudioTrack`；`PlayerEngine` 增加 `audioTracksStream`/`selectAudioTrack`（media_kit `setAudioTrack`）；OSD 增加上下集、手动跳过（按 `session.skip` 区间显隐）、章节与音轨 bottom sheet；键盘 `A` 音轨、Shift+←/→ ±1s、`1–9` 跳转。
+- 验证：Go 全套 + Flutter analyze + Flutter test 268 项全绿；本机 GUI 冒烟已完成（隔离 dev 实例，`players.default=builtin`）：内置播放+内嵌字幕正常、OSD 正常、暂停/退出/进度保存正常、无外部 mpv 进程（`now_playing.player=builtin`）。
+- 构建提示：p1 worktree 的 `flutter build windows --release` 首次约 12.5 分钟（含 cnativeapi native assets 编译），需预建 `.plugin_symlinks` junction；`dist/local` 为本机冒烟副本（未提交）。

@@ -102,3 +102,39 @@ func TestLocalPlaystateBuiltinConflict(t *testing.T) {
 		t.Fatalf("playstate during builtin: %d %s, want 409", code, body)
 	}
 }
+
+func TestPlaybackSessionNextDoneRoute(t *testing.T) {
+	s, b := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	b.playAdvanceRes = &PlaybackSession{ID: "s1", ItemID: 9, Title: "Next", MediaURL: "/n.mkv", Player: "builtin", QueueLen: 2, QueueIndex: 1}
+	code, body := do(t, "POST", s.URL()+"api/playback/sessions/s1/next", `{"position":96,"duration":100}`, hdr)
+	if code != 200 || !strings.Contains(body, `"media_url":"/n.mkv"`) || b.playAdvanceReq.delta != 1 || b.playAdvanceReq.pos != 96 {
+		t.Fatalf("next: %d %s req=%+v", code, body, b.playAdvanceReq)
+	}
+	b.playAdvanceRes = nil
+	code, body = do(t, "POST", s.URL()+"api/playback/sessions/s1/next", "", hdr)
+	if code != 200 || !strings.Contains(body, `"done":true`) {
+		t.Fatalf("next done: %d %s", code, body)
+	}
+	b.playAdvanceErr = ErrPlaybackSessionNoSibling
+	if code, _ := do(t, "POST", s.URL()+"api/playback/sessions/s1/previous", "", hdr); code != 409 {
+		t.Fatalf("previous at first: %d, want 409", code)
+	}
+}
+
+func TestPlaybackSessionSkipRoute(t *testing.T) {
+	s, b := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	b.playSkipRes = PlaybackSkipAction{Kind: "intro", SeekTo: 90, Notify: "skipped"}
+	code, body := do(t, "POST", s.URL()+"api/playback/sessions/s1/skip", `{"kind":"intro"}`, hdr)
+	if code != 200 || !strings.Contains(body, `"seek_to":90`) || b.playSkipKind != "intro" {
+		t.Fatalf("skip: %d %s", code, body)
+	}
+	b.playSkipErr = ErrPlaybackSessionNoSkip
+	if code, _ := do(t, "POST", s.URL()+"api/playback/sessions/s1/skip", `{"kind":"outro"}`, hdr); code != 409 {
+		t.Fatalf("no skip: %d, want 409", code)
+	}
+	if code, _ := do(t, "POST", s.URL()+"api/playback/sessions/s1/skip", `{"kind":"bogus"}`, hdr); code != 400 {
+		t.Fatalf("bad kind: %d, want 400", code)
+	}
+}
