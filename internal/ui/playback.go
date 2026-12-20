@@ -18,6 +18,10 @@ var (
 	// ErrBuiltinControlled means the active playback is the built-in player
 	// and is driven by the desktop shell, not by remote transport commands.
 	ErrBuiltinControlled = errors.New("playback is controlled by the built-in player")
+	// ErrPlaybackSessionNoSkip means no skip marker covers the current item.
+	ErrPlaybackSessionNoSkip = errors.New("playback: no skip marker for this item")
+	// ErrPlaybackSessionNoSibling means there is no next/previous queue item.
+	ErrPlaybackSessionNoSibling = errors.New("playback: no next or previous item")
 )
 
 // PlaybackSessionRequest starts a built-in playback session.
@@ -28,6 +32,13 @@ type PlaybackSessionRequest struct {
 	PlaylistID int64  `json:"playlist_id,omitempty"`
 	Path       string `json:"path,omitempty"`
 	Audio      int    `json:"audio,omitempty"`
+}
+
+// PlaybackChapter is one chapter of the current media file.
+type PlaybackChapter struct {
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+	Title string  `json:"title,omitempty"`
 }
 
 // PlaybackSession is what the Flutter player needs to open the media and
@@ -42,6 +53,8 @@ type PlaybackSession struct {
 	Paused     bool         `json:"paused"`
 	Player     string       `json:"player"` // "builtin"
 	Skip       *skip.Status `json:"skip,omitempty"`
+	Chapters   []PlaybackChapter `json:"chapters,omitempty"`
+	AudioTrack int               `json:"audio_track,omitempty"`
 	QueueLen   int          `json:"queue_len,omitempty"`
 	QueueIndex int          `json:"queue_index,omitempty"`
 }
@@ -72,6 +85,9 @@ func (h *handler) playbackRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/playback/sessions/{id}", h.playbackSessionGet)
 	mux.HandleFunc("POST /api/playback/sessions/{id}/progress", h.playbackSessionProgress)
 	mux.HandleFunc("POST /api/playback/sessions/{id}/stop", h.playbackSessionStop)
+	mux.HandleFunc("POST /api/playback/sessions/{id}/next", h.playbackSessionAdvance(1))
+	mux.HandleFunc("POST /api/playback/sessions/{id}/previous", h.playbackSessionAdvance(-1))
+	mux.HandleFunc("POST /api/playback/sessions/{id}/skip", h.playbackSessionSkip)
 }
 
 func writePlaybackErr(w http.ResponseWriter, r *http.Request, err error) {
@@ -80,7 +96,8 @@ func writePlaybackErr(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr(w, r, http.StatusNotFound, err)
 	case errors.Is(err, ErrPlaybackSessionStale):
 		writeErr(w, r, http.StatusGone, err)
-	case errors.Is(err, ErrBuiltinControlled):
+	case errors.Is(err, ErrBuiltinControlled), errors.Is(err, ErrPlaybackSessionNoSkip),
+		errors.Is(err, ErrPlaybackSessionNoSibling):
 		writeErr(w, r, http.StatusConflict, err)
 	default:
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
@@ -151,4 +168,49 @@ func (h *handler) playbackSessionStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
+}
+
+func (h *handler) playbackSessionAdvance(delta int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		var req struct {
+			Position float64 `json:"position"`
+			Duration float64 `json:"duration"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+			return
+		}
+		next, err := h.b.AdvancePlaybackSession(id, delta, req.Position, req.Duration)
+		if err != nil {
+			writePlaybackErr(w, r, err)
+			return
+		}
+		if next == nil {
+			writeJSON(w, http.StatusOK, map[string]bool{"done": true})
+			return
+		}
+		writeJSON(w, http.StatusOK, next)
+	}
+}
+
+func (h *handler) playbackSessionSkip(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	if req.Kind != "intro" && req.Kind != "outro" {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("unsupported kind %q", req.Kind))
+		return
+	}
+	action, err := h.b.SkipPlaybackSession(id, req.Kind)
+	if err != nil {
+		writePlaybackErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, action)
 }
