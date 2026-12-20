@@ -180,7 +180,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
   Future<void> _applyDefaultSubtitleStyle() async {
     final native = _native;
     if (native == null) return;
-    await native.setProperty('sub-border-style', 'outline');
+    await native.setProperty('sub-border-style', 'outline-and-shadow');
     await native.setProperty('sub-back-color', '#00000000');
     await native.setProperty('sub-color', '#FFFFFFFF');
     await native.setProperty('sub-border-color', '#FF000000');
@@ -238,7 +238,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
   Future<void> applySubtitleStyle(SubtitleStyle style) async {
     final native = _native;
     if (native == null) return;
-    await native.setProperty('sub-border-style', 'outline');
+    await native.setProperty('sub-border-style', 'outline-and-shadow');
     await native.setProperty('sub-back-color', '#00000000');
     await native.setProperty('sub-border-color', '#FF000000');
     await native.setProperty('sub-font-size', style.fontSize.toStringAsFixed(0));
