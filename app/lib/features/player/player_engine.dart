@@ -43,7 +43,7 @@ class SubtitleStyle {
     this.outline = 3.0,
     this.color = '#FFFFFFFF',
     this.position = 'bottom',
-    this.assOriginal = true,
+    this.assOriginal = false,
   });
 
   final double fontSize;
@@ -65,7 +65,7 @@ class SubtitleStyle {
         outline: (json['outline'] as num?)?.toDouble() ?? 3.0,
         color: json['color'] as String? ?? '#FFFFFFFF',
         position: json['position'] as String? ?? 'bottom',
-        assOriginal: json['ass_original'] as bool? ?? true,
+        assOriginal: json['ass_original'] as bool? ?? false,
       );
 }
 
@@ -187,6 +187,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
     await native.setProperty('sub-border-size', '3');
     await native.setProperty('sub-font-size', '55');
     await native.setProperty('sub-margin-y', '34');
+    await native.setProperty('sub-ass-override', 'force');
   }
 
   @override
