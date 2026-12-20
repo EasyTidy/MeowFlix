@@ -30,6 +30,53 @@ abstract class PlaybackSessionClient {
 
   /// Manual intro/outro skip; null when there is no marker at this position.
   Future<PlaybackSkipAction?> skip(String id, String kind);
+
+  Future<SubtitlePref?> subtitlePref(int itemId);
+  Future<void> saveSubtitlePref(
+    int itemId, {
+    required String kind,
+    required String key,
+    required int delayMs,
+    required String styleJson,
+  });
+  Future<SeriesSubtitlePref?> seriesSubtitlePref(String seriesKey);
+  Future<void> saveSeriesSubtitlePref(
+    String seriesKey, {
+    required String language,
+    required bool preferAss,
+  });
+}
+
+class SubtitlePref {
+  const SubtitlePref({
+    required this.kind,
+    required this.key,
+    required this.delayMs,
+    required this.styleJson,
+  });
+  final String kind;
+  final String key;
+  final int delayMs;
+  final String styleJson;
+
+  factory SubtitlePref.fromJson(Map<String, dynamic> json) => SubtitlePref(
+        kind: json['track_kind'] as String? ?? '',
+        key: json['track_key'] as String? ?? '',
+        delayMs: (json['delay_ms'] as num?)?.toInt() ?? 0,
+        styleJson: json['style_json'] as String? ?? '{}',
+      );
+}
+
+class SeriesSubtitlePref {
+  const SeriesSubtitlePref({required this.language, required this.preferAss});
+  final String language;
+  final bool preferAss;
+
+  factory SeriesSubtitlePref.fromJson(Map<String, dynamic> json) =>
+      SeriesSubtitlePref(
+        language: json['language'] as String? ?? '',
+        preferAss: json['prefer_ass'] as bool? ?? false,
+      );
 }
 
 /// The daemon's built-in playback session endpoints.
@@ -106,6 +153,82 @@ class PlaybackApi implements PlaybackSessionClient {
     );
     if (json['done'] == true) return null;
     return PlaybackSession.fromJson(json);
+  }
+
+  @override
+  Future<SubtitlePref?> subtitlePref(int itemId) async {
+    try {
+      final json = await _client.get<Map<String, dynamic>>(
+        'api/local/item/$itemId/subtitle-pref',
+      );
+      final pref = json['pref'];
+      return pref is Map
+          ? SubtitlePref.fromJson(Map<String, dynamic>.from(pref))
+          : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveSubtitlePref(
+    int itemId, {
+    required String kind,
+    required String key,
+    required int delayMs,
+    required String styleJson,
+  }) async {
+    try {
+      await _client.put<void>(
+        'api/local/item/$itemId/subtitle-pref',
+        body: {
+          'track_kind': kind,
+          'track_key': key,
+          'delay_ms': delayMs,
+          'style_json': styleJson,
+        },
+      );
+    } on Object {
+      // Preference saves are best-effort.
+    }
+  }
+
+  @override
+  Future<SeriesSubtitlePref?> seriesSubtitlePref(String seriesKey) async {
+    if (seriesKey.isEmpty) return null;
+    try {
+      final json = await _client.get<Map<String, dynamic>>(
+        'api/local/series/subtitle-pref',
+        query: {'key': seriesKey},
+      );
+      final pref = json['pref'];
+      return pref is Map
+          ? SeriesSubtitlePref.fromJson(Map<String, dynamic>.from(pref))
+          : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveSeriesSubtitlePref(
+    String seriesKey, {
+    required String language,
+    required bool preferAss,
+  }) async {
+    if (seriesKey.isEmpty) return;
+    try {
+      await _client.put<void>(
+        'api/local/series/subtitle-pref',
+        body: {
+          'series_key': seriesKey,
+          'language': language,
+          'prefer_ass': preferAss,
+        },
+      );
+    } on Object {
+      // Preference saves are best-effort.
+    }
   }
 
   @override

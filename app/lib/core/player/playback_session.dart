@@ -50,6 +50,32 @@ class PlaybackSkipMarkers {
       );
 }
 
+/// A local subtitle file discovered beside the media.
+class ExternalSubtitle {
+  const ExternalSubtitle({
+    required this.path,
+    required this.cachePath,
+    this.language = '',
+    this.title = '',
+    this.forced = false,
+  });
+
+  final String path;
+  final String cachePath;
+  final String language;
+  final String title;
+  final bool forced;
+
+  factory ExternalSubtitle.fromJson(Map<String, dynamic> json) =>
+      ExternalSubtitle(
+        path: json['path'] as String? ?? '',
+        cachePath: json['cache_path'] as String? ?? '',
+        language: json['language'] as String? ?? '',
+        title: json['title'] as String? ?? '',
+        forced: json['forced'] as bool? ?? false,
+      );
+}
+
 /// A built-in playback session owned by the daemon and rendered by the
 /// Flutter shell (`POST /api/playback/sessions`).
 class PlaybackSession {
@@ -67,6 +93,8 @@ class PlaybackSession {
     this.chapters = const [],
     this.audioTrack = 0,
     this.skip,
+    this.seriesKey = '',
+    this.externalSubtitles = const [],
   });
 
   final String id;
@@ -91,6 +119,12 @@ class PlaybackSession {
   /// Skip marker intervals, when the item has any.
   final PlaybackSkipMarkers? skip;
 
+  /// Series key for carrying subtitle language preferences across episodes.
+  final String seriesKey;
+
+  /// Local sidecar subtitles converted to UTF-8 by the daemon.
+  final List<ExternalSubtitle> externalSubtitles;
+
   factory PlaybackSession.fromJson(Map<String, dynamic> json) {
     return PlaybackSession(
       id: json['id'] as String? ?? '',
@@ -112,6 +146,12 @@ class PlaybackSession {
           ? PlaybackSkipMarkers.fromJson(
               Map<String, dynamic>.from(json['skip'] as Map))
           : null,
+      seriesKey: json['series_key'] as String? ?? '',
+      externalSubtitles: [
+        for (final raw in (json['external_subtitles'] as List?) ?? const [])
+          if (raw is Map)
+            ExternalSubtitle.fromJson(Map<String, dynamic>.from(raw)),
+      ],
     );
   }
 }

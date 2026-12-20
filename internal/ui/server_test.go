@@ -25,38 +25,38 @@ import (
 )
 
 type fakeBackend struct {
-	path         string
-	imageBase    string
-	local        LocalLibrary // nil keeps /api/local/* answering 503
-	lib          mediaserver.Browser
-	traktHist    []trakt.HistoryItem
-	traktRates   []trakt.RatingItem
-	traktErr     error
-	playbackOn   bool
-	localNow     *playback.NowPlaying
-	localCmd     string
-	localPos     float64
+	path              string
+	imageBase         string
+	local             LocalLibrary // nil keeps /api/local/* answering 503
+	lib               mediaserver.Browser
+	traktHist         []trakt.HistoryItem
+	traktRates        []trakt.RatingItem
+	traktErr          error
+	playbackOn        bool
+	localNow          *playback.NowPlaying
+	localCmd          string
+	localPos          float64
 	localPlaystateErr error
-	skillsOn     bool
-	openRoute    string
-	openErr      error
-	skills       []agentskills.Status
-	skillErr     error
-	skillCalls   []string
-	reloads      atomic.Int32
-	hub          *EventHub
-	statusCalls  atomic.Int32
-	skipView     SkipMarkers
-	skipErr      error
-	savedSkip    SkipMarkerInput
-	savedItemID  int64
-	savedTarget  string
-	localSkipV   string
-	localSkipErr error
-	deletedID    int64
-	editMeta     scrape.ItemMetadata
-	clearProgID  int64
-	clearProgErr error
+	skillsOn          bool
+	openRoute         string
+	openErr           error
+	skills            []agentskills.Status
+	skillErr          error
+	skillCalls        []string
+	reloads           atomic.Int32
+	hub               *EventHub
+	statusCalls       atomic.Int32
+	skipView          SkipMarkers
+	skipErr           error
+	savedSkip         SkipMarkerInput
+	savedItemID       int64
+	savedTarget       string
+	localSkipV        string
+	localSkipErr      error
+	deletedID         int64
+	editMeta          scrape.ItemMetadata
+	clearProgID       int64
+	clearProgErr      error
 
 	traktStart         *TraktAuthStart
 	traktStartErr      error
@@ -92,9 +92,9 @@ type fakeBackend struct {
 	resolveBackfill    string
 	resolveBackfillErr error
 
-	playSessionReq PlaybackSessionRequest
-	playSessionRes *PlaybackSession
-	playSessionErr error
+	playSessionReq  PlaybackSessionRequest
+	playSessionRes  *PlaybackSession
+	playSessionErr  error
 	playProgressReq PlaybackProgressRequest
 	playProgressRes PlaybackProgressResult
 	playProgressErr error
@@ -103,8 +103,8 @@ type fakeBackend struct {
 	playStopDur     float64
 	playStopErr     error
 	playAdvanceReq  struct {
-		id string
-		delta int
+		id       string
+		delta    int
 		pos, dur float64
 	}
 	playAdvanceRes *PlaybackSession
@@ -113,6 +113,8 @@ type fakeBackend struct {
 	playSkipKind   string
 	playSkipRes    PlaybackSkipAction
 	playSkipErr    error
+	subtitlePref   *scrape.SubtitlePref
+	seriesPref     *scrape.SeriesSubtitlePref
 }
 
 func (f *fakeBackend) Status(string) Status {
@@ -203,6 +205,20 @@ func (f *fakeBackend) AdvancePlaybackSession(id string, delta int, position, dur
 func (f *fakeBackend) SkipPlaybackSession(id, kind string) (PlaybackSkipAction, error) {
 	f.playSkipID, f.playSkipKind = id, kind
 	return f.playSkipRes, f.playSkipErr
+}
+func (f *fakeBackend) LocalSubtitlePref(int64) (*scrape.SubtitlePref, error) {
+	return f.subtitlePref, nil
+}
+func (f *fakeBackend) SaveLocalSubtitlePref(p scrape.SubtitlePref) error {
+	f.subtitlePref = &p
+	return nil
+}
+func (f *fakeBackend) LocalSeriesSubtitlePref(string) (*scrape.SeriesSubtitlePref, error) {
+	return f.seriesPref, nil
+}
+func (f *fakeBackend) SaveLocalSeriesSubtitlePref(p scrape.SeriesSubtitlePref) error {
+	f.seriesPref = &p
+	return nil
 }
 func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
 	f.localCmd, f.localPos = command, position

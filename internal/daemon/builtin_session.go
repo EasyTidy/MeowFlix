@@ -22,20 +22,22 @@ import (
 // player (libmpv). The daemon keeps the queue, progress, watched threshold,
 // Trakt hooks and skip markers; the shell only renders and reports position.
 type builtinSession struct {
-	id     string
-	st     *scrape.Store
-	ids    []int64
-	index  int
-	opts   ui.LocalPlayOptions
-	target *scrape.Item
-	title  string
-	paths  []string
-	tracker   *skip.Tracker
-	scrobble  *traktScrobble
-	presence  *traktPresence
-	syncState *progressSyncState
-	chapters  []ui.PlaybackChapter
-	audio     int
+	id           string
+	st           *scrape.Store
+	ids          []int64
+	index        int
+	opts         ui.LocalPlayOptions
+	target       *scrape.Item
+	title        string
+	paths        []string
+	tracker      *skip.Tracker
+	scrobble     *traktScrobble
+	presence     *traktPresence
+	syncState    *progressSyncState
+	chapters     []ui.PlaybackChapter
+	audio        int
+	seriesKey    string
+	externalSubs []ui.ExternalSubtitle
 
 	mu        sync.Mutex
 	saveMu    sync.Mutex
@@ -139,18 +141,20 @@ func (d *Daemon) builtinSessionDTO(sess *builtinSession) *ui.PlaybackSession {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	dto := &ui.PlaybackSession{
-		ID:         sess.id,
-		ItemID:     sess.target.ID,
-		Title:      sess.title,
-		MediaURL:   sess.paths[0],
-		Position:   sess.position,
-		Duration:   sess.duration,
-		Paused:     sess.paused,
-		Player:     "builtin",
-		QueueLen:   len(sess.ids),
-		QueueIndex: sess.index,
-		AudioTrack: sess.audio,
-		Chapters:   append([]ui.PlaybackChapter(nil), sess.chapters...),
+		ID:                sess.id,
+		ItemID:            sess.target.ID,
+		Title:             sess.title,
+		MediaURL:          sess.paths[0],
+		Position:          sess.position,
+		Duration:          sess.duration,
+		Paused:            sess.paused,
+		Player:            "builtin",
+		QueueLen:          len(sess.ids),
+		QueueIndex:        sess.index,
+		AudioTrack:        sess.audio,
+		Chapters:          append([]ui.PlaybackChapter(nil), sess.chapters...),
+		SeriesKey:         sess.seriesKey,
+		ExternalSubtitles: append([]ui.ExternalSubtitle(nil), sess.externalSubs...),
 	}
 	if sess.tracker != nil && sess.tracker.Markers().HasAny() {
 		st := sess.tracker.Markers().Status(sess.tracker.Active(sess.position))
@@ -227,6 +231,7 @@ func (d *Daemon) CreatePlaybackSession(req ui.PlaybackSessionRequest) (*ui.Playb
 		id: newBuiltinSessionID(), st: st, ids: ids, index: start, opts: opts,
 		target: prep.target, title: prep.title, paths: prep.paths, tracker: prep.tracker,
 		chapters: d.chaptersForPath(prep.paths[0]), audio: prep.audio,
+		seriesKey: prep.target.SeriesKey, externalSubs: d.externalSubtitlesFor(prep.paths[0]),
 		syncState: &progressSyncState{resetPending: opts.FromStart},
 		position:  prep.start,
 	}
@@ -584,6 +589,8 @@ func (d *Daemon) AdvancePlaybackSession(id string, delta int, pos, dur float64) 
 	sess.tracker = prep.tracker
 	sess.chapters = d.chaptersForPath(prep.paths[0])
 	sess.audio = prep.audio
+	sess.seriesKey = prep.target.SeriesKey
+	sess.externalSubs = d.externalSubtitlesFor(prep.paths[0])
 	sess.syncState = &progressSyncState{resetPending: opts.FromStart}
 	sess.position = prep.start
 	sess.duration = 0

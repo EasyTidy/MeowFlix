@@ -41,22 +41,33 @@ type PlaybackChapter struct {
 	Title string  `json:"title,omitempty"`
 }
 
+// ExternalSubtitle is one local subtitle file found beside the media.
+type ExternalSubtitle struct {
+	Path      string `json:"path"`       // original file (used as preference key)
+	CachePath string `json:"cache_path"` // UTF-8 converted copy for libmpv
+	Language  string `json:"language,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Forced    bool   `json:"forced,omitempty"`
+}
+
 // PlaybackSession is what the Flutter player needs to open the media and
 // report progress. The daemon remains the owner of the session state.
 type PlaybackSession struct {
-	ID         string       `json:"id"`
-	ItemID     int64        `json:"item_id"`
-	Title      string       `json:"title"`
-	MediaURL   string       `json:"media_url"` // local file path
-	Position   float64      `json:"position"`  // start offset in seconds
-	Duration   float64      `json:"duration,omitempty"`
-	Paused     bool         `json:"paused"`
-	Player     string       `json:"player"` // "builtin"
-	Skip       *skip.Status `json:"skip,omitempty"`
-	Chapters   []PlaybackChapter `json:"chapters,omitempty"`
-	AudioTrack int               `json:"audio_track,omitempty"`
-	QueueLen   int          `json:"queue_len,omitempty"`
-	QueueIndex int          `json:"queue_index,omitempty"`
+	ID                string             `json:"id"`
+	ItemID            int64              `json:"item_id"`
+	Title             string             `json:"title"`
+	MediaURL          string             `json:"media_url"` // local file path
+	Position          float64            `json:"position"`  // start offset in seconds
+	Duration          float64            `json:"duration,omitempty"`
+	Paused            bool               `json:"paused"`
+	Player            string             `json:"player"` // "builtin"
+	Skip              *skip.Status       `json:"skip,omitempty"`
+	Chapters          []PlaybackChapter  `json:"chapters,omitempty"`
+	AudioTrack        int                `json:"audio_track,omitempty"`
+	SeriesKey         string             `json:"series_key,omitempty"`
+	ExternalSubtitles []ExternalSubtitle `json:"external_subtitles,omitempty"`
+	QueueLen          int                `json:"queue_len,omitempty"`
+	QueueIndex        int                `json:"queue_index,omitempty"`
 }
 
 // PlaybackProgressRequest is one tick from the embedded player.

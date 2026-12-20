@@ -259,3 +259,12 @@ TRAKT_CLIENT_ID=<id> TRAKT_ACCESS_TOKEN=<token> go test ./internal/trakt -tags t
 - Flutter：完成时调 `PlaybackSessionClient.advance`（last 返回 null → 结束）；控制器支持 `next/previous/skip/currentChapter/jumpToChapter/audioTracks/selectAudioTrack`；`PlayerEngine` 增加 `audioTracksStream`/`selectAudioTrack`（media_kit `setAudioTrack`）；OSD 增加上下集、手动跳过（按 `session.skip` 区间显隐）、章节与音轨 bottom sheet；键盘 `A` 音轨、Shift+←/→ ±1s、`1–9` 跳转。
 - 验证：Go 全套 + Flutter analyze + Flutter test 268 项全绿；本机 GUI 冒烟已完成（隔离 dev 实例，`players.default=builtin`）：内置播放+内嵌字幕正常、OSD 正常、暂停/退出/进度保存正常、无外部 mpv 进程（`now_playing.player=builtin`）。
 - 构建提示：p1 worktree 的 `flutter build windows --release` 首次约 12.5 分钟（含 cnativeapi native assets 编译），需预建 `.plugin_symlinks` junction；`dist/local` 为本机冒烟副本（未提交）。
+
+
+## 内置播放器 P2a（2026-12-20，分支 `feat/builtin-player-p2`）
+
+- schema v18 字幕偏好表；API：`GET/PUT /api/local/item/{id}/subtitle-pref`、`GET/PUT /api/local/series/subtitle-pref`。
+- daemon：`scanSubtitleFiles` / `externalSubtitlesFor` / `materializeSubtitle`（UTF-8 BOM、UTF-16LE/BE、GB18030/Big5 评分选择，>10MB 跳过，缓存 `<config>/cache/subtitles/<hash>/<ver>.utf8.<ext>`）；`PlaybackSession` 增加 `series_key`、`external_subtitles`。
+- Flutter：`PlaybackSubtitleTrack`/`SubtitleStyle`；`PlayerEngine` 增加字幕轨流与 `selectSubtitleTrack/selectExternalSubtitle/disableSubtitle/setSubtitleDelay/applySubtitleStyle`；控制器恢复偏好、字幕延迟/样式/选轨保存、跨集语言匹配；页面字幕面板（`S` 键）。
+- libmpv 属性：`sub-delay`、`sub-font-size`、`sub-border-size`、`sub-color`、`sub-margin-y`、`sub-ass-override`。
+- 待做：OpenSubtitles 在线字幕（P2b）、本机 GUI 字幕冒烟（外挂编码/样式/偏移/跨集记忆）。

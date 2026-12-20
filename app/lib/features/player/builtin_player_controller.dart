@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -33,8 +34,15 @@ class BuiltinPlayerController extends ChangeNotifier {
   String notice = '';
   bool ended = false;
   List<PlaybackAudioTrack> audioTracks = [];
+  List<PlaybackSubtitleTrack> subtitleTracks = [];
+  double subtitleDelay = 0;
+  SubtitleStyle subtitleStyle = const SubtitleStyle();
+  String? activeExternalSubtitle;
+  String? activeInternalSubtitle;
   bool _appliedInitialAudio = false;
   String? _failedCodec;
+  String _prefKind = 'inner';
+  String _prefKey = '';
 
   bool _started = false;
   bool _disposed = false;
@@ -52,6 +60,7 @@ class BuiltinPlayerController extends ChangeNotifier {
   StreamSubscription<void>? _completedSub;
   StreamSubscription<String>? _errorSub;
   StreamSubscription<List<PlaybackAudioTrack>>? _tracksSub;
+  StreamSubscription<List<PlaybackSubtitleTrack>>? _subtitlesSub;
 
   bool get closed => _closed;
 
@@ -128,6 +137,10 @@ class BuiltinPlayerController extends ChangeNotifier {
       }
       _notify();
     });
+    _subtitlesSub = engine.subtitleTracksStream.listen((tracks) {
+      subtitleTracks = tracks;
+      _notify();
+    });
     _errorSub = engine.errorStream.listen((message) {
       if (_closed) return;
       final decoder =
@@ -173,6 +186,177 @@ class BuiltinPlayerController extends ChangeNotifier {
     loading = false;
     _notify();
     unawaited(_finish());
+  }
+
+  Future<void> _loadSubtitlePrefs() async {
+    final pref = await api.subtitlePref(session.itemId);
+    if (_closed) return;
+    if (pref != null) {
+      _prefKind = pref.kind;
+      _prefKey = pref.key;
+      subtitleDelay = pref.delayMs / 1000;
+      await engine.setSubtitleDelay(subtitleDelay);
+      if (pref.styleJson.isNotEmpty && pref.styleJson != '{}') {
+        try {
+          final map = jsonDecode(pref.styleJson);
+          if (map is Map) {
+            subtitleStyle = SubtitleStyle.fromJson(Map<String, dynamic>.from(map));
+          }
+        } on Object {
+          // Ignore a malformed style blob and keep defaults.
+        }
+      }
+      await engine.applySubtitleStyle(subtitleStyle);
+      switch (pref.kind) {
+        case 'off':
+          await engine.disableSubtitle();
+          activeExternalSubtitle = null;
+          activeInternalSubtitle = null;
+        case 'inner':
+          if (pref.key.isNotEmpty) await engine.selectSubtitleTrack(pref.key);
+          activeInternalSubtitle = pref.key;
+        case 'external':
+          ExternalSubtitle? match;
+          for (final s in session.externalSubtitles) {
+            if (s.path == pref.key) match = s;
+          }
+          if (match != null) {
+            await engine.selectExternalSubtitle(
+              match.cachePath,
+              title: match.title,
+              language: match.language,
+            );
+            activeExternalSubtitle = match.path;
+          }
+      }
+      _notify();
+      return;
+    }
+    if (session.seriesKey.isEmpty) return;
+    final series = await api.seriesSubtitlePref(session.seriesKey);
+    if (_closed || series == null || series.language.isEmpty) return;
+    final lang = series.language.toLowerCase();
+    bool matches(String value) => value.toLowerCase().startsWith(lang);
+    for (final s in session.externalSubtitles) {
+      if (matches(s.language) &&
+          (!series.preferAss || s.path.toLowerCase().endsWith('.ass'))) {
+        await _selectExternal(s, save: false);
+        return;
+      }
+    }
+    for (final t in subtitleTracks) {
+      if (matches(t.language)) {
+        await _selectInternal(t, save: false);
+        return;
+      }
+    }
+  }
+
+  Future<void> _selectInternal(PlaybackSubtitleTrack track,
+      {bool save = true}) async {
+    await engine.selectSubtitleTrack(track.id);
+    activeInternalSubtitle = track.id;
+    activeExternalSubtitle = null;
+    _prefKind = 'inner';
+    _prefKey = track.id;
+    _notify();
+    if (save) {
+      await api.saveSubtitlePref(
+        session.itemId,
+        kind: 'inner',
+        key: track.id,
+        delayMs: (subtitleDelay * 1000).round(),
+        styleJson: jsonEncode(subtitleStyle.toJson()),
+      );
+      await _saveSeriesLanguage(track.language, preferAss: false);
+    }
+  }
+
+  Future<void> selectInternalSubtitle(String id) async {
+    for (final t in subtitleTracks) {
+      if (t.id == id) {
+        await _selectInternal(t);
+        return;
+      }
+    }
+  }
+
+  Future<void> _selectExternal(ExternalSubtitle sub,
+      {bool save = true}) async {
+    await engine.selectExternalSubtitle(
+      sub.cachePath,
+      title: sub.title,
+      language: sub.language,
+    );
+    activeExternalSubtitle = sub.path;
+    activeInternalSubtitle = null;
+    _prefKind = 'external';
+    _prefKey = sub.path;
+    _notify();
+    if (save) {
+      await api.saveSubtitlePref(
+        session.itemId,
+        kind: 'external',
+        key: sub.path,
+        delayMs: (subtitleDelay * 1000).round(),
+        styleJson: jsonEncode(subtitleStyle.toJson()),
+      );
+      await _saveSeriesLanguage(
+        sub.language,
+        preferAss: sub.path.toLowerCase().endsWith('.ass'),
+      );
+    }
+  }
+
+  Future<void> selectExternalSubtitle(ExternalSubtitle sub) =>
+      _selectExternal(sub);
+
+  Future<void> disableSubtitles() async {
+    await engine.disableSubtitle();
+    activeExternalSubtitle = null;
+    activeInternalSubtitle = null;
+    _prefKind = 'off';
+    _prefKey = '';
+    _notify();
+    await api.saveSubtitlePref(
+      session.itemId,
+      kind: 'off',
+      key: '',
+      delayMs: (subtitleDelay * 1000).round(),
+      styleJson: jsonEncode(subtitleStyle.toJson()),
+    );
+  }
+
+  Future<void> setSubtitleDelay(double seconds) async {
+    subtitleDelay = seconds;
+    await engine.setSubtitleDelay(seconds);
+    _notify();
+    await _saveCurrentSubtitlePref();
+  }
+
+  Future<void> applySubtitleStyle(SubtitleStyle style) async {
+    subtitleStyle = style;
+    await engine.applySubtitleStyle(style);
+    _notify();
+    await _saveCurrentSubtitlePref();
+  }
+
+  Future<void> _saveCurrentSubtitlePref() => api.saveSubtitlePref(
+        session.itemId,
+        kind: _prefKind,
+        key: _prefKey,
+        delayMs: (subtitleDelay * 1000).round(),
+        styleJson: jsonEncode(subtitleStyle.toJson()),
+      );
+
+  Future<void> _saveSeriesLanguage(String language,
+      {required bool preferAss}) async {
+    if (session.seriesKey.isEmpty || language.isEmpty) return;
+    await api.saveSeriesSubtitlePref(
+      session.seriesKey,
+      language: language,
+      preferAss: preferAss,
+    );
   }
 
   Future<void> _report() async {
@@ -262,6 +446,12 @@ class BuiltinPlayerController extends ChangeNotifier {
     _appliedInitialAudio = false;
     _failedCodec = null;
     audioTracks = [];
+    subtitleTracks = [];
+    activeExternalSubtitle = null;
+    activeInternalSubtitle = null;
+    _prefKind = 'inner';
+    _prefKey = '';
+    subtitleDelay = 0;
     position = Duration(milliseconds: (next.position * 1000).round());
     duration = next.duration > 0
         ? Duration(milliseconds: (next.duration * 1000).round())
@@ -279,6 +469,7 @@ class BuiltinPlayerController extends ChangeNotifier {
       loading = false;
       _showOsdThenHide();
       _notify();
+      unawaited(_loadSubtitlePrefs());
     } on Object catch (e) {
       error = '$e';
       loading = false;
@@ -340,6 +531,7 @@ class BuiltinPlayerController extends ChangeNotifier {
     unawaited(_completedSub?.cancel() ?? Future<void>.value());
     unawaited(_errorSub?.cancel() ?? Future<void>.value());
     unawaited(_tracksSub?.cancel() ?? Future<void>.value());
+    unawaited(_subtitlesSub?.cancel() ?? Future<void>.value());
     try {
       await api.stop(
         session.id,
@@ -446,6 +638,7 @@ class BuiltinPlayerController extends ChangeNotifier {
     _completedSub?.cancel();
     _errorSub?.cancel();
     _tracksSub?.cancel();
+    _subtitlesSub?.cancel();
     super.dispose();
   }
 }

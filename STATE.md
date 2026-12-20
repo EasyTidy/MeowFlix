@@ -1,8 +1,16 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-20 · Claude Code（内置播放器 P0/P1 实现）
+- 最后更新：2026-12-20 · Claude Code（内置播放器 P2a 实现）
 - 当前分支：`feat/builtin-player`（worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/builtin-player`，基于已合入 PR #39/#40 的 `main` `b411e29`）。Trakt 双向同步与隐私政策已合入 `upstream/main`（PR #39 `a83f8d8`、PR #40 `b411e29`）。
 - 这一棒想达成：按已评审的内置播放器设计完成 P0（会话 API + media_kit 内置播放 + 基础 OSD + 进度保存），P1（队列/下一集/章节/音轨/片头片尾完整回归）与 P2（字幕全链路）后续继续。
+
+## 2026-12-20 内置播放器 P2a（分支 `feat/builtin-player-p2`，基于 P1）
+
+- [x] schema v18：`item_subtitle_prefs` / `series_subtitle_prefs` 表与 `pkg/scrape/subtitle_store.go`；`GET/PUT /api/local/item/{id}/subtitle-pref`、`GET/PUT /api/local/series/subtitle-pref`
+- [x] 本地外挂字幕：`internal/daemon/subtitlescan.go` 识别同 basename `.srt/.ass/.ssa/.vtt/.sub`（语言/forced），UTF-8 BOM/UTF-16LE/BE/GB18030/Big5 检测并转 UTF-8 缓存到 `<config>/cache/subtitles/...`；会话 DTO 带 `series_key` 与 `external_subtitles`
+- [x] Flutter：media_kit 字幕轨/外挂轨切换、`sub-delay`、字号/描边/颜色/位置/ASS 原始样式（libmpv 属性）、字幕偏好读写与跨集语言偏好；OSD 字幕按钮与 `S` 快捷键；字幕面板（关闭/内封/外挂/延迟/样式）
+- [x] 验证：`go test ./pkg/scrape ./internal/ui ./internal/daemon`、`flutter analyze`、播放器相关 Flutter 测试（27 项）通过
+- [ ] 待做：P2b 在线字幕（OpenSubtitles，用户自备 Key）与 P2 完整 GUI 冒烟；独立播放器窗口作为后续独立设计项已记录在规格 §10
 
 ## 2026-12-20 内置播放器 P1（分支 `feat/builtin-player-p1`，基于 P0）
 

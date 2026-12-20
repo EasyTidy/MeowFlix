@@ -212,6 +212,11 @@ type Backend interface {
 	// queue is exhausted and the session ended.
 	AdvancePlaybackSession(id string, delta int, position, duration float64) (*PlaybackSession, error)
 	SkipPlaybackSession(id, kind string) (PlaybackSkipAction, error)
+	// Subtitle preferences (schema v18).
+	LocalSubtitlePref(itemID int64) (*scrape.SubtitlePref, error)
+	SaveLocalSubtitlePref(pref scrape.SubtitlePref) error
+	LocalSeriesSubtitlePref(key string) (*scrape.SeriesSubtitlePref, error)
+	SaveLocalSeriesSubtitlePref(pref scrape.SeriesSubtitlePref) error
 	// LogTail returns the last lines of the daemon log file. It fails when
 	// logging goes to the console (no log.file configured).
 	LogTail(lines int) (string, error)
@@ -447,6 +452,7 @@ func (h *handler) routes() http.Handler {
 	h.libraryRoutes(mux)
 	h.localRoutes(mux)
 	h.playbackRoutes(mux)
+	h.subtitleRoutes(mux)
 	h.scrapeRoutes(mux)
 	h.skipRoutes(mux)
 	h.traktRoutes(mux)
