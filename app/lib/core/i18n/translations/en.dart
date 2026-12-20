@@ -778,4 +778,5 @@ const Map<String, String> enMessages = {
   'player.subtitleColor': 'Color',
   'player.subtitleTop': 'Place subtitles at the top',
   'player.assOriginal': 'Keep ASS original style',
+  'player.mountSubtitle': 'Mount local subtitle…',
 };

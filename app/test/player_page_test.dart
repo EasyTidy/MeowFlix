@@ -185,6 +185,10 @@ class FakePlaybackClient implements PlaybackSessionClient {
       'preferAss': preferAss,
     });
   }
+
+  ExternalSubtitle? mountResult;
+  @override
+  Future<ExternalSubtitle?> mountSubtitle(String path) async => mountResult;
 }
 
 const _session = PlaybackSession(
@@ -380,6 +384,25 @@ void main() {
     expect(api.stopCalls, 1);
     expect(engine.disposeCalls, 1);
     engine.openGate!.complete();
+  });
+
+  test('manual subtitle mount selects cached file and saves preference',
+      () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()
+      ..mountResult = const ExternalSubtitle(
+        path: '/manual/Movie.zh.srt',
+        cachePath: '/cache/manual.utf8.srt',
+        language: 'zh',
+      );
+    final c = _controller(engine, api);
+    await c.start();
+    final ok = await c.mountSubtitle('/manual/Movie.zh.srt');
+    expect(ok, isTrue);
+    expect(engine.externalSubtitle, '/cache/manual.utf8.srt');
+    expect(c.allExternalSubtitles.any((s) => s.path == '/manual/Movie.zh.srt'), isTrue);
+    expect(api.savedSubtitlePrefs.last['kind'], 'external');
+    await c.close();
   });
 
   test('subtitle track selection, delay and style update engine and prefs',

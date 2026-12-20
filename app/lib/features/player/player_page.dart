@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:window_manager/window_manager.dart';
 
 
@@ -247,7 +248,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheet) {
           final tracks = c.subtitleTracks;
-          final ext = c.session.externalSubtitles;
+          final ext = c.allExternalSubtitles;
           final activeExt = c.activeExternalSubtitle;
           final activeInner = c.activeInternalSubtitle;
           Widget check(bool on) => Icon(
@@ -298,6 +299,26 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       setSheet(() {});
                     },
                   ),
+                ListTile(
+                  leading: const Icon(Icons.file_open_outlined, color: Colors.white),
+                  title: Text(
+                    i18n.t('player.mountSubtitle'),
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  onTap: () async {
+                    final file = await openFile(acceptedTypeGroups: const [
+                      XTypeGroup(
+                        label: 'Subtitles',
+                        extensions: ['srt', 'ass', 'ssa', 'vtt', 'sub'],
+                      ),
+                    ]);
+                    if (file == null) return;
+                    final ok = await c.mountSubtitle(file.path);
+                    if (!context.mounted) return;
+                    setSheet(() {});
+                    if (ok) Navigator.of(sheetContext).pop();
+                  },
+                ),
                 for (final sub in ext)
                   ListTile(
                     leading: check(activeExt == sub.path),

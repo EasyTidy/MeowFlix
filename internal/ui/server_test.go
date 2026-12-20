@@ -220,6 +220,9 @@ func (f *fakeBackend) SaveLocalSeriesSubtitlePref(p scrape.SeriesSubtitlePref) e
 	f.seriesPref = &p
 	return nil
 }
+func (f *fakeBackend) MountSubtitle(_ context.Context, path string) (ExternalSubtitle, error) {
+	return ExternalSubtitle{Path: path, CachePath: "/cache/utf8.srt", Title: "Manual"}, nil
+}
 func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
 	f.localCmd, f.localPos = command, position
 	return f.localPlaystateErr

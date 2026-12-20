@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -39,6 +40,9 @@ class BuiltinPlayerController extends ChangeNotifier {
   SubtitleStyle subtitleStyle = const SubtitleStyle();
   String? activeExternalSubtitle;
   String? activeInternalSubtitle;
+  List<ExternalSubtitle> mountedSubtitles = [];
+  List<ExternalSubtitle> get allExternalSubtitles =>
+      [...session.externalSubtitles, ...mountedSubtitles];
   bool _appliedInitialAudio = false;
   String? _failedCodec;
   bool _tracksReady = false;
@@ -316,8 +320,15 @@ class BuiltinPlayerController extends ChangeNotifier {
         activeExternalSubtitle = null;
       case 'external':
         ExternalSubtitle? match;
-        for (final s in session.externalSubtitles) {
+        for (final s in allExternalSubtitles) {
           if (s.path == pref.key) match = s;
+        }
+        if (match == null && pref.key.isNotEmpty && File(pref.key).existsSync()) {
+          final remounted = await api.mountSubtitle(pref.key);
+          if (remounted != null) {
+            mountedSubtitles = [...mountedSubtitles, remounted];
+            match = remounted;
+          }
         }
         if (match != null) {
           await engine.selectExternalSubtitle(
@@ -336,7 +347,7 @@ class BuiltinPlayerController extends ChangeNotifier {
     if (_closed || series.language.isEmpty) return;
     final lang = series.language.toLowerCase();
     bool matches(String value) => value.toLowerCase().startsWith(lang);
-    for (final s in session.externalSubtitles) {
+    for (final s in allExternalSubtitles) {
       if (matches(s.language) &&
           (!series.preferAss || s.path.toLowerCase().endsWith('.ass'))) {
         await _selectExternal(s, save: false);
@@ -414,6 +425,22 @@ class BuiltinPlayerController extends ChangeNotifier {
 
   Future<void> selectExternalSubtitle(ExternalSubtitle sub) =>
       _selectExternal(sub);
+
+  /// Manually mounts an arbitrary local subtitle file and switches to it.
+  Future<bool> mountSubtitle(String path) async {
+    final sub = await api.mountSubtitle(path);
+    if (sub == null || _closed) {
+      _showNotice('挂载字幕失败');
+      return false;
+    }
+    mountedSubtitles = [
+      ...mountedSubtitles.where((s) => s.path != sub.path),
+      sub,
+    ];
+    await _selectExternal(sub);
+    _showNotice('已挂载字幕：${sub.title.isNotEmpty ? sub.title : sub.path}');
+    return true;
+  }
 
   Future<void> disableSubtitles() async {
     await engine.disableSubtitle();
@@ -556,6 +583,7 @@ class BuiltinPlayerController extends ChangeNotifier {
     _pendingSeriesPref = null;
     audioTracks = [];
     subtitleTracks = [];
+    mountedSubtitles = [];
     activeExternalSubtitle = null;
     activeInternalSubtitle = null;
     _prefKind = 'inner';
