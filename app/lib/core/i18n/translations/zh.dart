@@ -722,4 +722,13 @@ const Map<String, String> zhMessages = {
   'skip.hint': '留空表示清除手动值（恢复自动来源）；支持秒数或 mm:ss',
   'skip.introLab': '片头',
   'skip.outroLab': '片尾',
+  'player.noSession': '没有可播放的会话',
+  'player.close': '关闭',
+  'player.back': '返回',
+  'player.back10': '后退 10 秒',
+  'player.forward10': '前进 10 秒',
+  'player.play': '播放',
+  'player.pause': '暂停',
+  'player.mute': '静音',
+  'player.exit': '退出播放',
 };

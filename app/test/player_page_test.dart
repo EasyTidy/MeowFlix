@@ -1,7 +1,11 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meowflix_ui/bootstrap/bootstrap.dart';
+import 'package:meowflix_ui/core/api/api_client.dart';
+import 'package:meowflix_ui/core/providers.dart';
 import 'package:meowflix_ui/core/player/playback_api.dart';
 import 'package:meowflix_ui/core/player/playback_session.dart';
 import 'package:meowflix_ui/features/player/builtin_player_controller.dart';
@@ -117,6 +121,21 @@ BuiltinPlayerController _controller(
       tick: const Duration(milliseconds: 10),
     );
 
+
+Widget _app(Widget home) {
+  final client = ApiClient(baseUrl: 'http://test/', language: 'zh');
+  final session = Session(
+    client: client,
+    baseUrl: 'http://test/',
+    apiLevel: 1,
+    configPath: '',
+  );
+  return ProviderScope(
+    overrides: [sessionProvider.overrideWithValue(session)],
+    child: MaterialApp(home: home),
+  );
+}
+
 void main() {
   test('opens the session and reports progress on ticks', () async {
     final engine = FakePlayerEngine();
@@ -191,7 +210,7 @@ void main() {
     final engine = FakePlayerEngine();
     final api = FakePlaybackClient();
     final c = _controller(engine, api);
-    await tester.pumpWidget(MaterialApp(home: PlayerPage(controller: c)));
+    await tester.pumpWidget(_app(PlayerPage(controller: c)));
     await tester.pump();
     expect(find.byKey(const Key('fake-video')), findsOneWidget);
     expect(find.text('测试电影'), findsOneWidget);
@@ -203,7 +222,7 @@ void main() {
     final failing = FakePlayerEngine()..openFails = true;
     final failingApi = FakePlaybackClient();
     final bad = _controller(failing, failingApi);
-    await tester.pumpWidget(MaterialApp(home: PlayerPage(controller: bad)));
+    await tester.pumpWidget(_app(PlayerPage(controller: bad)));
     await tester.pump();
     await tester.pump();
     expect(find.textContaining('cannot open media'), findsOneWidget);

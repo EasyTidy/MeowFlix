@@ -137,12 +137,16 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   @override
   Widget build(BuildContext context) {
+    final i18n = ref.watch(i18nProvider);
     final c = _controller;
     if (c == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: Colors.black,
         body: Center(
-          child: Text('没有可播放的会话', style: TextStyle(color: Colors.white)),
+          child: Text(
+            i18n.t('player.noSession'),
+            style: const TextStyle(color: Colors.white),
+          ),
         ),
       );
     }
@@ -196,7 +200,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                             const SizedBox(height: 16),
                             FilledButton(
                               onPressed: _leave,
-                              child: const Text('关闭'),
+                              child: Text(i18n.t('player.close')),
                             ),
                           ],
                         ),
@@ -230,7 +234,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                 Icons.arrow_back,
                                 color: Colors.white,
                               ),
-                              tooltip: '返回',
+                              tooltip: i18n.t('player.back'),
                             ),
                             Expanded(
                               child: Text(
@@ -329,7 +333,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                     Icons.replay_10,
                                     color: Colors.white,
                                   ),
-                                  tooltip: '后退 10 秒',
+                                  tooltip: i18n.t('player.back10'),
                                 ),
                                 IconButton(
                                   onPressed: c.togglePlay,
@@ -340,7 +344,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                     color: Colors.white,
                                     size: 32,
                                   ),
-                                  tooltip: c.paused ? '播放' : '暂停',
+                                  tooltip: i18n.t(c.paused ? 'player.play' : 'player.pause'),
                                 ),
                                 IconButton(
                                   onPressed: () => c.seekBy(10),
@@ -348,7 +352,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                     Icons.forward_10,
                                     color: Colors.white,
                                   ),
-                                  tooltip: '前进 10 秒',
+                                  tooltip: i18n.t('player.forward10'),
                                 ),
                                 const Spacer(),
                                 IconButton(
@@ -359,7 +363,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                         : Icons.volume_up,
                                     color: Colors.white,
                                   ),
-                                  tooltip: '静音',
+                                  tooltip: i18n.t('player.mute'),
                                 ),
                                 IconButton(
                                   onPressed: _leave,
@@ -367,7 +371,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                     Icons.fullscreen_exit,
                                     color: Colors.white,
                                   ),
-                                  tooltip: '退出播放',
+                                  tooltip: i18n.t('player.exit'),
                                 ),
                               ],
                             ),

@@ -749,4 +749,13 @@ const Map<String, String> enMessages = {
   'skip.hint': 'Leave empty to clear the manual value (fall back to automatic sources); seconds or mm:ss',
   'skip.introLab': 'Intro',
   'skip.outroLab': 'Outro',
+  'player.noSession': 'No playback session',
+  'player.close': 'Close',
+  'player.back': 'Back',
+  'player.back10': 'Back 10 seconds',
+  'player.forward10': 'Forward 10 seconds',
+  'player.play': 'Play',
+  'player.pause': 'Pause',
+  'player.mute': 'Mute',
+  'player.exit': 'Exit player',
 };
