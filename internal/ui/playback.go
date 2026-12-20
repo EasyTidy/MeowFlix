@@ -1,0 +1,154 @@
+package ui
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+
+	"github.com/EasyTidy/MeowFlix/pkg/skip"
+)
+
+var (
+	// ErrPlaybackSessionNotFound means the id names no playback session.
+	ErrPlaybackSessionNotFound = errors.New("playback session not found")
+	// ErrPlaybackSessionStale means the session was replaced or already ended.
+	ErrPlaybackSessionStale = errors.New("playback session is no longer active")
+	// ErrBuiltinControlled means the active playback is the built-in player
+	// and is driven by the desktop shell, not by remote transport commands.
+	ErrBuiltinControlled = errors.New("playback is controlled by the built-in player")
+)
+
+// PlaybackSessionRequest starts a built-in playback session.
+type PlaybackSessionRequest struct {
+	ItemID     int64  `json:"item_id"`
+	FromStart  bool   `json:"from_start,omitempty"`
+	FromHere   bool   `json:"from_here,omitempty"`
+	PlaylistID int64  `json:"playlist_id,omitempty"`
+	Path       string `json:"path,omitempty"`
+	Audio      int    `json:"audio,omitempty"`
+}
+
+// PlaybackSession is what the Flutter player needs to open the media and
+// report progress. The daemon remains the owner of the session state.
+type PlaybackSession struct {
+	ID         string       `json:"id"`
+	ItemID     int64        `json:"item_id"`
+	Title      string       `json:"title"`
+	MediaURL   string       `json:"media_url"` // local file path
+	Position   float64      `json:"position"`  // start offset in seconds
+	Duration   float64      `json:"duration,omitempty"`
+	Paused     bool         `json:"paused"`
+	Player     string       `json:"player"` // "builtin"
+	Skip       *skip.Status `json:"skip,omitempty"`
+	QueueLen   int          `json:"queue_len,omitempty"`
+	QueueIndex int          `json:"queue_index,omitempty"`
+}
+
+// PlaybackProgressRequest is one tick from the embedded player.
+type PlaybackProgressRequest struct {
+	Position float64 `json:"position"`
+	Duration float64 `json:"duration,omitempty"`
+	Paused   bool    `json:"paused,omitempty"`
+	State    string  `json:"state,omitempty"` // "" | playing | paused | ended
+}
+
+// PlaybackSkipAction tells the player to jump over an intro or outro.
+type PlaybackSkipAction struct {
+	Kind   string  `json:"kind"`
+	SeekTo float64 `json:"seek_to"`
+	Notify string  `json:"notify,omitempty"`
+}
+
+// PlaybackProgressResult is the daemon's answer to one progress tick.
+type PlaybackProgressResult struct {
+	Skip   *PlaybackSkipAction `json:"skip,omitempty"`
+	PollMS int                 `json:"poll_ms,omitempty"`
+}
+
+func (h *handler) playbackRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/playback/sessions", h.playbackSessionCreate)
+	mux.HandleFunc("GET /api/playback/sessions/{id}", h.playbackSessionGet)
+	mux.HandleFunc("POST /api/playback/sessions/{id}/progress", h.playbackSessionProgress)
+	mux.HandleFunc("POST /api/playback/sessions/{id}/stop", h.playbackSessionStop)
+}
+
+func writePlaybackErr(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, ErrPlaybackSessionNotFound):
+		writeErr(w, r, http.StatusNotFound, err)
+	case errors.Is(err, ErrPlaybackSessionStale):
+		writeErr(w, r, http.StatusGone, err)
+	case errors.Is(err, ErrBuiltinControlled):
+		writeErr(w, r, http.StatusConflict, err)
+	default:
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+	}
+}
+
+func (h *handler) playbackSessionCreate(w http.ResponseWriter, r *http.Request) {
+	var req PlaybackSessionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ItemID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	sess, err := h.b.CreatePlaybackSession(req)
+	if err != nil {
+		writePlaybackErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, sess)
+}
+
+func (h *handler) playbackSessionGet(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("missing session id"))
+		return
+	}
+	sess, err := h.b.PlaybackSession(id)
+	if err != nil {
+		writePlaybackErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, sess)
+}
+
+func (h *handler) playbackSessionProgress(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req PlaybackProgressRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	switch req.State {
+	case "", "playing", "paused", "ended":
+	default:
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("unsupported state %q", req.State))
+		return
+	}
+	res, err := h.b.ReportPlaybackProgress(id, req)
+	if err != nil {
+		writePlaybackErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) playbackSessionStop(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Position float64 `json:"position"`
+		Duration float64 `json:"duration"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	if err := h.b.StopPlaybackSession(id, req.Position, req.Duration); err != nil {
+		writePlaybackErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
+}
