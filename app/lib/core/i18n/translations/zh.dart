@@ -689,6 +689,7 @@ const Map<String, String> zhMessages = {
   'option.emby': 'Emby',
   'option.jellyfin': 'Jellyfin',
   'option.plex': 'Plex',
+  'option.builtin': '内置播放器',
   'option.mpv': 'mpv',
   'option.vlc': 'VLC',
   'option.mpcHc': 'MPC-HC',

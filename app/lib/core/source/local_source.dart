@@ -1,6 +1,8 @@
 import '../api/api_client.dart';
 import '../models/api_error.dart';
 import '../models/media.dart';
+import '../player/playback_api.dart';
+import '../player/playback_session.dart';
 import 'media_source.dart';
 
 /// The daemon's local scraped library, exposed through `/api/local/*`.
@@ -8,9 +10,20 @@ import 'media_source.dart';
 /// Only the shape pages consume is parsed here; matching state, library ids
 /// and other settings-page fields stay in the JSON until a page needs them.
 class LocalSource implements MediaSource {
-  const LocalSource(this._client);
+  const LocalSource(
+    this._client, {
+    this.builtinEnabled,
+    this.onBuiltinSession,
+  });
 
   final ApiClient _client;
+
+  /// Whether `players.default` is `builtin`: play creates a playback session
+  /// for the embedded Flutter player instead of the daemon's external player.
+  final bool Function()? builtinEnabled;
+
+  /// Receives a freshly created built-in session; the shell opens `/player`.
+  final void Function(PlaybackSession session)? onBuiltinSession;
 
   static const SourceCapabilities _caps = SourceCapabilities(
     collections: true,
@@ -204,10 +217,48 @@ class LocalSource implements MediaSource {
     String? path,
     int audio = 0,
   }) async {
+    final itemID = _requireId(id);
+    if (builtinEnabled?.call() == true && onBuiltinSession != null) {
+      try {
+        final session = await PlaybackApi(_client).create(
+          itemId: itemID,
+          fromStart: fromStart,
+          fromHere: fromHere,
+          playlistId: playlistId == null || playlistId.isEmpty
+              ? null
+              : _requireId(playlistId),
+          path: path,
+          audio: audio,
+        );
+        onBuiltinSession!(session);
+        return;
+      } on Object {
+        // Fall back to the external player: playback still starts even when
+        // the embedded session cannot be created.
+      }
+    }
+    await _playExternal(
+      itemID,
+      fromStart: fromStart,
+      fromHere: fromHere,
+      playlistId: playlistId,
+      path: path,
+      audio: audio,
+    );
+  }
+
+  Future<void> _playExternal(
+    int itemID, {
+    required bool fromStart,
+    required bool fromHere,
+    String? playlistId,
+    String? path,
+    required int audio,
+  }) async {
     await _client.post<void>(
       'api/local/play',
       body: {
-        'id': _requireId(id),
+        'id': itemID,
         'from_start': fromStart,
         if (fromHere) 'from_here': true,
         if (playlistId != null && playlistId.isNotEmpty)

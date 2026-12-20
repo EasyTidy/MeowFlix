@@ -17,6 +17,7 @@ import 'models/media.dart';
 import 'models/scrape.dart';
 import 'models/trakt.dart';
 import 'models/status.dart';
+import 'player/player_session_provider.dart';
 import 'source/lib_source.dart';
 import 'source/local_source.dart';
 import 'source/media_source.dart';
@@ -588,7 +589,13 @@ final mediaSourceProvider = Provider<MediaSource>((ref) {
   final client = ref.watch(apiClientProvider);
   return ref.watch(useLibSourceProvider)
       ? LibSource(client)
-      : LocalSource(client);
+      : LocalSource(
+          client,
+          builtinEnabled: () =>
+              ref.read(statusProvider)?.playerDefault == 'builtin',
+          onBuiltinSession: (session) =>
+              ref.read(playerSessionProvider.notifier).open(session),
+        );
 }, dependencies: [apiClientProvider, useLibSourceProvider, statusProvider, sessionProvider]);
 
 /// The source a search runs against. Unlike [mediaSourceProvider] this follows

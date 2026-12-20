@@ -716,6 +716,7 @@ const Map<String, String> enMessages = {
   'option.emby': 'Emby',
   'option.jellyfin': 'Jellyfin',
   'option.plex': 'Plex',
+  'option.builtin': 'Built-in player',
   'option.mpv': 'mpv',
   'option.vlc': 'VLC',
   'option.mpcHc': 'MPC-HC',

@@ -15,6 +15,7 @@ class PlaybackSettingsPage extends SettingsTab {
 
 class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
   static const _players = [
+    ('builtin', 'option.builtin'),
     ('mpv', 'option.mpv'),
     ('vlc', 'option.vlc'),
     ('mpc-hc', 'option.mpcHc'),
