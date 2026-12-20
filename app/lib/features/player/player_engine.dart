@@ -99,7 +99,13 @@ abstract class PlayerEngine {
 /// libmpv-backed engine rendered into a Flutter texture.
 class MediaKitPlayerEngine implements PlayerEngine {
   MediaKitPlayerEngine() {
-    _player = Player();
+    // libass renders ASS/SSA/PGS/SRT natively inside libmpv and honours the
+    // sub-* style options. With libass off media_kit overlays a Flutter
+    // SubtitleView with its own background box, which breaks ASS styling and
+    // subtitle disabling.
+    _player = Player(
+      configuration: const PlayerConfiguration(libass: true),
+    );
     _videoController = VideoController(_player);
   }
 
