@@ -11,6 +11,7 @@ import '../../core/player/playback_session.dart';
 import '../../core/player/player_session_provider.dart';
 import '../../core/providers.dart';
 import '../../core/window/window_shell_impl.dart';
+import '../shell/title_bar.dart';
 import 'builtin_player_controller.dart';
 import 'player_engine.dart';
 
@@ -95,6 +96,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       _focus.requestFocus();
     });
   }
+
+  bool get _customWindowControls =>
+      WindowManagerShell.maybeInstance?.drawsOwnControls ?? false;
 
   void _onControllerChanged() {
     if (!mounted) return;
@@ -667,6 +671,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                               ),
                             ),
                           ),
+                          if (_customWindowControls)
+                            const SizedBox(width: WindowButtons.width),
                         ],
                       ),
                     ),
@@ -693,6 +699,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                         ),
                       ),
                     ),
+                  ),
+                // Custom caption buttons for the standalone window on Windows.
+                if (_customWindowControls && !_fullscreen)
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: WindowButtons(overStage: true, height: 34),
                   ),
                 // Bottom OSD.
                 Positioned(

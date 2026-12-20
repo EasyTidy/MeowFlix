@@ -44,7 +44,10 @@ class WindowManagerShell implements WindowShell {
         window.minimumSize = const Size(640, 360).toNative();
         window.center();
         window.backgroundColor = Colors.black.toNative();
-        window.titleBarStyle = TitleBarStyle.normal;
+        // Windows draws its own caption buttons; other platforms keep the
+        // native frame/traffic lights.
+        window.titleBarStyle =
+            isWindows ? TitleBarStyle.hidden : TitleBarStyle.normal;
       } else {
         window.setSize(const Size(1280, 800).toNative(), false);
         window.minimumSize = const Size(960, 600).toNative();
@@ -72,6 +75,9 @@ class WindowManagerShell implements WindowShell {
 
   static WindowManagerShell get instance =>
       _instance ?? (throw StateError('WindowManagerShell.initialize not called'));
+
+  /// Null before [initialize] (or in widget tests without a native window).
+  static WindowManagerShell? get maybeInstance => _instance;
 
   @override
   bool get drawsOwnControls => Platform.isWindows;
