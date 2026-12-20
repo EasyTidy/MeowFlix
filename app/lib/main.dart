@@ -23,15 +23,21 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
   final launch = LaunchArgs.parse(args);
+  final playerWindow =
+      launch.route != null && launch.route!.startsWith('/player');
   MaximizeButtonHover.bind();
-  await WindowManagerShell.initialize(dev: launch.dev);
+  await WindowManagerShell.initialize(dev: launch.dev, playerWindow: playerWindow);
   // Registers the platform channel; the actual material is applied once the
   // daemon reports ui.backdrop.
   await WindowBackdrop.initialize();
 
   runApp(
     ProviderScope(
-      child: _Bootstrap(configPath: launch.configPath, route: launch.route),
+      child: _Bootstrap(
+        configPath: launch.configPath,
+        route: launch.route,
+        dev: launch.dev,
+      ),
     ),
   );
 
@@ -52,10 +58,11 @@ Future<void> main(List<String> args) async {
 /// Connects to the daemon, then hands the session to the app. Shows the
 /// waiting page while it retries.
 class _Bootstrap extends StatefulWidget {
-  const _Bootstrap({required this.configPath, this.route});
+  const _Bootstrap({required this.configPath, this.route, this.dev = false});
 
   final String configPath;
   final String? route;
+  final bool dev;
 
   @override
   State<_Bootstrap> createState() => _BootstrapState();
@@ -85,6 +92,7 @@ class _BootstrapState extends State<_Bootstrap> {
       configPath: widget.configPath,
       expectedApiLevel: expectedApiLevel,
       language: _language,
+      dev: widget.dev,
       onLanguage: (language) {
         if (mounted) setState(() => _language = language);
       },

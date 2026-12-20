@@ -62,8 +62,16 @@ final routerProvider = Provider<GoRouter>((ref) {
       // The built-in player covers the whole window, outside the shell frame.
       GoRoute(
         path: '/player',
-        pageBuilder: (_, state) =>
-            NoTransitionPage(key: state.pageKey, child: const PlayerPage()),
+        pageBuilder: (_, state) {
+          final sessionId = state.uri.queryParameters['session'];
+          return NoTransitionPage(
+            key: state.pageKey,
+            child: PlayerPage(
+              sessionId: sessionId,
+              standalone: sessionId != null && sessionId.isNotEmpty,
+            ),
+          );
+        },
       ),
       ShellRoute(
         builder: (context, state, child) => AppShell(

@@ -16,6 +16,7 @@ class Session {
     required this.baseUrl,
     required this.apiLevel,
     required this.configPath,
+    this.dev = false,
   });
 
   final ApiClient client;
@@ -28,6 +29,9 @@ class Session {
 
   /// Config file path, used to re-read the instance record on reconnect.
   final String configPath;
+
+  /// Whether the shell was launched in development mode.
+  final bool dev;
 }
 
 /// Raised when the daemon reports an interface level this build cannot use.
@@ -54,6 +58,7 @@ class Bootstrapper {
     this.language = 'auto',
     this.timeout = bootstrapTimeout,
     this.onLanguage,
+    this.dev = false,
   });
 
   final String configPath;
@@ -63,6 +68,7 @@ class Bootstrapper {
   /// ui.language wins (see [connect]).
   final String language;
   final Duration timeout;
+  final bool dev;
 
   /// Called when the daemon's ui.language is adopted, so the waiting page and
   /// error pages can switch with it instead of staying in the launch language.
@@ -102,6 +108,7 @@ class Bootstrapper {
           baseUrl: record.url,
           apiLevel: level,
           configPath: configPath,
+          dev: dev,
         );
       } on ApiLevelMismatch {
         rethrow;

@@ -107,6 +107,18 @@ class PlaybackApi implements PlaybackSessionClient {
     return PlaybackSession.fromJson(json);
   }
 
+  /// Fetches an existing playback session (used by the standalone player window).
+  Future<PlaybackSession?> session(String id) async {
+    try {
+      final json = await _client.get<Map<String, dynamic>>(
+        'api/playback/sessions/$id',
+      );
+      return PlaybackSession.fromJson(json);
+    } on Object {
+      return null;
+    }
+  }
+
   @override
   Future<PlaybackProgressResult> progress(
     String id, {
