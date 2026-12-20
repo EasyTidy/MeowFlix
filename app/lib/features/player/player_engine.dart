@@ -2,6 +2,21 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+/// One audio track exposed by the engine.
+class PlaybackAudioTrack {
+  const PlaybackAudioTrack({
+    required this.id,
+    this.title = '',
+    this.language = '',
+    this.selected = false,
+  });
+
+  final int id;
+  final String title;
+  final String language;
+  final bool selected;
+}
+
 /// The renderer behind the built-in player. Tests provide a fake; production
 /// uses [MediaKitPlayerEngine] (libmpv through media_kit).
 abstract class PlayerEngine {
@@ -10,6 +25,7 @@ abstract class PlayerEngine {
   Stream<bool> get playingStream;
   Stream<void> get completedStream;
   Stream<String> get errorStream;
+  Stream<List<PlaybackAudioTrack>> get audioTracksStream;
 
   Widget buildVideo();
 
@@ -18,6 +34,7 @@ abstract class PlayerEngine {
   Future<void> pause();
   Future<void> seek(Duration position);
   Future<void> setVolume(double volume); // 0..100
+  Future<void> selectAudioTrack(int id);
   Future<void> dispose();
 }
 
@@ -42,6 +59,23 @@ class MediaKitPlayerEngine implements PlayerEngine {
       _player.stream.completed.where((done) => done).map<void>((_) {});
   @override
   Stream<String> get errorStream => _player.stream.error;
+  @override
+  Stream<List<PlaybackAudioTrack>> get audioTracksStream =>
+      _player.stream.tracks.map((tracks) {
+        final selected = int.tryParse(_player.state.track.audio.id);
+        final out = <PlaybackAudioTrack>[];
+        for (final t in tracks.audio) {
+          final id = int.tryParse(t.id);
+          if (id == null) continue;
+          out.add(PlaybackAudioTrack(
+            id: id,
+            title: t.title ?? '',
+            language: t.language ?? '',
+            selected: id == selected,
+          ));
+        }
+        return out;
+      });
 
   @override
   Widget buildVideo() => Video(
@@ -69,6 +103,15 @@ class MediaKitPlayerEngine implements PlayerEngine {
   Future<void> seek(Duration position) => _player.seek(position);
   @override
   Future<void> setVolume(double volume) => _player.setVolume(volume);
+  @override
+  Future<void> selectAudioTrack(int id) async {
+    for (final t in _player.state.tracks.audio) {
+      if (int.tryParse(t.id) == id) {
+        await _player.setAudioTrack(t);
+        return;
+      }
+    }
+  }
   @override
   Future<void> dispose() => _player.dispose();
 }

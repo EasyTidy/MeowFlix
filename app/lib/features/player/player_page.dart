@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 
+
 import '../../core/player/playback_api.dart';
 import '../../core/player/player_session_provider.dart';
 import '../../core/providers.dart';
@@ -100,9 +101,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (key == LogicalKeyboardKey.space) {
       await c.togglePlay();
     } else if (key == LogicalKeyboardKey.arrowLeft) {
-      await c.seekBy(-5);
+      await c.seekBy(HardwareKeyboard.instance.isShiftPressed ? -1 : -5);
     } else if (key == LogicalKeyboardKey.arrowRight) {
-      await c.seekBy(5);
+      await c.seekBy(HardwareKeyboard.instance.isShiftPressed ? 1 : 5);
+    } else if (key == LogicalKeyboardKey.keyA) {
+      _showAudioSheet();
+    } else if (key.keyLabel.length == 1 &&
+        '123456789'.contains(key.keyLabel)) {
+      final n = int.parse(key.keyLabel);
+      await c.seekTo(c.durationSeconds * n / 10);
     } else if (key == LogicalKeyboardKey.arrowUp) {
       await c.setVolume(c.volume + 5);
     } else if (key == LogicalKeyboardKey.arrowDown) {
@@ -118,6 +125,98 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         await _leave();
       }
     }
+  }
+
+  void _showChaptersSheet() {
+    final c = _controller;
+    if (c == null) return;
+    final i18n = ref.read(i18nProvider);
+    final chapters = c.session.chapters;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF161616),
+      builder: (_) => chapters.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                i18n.t('player.noChapters'),
+                style: const TextStyle(color: Colors.white70),
+              ),
+            )
+          : ListView(
+              shrinkWrap: true,
+              children: [
+                for (var i = 0; i < chapters.length; i++)
+                  ListTile(
+                    leading: Icon(
+                      i == c.currentChapter
+                          ? Icons.play_arrow
+                          : Icons.list,
+                      color: Colors.white,
+                    ),
+                    title: Text(
+                      chapters[i].title.isEmpty
+                          ? _clock(Duration(
+                              milliseconds: (chapters[i].start * 1000).round()))
+                          : chapters[i].title,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    subtitle: Text(
+                      _clock(Duration(
+                          milliseconds: (chapters[i].start * 1000).round())),
+                      style: const TextStyle(color: Colors.white54),
+                    ),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      c.jumpToChapter(i);
+                    },
+                  ),
+              ],
+            ),
+    );
+  }
+
+  void _showAudioSheet() {
+    final c = _controller;
+    if (c == null) return;
+    final i18n = ref.read(i18nProvider);
+    final tracks = c.audioTracks;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF161616),
+      builder: (_) => tracks.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                i18n.t('player.noAudio'),
+                style: const TextStyle(color: Colors.white70),
+              ),
+            )
+          : ListView(
+              shrinkWrap: true,
+              children: [
+                for (final t in tracks)
+                  ListTile(
+                    leading: Icon(
+                      t.selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                      color: Colors.white,
+                    ),
+                    title: Text(
+                      t.title.isNotEmpty
+                          ? t.title
+                          : (t.language.isNotEmpty
+                              ? t.language
+                              : 'Audio ${t.id}'),
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      c.selectAudioTrack(t.id);
+                    },
+                  ),
+              ],
+            ),
+    );
   }
 
   static String _clock(Duration d) {
@@ -168,6 +267,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final durSec = c.durationSeconds;
     final sliderMax = durSec > 0 ? durSec : 1.0;
     final sliderValue = posSec.clamp(0.0, sliderMax).toDouble();
+    final skip = c.session.skip;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -342,6 +442,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                             Row(
                               children: [
                                 IconButton(
+                                  onPressed: c.hasPrevious ? c.previous : null,
+                                  icon: const Icon(
+                                    Icons.skip_previous,
+                                    color: Colors.white,
+                                  ),
+                                  tooltip: i18n.t('player.previous'),
+                                ),
+                                IconButton(
                                   onPressed: () => c.seekBy(-10),
                                   icon: const Icon(
                                     Icons.replay_10,
@@ -368,7 +476,43 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                   ),
                                   tooltip: i18n.t('player.forward10'),
                                 ),
+                                IconButton(
+                                  onPressed: c.hasNext ? c.next : null,
+                                  icon: const Icon(
+                                    Icons.skip_next,
+                                    color: Colors.white,
+                                  ),
+                                  tooltip: i18n.t('player.next'),
+                                ),
+                                if (skip?.introAt(posSec) ?? false)
+                                  TextButton(
+                                    onPressed: () => c.skip('intro'),
+                                    child: Text(i18n.t('player.skipIntro')),
+                                  ),
+                                if (skip?.outroAt(posSec) ?? false)
+                                  TextButton(
+                                    onPressed: () => c.skip('outro'),
+                                    child: Text(i18n.t('player.skipOutro')),
+                                  ),
                                 const Spacer(),
+                                IconButton(
+                                  onPressed: c.session.chapters.isEmpty
+                                      ? null
+                                      : _showChaptersSheet,
+                                  icon: const Icon(
+                                    Icons.bookmark,
+                                    color: Colors.white,
+                                  ),
+                                  tooltip: i18n.t('player.chapters'),
+                                ),
+                                IconButton(
+                                  onPressed: _showAudioSheet,
+                                  icon: const Icon(
+                                    Icons.audiotrack,
+                                    color: Colors.white,
+                                  ),
+                                  tooltip: i18n.t('player.audio'),
+                                ),
                                 IconButton(
                                   onPressed: c.toggleMute,
                                   icon: Icon(

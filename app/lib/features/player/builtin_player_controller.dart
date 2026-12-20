@@ -19,7 +19,7 @@ class BuiltinPlayerController extends ChangeNotifier {
 
   final PlayerEngine engine;
   final PlaybackSessionClient api;
-  final PlaybackSession session;
+  PlaybackSession session;
   final Duration tick;
   final Duration openTimeout;
 
@@ -32,6 +32,8 @@ class BuiltinPlayerController extends ChangeNotifier {
   String? error;
   String notice = '';
   bool ended = false;
+  List<PlaybackAudioTrack> audioTracks = [];
+  bool _appliedInitialAudio = false;
 
   bool _started = false;
   bool _disposed = false;
@@ -48,6 +50,7 @@ class BuiltinPlayerController extends ChangeNotifier {
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<void>? _completedSub;
   StreamSubscription<String>? _errorSub;
+  StreamSubscription<List<PlaybackAudioTrack>>? _tracksSub;
 
   bool get closed => _closed;
 
@@ -108,6 +111,18 @@ class BuiltinPlayerController extends ChangeNotifier {
       _notify();
     });
     _completedSub = engine.completedStream.listen((_) => _onCompleted());
+    _tracksSub = engine.audioTracksStream.listen((tracks) {
+      audioTracks = tracks;
+      final wanted = session.audioTrack;
+      if (!_appliedInitialAudio && wanted > 0 && tracks.isNotEmpty) {
+        _appliedInitialAudio = true;
+        final index = wanted - 1;
+        if (index >= 0 && index < tracks.length) {
+          unawaited(selectAudioTrack(tracks[index].id));
+        }
+      }
+      _notify();
+    });
     _errorSub = engine.errorStream.listen((message) {
       if (_closed) return;
       error = message;
@@ -142,19 +157,128 @@ class BuiltinPlayerController extends ChangeNotifier {
     if (_closed || _ending) return;
     _ending = true;
     _ticker?.cancel();
+    final atEnd = durationSeconds > 0 ? durationSeconds : positionSeconds;
+    PlaybackSession? next;
     try {
-      await api.progress(
+      next = await api.advance(
         session.id,
-        position: durationSeconds > 0 ? durationSeconds : positionSeconds,
+        delta: 1,
+        position: atEnd,
         duration: durationSeconds,
-        paused: true,
-        state: 'ended',
       );
     } on Object {
-      // The daemon may already have settled the session.
+      next = null;
+    }
+    if (_closed) return;
+    if (next != null) {
+      _ending = false;
+      await _switchTo(next);
+      return;
     }
     ended = true;
     await _finish();
+  }
+
+  bool get hasNext =>
+      session.queueLen > 0 && session.queueIndex + 1 < session.queueLen;
+  bool get hasPrevious => session.queueIndex > 0;
+
+  Future<void> next() => _advance(1);
+  Future<void> previous() => _advance(-1);
+
+  Future<void> _advance(int delta) async {
+    if (_closed || _ending) return;
+    if (delta > 0 && !hasNext) return;
+    if (delta < 0 && !hasPrevious) return;
+    _ending = true;
+    PlaybackSession? next;
+    try {
+      next = await api.advance(
+        session.id,
+        delta: delta,
+        position: positionSeconds,
+        duration: durationSeconds,
+      );
+    } on Object {
+      next = null;
+    }
+    if (_closed) return;
+    _ending = false;
+    if (next == null) {
+      if (delta > 0) {
+        ended = true;
+        await _finish();
+      }
+      return;
+    }
+    await _switchTo(next);
+  }
+
+  Future<void> _switchTo(PlaybackSession next) async {
+    session = next;
+    _appliedInitialAudio = false;
+    audioTracks = [];
+    position = Duration(milliseconds: (next.position * 1000).round());
+    duration = next.duration > 0
+        ? Duration(milliseconds: (next.duration * 1000).round())
+        : Duration.zero;
+    error = null;
+    notice = '';
+    loading = true;
+    ended = false;
+    _ticker?.cancel();
+    _notify();
+    try {
+      await engine.open(next.mediaUrl, start: next.position);
+      if (_closed) return;
+      _ticker = Timer.periodic(tick, (_) => _report());
+      loading = false;
+      _showOsdThenHide();
+      _notify();
+    } on Object catch (e) {
+      error = '$e';
+      loading = false;
+      _notify();
+      await _finish();
+    }
+  }
+
+  Future<void> skip(String kind) async {
+    if (_closed) return;
+    final action = await api.skip(session.id, kind);
+    if (action == null || _closed) return;
+    await seekTo(action.seekTo);
+    if (action.notify.isNotEmpty) _showNotice(action.notify);
+  }
+
+  List<PlaybackChapter> get chapters => session.chapters;
+
+  int get currentChapter {
+    final pos = positionSeconds;
+    var index = -1;
+    for (var i = 0; i < session.chapters.length; i++) {
+      if (session.chapters[i].start <= pos) index = i;
+    }
+    return index;
+  }
+
+  Future<void> jumpToChapter(int index) async {
+    if (index < 0 || index >= session.chapters.length) return;
+    await seekTo(session.chapters[index].start);
+  }
+
+  Future<void> selectAudioTrack(int id) async {
+    await engine.selectAudioTrack(id);
+    audioTracks = [
+      for (final t in audioTracks)
+        PlaybackAudioTrack(
+          id: t.id,
+          title: t.title,
+          language: t.language,
+          selected: t.id == id,
+        ),
+    ];
+    _notify();
   }
 
   Future<void> _finish() async {
@@ -171,6 +295,7 @@ class BuiltinPlayerController extends ChangeNotifier {
     unawaited(_playingSub?.cancel() ?? Future<void>.value());
     unawaited(_completedSub?.cancel() ?? Future<void>.value());
     unawaited(_errorSub?.cancel() ?? Future<void>.value());
+    unawaited(_tracksSub?.cancel() ?? Future<void>.value());
     try {
       await api.stop(
         session.id,
@@ -276,6 +401,7 @@ class BuiltinPlayerController extends ChangeNotifier {
     _playingSub?.cancel();
     _completedSub?.cancel();
     _errorSub?.cancel();
+    _tracksSub?.cancel();
     super.dispose();
   }
 }

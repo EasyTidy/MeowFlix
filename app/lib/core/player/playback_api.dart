@@ -1,4 +1,5 @@
 import '../api/api_client.dart';
+import '../models/api_error.dart';
 import 'playback_session.dart';
 
 /// The subset of the session API the player controller needs; tests replace
@@ -17,6 +18,18 @@ abstract class PlaybackSessionClient {
     double position = 0,
     double duration = 0,
   });
+
+  /// Moves within the queue; returns the new session or null when the queue
+  /// is exhausted (the daemon settles the session).
+  Future<PlaybackSession?> advance(
+    String id, {
+    required int delta,
+    required double position,
+    required double duration,
+  });
+
+  /// Manual intro/outro skip; null when there is no marker at this position.
+  Future<PlaybackSkipAction?> skip(String id, String kind);
 }
 
 /// The daemon's built-in playback session endpoints.
@@ -77,5 +90,34 @@ class PlaybackApi implements PlaybackSessionClient {
       'api/playback/sessions/$id/stop',
       body: {'position': position, 'duration': duration},
     );
+  }
+
+  @override
+  Future<PlaybackSession?> advance(
+    String id, {
+    required int delta,
+    required double position,
+    required double duration,
+  }) async {
+    final path = delta < 0 ? 'previous' : 'next';
+    final json = await _client.post<Map<String, dynamic>>(
+      'api/playback/sessions/$id/$path',
+      body: {'position': position, 'duration': duration},
+    );
+    if (json['done'] == true) return null;
+    return PlaybackSession.fromJson(json);
+  }
+
+  @override
+  Future<PlaybackSkipAction?> skip(String id, String kind) async {
+    try {
+      final json = await _client.post<Map<String, dynamic>>(
+        'api/playback/sessions/$id/skip',
+        body: {'kind': kind},
+      );
+      return PlaybackSkipAction.fromJson(json);
+    } on ApiException {
+      return null;
+    }
   }
 }

@@ -1,3 +1,55 @@
+/// One chapter of the current media file.
+class PlaybackChapter {
+  const PlaybackChapter({
+    required this.start,
+    required this.end,
+    this.title = '',
+  });
+
+  final double start;
+  final double end;
+  final String title;
+
+  factory PlaybackChapter.fromJson(Map<String, dynamic> json) =>
+      PlaybackChapter(
+        start: (json['start'] as num?)?.toDouble() ?? 0,
+        end: (json['end'] as num?)?.toDouble() ?? 0,
+        title: json['title'] as String? ?? '',
+      );
+}
+
+/// Skip marker intervals for the current media, when known.
+class PlaybackSkipMarkers {
+  const PlaybackSkipMarkers({
+    this.introStart,
+    this.introEnd,
+    this.outroStart,
+    this.outroEnd,
+  });
+
+  final double? introStart;
+  final double? introEnd;
+  final double? outroStart;
+  final double? outroEnd;
+
+  bool introAt(double pos) =>
+      introStart != null &&
+      introEnd != null &&
+      pos >= introStart! &&
+      pos < introEnd!;
+
+  bool outroAt(double pos) =>
+      outroStart != null && pos >= outroStart! && (outroEnd == null || pos < outroEnd!);
+
+  factory PlaybackSkipMarkers.fromJson(Map<String, dynamic> json) =>
+      PlaybackSkipMarkers(
+        introStart: (json['intro_start'] as num?)?.toDouble(),
+        introEnd: (json['intro_end'] as num?)?.toDouble(),
+        outroStart: (json['outro_start'] as num?)?.toDouble(),
+        outroEnd: (json['outro_end'] as num?)?.toDouble(),
+      );
+}
+
 /// A built-in playback session owned by the daemon and rendered by the
 /// Flutter shell (`POST /api/playback/sessions`).
 class PlaybackSession {
@@ -12,6 +64,9 @@ class PlaybackSession {
     required this.player,
     required this.queueLen,
     required this.queueIndex,
+    this.chapters = const [],
+    this.audioTrack = 0,
+    this.skip,
   });
 
   final String id;
@@ -27,6 +82,15 @@ class PlaybackSession {
   final int queueLen;
   final int queueIndex;
 
+  /// Chapters probed by the daemon (empty when unavailable).
+  final List<PlaybackChapter> chapters;
+
+  /// Initial 1-based audio track ordinal from the play request (0 = default).
+  final int audioTrack;
+
+  /// Skip marker intervals, when the item has any.
+  final PlaybackSkipMarkers? skip;
+
   factory PlaybackSession.fromJson(Map<String, dynamic> json) {
     return PlaybackSession(
       id: json['id'] as String? ?? '',
@@ -39,6 +103,15 @@ class PlaybackSession {
       player: json['player'] as String? ?? 'builtin',
       queueLen: (json['queue_len'] as num?)?.toInt() ?? 0,
       queueIndex: (json['queue_index'] as num?)?.toInt() ?? 0,
+      chapters: [
+        for (final raw in (json['chapters'] as List?) ?? const [])
+          if (raw is Map) PlaybackChapter.fromJson(Map<String, dynamic>.from(raw)),
+      ],
+      audioTrack: (json['audio_track'] as num?)?.toInt() ?? 0,
+      skip: json['skip'] is Map
+          ? PlaybackSkipMarkers.fromJson(
+              Map<String, dynamic>.from(json['skip'] as Map))
+          : null,
     );
   }
 }
