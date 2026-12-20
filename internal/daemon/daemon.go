@@ -1715,6 +1715,10 @@ func (d *Daemon) Reload() {
 // Status implements ui.Backend; messages are rendered in lang.
 func (d *Daemon) Status(lang string) ui.Status {
 	a := d.curApp.Load()
+	playerDefault := ""
+	if cfg := d.config(); cfg != nil {
+		playerDefault = cfg.Players.Default
+	}
 	localItems := 0
 	if st := d.local.Load(); st != nil {
 		if counts, err := st.Counts(0); err == nil {
@@ -1773,6 +1777,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 		Local:          d.local.Load() != nil,
 		LocalItems:     localItems,
 		NowPlaying:     d.nowPlaying(a),
+		PlayerDefault:  playerDefault,
 		Update:         d.st.update,
 		UpdateError:    d.st.updateErr.In(lang),
 		Updating:       d.st.updating,

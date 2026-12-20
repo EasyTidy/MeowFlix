@@ -198,3 +198,13 @@ func TestPrepareLocalItemMatchesExternal(t *testing.T) {
 		t.Fatalf("from_start start = %v, want 0", prep.start)
 	}
 }
+
+func TestStatusIncludesPlayerDefault(t *testing.T) {
+	d, _, _ := newBuiltinTestDaemon(t)
+	cfg := d.config()
+	cfg.Players.Default = "builtin"
+	d.cfgAtomic.Store(cfg)
+	if got := d.Status("en").PlayerDefault; got != "builtin" {
+		t.Fatalf("player_default = %q, want builtin", got)
+	}
+}

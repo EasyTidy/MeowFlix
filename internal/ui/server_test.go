@@ -36,6 +36,7 @@ type fakeBackend struct {
 	localNow     *playback.NowPlaying
 	localCmd     string
 	localPos     float64
+	localPlaystateErr error
 	skillsOn     bool
 	openRoute    string
 	openErr      error
@@ -183,7 +184,7 @@ func (f *fakeBackend) StopPlaybackSession(id string, position, duration float64)
 }
 func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
 	f.localCmd, f.localPos = command, position
-	return nil
+	return f.localPlaystateErr
 }
 func (f *fakeBackend) LogTail(int) (string, error)    { return "line1\nline2", nil }
 func (f *fakeBackend) LocalWatched(int64, bool) error { return nil }

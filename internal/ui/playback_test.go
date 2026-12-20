@@ -92,3 +92,13 @@ func TestPlaybackStopAllowsEmptyBody(t *testing.T) {
 		t.Fatalf("stop error: %d, want 422", code)
 	}
 }
+
+func TestLocalPlaystateBuiltinConflict(t *testing.T) {
+	s, b := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+	b.localPlaystateErr = ErrBuiltinControlled
+	code, body := do(t, "POST", s.URL()+"api/local/playstate", `{"command":"PlayPause"}`, hdr)
+	if code != 409 {
+		t.Fatalf("playstate during builtin: %d %s, want 409", code, body)
+	}
+}

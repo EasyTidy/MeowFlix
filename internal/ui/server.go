@@ -89,6 +89,7 @@ type Status struct {
 	Local          bool                 `json:"local"`     // scraped local library available
 	LocalItems     int                  `json:"local_items,omitempty"`
 	NowPlaying     *playback.NowPlaying `json:"now_playing,omitempty"`
+	PlayerDefault  string               `json:"player_default,omitempty"`
 	Update         *update.Result       `json:"update,omitempty"`
 	UpdateError    string               `json:"update_error,omitempty"`
 	// AgentSkillsEnabled mirrors agent.skills.enabled: the local CLI refuses
