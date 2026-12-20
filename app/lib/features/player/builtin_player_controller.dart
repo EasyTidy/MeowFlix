@@ -41,6 +41,9 @@ class BuiltinPlayerController extends ChangeNotifier {
   String? activeInternalSubtitle;
   bool _appliedInitialAudio = false;
   String? _failedCodec;
+  bool _tracksReady = false;
+  SubtitlePref? _pendingSubtitlePref;
+  SeriesSubtitlePref? _pendingSeriesPref;
   String _prefKind = 'inner';
   String _prefKey = '';
 
@@ -139,6 +142,18 @@ class BuiltinPlayerController extends ChangeNotifier {
     });
     _subtitlesSub = engine.subtitleTracksStream.listen((tracks) {
       subtitleTracks = tracks;
+      if (!_tracksReady) {
+        _tracksReady = true;
+        final pending = _pendingSubtitlePref;
+        final series = _pendingSeriesPref;
+        _pendingSubtitlePref = null;
+        _pendingSeriesPref = null;
+        if (pending != null) {
+          unawaited(_applySubtitlePref(pending));
+        } else if (series != null) {
+          unawaited(_applySeriesPref(series));
+        }
+      }
       _notify();
     });
     _errorSub = engine.errorStream.listen((message) {
@@ -207,34 +222,58 @@ class BuiltinPlayerController extends ChangeNotifier {
         }
       }
       await engine.applySubtitleStyle(subtitleStyle);
-      switch (pref.kind) {
-        case 'off':
-          await engine.disableSubtitle();
-          activeExternalSubtitle = null;
-          activeInternalSubtitle = null;
-        case 'inner':
-          if (pref.key.isNotEmpty) await engine.selectSubtitleTrack(pref.key);
-          activeInternalSubtitle = pref.key;
-        case 'external':
-          ExternalSubtitle? match;
-          for (final s in session.externalSubtitles) {
-            if (s.path == pref.key) match = s;
-          }
-          if (match != null) {
-            await engine.selectExternalSubtitle(
-              match.cachePath,
-              title: match.title,
-              language: match.language,
-            );
-            activeExternalSubtitle = match.path;
-          }
+      // Wait until the loaded file's tracks are known; setting sid before
+      // that is overwritten by mpv's automatic subtitle selection.
+      if (_tracksReady) {
+        await _applySubtitlePref(pref);
+      } else {
+        _pendingSubtitlePref = pref;
       }
-      _notify();
       return;
     }
     if (session.seriesKey.isEmpty) return;
     final series = await api.seriesSubtitlePref(session.seriesKey);
     if (_closed || series == null || series.language.isEmpty) return;
+    if (_tracksReady) {
+      await _applySeriesPref(series);
+    } else {
+      _pendingSeriesPref = series;
+    }
+  }
+
+  Future<void> _applySubtitlePref(SubtitlePref pref) async {
+    if (_closed) return;
+    _prefKind = pref.kind;
+    _prefKey = pref.key;
+    switch (pref.kind) {
+      case 'off':
+        await engine.disableSubtitle();
+        activeExternalSubtitle = null;
+        activeInternalSubtitle = null;
+      case 'inner':
+        if (pref.key.isNotEmpty) await engine.selectSubtitleTrack(pref.key);
+        activeInternalSubtitle = pref.key;
+        activeExternalSubtitle = null;
+      case 'external':
+        ExternalSubtitle? match;
+        for (final s in session.externalSubtitles) {
+          if (s.path == pref.key) match = s;
+        }
+        if (match != null) {
+          await engine.selectExternalSubtitle(
+            match.cachePath,
+            title: match.title,
+            language: match.language,
+          );
+          activeExternalSubtitle = match.path;
+          activeInternalSubtitle = null;
+        }
+    }
+    _notify();
+  }
+
+  Future<void> _applySeriesPref(SeriesSubtitlePref series) async {
+    if (_closed || series.language.isEmpty) return;
     final lang = series.language.toLowerCase();
     bool matches(String value) => value.toLowerCase().startsWith(lang);
     for (final s in session.externalSubtitles) {
@@ -445,6 +484,9 @@ class BuiltinPlayerController extends ChangeNotifier {
     session = next;
     _appliedInitialAudio = false;
     _failedCodec = null;
+    _tracksReady = false;
+    _pendingSubtitlePref = null;
+    _pendingSeriesPref = null;
     audioTracks = [];
     subtitleTracks = [];
     activeExternalSubtitle = null;
