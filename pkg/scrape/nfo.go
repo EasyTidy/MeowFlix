@@ -48,10 +48,24 @@ func nfoCandidates(it *Item) []string {
 		p := it.Paths[0]
 		dir := filepath.Dir(p)
 		base := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
-		out := []string{filepath.Join(dir, base+".nfo")}
+		var out []string
+		// Blu-ray/DVD folders: the disc root's movie.nfo is authoritative;
+		// per-stream NFOs under BDMV/STREAM are usually junk and must not
+		// rename the movie to "00001".
+		if discDir, ok := discMovieDir(p); ok {
+			out = append(out,
+				filepath.Join(discDir, "movie.nfo"),
+				filepath.Join(discDir, "BD_VIDEO", "movie.nfo"),
+			)
+		}
+		// Folder-level movie.nfo wins over a video-named sidecar: release
+		// folders often ship a stale/wrong sidecar with the video name while
+		// movie.nfo was curated for the actual film.
 		movieNFO := filepath.Join(dir, "movie.nfo")
-		if movieNFO != out[0] {
-			out = append(out, movieNFO)
+		out = append(out, movieNFO)
+		videoNFO := filepath.Join(dir, base+".nfo")
+		if videoNFO != movieNFO {
+			out = append(out, videoNFO)
 		}
 		return out
 	case KindSeries:

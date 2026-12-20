@@ -164,6 +164,14 @@ class BuiltinPlayerController extends ChangeNotifier {
     });
     _errorSub = engine.errorStream.listen((message) {
       if (_closed) return;
+      // Missing/unsupported external subtitle files are non-fatal: the movie
+      // can still play and the user can pick another subtitle.
+      final lower = message.toLowerCase();
+      if (lower.contains('can not open external file') ||
+          lower.contains('failed to load external subtitle') ||
+          lower.contains('sub-add')) {
+        return;
+      }
       final decoder =
           RegExp(r"Failed to initialize a decoder for codec '([^']+)'")
               .firstMatch(message);
