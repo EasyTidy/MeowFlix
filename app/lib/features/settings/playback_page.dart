@@ -85,15 +85,18 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
             onChanged: (v) =>
                 setState(() => draft.set('players', 'fullscreen', v)),
           ),
+          // The built-in player uses the bundled libmpv; it has no external
+          // executable path to configure.
           for (final (name, labelKey) in _players)
-            SettingsField(
-              label: '${i18n.t(labelKey)} · ${i18n.t('settings.playerExe')}',
-              child: SettingsTextField(
-                value: _exe(draft)[name] ?? '',
-                hint: name == 'generic' ? i18n.t('settings.commaHint') : null,
-                onChanged: (v) => setState(() => _setExe(draft, name, v)),
+            if (name != 'builtin')
+              SettingsField(
+                label: '${i18n.t(labelKey)} · ${i18n.t('settings.playerExe')}',
+                child: SettingsTextField(
+                  value: _exe(draft)[name] ?? '',
+                  hint: name == 'generic' ? i18n.t('settings.commaHint') : null,
+                  onChanged: (v) => setState(() => _setExe(draft, name, v)),
+                ),
               ),
-            ),
         ],
       ),
       SettingsSection(
