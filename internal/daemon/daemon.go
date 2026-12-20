@@ -39,7 +39,6 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/remote"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
-	"github.com/EasyTidy/MeowFlix/pkg/skip"
 )
 
 // Mode is how the process was launched.
@@ -126,6 +125,11 @@ type Daemon struct {
 
 	localPlayMu   sync.Mutex
 	localPlaySess *localPlaySession
+
+	builtinMu   sync.Mutex
+	builtinSess *builtinSession
+	builtinSeen map[string]struct{}
+	builtinDone map[string]struct{}
 
 	scrapeMu      sync.Mutex
 	scrapeRunning bool
@@ -914,7 +918,7 @@ func (d *Daemon) publishNowPlaying() {
 	if d.events == nil || d.events.Len() == 0 {
 		return
 	}
-	d.events.Publish(ui.EventNowPlaying, nowPlaying(d.curApp.Load()))
+	d.events.Publish(ui.EventNowPlaying, d.nowPlaying(d.curApp.Load()))
 }
 
 // publishLibrary tells the shell that the local library changed. ids lists the
@@ -990,7 +994,10 @@ func embyStatus(a *app.App) *ui.EmbyStatus {
 // track) fills in when nothing is cast. This merge must stay out of
 // ui.Player.NowPlaying: that façade drives transport commands, and reporting a
 // local session as cast sends them to the wrong controller.
-func nowPlaying(a *app.App) *playback.NowPlaying {
+func (d *Daemon) nowPlaying(a *app.App) *playback.NowPlaying {
+	if np := d.builtinNowPlaying(); np != nil {
+		return np
+	}
 	if a == nil {
 		return nil
 	}
@@ -1307,54 +1314,21 @@ func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
 	if st == nil {
 		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
-	target, title, err := resolveLocalPlayTarget(st, sess.ids[index])
+	first := index == sess.startIndex
+	prep, err := d.prepareLocalItem(st, sess.ids[index], first, sess.opts)
 	if err != nil {
 		return err
 	}
-	paths := scrape.SortedPaths(target.Paths)
-	if len(paths) == 0 {
-		return i18n.Errorf(i18n.KeyLibraryNoFile)
-	}
-	first := index == sess.startIndex
-	// A version picked on the detail page must be one of this item's files.
-	if first && sess.opts.Path != "" {
-		for _, p := range target.Paths {
-			if p == sess.opts.Path {
-				paths = []string{sess.opts.Path}
-				break
-			}
-		}
-	}
+	target, title, paths, start, audio := prep.target, prep.title, prep.paths, prep.start, prep.audio
 	a := d.curApp.Load()
 	if a == nil {
 		return app.ErrNotConnected
-	}
-	start := 0.0
-	if first && !sess.opts.FromStart {
-		if pos, dur, ok := st.Progress(target.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
-			start = pos
-		}
-	}
-	audio := 0
-	if first {
-		audio = sess.opts.Audio
 	}
 	scr := d.startTraktScrobble(st, target, start)
 	d.setScrobble(scr)
 	pres := d.startTraktPresence(st, target)
 	d.setPresence(pres)
-	// Resolve skip markers before playback starts so the intro can be skipped
-	// from the first tick. Failures only disable skipping for this playback.
-	skipCfg := config.SkipConfig{}
-	if cfg := d.config(); cfg != nil {
-		skipCfg = cfg.Playback.Skip
-	}
-	playOpts := app.PlayOptions{}
-	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
-	if markers, rerr := d.buildSkipResolver(st).Resolve(rctx, localSkipTarget(target)); rerr == nil && markers.HasAny() {
-		playOpts.Tracker = skip.NewTracker(markers, skipCfg.AutoIntroOn(), skipCfg.AutoOutroOn())
-	}
-	rcancel()
+	playOpts := app.PlayOptions{Tracker: prep.tracker}
 	last := time.Now()
 	progressPublished := false
 	// An explicit "play from start" records a reset intent that the first
@@ -1466,6 +1440,8 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	if st == nil {
 		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
+	// Switching to the external player replaces an active built-in session.
+	d.stopBuiltinCurrent()
 	ids, start, err := d.localPlayQueue(st, itemID, opts)
 	if err != nil {
 		return err
@@ -1484,6 +1460,9 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 // LocalPlaystate implements ui.Backend: transport controls for local playback
 // (PlayPause | Pause | Resume | Stop | Seek).
 func (d *Daemon) LocalPlaystate(command string, position float64) error {
+	if d.builtinNowPlaying() != nil {
+		return ui.ErrBuiltinControlled
+	}
 	a := d.curApp.Load()
 	if a == nil {
 		return app.ErrNotConnected
@@ -1592,6 +1571,7 @@ func (d *Daemon) DeleteLocalItem(itemID int64) error {
 
 // LocalStop implements ui.Backend.
 func (d *Daemon) LocalStop() error {
+	d.stopBuiltinCurrent()
 	d.markLocalSessionStopped()
 	d.stopScrobble()
 	if a := d.curApp.Load(); a != nil {
@@ -1792,7 +1772,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 		Connected:      a != nil && a.Library() != nil,
 		Local:          d.local.Load() != nil,
 		LocalItems:     localItems,
-		NowPlaying:     nowPlaying(a),
+		NowPlaying:     d.nowPlaying(a),
 		Update:         d.st.update,
 		UpdateError:    d.st.updateErr.In(lang),
 		Updating:       d.st.updating,

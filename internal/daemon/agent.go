@@ -72,6 +72,9 @@ func (d *Daemon) AgentPlaybackEnabled() bool {
 
 // LocalNowPlaying implements ui.Backend.
 func (d *Daemon) LocalNowPlaying() *playback.NowPlaying {
+	if np := d.builtinNowPlaying(); np != nil {
+		return np
+	}
 	if a := d.curApp.Load(); a != nil {
 		return a.LocalNowPlaying()
 	}
