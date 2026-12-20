@@ -1,6 +1,6 @@
 # MeowFlix · 开发与运行指南（HANDOFF）
 
-> 更新于 2026-12-19（晚）· Claude Code（Trakt 真实联调、UI/媒体库修复、vNext 设计稿）
+> 更新于 2026-12-20 · Claude Code（内置播放器 P0 实现）
 
 ## 环境要求
 
@@ -234,3 +234,19 @@ TRAKT_CLIENT_ID=<id> TRAKT_ACCESS_TOKEN=<token> go test ./internal/trakt -tags t
 - `docs/superpowers/specs/2026-12-19-builtin-player-subtitles-design.md`：media_kit/libmpv 内置播放器、PlaybackSession API、OSD/队列/快捷键、字幕轨/在线字幕/样式/偏移、HDR 限制与后续路线。
 - `docs/superpowers/specs/2026-12-19-media-sources-library-depth-design.md`：统一 MediaSource、SMB/WebDAV/OpenList/rclone、Stream Bridge、媒体库深度（Extras/Editions/人物页/Next Up/缺集）、STRM 支持、OpenList 授权分层与网盘挂载调研结论。
 - 最新设计提交：`754853a`。开发实例 `dist/local` 运行当前分支构建的 daemon/UI；`ui-v0.0.0-local` 与 `dist/local/meowflix.exe` 已更新（本地开发 Client ID 注入），正式安装版未触碰。
+
+## 内置播放器 P0（2026-12-20，分支 `feat/builtin-player`）
+
+- 设计：`docs/superpowers/specs/2026-12-19-builtin-player-subtitles-design.md`；计划：`docs/superpowers/plans/2026-12-20-builtin-player-p0.md`。
+- daemon 会话 API（`internal/ui/playback.go`、`internal/daemon/builtin_session.go`）：
+  - `POST /api/playback/sessions`（body `{item_id, from_start, from_here, playlist_id, path, audio}`）→ `PlaybackSession{id, item_id, title, media_url, position, player:"builtin", queue_len, queue_index, skip?}`
+  - `GET /api/playback/sessions/{id}`；`POST /api/playback/sessions/{id}/progress`（`{position, duration, paused, state}` → `{skip?:{kind,seek_to,notify}, poll_ms?}`）；`POST /api/playback/sessions/{id}/stop`（body 可空，幂等）
+  - 会话状态由 daemon 独占；旧/已结束 id 的 progress 返回 410，未知 id 404；内置会话期间 `/api/local/playstate` 返回 409（`ErrBuiltinControlled`）；`/api/local/play` 仍走外置播放器。
+  - `/api/status` 新增 `player_default`（`players.default`）。
+- Flutter：
+  - `app/lib/core/player/`：`PlaybackSession` / `PlaybackProgressResult` / `PlaybackApi`（含 `PlaybackSessionClient`）/ `playerSessionProvider`。
+  - `LocalSource.play` 在 `players.default=builtin` 时调会话 API，失败自动回退 `/api/local/play`；设置页新增 `builtin`（「内置播放器」）。
+  - `app/lib/features/player/`：`PlayerEngine`/`MediaKitPlayerEngine`（media_kit 1.2.6 + media_kit_video 2.0.1 + media_kit_libs_video 1.0.7）、`BuiltinPlayerController`、`PlayerPage`（顶层 `/player`，无 shell 边框；OSD 播放/暂停、±10s、±5s、拖动、音量/静音、F 全屏、Esc 退出、自动跳过提示、完成/错误结算）。`AppShell` 监听 `playerSessionProvider` 打开播放页；`NowPlayingBar` 在 `player=="builtin"` 时隐藏。
+  - `main.dart` 调用 `MediaKit.ensureInitialized()`；`flutter test` 无 Developer Mode 时需按 `.flutter-plugins-dependencies` 在 `app/{windows,linux,macos}/.../.plugin_symlinks` 预建 junction（见本机记忆）。
+- 验证：`go build ./...`、`go vet -unsafeptr=false ./...`、`GOOS=linux GOARCH=amd64 go build ./...`、`go test -count=1 ./...`、`cd app && flutter analyze && flutter test`（256 项）全绿。
+- 待办：本机 GUI 冒烟（`./scripts/dev.sh --ui` + `players.default=builtin` 播本地电影，验证进度/退出/无外置 mpv）；首次 `flutter build windows --debug --no-pub` 400s 超时未完成，需要时延长超时重跑；P1/P2 计划待写。

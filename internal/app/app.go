@@ -625,7 +625,14 @@ func (a *App) buildPlayers() *player.MapRegistry {
 	for _, r := range a.cfg.Players.ByPath {
 		byPath = append(byPath, player.PathRule{Player: r.Player, Match: r.Match})
 	}
-	return player.NewRegistry(players, a.cfg.Players.Default, byPath)
+	// "builtin" is the Flutter shell's embedded player; external callers
+	// (CLI, MCP, web settings, and the session fallback) still need a real
+	// external player, so the registry falls back to mpv for that value.
+	def := a.cfg.Players.Default
+	if def == "builtin" {
+		def = "mpv"
+	}
+	return player.NewRegistry(players, def, byPath)
 }
 
 // fullscreenArgs returns the fullscreen CLI argument for each player type

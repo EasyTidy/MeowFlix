@@ -1,0 +1,81 @@
+import '../api/api_client.dart';
+import 'playback_session.dart';
+
+/// The subset of the session API the player controller needs; tests replace
+/// it with a fake.
+abstract class PlaybackSessionClient {
+  Future<PlaybackProgressResult> progress(
+    String id, {
+    required double position,
+    required double duration,
+    required bool paused,
+    String state = 'playing',
+  });
+
+  Future<void> stop(
+    String id, {
+    double position = 0,
+    double duration = 0,
+  });
+}
+
+/// The daemon's built-in playback session endpoints.
+class PlaybackApi implements PlaybackSessionClient {
+  PlaybackApi(this._client);
+
+  final ApiClient _client;
+
+  Future<PlaybackSession> create({
+    required int itemId,
+    bool fromStart = false,
+    bool fromHere = false,
+    int? playlistId,
+    String? path,
+    int audio = 0,
+  }) async {
+    final json = await _client.post<Map<String, dynamic>>(
+      'api/playback/sessions',
+      body: {
+        'item_id': itemId,
+        if (fromStart) 'from_start': true,
+        if (fromHere) 'from_here': true,
+        if (playlistId != null && playlistId > 0) 'playlist_id': playlistId,
+        if (path != null && path.isNotEmpty) 'path': path,
+        if (audio > 0) 'audio': audio,
+      },
+    );
+    return PlaybackSession.fromJson(json);
+  }
+
+  @override
+  Future<PlaybackProgressResult> progress(
+    String id, {
+    required double position,
+    required double duration,
+    required bool paused,
+    String state = 'playing',
+  }) async {
+    final json = await _client.post<Map<String, dynamic>>(
+      'api/playback/sessions/$id/progress',
+      body: {
+        'position': position,
+        'duration': duration,
+        'paused': paused,
+        'state': state,
+      },
+    );
+    return PlaybackProgressResult.fromJson(json);
+  }
+
+  @override
+  Future<void> stop(
+    String id, {
+    double position = 0,
+    double duration = 0,
+  }) async {
+    await _client.post<void>(
+      'api/playback/sessions/$id/stop',
+      body: {'position': position, 'duration': duration},
+    );
+  }
+}

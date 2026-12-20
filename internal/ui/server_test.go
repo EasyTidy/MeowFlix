@@ -36,6 +36,7 @@ type fakeBackend struct {
 	localNow     *playback.NowPlaying
 	localCmd     string
 	localPos     float64
+	localPlaystateErr error
 	skillsOn     bool
 	openRoute    string
 	openErr      error
@@ -90,6 +91,17 @@ type fakeBackend struct {
 	resolveBackfillKey string
 	resolveBackfill    string
 	resolveBackfillErr error
+
+	playSessionReq PlaybackSessionRequest
+	playSessionRes *PlaybackSession
+	playSessionErr error
+	playProgressReq PlaybackProgressRequest
+	playProgressRes PlaybackProgressResult
+	playProgressErr error
+	playStopID      string
+	playStopPos     float64
+	playStopDur     float64
+	playStopErr     error
 }
 
 func (f *fakeBackend) Status(string) Status {
@@ -140,9 +152,39 @@ func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 func (f *fakeBackend) NavSettings() config.NavConfig           { return config.NavConfig{} }
 func (f *fakeBackend) LocalPlay(int64, LocalPlayOptions) error { return nil }
 func (f *fakeBackend) LocalStop() error                        { return nil }
+func (f *fakeBackend) CreatePlaybackSession(req PlaybackSessionRequest) (*PlaybackSession, error) {
+	f.playSessionReq = req
+	if f.playSessionErr != nil {
+		return nil, f.playSessionErr
+	}
+	if f.playSessionRes == nil {
+		return &PlaybackSession{ID: "s1", ItemID: req.ItemID, Player: "builtin"}, nil
+	}
+	return f.playSessionRes, nil
+}
+func (f *fakeBackend) PlaybackSession(string) (*PlaybackSession, error) {
+	if f.playSessionErr != nil {
+		return nil, f.playSessionErr
+	}
+	if f.playSessionRes == nil {
+		return &PlaybackSession{ID: "s1", Player: "builtin"}, nil
+	}
+	return f.playSessionRes, nil
+}
+func (f *fakeBackend) ReportPlaybackProgress(_ string, req PlaybackProgressRequest) (PlaybackProgressResult, error) {
+	f.playProgressReq = req
+	if f.playProgressErr != nil {
+		return PlaybackProgressResult{}, f.playProgressErr
+	}
+	return f.playProgressRes, nil
+}
+func (f *fakeBackend) StopPlaybackSession(id string, position, duration float64) error {
+	f.playStopID, f.playStopPos, f.playStopDur = id, position, duration
+	return f.playStopErr
+}
 func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
 	f.localCmd, f.localPos = command, position
-	return nil
+	return f.localPlaystateErr
 }
 func (f *fakeBackend) LogTail(int) (string, error)    { return "line1\nline2", nil }
 func (f *fakeBackend) LocalWatched(int64, bool) error { return nil }

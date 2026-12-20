@@ -1648,6 +1648,10 @@ func (h *handler) localPlaystate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.b.LocalPlaystate(req.Command, req.Position); err != nil {
+		if errors.Is(err, ErrBuiltinControlled) {
+			writePlaybackErr(w, r, err)
+			return
+		}
 		writeErr(w, r, http.StatusServiceUnavailable, err)
 		return
 	}

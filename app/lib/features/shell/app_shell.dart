@@ -1,8 +1,10 @@
 import 'dart:ui' show ImageFilter;
 
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/player/player_session_provider.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/theme/page_chrome.dart';
@@ -35,6 +37,12 @@ class AppShell extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen(playerSessionProvider, (previous, next) {
+      if (next == null) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) context.push('/player');
+      });
+    });
     // Record where we are for the back button; navigation replaces the route
     // stack, so there is no navigator history to read.
     final history = ref.read(navHistoryProvider.notifier);

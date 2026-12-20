@@ -1,8 +1,21 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-19 · Claude Code（Trakt 真实联调、UI/媒体库修复与 vNext 设计稿）
-- 当前分支：`feat/trakt-two-way-sync`（基于 `main` 的 `d52aa35`，并合并 `main` 的 `73814a9`；worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/trakt-two-way-sync`）。Trakt 双向同步 + 本轮 UI/媒体库修复均已提交在该分支，**尚未合并到 `main`**；`main` 当前为 `73814a9`（含扫描后页面刷新修复），不包含后续 UI/媒体库修复与 Trakt 功能。
-- 这一棒想达成：Trakt 已完成 Cloudflare Worker 部署和真实开发账号联调（授权、首次同步、进度/Check-in 联调）；本轮 UI/媒体库问题已修复；vNext（内置播放器/字幕、直接媒体来源/媒体库深度）设计稿已完成，待评审后进入实现；Trakt 完整冒烟与 Production Client ID 注入后合并发版。
+- 最后更新：2026-12-20 · Claude Code（内置播放器 P0 实现）
+- 当前分支：`feat/builtin-player`（worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/builtin-player`，基于已合入 PR #39/#40 的 `main` `b411e29`）。Trakt 双向同步与隐私政策已合入 `upstream/main`（PR #39 `a83f8d8`、PR #40 `b411e29`）。
+- 这一棒想达成：按已评审的内置播放器设计完成 P0（会话 API + media_kit 内置播放 + 基础 OSD + 进度保存），P1（队列/下一集/章节/音轨/片头片尾完整回归）与 P2（字幕全链路）后续继续。
+
+## 2026-12-20 内置播放器 P0（分支 `feat/builtin-player`）
+
+- [x] 设计稿评审并补充 daemon 会话归属/API 约定：`docs/superpowers/specs/2026-12-19-builtin-player-subtitles-design.md`（§0）；实现计划 `docs/superpowers/plans/2026-12-20-builtin-player-p0.md`
+- [x] Go：`/api/playback/sessions`（创建/查询/progress/stop）契约与处理器（`internal/ui/playback.go`）
+- [x] Go：daemon 内置会话核心（`internal/daemon/builtin_session.go`）：复用 `prepareLocalItem`、`saveLocalProgress`、Trakt scrobble/presence、`pkg/skip.Tracker`；旧会话 410/stale、stop 幂等、`state=ended` 一次性结算；内置会话期间 `/api/local/playstate` 返回 409；`/api/status` 暴露 `player_default`
+- [x] Flutter：`media_kit` 1.2.6 / `media_kit_video` 2.0.1 / `media_kit_libs_video` 1.0.7 接入；`core/player` 会话模型与 API；`LocalSource.play` 在 `players.default=builtin` 时走会话 API，失败回退外置播放器；设置页新增「内置播放器」选项
+- [x] Flutter：顶层 `/player` 路由、`PlayerEngine`/`MediaKitPlayerEngine`、`BuiltinPlayerController`、`PlayerPage` 基础 OSD（播放/暂停、±10s/±5s、拖动、音量/静音、全屏、Esc、片头片尾自动跳过与提示、完成/错误结算）；`NowPlayingBar` 在内置会话时隐藏
+- [x] 验证：
+  - `go build ./...`、`go vet -unsafeptr=false ./...`、`GOOS=linux GOARCH=amd64 go build ./...`、`go test -count=1 ./...` 全部通过
+  - `cd app && flutter analyze` 无问题；`flutter test` 259 项全部通过
+  - `flutter build windows --debug --no-pub` 首次尝试 400s 超时（仅出现 media_kit CMake 警告，未报错）；**本机 GUI 冒烟（播真实电影/进度/退出/确认无外置 mpv）尚未执行**
+- 下一步：本机 GUI 冒烟（`./scripts/dev.sh --ui`，`players.default=builtin` 播本地电影）；通过后按同一设计进入 P1 计划（队列/下一集/章节/音轨/片头片尾按钮）与 P2（字幕），随后再做「直接媒体来源与媒体库深度」（schema 顺延 v19）。
 
 ## 进度
 

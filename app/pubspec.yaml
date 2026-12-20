@@ -17,6 +17,9 @@ dependencies:
   url_launcher: ^6.3.1
   material_ui: ^1.13.0
   flutter_acrylic: ^1.1.4
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_video: ^1.0.7
 
 dev_dependencies:
   flutter_test:

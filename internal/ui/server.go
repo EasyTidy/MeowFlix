@@ -89,6 +89,7 @@ type Status struct {
 	Local          bool                 `json:"local"`     // scraped local library available
 	LocalItems     int                  `json:"local_items,omitempty"`
 	NowPlaying     *playback.NowPlaying `json:"now_playing,omitempty"`
+	PlayerDefault  string               `json:"player_default,omitempty"`
 	Update         *update.Result       `json:"update,omitempty"`
 	UpdateError    string               `json:"update_error,omitempty"`
 	// AgentSkillsEnabled mirrors agent.skills.enabled: the local CLI refuses
@@ -202,6 +203,11 @@ type Backend interface {
 	// LocalPlaystate applies a transport command to local playback:
 	// PlayPause | Pause | Resume | Stop | Seek (position in seconds).
 	LocalPlaystate(command string, position float64) error
+	// Built-in playback sessions (see internal/daemon/builtin_session.go).
+	CreatePlaybackSession(req PlaybackSessionRequest) (*PlaybackSession, error)
+	PlaybackSession(id string) (*PlaybackSession, error)
+	ReportPlaybackProgress(id string, req PlaybackProgressRequest) (PlaybackProgressResult, error)
+	StopPlaybackSession(id string, position, duration float64) error
 	// LogTail returns the last lines of the daemon log file. It fails when
 	// logging goes to the console (no log.file configured).
 	LogTail(lines int) (string, error)
@@ -436,6 +442,7 @@ func (h *handler) routes() http.Handler {
 	mux.HandleFunc("POST /api/update/install", h.installUpdate)
 	h.libraryRoutes(mux)
 	h.localRoutes(mux)
+	h.playbackRoutes(mux)
 	h.scrapeRoutes(mux)
 	h.skipRoutes(mux)
 	h.traktRoutes(mux)

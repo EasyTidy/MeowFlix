@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### 内置播放器（P0）
+
+#### Added
+- 内置播放器会话 API：`POST /api/playback/sessions`、`GET /api/playback/sessions/{id}`、`POST /api/playback/sessions/{id}/progress`、`POST /api/playback/sessions/{id}/stop`；daemon 独占会话状态、进度保存、95% 已看、Trakt scrobble/Check-in 与片头片尾判定（`internal/daemon/builtin_session.go`、`internal/ui/playback.go`）。
+- Flutter 桌面壳接入 `media_kit`（libmpv）：新增顶层 `/player` 路由、`MediaKitPlayerEngine`、`BuiltinPlayerController` 与 `PlayerPage` 基础 OSD（播放/暂停、±10s、±5s、拖动、音量/静音、F 全屏、Esc 退出、片头片尾自动跳过提示、播放完成/错误结算）。
+- 设置「默认播放器」新增「内置播放器」（`players.default: builtin`）；`/api/status` 新增 `player_default`。
+
+#### Changed
+- `players.default=builtin` 时本地库播放由 Flutter 调用会话 API 渲染；会话创建失败自动回退外置播放器。Web 设置页、CLI、MCP 的 `/api/local/play` 仍走外置播放器。
+- 内置会话期间 `/api/local/playstate` 返回 409（由桌面内置播放器控制）；`now_playing` 仍广播给其它客户端，`NowPlayingBar` 在内置会话时隐藏避免重复控制条。
+- 外置播放器与内置播放器复用同一套本地条目准备逻辑（`prepareLocalItem`）。
+
 ### Trakt 双向同步与 PKCE 登录
 
 #### Added

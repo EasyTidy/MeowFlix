@@ -57,6 +57,7 @@ class DaemonStatus {
     this.local = false,
     this.localItems = 0,
     this.connected = false,
+    this.playerDefault = '',
     this.raw = const {},
   });
 
@@ -113,6 +114,9 @@ class DaemonStatus {
   final bool local;
   final int localItems;
   final bool connected;
+
+  /// players.default: builtin | mpv | vlc | ...
+  final String playerDefault;
   final Map<String, dynamic> raw;
 
   bool get isRunning => state == 'running';
@@ -151,6 +155,7 @@ class DaemonStatus {
       local: json['local'] as bool? ?? false,
       localItems: (json['local_items'] as num?)?.toInt() ?? 0,
       connected: json['connected'] as bool? ?? false,
+      playerDefault: json['player_default'] as String? ?? '',
       raw: json,
     );
   }

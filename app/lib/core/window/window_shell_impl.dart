@@ -14,6 +14,8 @@ class WindowManagerShell implements WindowShell {
 
   static WindowManagerShell? _instance;
   final _maximized = StreamController<bool>.broadcast();
+  ListenerId? _closeListener;
+  Future<void> Function()? _beforeClose;
 
   /// Null when the native window is not available yet (nativeapi returns null
   /// rather than throwing); every action then becomes a no-op.
@@ -84,6 +86,29 @@ class WindowManagerShell implements WindowShell {
       window.maximize();
     }
     _maximized.add(window.isMaximized);
+  }
+
+  /// Registers a handler that runs once before the window closes (e.g. the
+  /// built-in player settling its daemon session on Alt+F4). Pass null to
+  /// clear it.
+  void setBeforeClose(Future<void> Function()? handler) {
+    _beforeClose = handler;
+    if (handler != null && _closeListener == null) {
+      _closeListener = _window?.addListener(_onWindowEvent);
+    }
+  }
+
+  Future<void> _onWindowEvent(WindowEvent event) async {
+    if (event is! WindowCloseRequestedEvent) return;
+    final handler = _beforeClose;
+    if (handler == null) return;
+    event.request.cancel();
+    _beforeClose = null;
+    try {
+      await handler();
+    } finally {
+      _window?.close();
+    }
   }
 
   @override

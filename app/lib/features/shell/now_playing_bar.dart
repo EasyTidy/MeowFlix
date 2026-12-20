@@ -53,6 +53,8 @@ class _NowPlayingBarState extends ConsumerState<NowPlayingBar> {
   Widget build(BuildContext context) {
     final playing = ref.watch(nowPlayingProvider);
     if (playing == null) return const SizedBox.shrink();
+    // The embedded player draws its own OSD; do not stack a second bar.
+    if (playing.player == 'builtin') return const SizedBox.shrink();
 
     final p = LumenPalette.of(context);
     final i18n = ref.watch(i18nProvider);

@@ -1,0 +1,422 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/EasyTidy/MeowFlix/internal/config"
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/ui"
+	"github.com/EasyTidy/MeowFlix/pkg/playback"
+	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/skip"
+)
+
+// builtinSession is one playback owned by the desktop shell's embedded
+// player (libmpv). The daemon keeps the queue, progress, watched threshold,
+// Trakt hooks and skip markers; the shell only renders and reports position.
+type builtinSession struct {
+	id     string
+	st     *scrape.Store
+	ids    []int64
+	index  int
+	opts   ui.LocalPlayOptions
+	target *scrape.Item
+	title  string
+	paths  []string
+	tracker   *skip.Tracker
+	scrobble  *traktScrobble
+	presence  *traktPresence
+	syncState *progressSyncState
+
+	mu        sync.Mutex
+	saveMu    sync.Mutex
+	position  float64
+	duration  float64
+	paused    bool
+	lastSave  time.Time
+	published bool
+	finished  bool
+	received  bool // at least one progress tick arrived
+}
+
+// localItemPrep is the renderer-independent half of starting local playback,
+// shared by the external-player queue and the built-in session.
+type localItemPrep struct {
+	target  *scrape.Item
+	title   string
+	paths   []string
+	start   float64
+	audio   int
+	tracker *skip.Tracker
+}
+
+func newBuiltinSessionID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("s%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// prepareLocalItem resolves the concrete file, resume position, audio track
+// and skip markers for one queue item.
+func (d *Daemon) prepareLocalItem(st *scrape.Store, itemID int64, first bool, opts ui.LocalPlayOptions) (*localItemPrep, error) {
+	target, title, err := resolveLocalPlayTarget(st, itemID)
+	if err != nil {
+		return nil, err
+	}
+	paths := scrape.SortedPaths(target.Paths)
+	if len(paths) == 0 {
+		return nil, i18n.Errorf(i18n.KeyLibraryNoFile)
+	}
+	// A version picked on the detail page must be one of this item's files.
+	if first && opts.Path != "" {
+		for _, p := range target.Paths {
+			if p == opts.Path {
+				paths = []string{opts.Path}
+				break
+			}
+		}
+	}
+	start := 0.0
+	if first && !opts.FromStart {
+		if pos, dur, ok := st.Progress(target.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
+			start = pos
+		}
+	}
+	audio := 0
+	if first {
+		audio = opts.Audio
+	}
+	// Resolve skip markers before playback starts so the intro can be skipped
+	// from the first tick. Failures only disable skipping for this playback.
+	skipCfg := config.SkipConfig{}
+	if cfg := d.config(); cfg != nil {
+		skipCfg = cfg.Playback.Skip
+	}
+	var tracker *skip.Tracker
+	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if markers, rerr := d.buildSkipResolver(st).Resolve(rctx, localSkipTarget(target)); rerr == nil && markers.HasAny() {
+		tracker = skip.NewTracker(markers, skipCfg.AutoIntroOn(), skipCfg.AutoOutroOn())
+	}
+	rcancel()
+	return &localItemPrep{
+		target: target, title: title, paths: paths, start: start, audio: audio, tracker: tracker,
+	}, nil
+}
+
+func (d *Daemon) builtinSessionDTO(sess *builtinSession) *ui.PlaybackSession {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	dto := &ui.PlaybackSession{
+		ID:         sess.id,
+		ItemID:     sess.target.ID,
+		Title:      sess.title,
+		MediaURL:   sess.paths[0],
+		Position:   sess.position,
+		Duration:   sess.duration,
+		Paused:     sess.paused,
+		Player:     "builtin",
+		QueueLen:   len(sess.ids),
+		QueueIndex: sess.index,
+	}
+	if sess.tracker != nil && sess.tracker.Markers().HasAny() {
+		st := sess.tracker.Markers().Status(sess.tracker.Active(sess.position))
+		dto.Skip = &st
+	}
+	return dto
+}
+
+// builtinNowPlaying describes the active built-in session, or nil.
+func (d *Daemon) builtinNowPlaying() *playback.NowPlaying {
+	d.builtinMu.Lock()
+	sess := d.builtinSess
+	d.builtinMu.Unlock()
+	if sess == nil {
+		return nil
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.finished {
+		return nil
+	}
+	np := &playback.NowPlaying{
+		ItemID:     fmt.Sprint(sess.target.ID),
+		Title:      sess.title,
+		Player:     "builtin",
+		Position:   sess.position,
+		Duration:   sess.duration,
+		Paused:     sess.paused,
+		QueueIndex: sess.index,
+		QueueLen:   len(sess.ids),
+	}
+	if sess.tracker != nil && sess.tracker.Markers().HasAny() {
+		st := sess.tracker.Markers().Status(sess.tracker.Active(sess.position))
+		np.Skip = &st
+	}
+	return np
+}
+
+// keepDuration preserves the stored duration when a tick or stop has none
+// (the player may not have reported it yet).
+func (d *Daemon) keepDuration(st *scrape.Store, target *scrape.Item, dur float64) float64 {
+	if dur > 0 || st == nil || target == nil {
+		return dur
+	}
+	if _, old, ok := st.Progress(target.ID); ok && old > 0 {
+		return old
+	}
+	return dur
+}
+
+// CreatePlaybackSession implements ui.Backend: start a built-in session for
+// a local-library item, replacing any current local or cast playback.
+func (d *Daemon) CreatePlaybackSession(req ui.PlaybackSessionRequest) (*ui.PlaybackSession, error) {
+	st := d.local.Load()
+	if st == nil {
+		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	opts := ui.LocalPlayOptions{
+		FromStart: req.FromStart, FromHere: req.FromHere,
+		PlaylistID: req.PlaylistID, Path: req.Path, Audio: req.Audio,
+	}
+	ids, start, err := d.localPlayQueue(st, req.ItemID, opts)
+	if err != nil {
+		return nil, err
+	}
+	prep, err := d.prepareLocalItem(st, ids[start], true, opts)
+	if err != nil {
+		return nil, err
+	}
+	// A new playback replaces whatever was active, external player included.
+	d.LocalStop()
+
+	sess := &builtinSession{
+		id: newBuiltinSessionID(), st: st, ids: ids, index: start, opts: opts,
+		target: prep.target, title: prep.title, paths: prep.paths, tracker: prep.tracker,
+		syncState: &progressSyncState{resetPending: opts.FromStart},
+		position:  prep.start,
+	}
+	sess.scrobble = d.startTraktScrobble(st, prep.target, prep.start)
+	d.setScrobble(sess.scrobble)
+	sess.presence = d.startTraktPresence(st, prep.target)
+	d.setPresence(sess.presence)
+
+	d.builtinMu.Lock()
+	d.builtinSess = sess
+	if d.builtinSeen == nil {
+		d.builtinSeen = map[string]struct{}{}
+	}
+	d.builtinSeen[sess.id] = struct{}{}
+	d.builtinMu.Unlock()
+	d.publishNowPlaying()
+	return d.builtinSessionDTO(sess), nil
+}
+
+// PlaybackSession implements ui.Backend: the current built-in session.
+func (d *Daemon) PlaybackSession(id string) (*ui.PlaybackSession, error) {
+	d.builtinMu.Lock()
+	sess := d.builtinSess
+	d.builtinMu.Unlock()
+	if sess == nil || sess.id != id {
+		return nil, ui.ErrPlaybackSessionNotFound
+	}
+	return d.builtinSessionDTO(sess), nil
+}
+
+// ReportPlaybackProgress implements ui.Backend: one tick from the embedded
+// player drives progress saving, skip markers and Trakt hooks.
+func (d *Daemon) ReportPlaybackProgress(id string, req ui.PlaybackProgressRequest) (ui.PlaybackProgressResult, error) {
+	d.builtinMu.Lock()
+	sess := d.builtinSess
+	if sess == nil || sess.id != id {
+		_, seen := d.builtinSeen[id]
+		_, done := d.builtinDone[id]
+		d.builtinMu.Unlock()
+		if seen || done {
+			return ui.PlaybackProgressResult{}, ui.ErrPlaybackSessionStale
+		}
+		return ui.PlaybackProgressResult{}, ui.ErrPlaybackSessionNotFound
+	}
+	d.builtinMu.Unlock()
+
+	pos, dur := req.Position, req.Duration
+	if pos < 0 {
+		pos = 0
+	}
+	if dur < 0 {
+		dur = 0
+	}
+	if req.State == "ended" {
+		d.finishBuiltinSession(sess, pos, dur)
+		return ui.PlaybackProgressResult{}, nil
+	}
+
+	sess.mu.Lock()
+	if sess.finished {
+		sess.mu.Unlock()
+		return ui.PlaybackProgressResult{}, ui.ErrPlaybackSessionStale
+	}
+	sess.position = pos
+	if dur > 0 {
+		sess.duration = dur
+	}
+	sess.received = true
+	sess.paused = req.Paused || req.State == "paused"
+	curDur := sess.duration
+	tracker, scrobble, presence := sess.tracker, sess.scrobble, sess.presence
+	target, st, syncState := sess.target, sess.st, sess.syncState
+	sess.mu.Unlock()
+
+	var res ui.PlaybackProgressResult
+	if scrobble != nil {
+		scrobble.progress(pos, curDur)
+	}
+	if presence != nil {
+		presence.progress(pos, curDur)
+	}
+	if tracker != nil {
+		if dec := tracker.Observe(pos, curDur); dec.Kind != "" {
+			res.Skip = &ui.PlaybackSkipAction{Kind: string(dec.Kind), SeekTo: dec.SeekTo, Notify: dec.Notify}
+		}
+		if tracker.FastPoll(pos) {
+			res.PollMS = 1000
+		}
+	}
+
+	now := time.Now()
+	sess.mu.Lock()
+	needSave := sess.lastSave.IsZero() || now.Sub(sess.lastSave) >= 3*time.Second || (curDur > 0 && pos >= curDur-1)
+	sess.mu.Unlock()
+	if needSave {
+		saveDur := d.keepDuration(st, target, curDur)
+		sess.saveMu.Lock()
+		sess.mu.Lock()
+		if sess.finished {
+			sess.mu.Unlock()
+			sess.saveMu.Unlock()
+			return res, nil
+		}
+		sess.mu.Unlock()
+		saved := d.saveLocalProgress(st, target, pos, saveDur, syncState, false, now)
+		first := false
+		sess.mu.Lock()
+		if saved {
+			sess.lastSave = now
+			first = !sess.published
+			sess.published = true
+		}
+		sess.mu.Unlock()
+		sess.saveMu.Unlock()
+		if saved && first {
+			d.publishLibrary(target.ID)
+		}
+		d.publishNowPlaying()
+	}
+	return res, nil
+}
+
+// StopPlaybackSession implements ui.Backend: settle the session once. A
+// repeated stop for an already finished session is a successful no-op.
+func (d *Daemon) StopPlaybackSession(id string, position, duration float64) error {
+	d.builtinMu.Lock()
+	sess := d.builtinSess
+	if sess == nil || sess.id != id {
+		_, done := d.builtinDone[id]
+		_, seen := d.builtinSeen[id]
+		d.builtinMu.Unlock()
+		if done {
+			return nil
+		}
+		if seen {
+			return ui.ErrPlaybackSessionStale
+		}
+		return ui.ErrPlaybackSessionNotFound
+	}
+	d.builtinMu.Unlock()
+	d.finishBuiltinSession(sess, position, duration)
+	return nil
+}
+
+func (d *Daemon) stopBuiltinCurrent() {
+	d.builtinMu.Lock()
+	sess := d.builtinSess
+	d.builtinMu.Unlock()
+	if sess != nil {
+		d.finishBuiltinSession(sess, 0, 0)
+	}
+}
+
+// finishBuiltinSession saves the final position and clears the active
+// session exactly once.
+func (d *Daemon) finishBuiltinSession(sess *builtinSession, pos, dur float64) {
+	sess.mu.Lock()
+	if sess.finished {
+		sess.mu.Unlock()
+		return
+	}
+	sess.finished = true
+	hasProgress := pos > 0 || dur > 0 || sess.received
+	if pos > 0 || dur > 0 {
+		if pos < 0 {
+			pos = 0
+		}
+		if dur <= 0 {
+			dur = sess.duration
+		}
+		sess.position, sess.duration = pos, dur
+	} else {
+		pos, dur = sess.position, sess.duration
+	}
+	published := sess.published
+	st, target, syncState := sess.st, sess.target, sess.syncState
+	scrobble, presence := sess.scrobble, sess.presence
+	sess.mu.Unlock()
+
+	// Serialize the final save with any in-flight progress tick. A tick that
+	// already passed its finished check finishes first; the final save then
+	// overwrites it with the settled position.
+	sess.saveMu.Lock()
+	saveDur := d.keepDuration(st, target, dur)
+	if hasProgress && st != nil && target != nil {
+		if d.saveLocalProgress(st, target, pos, saveDur, syncState, true, time.Now()) {
+			published = true
+		}
+	}
+	sess.saveMu.Unlock()
+	if published && target != nil && hasProgress {
+		d.publishLibrary(target.ID)
+	}
+	if scrobble != nil {
+		scrobble.progress(pos, dur)
+		scrobble.finish()
+		d.setScrobble(nil)
+	}
+	if presence != nil {
+		d.setPresence(nil)
+	}
+
+	d.builtinMu.Lock()
+	if d.builtinSess == sess {
+		d.builtinSess = nil
+	}
+	if d.builtinDone == nil {
+		d.builtinDone = map[string]struct{}{}
+	}
+	d.builtinDone[sess.id] = struct{}{}
+	d.builtinMu.Unlock()
+
+	// Cancel realtime presence (if any) and push the final progress once
+	// through the sync outbox as soon as the check-in cleanup finishes.
+	if presence != nil {
+		presence.finishAndThen(d.requestTraktSyncNow)
+	} else {
+		d.requestTraktSyncNow()
+	}
+	d.publishNowPlaying()
+}
