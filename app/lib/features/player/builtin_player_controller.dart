@@ -100,6 +100,7 @@ class BuiltinPlayerController extends ChangeNotifier {
       loading = false;
       _showOsdThenHide();
       _notify();
+      unawaited(_loadSubtitlePrefs());
     } on Object catch (e) {
       _openTimer?.cancel();
       if (_closed) return;
