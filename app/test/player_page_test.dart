@@ -386,6 +386,26 @@ void main() {
     engine.openGate!.complete();
   });
 
+  test('manual subtitle mount does not duplicate an existing sidecar', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()
+      ..mountResult = const ExternalSubtitle(
+        path: '/dir/Movie.zh.srt',
+        cachePath: '/cache/movie.utf8.srt',
+        language: 'zh',
+      );
+    final c = _controller(engine, api, session: _subtitleSession);
+    await c.start();
+    // The session already lists /dir/Movie.zh.srt as a sidecar.
+    await c.mountSubtitle('/dir/Movie.zh.srt');
+    expect(
+      c.allExternalSubtitles.where((s) => s.path == '/dir/Movie.zh.srt').length,
+      1,
+    );
+    expect(c.mountedSubtitles, isEmpty);
+    await c.close();
+  });
+
   test('manual subtitle mount selects cached file and saves preference',
       () async {
     final engine = FakePlayerEngine();

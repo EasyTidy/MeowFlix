@@ -41,8 +41,21 @@ class BuiltinPlayerController extends ChangeNotifier {
   String? activeExternalSubtitle;
   String? activeInternalSubtitle;
   List<ExternalSubtitle> mountedSubtitles = [];
-  List<ExternalSubtitle> get allExternalSubtitles =>
-      [...session.externalSubtitles, ...mountedSubtitles];
+  static String _subtitleKey(String path) {
+    final normalized = path.replaceAll('\\', '/');
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
+  }
+
+  /// Scanned sidecars plus manually mounted files, deduplicated by path so the
+  /// same subtitle can never be mounted/shown twice.
+  List<ExternalSubtitle> get allExternalSubtitles {
+    final seen = <String>{};
+    final out = <ExternalSubtitle>[];
+    for (final sub in [...session.externalSubtitles, ...mountedSubtitles]) {
+      if (seen.add(_subtitleKey(sub.path))) out.add(sub);
+    }
+    return out;
+  }
   bool _appliedInitialAudio = false;
   String? _failedCodec;
   bool _tracksReady = false;
@@ -334,7 +347,10 @@ class BuiltinPlayerController extends ChangeNotifier {
         if (match == null && pref.key.isNotEmpty && File(pref.key).existsSync()) {
           final remounted = await api.mountSubtitle(pref.key);
           if (remounted != null) {
-            mountedSubtitles = [...mountedSubtitles, remounted];
+            final key = _subtitleKey(remounted.path);
+            if (!allExternalSubtitles.any((s) => _subtitleKey(s.path) == key)) {
+              mountedSubtitles = [...mountedSubtitles, remounted];
+            }
             match = remounted;
           }
         }
@@ -435,14 +451,37 @@ class BuiltinPlayerController extends ChangeNotifier {
       _selectExternal(sub);
 
   /// Manually mounts an arbitrary local subtitle file and switches to it.
+  /// Mounting a file that is already in the list (scanned sidecar or a
+  /// previous manual mount) selects the existing entry instead of duplicating.
   Future<bool> mountSubtitle(String path) async {
+    final key = _subtitleKey(path);
+    for (final existing in allExternalSubtitles) {
+      if (_subtitleKey(existing.path) == key) {
+        await _selectExternal(existing);
+        _showNotice(
+          '已选择字幕：${existing.title.isNotEmpty ? existing.title : existing.path}',
+        );
+        return true;
+      }
+    }
     final sub = await api.mountSubtitle(path);
     if (sub == null || _closed) {
       _showNotice('挂载字幕失败');
       return false;
     }
+    final subKey = _subtitleKey(sub.path);
+    final existingScanned = session.externalSubtitles
+        .where((s) => _subtitleKey(s.path) == subKey)
+        .firstOrNull;
+    if (existingScanned != null) {
+      await _selectExternal(existingScanned);
+      _showNotice(
+        '已选择字幕：${existingScanned.title.isNotEmpty ? existingScanned.title : existingScanned.path}',
+      );
+      return true;
+    }
     mountedSubtitles = [
-      ...mountedSubtitles.where((s) => s.path != sub.path),
+      ...mountedSubtitles.where((s) => _subtitleKey(s.path) != subKey),
       sub,
     ];
     await _selectExternal(sub);
