@@ -45,7 +45,7 @@ if ! sha_ok "$ARCHIVE_SHA" "$ARCHIVE"; then
 fi
 
 SEVENZ=""
-for candidate in "${SEVENZ:-}" 7z 7zr 7za \
+for candidate in ${SEVENZ:-} 7z 7zr 7za \
   "/c/Program Files/7-Zip/7z.exe" "/c/Program Files (x86)/7-Zip/7z.exe"; do
   [ -n "$candidate" ] || continue
   if command -v "$candidate" >/dev/null 2>&1 || [ -x "$candidate" ]; then
@@ -53,14 +53,18 @@ for candidate in "${SEVENZ:-}" 7z 7zr 7za \
     break
   fi
 done
-if [ -z "$SEVENZ" ]; then
-  echo "fetch-libmpv: 7z/7zr is required to extract libmpv" >&2
-  exit 1
-fi
 
 tmp="$(mktemp -d "$CACHE_DIR/.libmpv-XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-"$SEVENZ" x -y -o"$tmp" "$ARCHIVE" libmpv-2.dll >/dev/null
+if [ -n "$SEVENZ" ]; then
+  "$SEVENZ" x -y -o"$tmp" "$ARCHIVE" libmpv-2.dll >/dev/null
+elif [ -x /c/Windows/System32/tar.exe ]; then
+  # Windows 10+ bsdtar extracts 7z archives.
+  /c/Windows/System32/tar.exe -xf "$ARCHIVE" -C "$tmp" libmpv-2.dll
+else
+  echo "fetch-libmpv: 7z/7zr or Windows tar is required to extract libmpv" >&2
+  exit 1
+fi
 sha_ok "$DLL_SHA" "$tmp/libmpv-2.dll" || {
   echo "fetch-libmpv: libmpv-2.dll SHA-256 mismatch" >&2
   exit 1
