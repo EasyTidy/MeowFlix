@@ -34,12 +34,14 @@ type builtinSession struct {
 	syncState *progressSyncState
 
 	mu        sync.Mutex
+	saveMu    sync.Mutex
 	position  float64
 	duration  float64
 	paused    bool
 	lastSave  time.Time
 	published bool
 	finished  bool
+	received  bool // at least one progress tick arrived
 }
 
 // localItemPrep is the renderer-independent half of starting local playback,
@@ -160,6 +162,18 @@ func (d *Daemon) builtinNowPlaying() *playback.NowPlaying {
 	return np
 }
 
+// keepDuration preserves the stored duration when a tick or stop has none
+// (the player may not have reported it yet).
+func (d *Daemon) keepDuration(st *scrape.Store, target *scrape.Item, dur float64) float64 {
+	if dur > 0 || st == nil || target == nil {
+		return dur
+	}
+	if _, old, ok := st.Progress(target.ID); ok && old > 0 {
+		return old
+	}
+	return dur
+}
+
 // CreatePlaybackSession implements ui.Backend: start a built-in session for
 // a local-library item, replacing any current local or cast playback.
 func (d *Daemon) CreatePlaybackSession(req ui.PlaybackSessionRequest) (*ui.PlaybackSession, error) {
@@ -252,6 +266,7 @@ func (d *Daemon) ReportPlaybackProgress(id string, req ui.PlaybackProgressReques
 	if dur > 0 {
 		sess.duration = dur
 	}
+	sess.received = true
 	sess.paused = req.Paused || req.State == "paused"
 	curDur := sess.duration
 	tracker, scrobble, presence := sess.tracker, sess.scrobble, sess.presence
@@ -279,15 +294,27 @@ func (d *Daemon) ReportPlaybackProgress(id string, req ui.PlaybackProgressReques
 	needSave := sess.lastSave.IsZero() || now.Sub(sess.lastSave) >= 3*time.Second || (curDur > 0 && pos >= curDur-1)
 	sess.mu.Unlock()
 	if needSave {
-		if d.saveLocalProgress(st, target, pos, curDur, syncState, false, now) {
-			sess.mu.Lock()
-			sess.lastSave = now
-			first := !sess.published
-			sess.published = true
+		saveDur := d.keepDuration(st, target, curDur)
+		sess.saveMu.Lock()
+		sess.mu.Lock()
+		if sess.finished {
 			sess.mu.Unlock()
-			if first {
-				d.publishLibrary(target.ID)
-			}
+			sess.saveMu.Unlock()
+			return res, nil
+		}
+		sess.mu.Unlock()
+		saved := d.saveLocalProgress(st, target, pos, saveDur, syncState, false, now)
+		first := false
+		sess.mu.Lock()
+		if saved {
+			sess.lastSave = now
+			first = !sess.published
+			sess.published = true
+		}
+		sess.mu.Unlock()
+		sess.saveMu.Unlock()
+		if saved && first {
+			d.publishLibrary(target.ID)
 		}
 		d.publishNowPlaying()
 	}
@@ -334,6 +361,7 @@ func (d *Daemon) finishBuiltinSession(sess *builtinSession, pos, dur float64) {
 		return
 	}
 	sess.finished = true
+	hasProgress := pos > 0 || dur > 0 || sess.received
 	if pos > 0 || dur > 0 {
 		if pos < 0 {
 			pos = 0
@@ -350,12 +378,18 @@ func (d *Daemon) finishBuiltinSession(sess *builtinSession, pos, dur float64) {
 	scrobble, presence := sess.scrobble, sess.presence
 	sess.mu.Unlock()
 
-	if st != nil && target != nil && (pos > 0 || dur > 0) {
-		if d.saveLocalProgress(st, target, pos, dur, syncState, true, time.Now()) {
+	// Serialize the final save with any in-flight progress tick. A tick that
+	// already passed its finished check finishes first; the final save then
+	// overwrites it with the settled position.
+	sess.saveMu.Lock()
+	saveDur := d.keepDuration(st, target, dur)
+	if hasProgress && st != nil && target != nil {
+		if d.saveLocalProgress(st, target, pos, saveDur, syncState, true, time.Now()) {
 			published = true
 		}
 	}
-	if published && target != nil {
+	sess.saveMu.Unlock()
+	if published && target != nil && hasProgress {
 		d.publishLibrary(target.ID)
 	}
 	if scrobble != nil {

@@ -137,6 +137,18 @@ void main() {
     expect(_bodies.last['from_start'], isTrue);
   });
 
+  test('a host callback error does not fall back to the external player',
+      () async {
+    await expectLater(
+      _source(
+        builtinEnabled: () => true,
+        onBuiltin: (_) => throw StateError('navigation failed'),
+      ).play('7'),
+      throwsStateError,
+    );
+    expect(_calls, ['POST /api/playback/sessions']);
+  });
+
   test('PlaybackProgressResult parses a skip action', () {
     final r = PlaybackProgressResult.fromJson(const {
       'skip': {'kind': 'intro', 'seek_to': 90.0, 'notify': '已跳过片头'},

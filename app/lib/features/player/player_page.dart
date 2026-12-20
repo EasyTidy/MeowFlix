@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../core/player/playback_api.dart';
 import '../../core/player/player_session_provider.dart';
 import '../../core/providers.dart';
+import '../../core/window/window_shell_impl.dart';
 import 'builtin_player_controller.dart';
 import 'player_engine.dart';
 
@@ -45,6 +46,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           api: PlaybackApi(ref.read(apiClientProvider)),
           session: session,
         );
+        WindowManagerShell.instance.setBeforeClose(
+          () async => _controller?.close(),
+        );
       }
     }
     _controller?.addListener(_onControllerChanged);
@@ -69,6 +73,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   Future<void> _leave() async {
     if (_leaving) return;
     _leaving = true;
+    if (_fullscreen) await _toggleFullscreen();
     final c = _controller;
     await c?.close();
     if (!mounted) return;
@@ -128,7 +133,16 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   void dispose() {
     _controller?.removeListener(_onControllerChanged);
     if (_ownsController) {
+      WindowManagerShell.instance.setBeforeClose(null);
       unawaited(_controller?.close());
+    }
+    if (_fullscreen) {
+      _fullscreen = false;
+      try {
+        WindowManager.instance.getCurrent()?.isFullScreen = false;
+      } on Object {
+        // No native window (tests); nothing to restore.
+      }
     }
     _controller?.dispose();
     _focus.dispose();

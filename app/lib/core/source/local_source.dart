@@ -219,8 +219,9 @@ class LocalSource implements MediaSource {
   }) async {
     final itemID = _requireId(id);
     if (builtinEnabled?.call() == true && onBuiltinSession != null) {
+      PlaybackSession? session;
       try {
-        final session = await PlaybackApi(_client).create(
+        session = await PlaybackApi(_client).create(
           itemId: itemID,
           fromStart: fromStart,
           fromHere: fromHere,
@@ -230,11 +231,14 @@ class LocalSource implements MediaSource {
           path: path,
           audio: audio,
         );
-        onBuiltinSession!(session);
-        return;
       } on Object {
         // Fall back to the external player: playback still starts even when
         // the embedded session cannot be created.
+        session = null;
+      }
+      if (session != null) {
+        onBuiltinSession!(session);
+        return;
       }
     }
     await _playExternal(

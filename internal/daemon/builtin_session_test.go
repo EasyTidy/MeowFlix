@@ -208,3 +208,134 @@ func TestStatusIncludesPlayerDefault(t *testing.T) {
 		t.Fatalf("player_default = %q, want builtin", got)
 	}
 }
+
+func TestBuiltinStopBeforeAnyProgressKeepsStoredDuration(t *testing.T) {
+	d, st, ids := newBuiltinTestDaemon(t)
+	if err := st.SetProgress(ids["m:1"], 42, 100); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.Position != 42 {
+		t.Fatalf("resume position = %v, want 42", sess.Position)
+	}
+	// Opening fails before any tick: stop(0,0) must not rewrite play_history.
+	if err := d.StopPlaybackSession(sess.ID, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	pos, dur, ok := st.Progress(ids["m:1"])
+	if !ok || pos != 42 || dur != 100 {
+		t.Fatalf("progress after early stop = %v/%v ok=%v, want 42/100", pos, dur, ok)
+	}
+}
+
+func TestBuiltinStopBelowThresholdDoesNotMarkWatched(t *testing.T) {
+	d, st, ids := newBuiltinTestDaemon(t)
+	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ReportPlaybackProgress(sess.ID, ui.PlaybackProgressRequest{Position: 30, Duration: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.StopPlaybackSession(sess.ID, 40, 100); err != nil {
+		t.Fatal(err)
+	}
+	info, err := st.ProgressBatch([]int64{ids["m:1"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := info[ids["m:1"]]
+	if w.Watched {
+		t.Fatalf("stop at 40%% marked watched: %+v", w)
+	}
+	if w.Position != 40 || w.Duration != 100 {
+		t.Fatalf("final progress = %v/%v, want 40/100", w.Position, w.Duration)
+	}
+}
+
+func TestBuiltinProgressTickWithoutDurationKeepsStoredDuration(t *testing.T) {
+	d, st, ids := newBuiltinTestDaemon(t)
+	if err := st.SetProgress(ids["m:1"], 10, 200); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"], FromStart: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ReportPlaybackProgress(sess.ID, ui.PlaybackProgressRequest{Position: 20}); err != nil {
+		t.Fatal(err)
+	}
+	pos, dur, ok := st.Progress(ids["m:1"])
+	if !ok || pos != 20 || dur != 200 {
+		t.Fatalf("progress after duration-less tick = %v/%v ok=%v, want 20/200", pos, dur, ok)
+	}
+}
+
+func TestBuiltinSkipOnlyFiresOnce(t *testing.T) {
+	d, st, ids := newBuiltinTestDaemon(t)
+	all, _, err := st.ListItems(scrape.Query{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var movie *scrape.Item
+	for i := range all {
+		if all[i].ID == ids["m:1"] {
+			movie = &all[i]
+			break
+		}
+	}
+	start, end := 10.0, 90.0
+	if err := st.SaveSkipMarker(scrape.SkipMarkerRow{
+		TargetKey: localSkipTarget(movie).Key, Source: "manual",
+		IntroStart: &start, IntroEnd: &end,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := d.ReportPlaybackProgress(sess.ID, ui.PlaybackProgressRequest{Position: 12, Duration: 100})
+	if err != nil || res.Skip == nil || res.Skip.Kind != "intro" {
+		t.Fatalf("first skip = %+v err=%v", res.Skip, err)
+	}
+	res, err = d.ReportPlaybackProgress(sess.ID, ui.PlaybackProgressRequest{Position: 13, Duration: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Skip != nil {
+		t.Fatalf("skip fired again: %+v", res.Skip)
+	}
+}
+
+func TestBuiltinProgressAndStopConcurrent(t *testing.T) {
+	d, st, ids := newBuiltinTestDaemon(t)
+	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 60; i++ {
+			_, _ = d.ReportPlaybackProgress(sess.ID, ui.PlaybackProgressRequest{Position: float64(i), Duration: 100})
+		}
+	}()
+	if err := d.StopPlaybackSession(sess.ID, 96, 100); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if _, err := d.ReportPlaybackProgress(sess.ID, ui.PlaybackProgressRequest{Position: 1, Duration: 100}); !errors.Is(err, ui.ErrPlaybackSessionStale) {
+		t.Fatalf("progress after stop err = %v, want stale", err)
+	}
+	info, err := st.ProgressBatch([]int64{ids["m:1"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info[ids["m:1"]].Watched {
+		t.Fatalf("stop at 96%% did not mark watched: %+v", info)
+	}
+}

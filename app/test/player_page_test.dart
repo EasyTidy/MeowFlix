@@ -20,6 +20,8 @@ class FakePlayerEngine implements PlayerEngine {
   final _error = StreamController<String>.broadcast();
 
   bool openFails = false;
+  bool emitErrorOnOpen = false;
+  Completer<void>? openGate;
   String? openedPath;
   double? openedStart;
   Duration? seeked;
@@ -32,6 +34,7 @@ class FakePlayerEngine implements PlayerEngine {
   void emitDuration(Duration d) => _duration.add(d);
   void emitPlaying(bool p) => _playing.add(p);
   void emitCompleted() => _completed.add(null);
+  void emitError(String message) => _error.add(message);
 
   @override
   Stream<Duration> get positionStream => _position.stream;
@@ -50,8 +53,10 @@ class FakePlayerEngine implements PlayerEngine {
   @override
   Future<void> open(String path, {double start = 0}) async {
     if (openFails) throw Exception('cannot open media');
+    if (openGate != null) await openGate!.future;
     openedPath = path;
     openedStart = start;
+    if (emitErrorOnOpen) _error.add('cannot decode');
   }
 
   @override
@@ -112,13 +117,15 @@ const _session = PlaybackSession(
 
 BuiltinPlayerController _controller(
   FakePlayerEngine engine,
-  FakePlaybackClient api,
-) =>
+  FakePlaybackClient api, {
+  Duration openTimeout = const Duration(seconds: 15),
+}) =>
     BuiltinPlayerController(
       engine: engine,
       api: api,
       session: _session,
       tick: const Duration(milliseconds: 10),
+      openTimeout: openTimeout,
     );
 
 
@@ -206,6 +213,39 @@ void main() {
     expect(api.stopCalls, 1);
   });
 
+  test('an engine error during open is reported and settles the session',
+      () async {
+    final engine = FakePlayerEngine()..emitErrorOnOpen = true;
+    final api = FakePlaybackClient();
+    final c = _controller(engine, api);
+    await c.start();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(c.error, contains('cannot decode'));
+    expect(api.stopCalls, 1);
+    expect(engine.disposeCalls, 1);
+    expect(c.closed, isTrue);
+    await c.close();
+    expect(api.stopCalls, 1);
+  });
+
+  test('an open that never completes times out and settles the session',
+      () async {
+    final engine = FakePlayerEngine()..openGate = Completer<void>();
+    final api = FakePlaybackClient();
+    final c = _controller(
+      engine,
+      api,
+      openTimeout: const Duration(milliseconds: 10),
+    );
+    unawaited(c.start());
+    await Future<void>.delayed(const Duration(milliseconds: 35));
+    expect(c.error, contains('timed out'));
+    expect(c.loading, isFalse);
+    expect(api.stopCalls, 1);
+    expect(engine.disposeCalls, 1);
+    engine.openGate!.complete();
+  });
+
   testWidgets('player page renders the video and the title', (tester) async {
     final engine = FakePlayerEngine();
     final api = FakePlaybackClient();
@@ -224,6 +264,7 @@ void main() {
     final bad = _controller(failing, failingApi);
     await tester.pumpWidget(_app(PlayerPage(controller: bad)));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
     await tester.pump();
     expect(find.textContaining('cannot open media'), findsOneWidget);
     expect(failingApi.stopCalls, 1);

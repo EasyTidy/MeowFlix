@@ -14,12 +14,14 @@ class BuiltinPlayerController extends ChangeNotifier {
     required this.api,
     required this.session,
     this.tick = const Duration(seconds: 1),
+    this.openTimeout = const Duration(seconds: 15),
   });
 
   final PlayerEngine engine;
   final PlaybackSessionClient api;
   final PlaybackSession session;
   final Duration tick;
+  final Duration openTimeout;
 
   Duration position = Duration.zero;
   Duration duration = Duration.zero;
@@ -35,8 +37,10 @@ class BuiltinPlayerController extends ChangeNotifier {
   bool _disposed = false;
   bool _closed = false;
   bool _ending = false;
+  bool _reporting = false;
   double _preMuteVolume = 100;
   Timer? _ticker;
+  Timer? _openTimer;
   Timer? _osdTimer;
   Timer? _noticeTimer;
   StreamSubscription<Duration>? _posSub;
@@ -55,8 +59,20 @@ class BuiltinPlayerController extends ChangeNotifier {
     _started = true;
     loading = true;
     _notify();
+    // media_kit reports open failures asynchronously on the error stream, so
+    // subscribe before opening; otherwise the error can arrive while unbound
+    // and be dropped by the broadcast stream.
+    _bind();
+    _openTimer = Timer(openTimeout, () {
+      if (_closed || !loading) return;
+      error = 'Open timed out';
+      loading = false;
+      _notify();
+      unawaited(_finish());
+    });
     try {
       await engine.open(session.mediaUrl, start: session.position);
+      _openTimer?.cancel();
       if (_closed) return;
       if (session.position > 0) {
         position = Duration(milliseconds: (session.position * 1000).round());
@@ -64,12 +80,13 @@ class BuiltinPlayerController extends ChangeNotifier {
       if (session.duration > 0) {
         duration = Duration(milliseconds: (session.duration * 1000).round());
       }
-      _bind();
       _ticker = Timer.periodic(tick, (_) => _report());
       loading = false;
       _showOsdThenHide();
       _notify();
     } on Object catch (e) {
+      _openTimer?.cancel();
+      if (_closed) return;
       error = '$e';
       loading = false;
       _notify();
@@ -101,7 +118,8 @@ class BuiltinPlayerController extends ChangeNotifier {
   }
 
   Future<void> _report() async {
-    if (_closed || _ending) return;
+    if (_closed || _ending || _reporting) return;
+    _reporting = true;
     try {
       final result = await api.progress(
         session.id,
@@ -115,6 +133,8 @@ class BuiltinPlayerController extends ChangeNotifier {
       if (skip.notify.isNotEmpty) _showNotice(skip.notify);
     } on Object {
       // Progress ticks are best-effort; the next tick retries.
+    } finally {
+      _reporting = false;
     }
   }
 
@@ -141,12 +161,16 @@ class BuiltinPlayerController extends ChangeNotifier {
     if (_closed) return;
     _closed = true;
     _ticker?.cancel();
+    _openTimer?.cancel();
     _osdTimer?.cancel();
-    await _posSub?.cancel();
-    await _durSub?.cancel();
-    await _playingSub?.cancel();
-    await _completedSub?.cancel();
-    await _errorSub?.cancel();
+    // Do not await subscription teardown: cancelling a broadcast
+    // subscription can complete on a later turn, and the daemon stop below
+    // must go out promptly.
+    unawaited(_posSub?.cancel() ?? Future<void>.value());
+    unawaited(_durSub?.cancel() ?? Future<void>.value());
+    unawaited(_playingSub?.cancel() ?? Future<void>.value());
+    unawaited(_completedSub?.cancel() ?? Future<void>.value());
+    unawaited(_errorSub?.cancel() ?? Future<void>.value());
     try {
       await api.stop(
         session.id,
@@ -244,6 +268,7 @@ class BuiltinPlayerController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _ticker?.cancel();
+    _openTimer?.cancel();
     _osdTimer?.cancel();
     _noticeTimer?.cancel();
     _posSub?.cancel();
