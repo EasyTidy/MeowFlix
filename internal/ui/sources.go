@@ -15,6 +15,9 @@ func (h *handler) sourceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/local/sources/{id}", h.sourceSave)
 	mux.HandleFunc("DELETE /api/local/sources/{id}", h.sourceDelete)
 	mux.HandleFunc("POST /api/local/sources/test", h.sourceTest)
+	mux.HandleFunc("GET /api/local/sources/{id}/browse", h.sourceBrowse)
+	mux.HandleFunc("POST /api/local/sources/{id}/test", h.sourceTestStored)
+	mux.HandleFunc("POST /api/local/sources/{id}/stream-token", h.sourceStreamToken)
 	mux.HandleFunc("GET /api/stream/{token}", h.sourceStream)
 }
 
@@ -90,4 +93,54 @@ func (h *handler) sourceTest(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) sourceStream(w http.ResponseWriter, r *http.Request) {
 	h.b.ServeSourceStream(w, r, r.PathValue("token"))
+}
+
+func (h *handler) sourceBrowse(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	path := r.URL.Query().Get("path")
+	entries, err := h.b.BrowseMediaSource(r.Context(), id, path)
+	if err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": nonNil(entries)})
+}
+
+func (h *handler) sourceTestStored(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	if err := h.b.TestMediaSourceByID(r.Context(), id); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *handler) sourceStreamToken(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	var req struct {
+		Path       string `json:"path"`
+		TTLSeconds int    `json:"ttl_seconds"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("path is required"))
+		return
+	}
+	token, err := h.b.SourceStreamToken(id, req.Path, req.TTLSeconds)
+	if err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": token, "url": "/api/stream/" + token})
 }

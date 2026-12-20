@@ -22,6 +22,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/source"
 )
 
 type fakeBackend struct {
@@ -231,6 +232,13 @@ func (f *fakeBackend) SaveMediaSource(row scrape.MediaSourceRow) (int64, error) 
 func (f *fakeBackend) DeleteMediaSource(int64) error { return nil }
 func (f *fakeBackend) TestMediaSource(context.Context, scrape.MediaSourceRow) error {
 	return nil
+}
+func (f *fakeBackend) TestMediaSourceByID(context.Context, int64) error { return nil }
+func (f *fakeBackend) BrowseMediaSource(context.Context, int64, string) ([]source.Entry, error) {
+	return []source.Entry{{Path: "/Movies", Name: "Movies", IsDir: true}}, nil
+}
+func (f *fakeBackend) SourceStreamToken(int64, string, int) (string, error) {
+	return "abc.def", nil
 }
 func (f *fakeBackend) ServeSourceStream(w http.ResponseWriter, r *http.Request, token string) {
 	w.WriteHeader(http.StatusOK)

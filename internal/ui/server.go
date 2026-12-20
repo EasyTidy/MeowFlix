@@ -40,6 +40,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/source"
 )
 
 //go:embed web
@@ -224,6 +225,9 @@ type Backend interface {
 	SaveMediaSource(row scrape.MediaSourceRow) (int64, error)
 	DeleteMediaSource(id int64) error
 	TestMediaSource(ctx context.Context, row scrape.MediaSourceRow) error
+	TestMediaSourceByID(ctx context.Context, id int64) error
+	BrowseMediaSource(ctx context.Context, id int64, path string) ([]source.Entry, error)
+	SourceStreamToken(id int64, path string, ttlSeconds int) (string, error)
 	ServeSourceStream(w http.ResponseWriter, r *http.Request, token string)
 	// LogTail returns the last lines of the daemon log file. It fails when
 	// logging goes to the console (no log.file configured).

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
@@ -67,6 +68,51 @@ func (d *Daemon) TestMediaSource(ctx context.Context, row scrape.MediaSourceRow)
 		return err
 	}
 	return src.Test(ctx)
+}
+
+func (d *Daemon) sourceByID(id int64) (source.Source, error) {
+	st := d.local.Load()
+	if st == nil {
+		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	row, err := st.MediaSource(id)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, fmt.Errorf("source %d not found", id)
+	}
+	return sourceFromRow(*row)
+}
+
+func (d *Daemon) TestMediaSourceByID(ctx context.Context, id int64) error {
+	src, err := d.sourceByID(id)
+	if err != nil {
+		return err
+	}
+	return src.Test(ctx)
+}
+
+func (d *Daemon) BrowseMediaSource(ctx context.Context, id int64, path string) ([]source.Entry, error) {
+	src, err := d.sourceByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if path == "" {
+		path = "/"
+	}
+	return src.ReadDir(ctx, path)
+}
+
+func (d *Daemon) SourceStreamToken(id int64, path string, ttlSeconds int) (string, error) {
+	if _, err := d.sourceByID(id); err != nil {
+		return "", err
+	}
+	ttl := time.Duration(ttlSeconds) * time.Second
+	if ttl <= 0 {
+		ttl = 2 * time.Hour
+	}
+	return daemonSourceBridge.Sign(id, path, ttl)
 }
 
 func (d *Daemon) ServeSourceStream(w http.ResponseWriter, r *http.Request, token string) {
