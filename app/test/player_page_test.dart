@@ -19,6 +19,7 @@ class FakePlayerEngine implements PlayerEngine {
   final _completed = StreamController<void>.broadcast();
   final _error = StreamController<String>.broadcast();
   final _audio = StreamController<List<PlaybackAudioTrack>>.broadcast();
+  final _subtitle = StreamController<List<PlaybackSubtitleTrack>>.broadcast();
 
   bool openFails = false;
   bool emitErrorOnOpen = false;
@@ -38,6 +39,12 @@ class FakePlayerEngine implements PlayerEngine {
   void emitError(String message) => _error.add(message);
   void emitAudioTracks(List<PlaybackAudioTrack> tracks) => _audio.add(tracks);
   int? selectedAudio;
+  String? selectedSubtitle;
+  String? externalSubtitle;
+  bool subtitleDisabled = false;
+  double? subtitleDelay;
+  SubtitleStyle? appliedSubtitleStyle;
+  void emitSubtitleTracks(List<PlaybackSubtitleTrack> tracks) => _subtitle.add(tracks);
 
   @override
   Stream<Duration> get positionStream => _position.stream;
@@ -51,6 +58,8 @@ class FakePlayerEngine implements PlayerEngine {
   Stream<String> get errorStream => _error.stream;
   @override
   Stream<List<PlaybackAudioTrack>> get audioTracksStream => _audio.stream;
+  @override
+  Stream<List<PlaybackSubtitleTrack>> get subtitleTracksStream => _subtitle.stream;
 
   @override
   Widget buildVideo() => const SizedBox(key: Key('fake-video'));
@@ -74,6 +83,20 @@ class FakePlayerEngine implements PlayerEngine {
   Future<void> setVolume(double v) async => volume = v;
   @override
   Future<void> selectAudioTrack(int id) async => selectedAudio = id;
+  @override
+  Future<void> selectSubtitleTrack(String id) async => selectedSubtitle = id;
+  @override
+  Future<void> selectExternalSubtitle(String path,
+      {String title = '', String language = ''}) async {
+    externalSubtitle = path;
+  }
+  @override
+  Future<void> disableSubtitle() async => subtitleDisabled = true;
+  @override
+  Future<void> setSubtitleDelay(double seconds) async => subtitleDelay = seconds;
+  @override
+  Future<void> applySubtitleStyle(SubtitleStyle style) async =>
+      appliedSubtitleStyle = style;
   @override
   Future<void> dispose() async {
     disposeCalls++;
@@ -125,6 +148,43 @@ class FakePlaybackClient implements PlaybackSessionClient {
   final advanceCalls = <Map<String, Object>>[];
   PlaybackSession? nextSession;
   PlaybackSkipAction? skipResult;
+  int subtitlePrefCalls = 0;
+  final savedSubtitlePrefs = <Map<String, Object>>[];
+  final savedSeriesPrefs = <Map<String, Object>>[];
+
+  @override
+  Future<SubtitlePref?> subtitlePref(int itemId) async {
+    subtitlePrefCalls++;
+    return null;
+  }
+
+  @override
+  Future<void> saveSubtitlePref(int itemId,
+      {required String kind,
+      required String key,
+      required int delayMs,
+      required String styleJson}) async {
+    savedSubtitlePrefs.add({
+      'item': itemId,
+      'kind': kind,
+      'key': key,
+      'delayMs': delayMs,
+      'style': styleJson,
+    });
+  }
+
+  @override
+  Future<SeriesSubtitlePref?> seriesSubtitlePref(String seriesKey) async => null;
+
+  @override
+  Future<void> saveSeriesSubtitlePref(String seriesKey,
+      {required String language, required bool preferAss}) async {
+    savedSeriesPrefs.add({
+      'series': seriesKey,
+      'language': language,
+      'preferAss': preferAss,
+    });
+  }
 }
 
 const _session = PlaybackSession(
@@ -155,6 +215,23 @@ BuiltinPlayerController _controller(
     );
 
 
+
+const _subtitleSession = PlaybackSession(
+  id: 's1',
+  itemId: 7,
+  title: '测试电影',
+  mediaUrl: '/m.mkv',
+  position: 0,
+  duration: 0,
+  paused: false,
+  player: 'builtin',
+  queueLen: 1,
+  queueIndex: 0,
+  seriesKey: 's:1',
+  externalSubtitles: [
+    ExternalSubtitle(path: '/dir/Movie.zh.srt', cachePath: '/cache/utf8.srt', language: 'zh'),
+  ],
+);
 
 const _queueSession = PlaybackSession(
   id: 's1',
@@ -303,6 +380,48 @@ void main() {
     expect(api.stopCalls, 1);
     expect(engine.disposeCalls, 1);
     engine.openGate!.complete();
+  });
+
+  test('subtitle track selection, delay and style update engine and prefs',
+      () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient();
+    final c = _controller(engine, api);
+    await c.start();
+    engine.emitSubtitleTracks(const [
+      PlaybackSubtitleTrack(id: '3', title: 'English', language: 'en', codec: 'subrip', selected: true),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await c.selectInternalSubtitle('3');
+    expect(engine.selectedSubtitle, '3');
+    expect(api.savedSubtitlePrefs.last['kind'], 'inner');
+    await c.setSubtitleDelay(0.5);
+    expect(engine.subtitleDelay, 0.5);
+    expect(api.savedSubtitlePrefs.last['delayMs'], 500);
+    await c.applySubtitleStyle(const SubtitleStyle(fontSize: 70, outline: 3));
+    expect(engine.appliedSubtitleStyle?.fontSize, 70);
+    await c.disableSubtitles();
+    expect(engine.subtitleDisabled, isTrue);
+    expect(api.savedSubtitlePrefs.last['kind'], 'off');
+    await c.close();
+  });
+
+  test('external subtitle selection uses the cached path', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient();
+    final c = _controller(engine, api, session: _subtitleSession);
+    await c.start();
+    expect(api.savedSubtitlePrefs, isEmpty);
+    await c.selectExternalSubtitle(const ExternalSubtitle(
+      path: '/dir/Movie.zh.srt',
+      cachePath: '/cache/utf8.srt',
+      language: 'zh',
+    ));
+    expect(engine.externalSubtitle, '/cache/utf8.srt');
+    expect(api.savedSubtitlePrefs.last['kind'], 'external');
+    expect(api.savedSubtitlePrefs.last['key'], '/dir/Movie.zh.srt');
+    expect(api.savedSeriesPrefs.last['language'], 'zh');
+    await c.close();
   });
 
   testWidgets('player page renders the video and the title', (tester) async {

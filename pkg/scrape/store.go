@@ -19,7 +19,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 17
+const schemaVersion = 18
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -155,6 +155,20 @@ CREATE TABLE IF NOT EXISTS skip_markers (
 CREATE TABLE IF NOT EXISTS item_user_ratings (
 	item_id    INTEGER PRIMARY KEY,
 	rating     INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS item_subtitle_prefs (
+	item_id    INTEGER PRIMARY KEY,
+	track_kind TEXT NOT NULL,
+	track_key  TEXT NOT NULL,
+	delay_ms   INTEGER NOT NULL DEFAULT 0,
+	style_json TEXT NOT NULL DEFAULT '{}',
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS series_subtitle_prefs (
+	series_key TEXT PRIMARY KEY,
+	language   TEXT NOT NULL DEFAULT '',
+	prefer_ass INTEGER NOT NULL DEFAULT 0,
 	updated_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS trakt_sync_meta (

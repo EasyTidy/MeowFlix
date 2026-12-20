@@ -107,6 +107,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       await c.seekBy(HardwareKeyboard.instance.isShiftPressed ? 1 : 5);
     } else if (key == LogicalKeyboardKey.keyA) {
       _showAudioSheet();
+    } else if (key == LogicalKeyboardKey.keyS) {
+      _showSubtitleSheet();
     } else if (key.keyLabel.length == 1 &&
         '123456789'.contains(key.keyLabel)) {
       final n = int.parse(key.keyLabel);
@@ -217,6 +219,241 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   ),
               ],
             ),
+    );
+  }
+
+  void _showSubtitleSheet() {
+    final c = _controller;
+    if (c == null) return;
+    final i18n = ref.read(i18nProvider);
+    SubtitleStyle copyStyle({
+      double? fontSize,
+      double? outline,
+      String? color,
+      String? position,
+      bool? assOriginal,
+    }) =>
+        SubtitleStyle(
+          fontSize: fontSize ?? c.subtitleStyle.fontSize,
+          outline: outline ?? c.subtitleStyle.outline,
+          color: color ?? c.subtitleStyle.color,
+          position: position ?? c.subtitleStyle.position,
+          assOriginal: assOriginal ?? c.subtitleStyle.assOriginal,
+        );
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF161616),
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheet) {
+          final tracks = c.subtitleTracks;
+          final ext = c.session.externalSubtitles;
+          final activeExt = c.activeExternalSubtitle;
+          final activeInner = c.activeInternalSubtitle;
+          Widget check(bool on) => Icon(
+                on ? Icons.check_circle : Icons.radio_button_unchecked,
+                color: Colors.white,
+              );
+          return SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+                  child: Text(
+                    i18n.t('player.subtitles'),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                ListTile(
+                  leading: check(activeExt == null && activeInner == null),
+                  title: Text(i18n.t('player.subtitleOff'),
+                      style: const TextStyle(color: Colors.white)),
+                  onTap: () async {
+                    await c.disableSubtitles();
+                    setSheet(() {});
+                  },
+                ),
+                for (final t in tracks)
+                  ListTile(
+                    leading: check(activeInner == t.id),
+                    title: Text(
+                      t.title.isNotEmpty
+                          ? t.title
+                          : (t.language.isNotEmpty
+                              ? t.language
+                              : i18n.t('player.subtitleTrack')),
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    subtitle: Text(
+                      [t.language, t.codec].where((v) => v.isNotEmpty).join(' · '),
+                      style: const TextStyle(color: Colors.white54),
+                    ),
+                    onTap: () async {
+                      await c.selectInternalSubtitle(t.id);
+                      setSheet(() {});
+                    },
+                  ),
+                for (final sub in ext)
+                  ListTile(
+                    leading: check(activeExt == sub.path),
+                    title: Text(
+                      '${i18n.t('player.subtitleExternal')} · '
+                      '${sub.title.isNotEmpty ? sub.title : (sub.language.isNotEmpty ? sub.language : sub.path.split(RegExp(r'[\\/]')).last)}',
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    subtitle: Text(
+                      [
+                        if (sub.language.isNotEmpty) sub.language,
+                        if (sub.forced) 'forced',
+                      ].join(' · '),
+                      style: const TextStyle(color: Colors.white54),
+                    ),
+                    onTap: () async {
+                      await c.selectExternalSubtitle(sub);
+                      setSheet(() {});
+                    },
+                  ),
+                const Divider(color: Colors.white24),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      Text(i18n.t('player.subtitleDelay'),
+                          style: const TextStyle(color: Colors.white70)),
+                      const Spacer(),
+                      for (final delta in const [-0.5, -0.1, 0.0, 0.1, 0.5])
+                        TextButton(
+                          onPressed: () async {
+                            final next = delta == 0
+                                ? 0.0
+                                : c.subtitleDelay + delta;
+                            await c.setSubtitleDelay(next);
+                            setSheet(() {});
+                          },
+                          child: Text(
+                            delta == 0
+                                ? '0'
+                                : '${delta > 0 ? '+' : ''}${delta.toStringAsFixed(1)}s',
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    '${i18n.t('player.subtitleDelay')}: ${c.subtitleDelay.toStringAsFixed(1)}s',
+                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                  ),
+                ),
+                ListTile(
+                  title: Text(i18n.t('player.subtitleStyle'),
+                      style: const TextStyle(color: Colors.white70)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 80,
+                        child: Text(i18n.t('player.fontSize'),
+                            style: const TextStyle(color: Colors.white70)),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: c.subtitleStyle.fontSize.clamp(30, 90),
+                          min: 30,
+                          max: 90,
+                          divisions: 60,
+                          onChanged: (v) async {
+                            await c.applySubtitleStyle(copyStyle(fontSize: v));
+                            setSheet(() {});
+                          },
+                        ),
+                      ),
+                      Text('${c.subtitleStyle.fontSize.round()}',
+                          style: const TextStyle(color: Colors.white54)),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 80,
+                        child: Text(i18n.t('player.outline'),
+                            style: const TextStyle(color: Colors.white70)),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: c.subtitleStyle.outline.clamp(0, 5),
+                          min: 0,
+                          max: 5,
+                          divisions: 10,
+                          onChanged: (v) async {
+                            await c.applySubtitleStyle(copyStyle(outline: v));
+                            setSheet(() {});
+                          },
+                        ),
+                      ),
+                      Text(c.subtitleStyle.outline.toStringAsFixed(1),
+                          style: const TextStyle(color: Colors.white54)),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      Text(i18n.t('player.subtitleColor'),
+                          style: const TextStyle(color: Colors.white70)),
+                      const SizedBox(width: 16),
+                      for (final color in const ['#FFFFFFFF', '#FFFFFF00', '#FF00FFFF'])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            selected: c.subtitleStyle.color == color,
+                            onSelected: (_) async {
+                              await c.applySubtitleStyle(copyStyle(color: color));
+                              setSheet(() {});
+                            },
+                            label: Text(color.substring(2, 8)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                SwitchListTile(
+                  title: Text(i18n.t('player.subtitleTop'),
+                      style: const TextStyle(color: Colors.white)),
+                  value: c.subtitleStyle.position == 'top',
+                  onChanged: (v) async {
+                    await c.applySubtitleStyle(
+                        copyStyle(position: v ? 'top' : 'bottom'));
+                    setSheet(() {});
+                  },
+                ),
+                SwitchListTile(
+                  title: Text(i18n.t('player.assOriginal'),
+                      style: const TextStyle(color: Colors.white)),
+                  value: c.subtitleStyle.assOriginal,
+                  onChanged: (v) async {
+                    await c.applySubtitleStyle(copyStyle(assOriginal: v));
+                    setSheet(() {});
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -520,6 +757,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                     color: Colors.white,
                                   ),
                                   tooltip: i18n.t('player.audio'),
+                                ),
+                                IconButton(
+                                  onPressed: _showSubtitleSheet,
+                                  icon: const Icon(
+                                    Icons.subtitles,
+                                    color: Colors.white,
+                                  ),
+                                  tooltip: i18n.t('player.subtitles'),
                                 ),
                                 IconButton(
                                   onPressed: c.toggleMute,

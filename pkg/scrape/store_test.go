@@ -1292,8 +1292,8 @@ func TestSchemaV16ToV17MigratesWatched(t *testing.T) {
 	if err := st.DB().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 17 {
-		t.Fatalf("user_version = %d, want 17", version)
+	if version != schemaVersion {
+		t.Fatalf("user_version = %d, want %d", version, schemaVersion)
 	}
 
 	info, err := st.ProgressBatch([]int64{1, 2})
@@ -1342,8 +1342,8 @@ func TestSchemaV17ReopenPreservesSyncedProgress(t *testing.T) {
 		if err := st.DB().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 			t.Fatal(err)
 		}
-		if version != 17 {
-			t.Fatalf("reopen %d: user_version = %d, want 17", reopen, version)
+		if version != schemaVersion {
+			t.Fatalf("reopen %d: user_version = %d, want %d", reopen, version, schemaVersion)
 		}
 		info, err := st.ProgressBatch([]int64{2})
 		if err != nil {
