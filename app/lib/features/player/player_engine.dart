@@ -40,7 +40,7 @@ class PlaybackSubtitleTrack {
 class SubtitleStyle {
   const SubtitleStyle({
     this.fontSize = 55,
-    this.outline = 2.5,
+    this.outline = 3.0,
     this.color = '#FFFFFFFF',
     this.position = 'bottom',
     this.assOriginal = true,
@@ -62,7 +62,7 @@ class SubtitleStyle {
 
   factory SubtitleStyle.fromJson(Map<String, dynamic> json) => SubtitleStyle(
         fontSize: (json['font_size'] as num?)?.toDouble() ?? 55,
-        outline: (json['outline'] as num?)?.toDouble() ?? 2.5,
+        outline: (json['outline'] as num?)?.toDouble() ?? 3.0,
         color: json['color'] as String? ?? '#FFFFFFFF',
         position: json['position'] as String? ?? 'bottom',
         assOriginal: json['ass_original'] as bool? ?? true,
@@ -164,14 +164,29 @@ class MediaKitPlayerEngine implements PlayerEngine {
       );
 
   @override
-  Future<void> open(String path, {double start = 0}) {
+  Future<void> open(String path, {double start = 0}) async {
+    await _applyDefaultSubtitleStyle();
     final media = Media(
       path,
       start: start > 0
           ? Duration(milliseconds: (start * 1000).round())
           : null,
     );
-    return _player.open(media, play: true);
+    await _player.open(media, play: true);
+  }
+
+  /// Default look like the external mpv: white text, black outline, no
+  /// background box, bottom-centered.
+  Future<void> _applyDefaultSubtitleStyle() async {
+    final native = _native;
+    if (native == null) return;
+    await native.setProperty('sub-border-style', 'outline');
+    await native.setProperty('sub-back-color', '#00000000');
+    await native.setProperty('sub-color', '#FFFFFFFF');
+    await native.setProperty('sub-border-color', '#FF000000');
+    await native.setProperty('sub-border-size', '3');
+    await native.setProperty('sub-font-size', '55');
+    await native.setProperty('sub-margin-y', '34');
   }
 
   @override
@@ -221,10 +236,13 @@ class MediaKitPlayerEngine implements PlayerEngine {
   Future<void> applySubtitleStyle(SubtitleStyle style) async {
     final native = _native;
     if (native == null) return;
+    await native.setProperty('sub-border-style', 'outline');
+    await native.setProperty('sub-back-color', '#00000000');
+    await native.setProperty('sub-border-color', '#FF000000');
     await native.setProperty('sub-font-size', style.fontSize.toStringAsFixed(0));
     await native.setProperty('sub-border-size', style.outline.toStringAsFixed(1));
     await native.setProperty('sub-color', style.color);
-    await native.setProperty('sub-margin-y', style.position == 'top' ? '40' : '0');
+    await native.setProperty('sub-margin-y', style.position == 'top' ? '40' : '34');
     await native.setProperty('sub-ass-override', style.assOriginal ? 'scale' : 'force');
   }
 
