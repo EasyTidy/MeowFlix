@@ -183,3 +183,9 @@ func (d *Daemon) ImportExistingSources() (int, error) {
 	}
 	return 1, nil
 }
+
+// DiscoverSources scans the local network for SMB/WebDAV/OpenList advertisers
+// (mDNS) and UPnP media servers (SSDP).
+func (d *Daemon) DiscoverSources(ctx context.Context) ([]source.Discovered, error) {
+	return source.DiscoverLAN(ctx, 2*time.Second), nil
+}

@@ -24,6 +24,64 @@ class SourcesSettingsPage extends ConsumerStatefulWidget {
 
 class _SourcesState extends ConsumerState<SourcesSettingsPage> {
   final Set<int> _testing = {};
+  Map<String, dynamic>? _openList;
+  bool _openListBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshOpenList();
+  }
+
+  Future<void> _refreshOpenList() async {
+    try {
+      final json = await ref
+          .read(apiClientProvider)
+          .get<Map<String, dynamic>>('api/local/sources/managed-openlist');
+      if (mounted) setState(() => _openList = json);
+    } on Object {
+      // Managed OpenList is optional; ignore status failures.
+    }
+  }
+
+  Future<void> _startOpenList(I18n i18n) async {
+    if (_openListBusy) return;
+    setState(() => _openListBusy = true);
+    try {
+      final json = await ref
+          .read(apiClientProvider)
+          .post<Map<String, dynamic>>(
+              'api/local/sources/managed-openlist/start');
+      if (!mounted) return;
+      setState(() {
+        _openList = json;
+        _openListBusy = false;
+      });
+      ref.invalidate(mediaSourcesProvider);
+      final url = json['url'] as String? ?? '';
+      final pwd = json['password'] as String? ?? '';
+      _say('${i18n.t('settings.openlistStarted')}: $url · admin / $pwd');
+    } on Object catch (error) {
+      if (mounted) setState(() => _openListBusy = false);
+      _say('${i18n.t('settings.openlistStartFailed')}: $error');
+    }
+  }
+
+  Future<void> _stopOpenList(I18n i18n) async {
+    if (_openListBusy) return;
+    setState(() => _openListBusy = true);
+    try {
+      await ref
+          .read(apiClientProvider)
+          .post<void>('api/local/sources/managed-openlist/stop');
+      await _refreshOpenList();
+      if (mounted) setState(() => _openListBusy = false);
+      _refreshOpenList();
+    } on Object catch (error) {
+      if (mounted) setState(() => _openListBusy = false);
+      _say('$error');
+    }
+  }
 
   void _say(String message) {
     if (!mounted) return;
@@ -71,14 +129,40 @@ class _SourcesState extends ConsumerState<SourcesSettingsPage> {
     }
   }
 
-  Future<void> _edit(I18n i18n, StoredMediaSource? source) async {
+  Future<void> _edit(
+    I18n i18n,
+    StoredMediaSource? source, {
+    String? initialKind,
+    String? initialUrl,
+    String? initialName,
+  }) async {
     final saved = await showDialog<bool>(
       context: context,
-      builder: (_) => _SourceDialog(source: source),
+      builder: (_) => _SourceDialog(
+        source: source,
+        initialKind: initialKind,
+        initialUrl: initialUrl,
+        initialName: initialName,
+      ),
     );
     if (saved != true) return;
     ref.invalidate(mediaSourcesProvider);
     _say(i18n.t('settings.sourceSaved'));
+  }
+
+  Future<void> _discover(I18n i18n) async {
+    final picked = await showDialog<_DiscoveredSource>(
+      context: context,
+      builder: (_) => const _DiscoverDialog(),
+    );
+    if (picked == null || !mounted) return;
+    await _edit(
+      i18n,
+      null,
+      initialKind: picked.kind,
+      initialUrl: picked.url,
+      initialName: picked.name,
+    );
   }
 
   Future<void> _browse(I18n i18n, StoredMediaSource source) async {
@@ -235,6 +319,49 @@ class _SourcesState extends ConsumerState<SourcesSettingsPage> {
                     onPressed: () => _importExisting(i18n),
                   ),
                 ),
+                SettingsRow(
+                  label: i18n.t('settings.sourceDiscover'),
+                  helper: i18n.t('settings.sourceDiscoverHint'),
+                  child: LumenButton(
+                    icon: Icons.radar,
+                    label: i18n.t('settings.sourceDiscover'),
+                    variant: LumenButtonVariant.secondary,
+                    size: LumenButtonSize.medium,
+                    onPressed: () => _discover(i18n),
+                  ),
+                ),
+                SettingsRow(
+                  label: i18n.t('settings.openlistManaged'),
+                  helper: _openList?['running'] == true
+                      ? '${i18n.t('settings.openlistRunning')} · ${_openList?['url'] ?? ''}'
+                      : i18n.t('settings.openlistManagedHint'),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_openList?['running'] == true)
+                        LumenButton(
+                          label: i18n.t('settings.openlistStop'),
+                          variant: LumenButtonVariant.ghost,
+                          size: LumenButtonSize.compact,
+                          loading: _openListBusy,
+                          onPressed: _openListBusy ? null : () => _stopOpenList(i18n),
+                        ),
+                      const SizedBox(width: LumenSpace.xs),
+                      LumenButton(
+                        label: _openList?['installed'] == true
+                            ? i18n.t('settings.openlistStart')
+                            : i18n.t('settings.openlistInstall'),
+                        variant: LumenButtonVariant.secondary,
+                        size: LumenButtonSize.compact,
+                        loading: _openListBusy,
+                        onPressed:
+                            _openListBusy || _openList?['running'] == true
+                                ? null
+                                : () => _startOpenList(i18n),
+                      ),
+                    ],
+                  ),
+                ),
                 if (rows.isEmpty)
                   SettingsRow(
                     label: i18n.t('settings.sourceEmpty'),
@@ -301,27 +428,38 @@ class _Field extends StatelessWidget {
 }
 
 class _SourceDialog extends ConsumerStatefulWidget {
-  const _SourceDialog({this.source});
+  const _SourceDialog({
+    this.source,
+    this.initialKind,
+    this.initialUrl,
+    this.initialName,
+  });
 
   final StoredMediaSource? source;
+  final String? initialKind;
+  final String? initialUrl;
+  final String? initialName;
 
   @override
   ConsumerState<_SourceDialog> createState() => _SourceDialogState();
 }
 
 class _SourceDialogState extends ConsumerState<_SourceDialog> {
-  late final TextEditingController _name =
-      TextEditingController(text: widget.source?.name ?? '');
+  late final TextEditingController _name = TextEditingController(
+    text: widget.source?.name ?? widget.initialName ?? '',
+  );
   late final TextEditingController _root =
       TextEditingController(text: widget.source?.root ?? '');
-  late final TextEditingController _url =
-      TextEditingController(text: widget.source?.url ?? '');
+  late final TextEditingController _url = TextEditingController(
+    text: widget.source?.url ?? widget.initialUrl ?? '',
+  );
   late final TextEditingController _username =
       TextEditingController(text: widget.source?.username ?? '');
   final _password = TextEditingController();
   final _token = TextEditingController();
 
-  late String _kind = widget.source?.kind ?? 'local';
+  late String _kind = widget.source?.kind ?? widget.initialKind ?? 'local';
+  String _preset = '';
   late bool _skipTls = widget.source?.skipTlsVerify ?? false;
   late bool _enabled = widget.source?.enabled ?? true;
   bool _saving = false;
@@ -508,6 +646,46 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
                 label: i18n.t('settings.sourceName'),
                 child: LumenTextField(controller: _name, hint: 'NAS'),
               ),
+              if (!editing)
+                _Field(
+                  label: i18n.t('settings.sourcePreset'),
+                  child: SettingsSelect<String>(
+                    value: _preset,
+                    options: [
+                      ('', i18n.t('settings.sourcePresetCustom')),
+                      ('smb', i18n.t('settings.sourcePresetSmb')),
+                      ('synology', i18n.t('settings.sourcePresetSynology')),
+                      ('nextcloud', i18n.t('settings.sourcePresetNextcloud')),
+                      ('alist', i18n.t('settings.sourcePresetAlist')),
+                      ('rclone', i18n.t('settings.sourcePresetRclone')),
+                      ('openlist', i18n.t('settings.sourcePresetOpenList')),
+                    ],
+                    onChanged: (v) => setState(() {
+                      _preset = v;
+                      switch (v) {
+                        case 'smb':
+                          _kind = 'smb';
+                          _url.text = 'smb://192.168.1.10/share';
+                        case 'synology':
+                          _kind = 'webdav';
+                          _url.text = 'http://192.168.1.10:5005';
+                        case 'nextcloud':
+                          _kind = 'webdav';
+                          _url.text =
+                              'https://cloud.example.com/remote.php/dav/files/USERNAME';
+                        case 'alist':
+                          _kind = 'webdav';
+                          _url.text = 'http://192.168.1.10:5244/dav';
+                        case 'rclone':
+                          _kind = 'webdav';
+                          _url.text = 'http://127.0.0.1:8080';
+                        case 'openlist':
+                          _kind = 'openlist';
+                          _url.text = 'http://127.0.0.1:5244';
+                      }
+                    }),
+                  ),
+                ),
               _Field(
                 label: i18n.t('settings.sourceKind'),
                 child: SettingsSelect<String>(
@@ -884,6 +1062,158 @@ class _SourceBrowserDialogState extends ConsumerState<_SourceBrowserDialog> {
           size: LumenButtonSize.medium,
           loading: _picking,
           onPressed: _loading || _picking ? null : _pick,
+        ),
+      ],
+    );
+  }
+}
+
+
+class _DiscoveredSource {
+  const _DiscoveredSource({
+    required this.name,
+    required this.kind,
+    required this.url,
+    required this.origin,
+    this.host = '',
+    this.port = 0,
+  });
+
+  final String name;
+  final String kind;
+  final String url;
+  final String origin;
+  final String host;
+  final int port;
+
+  factory _DiscoveredSource.fromJson(Map<String, dynamic> json) =>
+      _DiscoveredSource(
+        name: json['name'] as String? ?? '',
+        kind: json['kind'] as String? ?? '',
+        url: json['url'] as String? ?? '',
+        origin: json['origin'] as String? ?? '',
+        host: json['host'] as String? ?? '',
+        port: (json['port'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class _DiscoverDialog extends ConsumerStatefulWidget {
+  const _DiscoverDialog();
+
+  @override
+  ConsumerState<_DiscoverDialog> createState() => _DiscoverDialogState();
+}
+
+class _DiscoverDialogState extends ConsumerState<_DiscoverDialog> {
+  List<_DiscoveredSource> _items = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _scan();
+  }
+
+  Future<void> _scan() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final json = await ref
+          .read(apiClientProvider)
+          .get<Map<String, dynamic>>('api/local/sources/discover');
+      final raw = json['items'];
+      final items = <_DiscoveredSource>[
+        if (raw is List)
+          for (final item in raw)
+            if (item is Map)
+              _DiscoveredSource.fromJson(Map<String, dynamic>.from(item)),
+      ];
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _loading = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final i18n = ref.watch(i18nProvider);
+    final p = LumenPalette.of(context);
+    return AlertDialog(
+      backgroundColor: p.overlay,
+      title: Text(i18n.t('settings.sourceDiscover')),
+      content: SizedBox(
+        width: 520,
+        height: 360,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? Center(
+                    child: Text(
+                      '${i18n.t('settings.sourceDiscoverFailed')}: $_error',
+                      style: LumenType.caption.copyWith(color: p.danger),
+                    ),
+                  )
+                : _items.isEmpty
+                    ? Center(
+                        child: Text(
+                          i18n.t('settings.sourceDiscoverEmpty'),
+                          style: SettingsText.secondary(context),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: _items.length,
+                        itemBuilder: (context, index) {
+                          final item = _items[index];
+                          final usable = item.kind != 'upnp' && item.url.isNotEmpty;
+                          return ListTile(
+                            leading: Icon(
+                              usable ? Icons.dns_outlined : Icons.cast_outlined,
+                            ),
+                            title: Text(item.name.isEmpty ? item.url : item.name),
+                            subtitle: Text(
+                              [
+                                item.kind.toUpperCase(),
+                                item.url,
+                                item.origin,
+                              ].where((s) => s.isNotEmpty).join(' · '),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: usable
+                                ? LumenButton(
+                                    label: i18n.t('settings.sourceUse'),
+                                    variant: LumenButtonVariant.secondary,
+                                    size: LumenButtonSize.compact,
+                                    onPressed: () =>
+                                        Navigator.of(context).pop(item),
+                                  )
+                                : Text(
+                                    i18n.t('settings.sourceUpnpUnsupported'),
+                                    style: SettingsText.secondary(context),
+                                  ),
+                          );
+                        },
+                      ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _loading ? null : _scan,
+          child: Text(i18n.t('common.retry')),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(i18n.t('common.cancel')),
         ),
       ],
     );

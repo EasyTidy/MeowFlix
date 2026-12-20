@@ -55,6 +55,7 @@ class LocalSource implements MediaSource {
         if (q.favorite) 'favorite': 1,
         if (q.playStatus != null) 'play': q.playStatus,
         if (q.certification != null) 'certification': q.certification,
+        if (q.sourceId != null) 'source_id': q.sourceId,
         'start': q.offset,
         'limit': q.limit,
       };

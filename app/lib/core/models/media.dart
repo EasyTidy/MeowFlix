@@ -438,6 +438,7 @@ class ItemQuery {
     this.playStatus,
     this.certification,
     this.dir,
+    this.sourceId,
   });
 
   final String? kind; // movies | tv | all
@@ -465,6 +466,9 @@ class ItemQuery {
   /// asc | desc, or null for the sort's default direction.
   final String? dir;
 
+  /// Media source filter: null = all, 0 = local folders, >0 = media_sources.id.
+  final int? sourceId;
+
   ItemQuery copyWith({
     String? kind,
     String? genre,
@@ -480,6 +484,7 @@ class ItemQuery {
     String? playStatus,
     String? certification,
     String? dir,
+    int? sourceId,
   }) =>
       ItemQuery(
         kind: kind ?? this.kind,
@@ -496,6 +501,7 @@ class ItemQuery {
         playStatus: playStatus ?? this.playStatus,
         certification: certification ?? this.certification,
         dir: dir ?? this.dir,
+        sourceId: sourceId ?? this.sourceId,
       );
 
   Map<String, dynamic> toQuery() => {

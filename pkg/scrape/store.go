@@ -986,6 +986,17 @@ func queryWhere(q Query) (string, []any) {
 		where = append(where, "library_id = ?")
 		args = append(args, q.LibraryID)
 	}
+	if q.LibraryIDs != nil {
+		if len(q.LibraryIDs) == 0 {
+			where = append(where, "1=0")
+		} else {
+			marks := strings.TrimSuffix(strings.Repeat("?,", len(q.LibraryIDs)), ",")
+			where = append(where, "library_id IN ("+marks+")")
+			for _, id := range q.LibraryIDs {
+				args = append(args, id)
+			}
+		}
+	}
 	if q.Kind == KindAny {
 		where = append(where, "kind IN ('movie','series')")
 	} else if q.Kind != "" {

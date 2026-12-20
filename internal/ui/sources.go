@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/source"
 )
 
 func (h *handler) sourceRoutes(mux *http.ServeMux) {
@@ -16,6 +19,10 @@ func (h *handler) sourceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/local/sources/{id}", h.sourceDelete)
 	mux.HandleFunc("POST /api/local/sources/test", h.sourceTest)
 	mux.HandleFunc("POST /api/local/sources/import-existing", h.sourceImportExisting)
+	mux.HandleFunc("GET /api/local/sources/discover", h.sourceDiscover)
+	mux.HandleFunc("GET /api/local/sources/managed-openlist", h.openListManagedStatus)
+	mux.HandleFunc("POST /api/local/sources/managed-openlist/start", h.openListManagedStart)
+	mux.HandleFunc("POST /api/local/sources/managed-openlist/stop", h.openListManagedStop)
 	mux.HandleFunc("GET /api/local/sources/{id}/browse", h.sourceBrowse)
 	mux.HandleFunc("POST /api/local/sources/{id}/test", h.sourceTestStored)
 	mux.HandleFunc("POST /api/local/sources/{id}/stream-token", h.sourceStreamToken)
@@ -153,4 +160,61 @@ func (h *handler) sourceImportExisting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"imported": n})
+}
+
+func (h *handler) sourceDiscover(w http.ResponseWriter, r *http.Request) {
+	if d, ok := h.b.(interface {
+		DiscoverSources(context.Context) ([]source.Discovered, error)
+	}); ok {
+		items, err := d.DiscoverSources(r.Context())
+		if err != nil {
+			writeErr(w, r, http.StatusServiceUnavailable, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": nonNil(items)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": []source.Discovered{}})
+}
+
+// ManagedOpenListStatus is the UI-facing state of the managed OpenList sidecar.
+type ManagedOpenListStatus struct {
+	Installed bool   `json:"installed"`
+	Running   bool   `json:"running"`
+	URL       string `json:"url,omitempty"`
+	Password  string `json:"password,omitempty"`
+	DataDir   string `json:"data_dir,omitempty"`
+}
+
+func (h *handler) openListManagedStatus(w http.ResponseWriter, r *http.Request) {
+	if d, ok := h.b.(interface {
+		ManagedOpenListStatus() ManagedOpenListStatus
+	}); ok {
+		writeJSON(w, http.StatusOK, d.ManagedOpenListStatus())
+		return
+	}
+	writeJSON(w, http.StatusOK, ManagedOpenListStatus{})
+}
+
+func (h *handler) openListManagedStart(w http.ResponseWriter, r *http.Request) {
+	d, ok := h.b.(interface {
+		StartManagedOpenList(context.Context) (ManagedOpenListStatus, error)
+	})
+	if !ok {
+		writeErr(w, r, http.StatusNotImplemented, errors.New("managed OpenList not available"))
+		return
+	}
+	st, err := d.StartManagedOpenList(r.Context())
+	if err != nil {
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (h *handler) openListManagedStop(w http.ResponseWriter, r *http.Request) {
+	if d, ok := h.b.(interface{ StopManagedOpenList() }); ok {
+		d.StopManagedOpenList()
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

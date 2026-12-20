@@ -124,6 +124,9 @@ type localItem struct {
 	Paths []string `json:"paths,omitempty"`
 	// LibraryID is not sent to the page; it scopes per-series play state.
 	LibraryID int64 `json:"-"`
+	// SourceID / SourceName identify the configured media source (0 = local).
+	SourceID   int64  `json:"source_id,omitempty"`
+	SourceName string `json:"source_name,omitempty"`
 	// added orders merged movie+series lists; not sent to the page.
 	added time.Time `json:"-"`
 }
@@ -1067,13 +1070,69 @@ func localItemQuery(r *http.Request) scrape.Query {
 	}
 }
 
+// sourceFilter resolves a ?source_id= parameter to the libraries that belong
+// to that source. ok is false when the request has no source filter.
+func (h *handler) sourceFilter(r *http.Request) (libs []int64, ok bool) {
+	raw := strings.TrimSpace(r.URL.Query().Get("source_id"))
+	if raw == "" {
+		return nil, false
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return []int64{}, true
+	}
+	all, err := h.b.Libraries()
+	if err != nil {
+		return []int64{}, true
+	}
+	for _, lib := range all {
+		if lib.SourceID == id {
+			libs = append(libs, lib.ID)
+		}
+	}
+	if libs == nil {
+		libs = []int64{}
+	}
+	return libs, true
+}
+
+// decorateSource fills source_id/source_name on listed items from their
+// library's configured media source.
+func (h *handler) decorateSource(items []localItem) {
+	libs, err := h.b.Libraries()
+	if err != nil {
+		return
+	}
+	srcs, err := h.b.MediaSources()
+	if err != nil {
+		return
+	}
+	names := map[int64]string{}
+	for _, s := range srcs {
+		names[s.ID] = s.Name
+	}
+	libSource := map[int64]int64{}
+	for _, l := range libs {
+		libSource[l.ID] = l.SourceID
+	}
+	for i := range items {
+		sid := libSource[items[i].LibraryID]
+		items[i].SourceID = sid
+		items[i].SourceName = names[sid]
+	}
+}
+
 func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 	st := h.b.LocalLibrary()
 	if st == nil {
 		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
 		return
 	}
-	items, total, err := st.ListItems(localItemQuery(r))
+	q := localItemQuery(r)
+	if libs, ok := h.sourceFilter(r); ok {
+		q.LibraryIDs = libs
+	}
+	items, total, err := st.ListItems(q)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
@@ -1082,6 +1141,7 @@ func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
+	h.decorateSource(out)
 	out = h.decorateUserRatings(st, h.decorateWatch(st, out))
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": total})
 }
@@ -1109,6 +1169,24 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	// progress, a series uses the most recently watched unfinished episode.
 	d := h.toLocalItem(*it)
 	d.Paths = it.Paths
+	h.decorateSource([]localItem{d})
+	// decorateSource works on a slice copy; fill the source fields directly.
+	if libs, lerr := h.b.Libraries(); lerr == nil {
+		for _, l := range libs {
+			if l.ID == it.LibraryID {
+				d.SourceID = l.SourceID
+				if l.SourceID > 0 {
+					if srcs, serr := h.b.MediaSources(); serr == nil {
+						for _, s := range srcs {
+							if s.ID == l.SourceID {
+								d.SourceName = s.Name
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 	// A movie that is the only one held from its TMDB franchise is shown as a
 	// plain movie: no "合集：..." link, because the collection page would hold
 	// nothing but that same movie. The stored fields stay intact, so the
@@ -1250,9 +1328,13 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 			kinds = []scrape.Kind{scrape.KindMovie, scrape.KindSeries}
 		}
 	}
+	filterLibs, hasFilter := h.sourceFilter(r)
 	out := make([]localItem, 0)
 	for _, kind := range kinds {
 		q := scrape.Query{Kind: kind, Limit: 30, Sort: scrape.SortTitle}
+		if hasFilter {
+			q.LibraryIDs = filterLibs
+		}
 		if byPerson {
 			q.Person = term
 			q.Limit = 60
@@ -1268,6 +1350,7 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 			out = append(out, h.toLocalItem(it))
 		}
 	}
+	h.decorateSource(out)
 	out = h.decorateUserRatings(st, h.decorateWatch(st, out))
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": len(out)})
 }
