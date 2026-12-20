@@ -1,8 +1,26 @@
 import '../api/api_client.dart';
 import 'playback_session.dart';
 
+/// The subset of the session API the player controller needs; tests replace
+/// it with a fake.
+abstract class PlaybackSessionClient {
+  Future<PlaybackProgressResult> progress(
+    String id, {
+    required double position,
+    required double duration,
+    required bool paused,
+    String state = 'playing',
+  });
+
+  Future<void> stop(
+    String id, {
+    double position = 0,
+    double duration = 0,
+  });
+}
+
 /// The daemon's built-in playback session endpoints.
-class PlaybackApi {
+class PlaybackApi implements PlaybackSessionClient {
   PlaybackApi(this._client);
 
   final ApiClient _client;
@@ -29,6 +47,7 @@ class PlaybackApi {
     return PlaybackSession.fromJson(json);
   }
 
+  @override
   Future<PlaybackProgressResult> progress(
     String id, {
     required double position,
@@ -48,6 +67,7 @@ class PlaybackApi {
     return PlaybackProgressResult.fromJson(json);
   }
 
+  @override
   Future<void> stop(
     String id, {
     double position = 0,
