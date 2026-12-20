@@ -751,4 +751,5 @@ const Map<String, String> zhMessages = {
   'player.subtitleColor': '颜色',
   'player.subtitleTop': '字幕显示在顶部',
   'player.assOriginal': '保留 ASS 原始样式',
+  'player.mountSubtitle': '手动挂载本地字幕…',
 };

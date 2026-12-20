@@ -14,6 +14,7 @@ func (h *handler) subtitleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/local/item/{id}/subtitle-pref", h.subtitlePrefSave)
 	mux.HandleFunc("GET /api/local/series/subtitle-pref", h.seriesSubtitlePrefGet)
 	mux.HandleFunc("PUT /api/local/series/subtitle-pref", h.seriesSubtitlePrefSave)
+	mux.HandleFunc("POST /api/local/subtitles/mount", h.subtitleMount)
 }
 
 func (h *handler) subtitlePrefGet(w http.ResponseWriter, r *http.Request) {
@@ -82,4 +83,20 @@ func (h *handler) seriesSubtitlePrefSave(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"pref": pref})
+}
+
+func (h *handler) subtitleMount(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("path is required"))
+		return
+	}
+	sub, err := h.b.MountSubtitle(r.Context(), req.Path)
+	if err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, sub)
 }

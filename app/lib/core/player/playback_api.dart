@@ -45,6 +45,9 @@ abstract class PlaybackSessionClient {
     required String language,
     required bool preferAss,
   });
+
+  /// Mounts an arbitrary local subtitle file; returns the UTF-8 cached copy.
+  Future<ExternalSubtitle?> mountSubtitle(String path);
 }
 
 class SubtitlePref {
@@ -228,6 +231,20 @@ class PlaybackApi implements PlaybackSessionClient {
       );
     } on Object {
       // Preference saves are best-effort.
+    }
+  }
+
+  @override
+  Future<ExternalSubtitle?> mountSubtitle(String path) async {
+    try {
+      final json = await _client.post<Map<String, dynamic>>(
+        'api/local/subtitles/mount',
+        body: {'path': path},
+      );
+      final sub = ExternalSubtitle.fromJson(json);
+      return sub.cachePath.isEmpty ? null : sub;
+    } on Object {
+      return null;
     }
   }
 

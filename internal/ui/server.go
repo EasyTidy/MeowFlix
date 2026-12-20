@@ -217,6 +217,8 @@ type Backend interface {
 	SaveLocalSubtitlePref(pref scrape.SubtitlePref) error
 	LocalSeriesSubtitlePref(key string) (*scrape.SeriesSubtitlePref, error)
 	SaveLocalSeriesSubtitlePref(pref scrape.SeriesSubtitlePref) error
+	// MountSubtitle converts an arbitrary local subtitle file for playback.
+	MountSubtitle(ctx context.Context, path string) (ExternalSubtitle, error)
 	// LogTail returns the last lines of the daemon log file. It fails when
 	// logging goes to the console (no log.file configured).
 	LogTail(lines int) (string, error)
