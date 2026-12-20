@@ -850,4 +850,5 @@ const Map<String, String> enMessages = {
   'settings.openlistStop': 'Stop',
   'settings.openlistStarted': 'OpenList started',
   'settings.openlistStartFailed': 'Failed to start OpenList',
+  'settings.sourceEmbyHint': 'Add in Settings → Media server',
 };

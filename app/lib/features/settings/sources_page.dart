@@ -1175,7 +1175,9 @@ class _DiscoverDialogState extends ConsumerState<_DiscoverDialog> {
                         itemCount: _items.length,
                         itemBuilder: (context, index) {
                           final item = _items[index];
-                          final usable = item.kind != 'upnp' && item.url.isNotEmpty;
+                          final usable = const ['smb', 'webdav', 'openlist']
+                                  .contains(item.kind) &&
+                              item.url.isNotEmpty;
                           return ListTile(
                             leading: Icon(
                               usable ? Icons.dns_outlined : Icons.cast_outlined,
@@ -1199,7 +1201,9 @@ class _DiscoverDialogState extends ConsumerState<_DiscoverDialog> {
                                         Navigator.of(context).pop(item),
                                   )
                                 : Text(
-                                    i18n.t('settings.sourceUpnpUnsupported'),
+                                    item.kind == 'emby'
+                                        ? i18n.t('settings.sourceEmbyHint')
+                                        : i18n.t('settings.sourceUpnpUnsupported'),
                                     style: SettingsText.secondary(context),
                                   ),
                           );

@@ -3,12 +3,14 @@ package source
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -199,31 +201,261 @@ func discoverSSDP(ctx context.Context, timeout time.Duration) []Discovered {
 	return out
 }
 
-// DiscoverLAN finds SMB/WebDAV/OpenList advertisers via mDNS and UPnP media
-// servers via SSDP within timeout.
+type probePort struct {
+	port   int
+	kind   string
+	scheme string
+}
+
+var lanProbePorts = []probePort{
+	{445, "smb", "smb"},
+	{5005, "webdav", "http"},
+	{5006, "webdav", "https"},
+	{5244, "openlist", "http"},
+	{5255, "openlist", "http"},
+	{8096, "emby", "http"},
+}
+
+// localScanIPs returns host addresses from the machine's private IPv4 /24
+// networks (capped at /24 to keep a scan quick).
+func localScanIPs() []net.IP {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	seenNet := map[string]bool{}
+	localIPs := map[string]bool{}
+	for _, iface := range ifaces {
+		if addrs, err := iface.Addrs(); err == nil {
+			for _, a := range addrs {
+				if ipnet, ok := a.(*net.IPNet); ok {
+					if ip4 := ipnet.IP.To4(); ip4 != nil {
+						localIPs[ip4.String()] = true
+					}
+				}
+			}
+		}
+	}
+	var out []net.IP
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		lowerName := strings.ToLower(iface.Name)
+		skip := false
+		for _, needle := range []string{"vethernet", "hyper-v", "wsl", "virtual", "vmware", "vbox", "docker", "tailscale", "bluetooth"} {
+			if strings.Contains(lowerName, needle) {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := ipnet.IP.To4()
+			if ip4 == nil || !ip4.IsPrivate() {
+				continue
+			}
+			ones, _ := ipnet.Mask.Size()
+			var base net.IP
+			if ones < 24 {
+				base = net.IPv4(ip4[0], ip4[1], ip4[2], 0)
+			} else {
+				base = ip4.Mask(net.CIDRMask(24, 32))
+			}
+			key := base.String()
+			if seenNet[key] {
+				continue
+			}
+			seenNet[key] = true
+			b := base.To4()
+			for host := 1; host <= 254; host++ {
+				cand := net.IPv4(b[0], b[1], b[2], byte(host))
+				if localIPs[cand.String()] {
+					continue
+				}
+				out = append(out, cand)
+			}
+		}
+	}
+	return out
+}
+
+func probeHost(ctx context.Context, ip net.IP) []Discovered {
+	host := ip.String()
+	type result struct {
+		p  probePort
+		ok bool
+	}
+	results := make(chan result, len(lanProbePorts))
+	for _, p := range lanProbePorts {
+		p := p
+		go func() {
+			d := net.Dialer{Timeout: 350 * time.Millisecond}
+			conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, fmt.Sprint(p.port)))
+			if err != nil {
+				results <- result{p: p}
+				return
+			}
+			conn.Close()
+			results <- result{p: p, ok: true}
+		}()
+	}
+	var open []probePort
+	for i := 0; i < len(lanProbePorts); i++ {
+		r := <-results
+		if r.ok {
+			open = append(open, r.p)
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	name := ""
+	rctx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+	if names, err := net.DefaultResolver.LookupAddr(rctx, host); err == nil && len(names) > 0 {
+		name = strings.TrimSuffix(names[0], ".")
+	}
+	cancel()
+	httpClient := &http.Client{Timeout: 600 * time.Millisecond}
+	// Prefer the server's advertised friendly name for Emby/OpenList.
+	for _, p := range open {
+		switch p.kind {
+		case "emby":
+			u := "http://" + net.JoinHostPort(host, fmt.Sprint(p.port)) + "/System/Info/Public"
+			if req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil); err == nil {
+				if resp, err := httpClient.Do(req); err == nil {
+					var info struct {
+						ServerName string `json:"ServerName"`
+					}
+					if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&info) == nil && info.ServerName != "" {
+						name = info.ServerName
+					}
+					resp.Body.Close()
+				}
+			}
+		case "openlist":
+			if name == "" {
+				name = "OpenList"
+			}
+		}
+	}
+	if name == "" {
+		name = host
+	}
+	var out []Discovered
+	for _, p := range open {
+		url := discoverURL(p.kind, p.scheme, host, p.port)
+		display := name
+		if len(open) > 1 {
+			display = name + " (" + strings.ToUpper(p.kind) + ")"
+		}
+		out = append(out, Discovered{
+			Name: display, Kind: p.kind, Host: host, Port: p.port,
+			URL: url, Origin: "scan",
+		})
+		// OpenList/AList exposes its WebDAV endpoint at /dav; list it too so
+		// WebDAV-capable clients/users can pick it without digging in docs.
+		if p.kind == "openlist" {
+			out = append(out, Discovered{
+				Name: name + " (WEBDAV)", Kind: "webdav", Host: host, Port: p.port,
+				URL: url + "/dav", Origin: "scan",
+			})
+		}
+	}
+	return out
+}
+
+func discoverActive(ctx context.Context, timeout time.Duration) []Discovered {
+	ips := localScanIPs()
+	if len(ips) == 0 {
+		return nil
+	}
+	hosts := make(chan net.IP)
+	var mu sync.Mutex
+	var out []Discovered
+	var wg sync.WaitGroup
+	workers := 64
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ip := range hosts {
+				items := probeHost(ctx, ip)
+				if len(items) > 0 {
+					mu.Lock()
+					out = append(out, items...)
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	sctx, cancel := context.WithTimeout(ctx, timeout+1500*time.Millisecond)
+	defer cancel()
+loop:
+	for _, ip := range ips {
+		select {
+		case hosts <- ip:
+		case <-sctx.Done():
+			break loop
+		}
+	}
+	close(hosts)
+	wg.Wait()
+	return out
+}
+
+// DiscoverLAN finds SMB/WebDAV/OpenList advertisers via mDNS, UPnP media
+// servers via SSDP, and services on the local /24 via a quick active probe.
 func DiscoverLAN(ctx context.Context, timeout time.Duration) []Discovered {
 	if timeout <= 0 {
 		timeout = 2 * time.Second
 	}
 	var mu sync.Mutex
 	var out []Discovered
+	seen := map[string]bool{}
+	add := func(items []Discovered) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, it := range items {
+			key := it.Kind + "|" + strings.ToLower(it.URL)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, it)
+		}
+	}
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		items := discoverMDNS(ctx, timeout)
-		mu.Lock()
-		out = append(out, items...)
-		mu.Unlock()
+		add(discoverMDNS(ctx, timeout))
 	}()
 	go func() {
 		defer wg.Done()
-		items := discoverSSDP(ctx, timeout)
-		mu.Lock()
-		out = append(out, items...)
-		mu.Unlock()
+		add(discoverSSDP(ctx, timeout))
+	}()
+	go func() {
+		defer wg.Done()
+		add(discoverActive(ctx, timeout))
 	}()
 	wg.Wait()
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		return out[i].URL < out[j].URL
+	})
 	return out
 }
 

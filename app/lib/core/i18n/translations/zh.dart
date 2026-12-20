@@ -823,4 +823,5 @@ const Map<String, String> zhMessages = {
   'settings.openlistStop': '停止',
   'settings.openlistStarted': 'OpenList 已启动',
   'settings.openlistStartFailed': '启动 OpenList 失败',
+  'settings.sourceEmbyHint': '在 设置→媒体服务器 中添加',
 };
