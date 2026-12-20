@@ -13,7 +13,7 @@
 - [x] Flutter：顶层 `/player` 路由、`PlayerEngine`/`MediaKitPlayerEngine`、`BuiltinPlayerController`、`PlayerPage` 基础 OSD（播放/暂停、±10s/±5s、拖动、音量/静音、全屏、Esc、片头片尾自动跳过与提示、完成/错误结算）；`NowPlayingBar` 在内置会话时隐藏
 - [x] 验证：
   - `go build ./...`、`go vet -unsafeptr=false ./...`、`GOOS=linux GOARCH=amd64 go build ./...`、`go test -count=1 ./...` 全部通过
-  - `cd app && flutter analyze` 无问题；`flutter test` 256 项全部通过
+  - `cd app && flutter analyze` 无问题；`flutter test` 259 项全部通过
   - `flutter build windows --debug --no-pub` 首次尝试 400s 超时（仅出现 media_kit CMake 警告，未报错）；**本机 GUI 冒烟（播真实电影/进度/退出/确认无外置 mpv）尚未执行**
 - 下一步：本机 GUI 冒烟（`./scripts/dev.sh --ui`，`players.default=builtin` 播本地电影）；通过后按同一设计进入 P1 计划（队列/下一集/章节/音轨/片头片尾按钮）与 P2（字幕），随后再做「直接媒体来源与媒体库深度」（schema 顺延 v19）。
 
