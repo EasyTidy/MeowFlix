@@ -1,7 +1,17 @@
 # 内置播放器与字幕体验设计（下一版本 vNext）
 
-> 状态：设计稿（待评审） · 2026-12-19  
+> 状态：已评审，按 P0 → P1 → P2 分阶段实现 · 2026-12-19 设计，2026-12-20 评审  
 > 关联现状：`app/`（Flutter 桌面壳）、`pkg/player`（外置播放器抽象）、`pkg/resolver`（智能路由）、`pkg/playback`（播放控制）、`internal/app`（本地播放会话）、`pkg/skip`（片头片尾）、`internal/daemon/traktsync.go`（进度/已看/Trakt 同步）
+
+## 0. 评审结论（2026-12-20）
+
+1. **会话状态由 daemon 独占**：队列、当前条目、进度结算、已看阈值、Trakt scrobble / Check-in、片头片尾判定全部留在 Go daemon；Flutter 只持有 libmpv 渲染与位置上报。daemon 内抽一个与渲染端无关的本地会话核心，外置播放器路径（`app.PlayLocalWithOptions`）与内置路径复用同一套准备/结算函数，不复制业务逻辑。
+2. **外置客户端不受影响**：`/api/local/play` 始终走外置播放器（Web 设置页、CLI、MCP、agent 仍可用）。内置模式只由 Flutter 在 `players.default == "builtin"` 时调用新会话 API；创建失败自动回退 `/api/local/play` 并提示。
+3. **内置会话期间其它客户端的传输控制**：`/api/local/playstate` 对内置会话返回 409（由桌面播放器自己控制），`now_playing` 仍发布给所有端展示；P3 再考虑命令下发。
+4. **片头片尾不在前端重写逻辑**：复用 `pkg/skip.Tracker`，Flutter 的 `progress` 上报响应里直接带 `skip: {kind, seek_to, notify}`（需要快轮询时带 `poll_ms`），不做每 3 秒额外的 skip-check 请求。
+5. **路由与状态**：`/player` 是 ShellRoute 之外的顶层路由；Flutter 在 `LocalSource.play` 创建会话后设置 `playerSessionProvider`，由 AppShell 监听并 push `/player`，会话结束/出错时 pop 并清理。
+6. **Schema 版本**：本设计占用 schema **v18**，只新增字幕偏好两张表（P2 使用）；后续「直接媒体来源」设计顺延为 **v19**。P0/P1 不改 schema。
+7. **实现顺序**：P0（会话 API + media_kit + 基础 OSD + 进度保存）→ P1（队列/下一集/章节/音轨/片头片尾/Trakt 完整回归）→ P2（字幕全链路）。每个阶段独立可交付、独立计划。
 
 ## 1. 目标与边界
 
@@ -96,13 +106,13 @@ type StreamDescriptor struct {
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| `POST` | `/api/playback/sessions` | body：`{source, item_id, from_start, from_here, playlist_id, path, audio, prefer_builtin}`；返回 `PlaybackSession` |
-| `GET` | `/api/playback/sessions/{id}` | 当前会话与队列状态 |
-| `POST` | `/api/playback/sessions/{id}/progress` | body：`{position, duration, paused, state}`（`state=playing|paused|ended`）；节流上报 |
-| `POST` | `/api/playback/sessions/{id}/next` | 切下一集/下一项，完成当前条目结算并返回下一 `StreamDescriptor` |
-| `POST` | `/api/playback/sessions/{id}/previous` | 上一集/上一项 |
-| `POST` | `/api/playback/sessions/{id}/stop` | 主动停止并保存最终进度 |
-| `POST` | `/api/playback/sessions/{id}/seek` | 可选；记录最终位置（主要位置仍由 Flutter 持有） |
+| `POST` | `/api/playback/sessions` | body：`{item_id, from_start, from_here, playlist_id, path, audio}`；返回 `PlaybackSession`（含 `media_url` 与恢复起点）；总是新建内置会话并停掉当前本地/内置播放 |
+| `GET` | `/api/playback/sessions/{id}` | 当前会话与队列状态；会话不匹配返回 404 |
+| `POST` | `/api/playback/sessions/{id}/progress` | body：`{position, duration, paused, state}`（`state=playing|paused|ended`）；返回 `{skip?, poll_ms?}`；只接受当前会话，旧会话返回 410 |
+| `POST` | `/api/playback/sessions/{id}/next` | P1：切下一集/下一项，完成当前条目结算并返回下一 `PlaybackSession` |
+| `POST` | `/api/playback/sessions/{id}/previous` | P1：上一集/上一项 |
+| `POST` | `/api/playback/sessions/{id}/stop` | body：`{position, duration}` 可选；停止并保存最终进度（幂等） |
+| `POST` | `/api/playback/sessions/{id}/skip` | P1：body `{kind: "intro"|"outro"}`，返回 `{seek_to}` 或 409 无标记 |
 
 ### 4.3 进度与现有业务复用
 
