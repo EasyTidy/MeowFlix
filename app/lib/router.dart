@@ -6,6 +6,7 @@ import 'features/browse/browse_page.dart';
 import 'features/collections/collection_page.dart';
 import 'features/detail/detail_page.dart';
 import 'features/home/home_page.dart';
+import 'features/player/player_page.dart';
 import 'features/playlists/playlists_page.dart';
 import 'features/search/search_page.dart';
 import 'features/settings/settings_page.dart';
@@ -58,6 +59,12 @@ final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: ref.watch(initialRouteProvider),
     routes: [
+      // The built-in player covers the whole window, outside the shell frame.
+      GoRoute(
+        path: '/player',
+        pageBuilder: (_, state) =>
+            NoTransitionPage(key: state.pageKey, child: const PlayerPage()),
+      ),
       ShellRoute(
         builder: (context, state, child) => AppShell(
           location: state.uri.path,

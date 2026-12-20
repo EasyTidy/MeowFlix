@@ -1,0 +1,387 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../../core/player/playback_api.dart';
+import '../../core/player/player_session_provider.dart';
+import '../../core/providers.dart';
+import 'builtin_player_controller.dart';
+import 'player_engine.dart';
+
+/// Full-screen embedded player for a daemon-owned playback session.
+class PlayerPage extends ConsumerStatefulWidget {
+  const PlayerPage({super.key, this.controller});
+
+  /// Test seam: when given, the page uses this controller instead of creating
+  /// a media_kit engine and calling the daemon.
+  final BuiltinPlayerController? controller;
+
+  @override
+  ConsumerState<PlayerPage> createState() => _PlayerPageState();
+}
+
+class _PlayerPageState extends ConsumerState<PlayerPage> {
+  BuiltinPlayerController? _controller;
+  bool _ownsController = false;
+  bool _fullscreen = false;
+  bool _leaving = false;
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    final injected = widget.controller;
+    if (injected != null) {
+      _controller = injected;
+    } else {
+      final session = ref.read(playerSessionProvider);
+      if (session != null) {
+        _ownsController = true;
+        _controller = BuiltinPlayerController(
+          engine: MediaKitPlayerEngine(),
+          api: PlaybackApi(ref.read(apiClientProvider)),
+          session: session,
+        );
+      }
+    }
+    _controller?.addListener(_onControllerChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _controller?.start();
+      _focus.requestFocus();
+    });
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    final c = _controller;
+    if (c == null) return;
+    if (c.ended && c.error == null && !_leaving) {
+      unawaited(_leave());
+      return;
+    }
+    setState(() {});
+  }
+
+  Future<void> _leave() async {
+    if (_leaving) return;
+    _leaving = true;
+    final c = _controller;
+    await c?.close();
+    if (!mounted) return;
+    if (_ownsController) {
+      ref.read(playerSessionProvider.notifier).clear();
+    }
+    Navigator.of(context).maybePop();
+  }
+
+  Future<void> _toggleFullscreen() async {
+    _fullscreen = !_fullscreen;
+    try {
+      WindowManager.instance.getCurrent()?.isFullScreen = _fullscreen;
+    } on Object {
+      // Non-desktop platforms have no window manager; keep the in-app view.
+    }
+  }
+
+  Future<void> _handleKey(KeyEvent event) async {
+    final c = _controller;
+    if (c == null || event is! KeyDownEvent) return;
+    final key = event.logicalKey;
+    c.wakeOsd();
+    if (key == LogicalKeyboardKey.space) {
+      await c.togglePlay();
+    } else if (key == LogicalKeyboardKey.arrowLeft) {
+      await c.seekBy(-5);
+    } else if (key == LogicalKeyboardKey.arrowRight) {
+      await c.seekBy(5);
+    } else if (key == LogicalKeyboardKey.arrowUp) {
+      await c.setVolume(c.volume + 5);
+    } else if (key == LogicalKeyboardKey.arrowDown) {
+      await c.setVolume(c.volume - 5);
+    } else if (key == LogicalKeyboardKey.keyM) {
+      await c.toggleMute();
+    } else if (key == LogicalKeyboardKey.keyF) {
+      await _toggleFullscreen();
+    } else if (key == LogicalKeyboardKey.escape) {
+      if (_fullscreen) {
+        await _toggleFullscreen();
+      } else {
+        await _leave();
+      }
+    }
+  }
+
+  static String _clock(Duration d) {
+    final total = d.inSeconds.clamp(0, 359999);
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = total % 60;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
+  }
+
+  @override
+  void dispose() {
+    _controller?.removeListener(_onControllerChanged);
+    if (_ownsController) {
+      unawaited(_controller?.close());
+    }
+    _controller?.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _controller;
+    if (c == null) {
+      return const Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(
+          child: Text('没有可播放的会话', style: TextStyle(color: Colors.white)),
+        ),
+      );
+    }
+    final posSec = c.positionSeconds;
+    final durSec = c.durationSeconds;
+    final sliderMax = durSec > 0 ? durSec : 1.0;
+    final sliderValue = posSec.clamp(0.0, sliderMax).toDouble();
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: KeyboardListener(
+        focusNode: _focus,
+        autofocus: true,
+        onKeyEvent: _handleKey,
+        child: MouseRegion(
+          onHover: (_) => c.wakeOsd(),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: c.togglePlay,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Center(child: c.engine.buildVideo()),
+                ),
+                if (c.loading)
+                  const Positioned.fill(
+                    child: Center(
+                      child: CircularProgressIndicator(color: Colors.white),
+                    ),
+                  ),
+                if (c.error != null)
+                  Positioned.fill(
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.all(24),
+                        decoration: BoxDecoration(
+                          color: const Color(0xCC000000),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              c.error!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            FilledButton(
+                              onPressed: _leave,
+                              child: const Text('关闭'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                // Top title strip.
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: c.showOsd ? 1 : 0,
+                    child: IgnorePointer(
+                      ignoring: !c.showOsd,
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 28),
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0xCC000000), Color(0x00000000)],
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            IconButton(
+                              onPressed: _leave,
+                              icon: const Icon(
+                                Icons.arrow_back,
+                                color: Colors.white,
+                              ),
+                              tooltip: '返回',
+                            ),
+                            Expanded(
+                              child: Text(
+                                c.session.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (c.notice.isNotEmpty)
+                  Positioned(
+                    top: 72,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xCC000000),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          c.notice,
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ),
+                // Bottom OSD.
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: c.showOsd ? 1 : 0,
+                    child: IgnorePointer(
+                      ignoring: !c.showOsd,
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(16, 36, 16, 12),
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.bottomCenter,
+                            end: Alignment.topCenter,
+                            colors: [Color(0xDD000000), Color(0x00000000)],
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  _clock(c.position),
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Slider(
+                                    value: sliderValue,
+                                    max: sliderMax,
+                                    onChanged: durSec > 0
+                                        ? (v) => c.seekTo(v)
+                                        : null,
+                                  ),
+                                ),
+                                Text(
+                                  _clock(c.duration),
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              children: [
+                                IconButton(
+                                  onPressed: () => c.seekBy(-10),
+                                  icon: const Icon(
+                                    Icons.replay_10,
+                                    color: Colors.white,
+                                  ),
+                                  tooltip: '后退 10 秒',
+                                ),
+                                IconButton(
+                                  onPressed: c.togglePlay,
+                                  icon: Icon(
+                                    c.paused
+                                        ? Icons.play_arrow
+                                        : Icons.pause,
+                                    color: Colors.white,
+                                    size: 32,
+                                  ),
+                                  tooltip: c.paused ? '播放' : '暂停',
+                                ),
+                                IconButton(
+                                  onPressed: () => c.seekBy(10),
+                                  icon: const Icon(
+                                    Icons.forward_10,
+                                    color: Colors.white,
+                                  ),
+                                  tooltip: '前进 10 秒',
+                                ),
+                                const Spacer(),
+                                IconButton(
+                                  onPressed: c.toggleMute,
+                                  icon: Icon(
+                                    c.volume <= 0
+                                        ? Icons.volume_off
+                                        : Icons.volume_up,
+                                    color: Colors.white,
+                                  ),
+                                  tooltip: '静音',
+                                ),
+                                IconButton(
+                                  onPressed: _leave,
+                                  icon: const Icon(
+                                    Icons.fullscreen_exit,
+                                    color: Colors.white,
+                                  ),
+                                  tooltip: '退出播放',
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:media_kit/media_kit.dart';
 
 import 'bootstrap/bootstrap.dart';
 import 'core/i18n/i18n.dart';
@@ -20,6 +21,7 @@ const expectedApiLevel = 1;
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
   final launch = LaunchArgs.parse(args);
   MaximizeButtonHover.bind();
   await WindowManagerShell.initialize(dev: launch.dev);
