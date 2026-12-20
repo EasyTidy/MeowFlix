@@ -35,3 +35,31 @@ func TestMediaSourcesCRUD(t *testing.T) {
 		t.Fatalf("deleted row = %+v", row)
 	}
 }
+
+func TestSaveMediaSourceKeepsSecretOnUpdate(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	id, err := st.SaveMediaSource(MediaSourceRow{
+		Kind: "webdav", Name: "NAS", Enabled: true,
+		ConfigJSON: `{"kind":"webdav","url":"http://nas"}`, SecretJSON: `{"password":"pw"}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveMediaSource(MediaSourceRow{
+		ID: id, Kind: "webdav", Name: "NAS2", Enabled: true,
+		ConfigJSON: `{"kind":"webdav","url":"http://nas2"}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := st.MediaSource(id)
+	if err != nil || row == nil {
+		t.Fatalf("row=%v err=%v", row, err)
+	}
+	if row.Name != "NAS2" || row.SecretJSON != `{"password":"pw"}` {
+		t.Fatalf("row = %+v", row)
+	}
+}

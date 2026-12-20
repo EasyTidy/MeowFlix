@@ -13,6 +13,7 @@ import 'nav_page.dart';
 import 'playback_page.dart';
 import 'scrape_page.dart';
 import 'server_page.dart';
+import 'sources_page.dart';
 import 'settings_widgets.dart';
 import 'trakt_page.dart';
 import 'update_page.dart';
@@ -64,6 +65,13 @@ class SettingsPage extends ConsumerWidget {
       labelKey: 'settings.playback',
       descriptionKey: 'settings.playbackDesc',
       builder: PlaybackSettingsPage.new,
+    ),
+    SettingsCategory(
+      id: 'sources',
+      icon: Icons.storage_outlined,
+      labelKey: 'settings.sources',
+      descriptionKey: 'settings.sourcesDesc',
+      builder: SourcesSettingsPage.new,
     ),
     SettingsCategory(
       id: 'emby',

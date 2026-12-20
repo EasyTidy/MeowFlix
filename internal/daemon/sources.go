@@ -63,6 +63,15 @@ func sourceFromRow(row scrape.MediaSourceRow) (source.Source, error) {
 }
 
 func (d *Daemon) TestMediaSource(ctx context.Context, row scrape.MediaSourceRow) error {
+	// Editing forms cannot read back masked secrets; when testing an existing
+	// source without re-entering its password/token, borrow the stored one.
+	if row.ID > 0 && (row.SecretJSON == "" || row.SecretJSON == "{}") {
+		if st := d.local.Load(); st != nil {
+			if existing, _ := st.MediaSource(row.ID); existing != nil {
+				row.SecretJSON = existing.SecretJSON
+			}
+		}
+	}
 	src, err := sourceFromRow(row)
 	if err != nil {
 		return err

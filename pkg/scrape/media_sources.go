@@ -59,6 +59,14 @@ func (s *Store) SaveMediaSource(r MediaSourceRow) (int64, error) {
 		en = 1
 	}
 	if r.ID > 0 {
+		// Empty secrets on update keep the stored ones: the API masks secrets,
+		// so the edit form sends them back blank unless the user re-enters them.
+		if r.SecretJSON == "" || r.SecretJSON == "{}" {
+			var existing string
+			if err := s.q().QueryRow(`SELECT secret_json FROM media_sources WHERE id=?`, r.ID).Scan(&existing); err == nil && existing != "" {
+				r.SecretJSON = existing
+			}
+		}
 		_, err := s.q().Exec(`UPDATE media_sources SET kind=?, name=?, config_json=?, secret_json=?, enabled=?, updated_at=? WHERE id=?`,
 			r.Kind, r.Name, r.ConfigJSON, r.SecretJSON, en, now, r.ID)
 		return r.ID, err

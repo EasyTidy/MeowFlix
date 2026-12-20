@@ -15,6 +15,7 @@ import (
 
 type OpenList struct {
 	base  string
+	root  string
 	token string
 	http  *http.Client
 }
@@ -24,7 +25,34 @@ func NewOpenList(cfg Config) *OpenList {
 	if cfg.SkipTLSVerify {
 		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
 	}
-	return &OpenList{base: strings.TrimRight(cfg.URL, "/"), token: cfg.Token, http: &http.Client{Timeout: 30 * time.Second, Transport: tr}}
+	root := "/"
+	if clean, err := CleanPath(cfg.Root); err == nil {
+		root = clean
+	}
+	return &OpenList{base: strings.TrimRight(cfg.URL, "/"), root: root, token: cfg.Token, http: &http.Client{Timeout: 30 * time.Second, Transport: tr}}
+}
+
+// resolve maps a virtual source path to the OpenList server path, prefixing
+// the configured root directory.
+func (o *OpenList) resolve(p string) (string, string, error) {
+	clean, err := CleanPath(p)
+	if err != nil {
+		return "", "", err
+	}
+	root := strings.Trim(o.root, "/")
+	rel := strings.TrimPrefix(clean, "/")
+	remote := "/"
+	switch {
+	case root == "" && rel == "":
+		remote = "/"
+	case root == "":
+		remote = "/" + rel
+	case rel == "":
+		remote = "/" + root
+	default:
+		remote = "/" + root + "/" + rel
+	}
+	return clean, remote, nil
 }
 
 func (o *OpenList) Type() string { return "openlist" }
@@ -60,7 +88,7 @@ func (o *OpenList) Test(ctx context.Context) error {
 	var res struct {
 		Code int `json:"code"`
 	}
-	if err := o.post(ctx, "/api/fs/list", map[string]any{"path": "/", "password": "", "page": 1, "per_page": 1, "refresh": false}, &res); err != nil {
+	if err := o.post(ctx, "/api/fs/list", map[string]any{"path": o.root, "password": "", "page": 1, "per_page": 1, "refresh": false}, &res); err != nil {
 		return err
 	}
 	if res.Code != 200 {
@@ -70,7 +98,7 @@ func (o *OpenList) Test(ctx context.Context) error {
 }
 
 func (o *OpenList) getInfo(ctx context.Context, p string) (Entry, string, error) {
-	clean, err := CleanPath(p)
+	clean, remote, err := o.resolve(p)
 	if err != nil {
 		return Entry{}, "", err
 	}
@@ -85,11 +113,11 @@ func (o *OpenList) getInfo(ctx context.Context, p string) (Entry, string, error)
 			RawURL   string `json:"raw_url"`
 		} `json:"data"`
 	}
-	if err := o.post(ctx, "/api/fs/get", map[string]any{"path": clean, "password": ""}, &res); err != nil {
+	if err := o.post(ctx, "/api/fs/get", map[string]any{"path": remote, "password": ""}, &res); err != nil {
 		return Entry{}, "", err
 	}
 	if res.Code != 200 {
-		return Entry{}, "", fmt.Errorf("openlist get %s: code %d: %s", clean, res.Code, res.Message)
+		return Entry{}, "", fmt.Errorf("openlist get %s: code %d: %s", remote, res.Code, res.Message)
 	}
 	mt := int64(0)
 	if t, err := time.Parse(time.RFC3339, res.Data.Modified); err == nil {
@@ -108,7 +136,7 @@ func (o *OpenList) Stat(ctx context.Context, p string) (Entry, error) {
 }
 
 func (o *OpenList) ReadDir(ctx context.Context, p string) ([]Entry, error) {
-	clean, err := CleanPath(p)
+	clean, remote, err := o.resolve(p)
 	if err != nil {
 		return nil, err
 	}
@@ -124,11 +152,11 @@ func (o *OpenList) ReadDir(ctx context.Context, p string) ([]Entry, error) {
 			} `json:"content"`
 		} `json:"data"`
 	}
-	if err := o.post(ctx, "/api/fs/list", map[string]any{"path": clean, "password": "", "page": 1, "per_page": 0, "refresh": false}, &res); err != nil {
+	if err := o.post(ctx, "/api/fs/list", map[string]any{"path": remote, "password": "", "page": 1, "per_page": 0, "refresh": false}, &res); err != nil {
 		return nil, err
 	}
 	if res.Code != 200 {
-		return nil, fmt.Errorf("openlist list %s: code %d: %s", clean, res.Code, res.Message)
+		return nil, fmt.Errorf("openlist list %s: code %d: %s", remote, res.Code, res.Message)
 	}
 	base := strings.TrimRight(clean, "/")
 	out := make([]Entry, 0, len(res.Data.Content))

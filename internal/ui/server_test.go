@@ -223,6 +223,7 @@ func (f *fakeBackend) SaveLocalSeriesSubtitlePref(p scrape.SeriesSubtitlePref) e
 }
 func (f *fakeBackend) MountSubtitle(_ context.Context, path string) (ExternalSubtitle, error) {
 	return ExternalSubtitle{Path: path, CachePath: "/cache/utf8.srt", Title: "Manual"}, nil
+}
 func (f *fakeBackend) MediaSources() ([]scrape.MediaSourceRow, error) {
 	return []scrape.MediaSourceRow{{ID: 1, Kind: "webdav", Name: "NAS", Enabled: true}}, nil
 }
