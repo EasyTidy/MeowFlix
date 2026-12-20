@@ -29,18 +29,33 @@ class WindowManagerShell implements WindowShell {
   static Future<WindowManagerShell> initialize({
     String title = 'MeowFlix',
     bool dev = false,
+    bool playerWindow = false,
   }) async {
     final isWindows = Platform.isWindows;
     if (dev) title = 'MeowFlix Dev';
+    if (playerWindow) {
+      title = dev ? 'MeowFlix Dev - Player' : 'MeowFlix Player';
+    }
     final window = WindowManager.instance.getCurrent();
     if (window != null) {
       window.title = title;
-      window.setSize(const Size(1280, 800).toNative(), false);
-      window.minimumSize = const Size(960, 600).toNative();
-      window.center();
-      window.backgroundColor = Colors.transparent.toNative();
-      window.titleBarStyle =
-          isWindows ? TitleBarStyle.hidden : TitleBarStyle.normal;
+      if (playerWindow) {
+        window.setSize(const Size(1280, 720).toNative(), false);
+        window.minimumSize = const Size(640, 360).toNative();
+        window.center();
+        window.backgroundColor = Colors.black.toNative();
+        // Windows draws its own caption buttons; other platforms keep the
+        // native frame/traffic lights.
+        window.titleBarStyle =
+            isWindows ? TitleBarStyle.hidden : TitleBarStyle.normal;
+      } else {
+        window.setSize(const Size(1280, 800).toNative(), false);
+        window.minimumSize = const Size(960, 600).toNative();
+        window.center();
+        window.backgroundColor = Colors.transparent.toNative();
+        window.titleBarStyle =
+            isWindows ? TitleBarStyle.hidden : TitleBarStyle.normal;
+      }
       window.hide();
     }
     // Windows resolves this path under data/flutter_assets; the dev asset is
@@ -60,6 +75,9 @@ class WindowManagerShell implements WindowShell {
 
   static WindowManagerShell get instance =>
       _instance ?? (throw StateError('WindowManagerShell.initialize not called'));
+
+  /// Null before [initialize] (or in widget tests without a native window).
+  static WindowManagerShell? get maybeInstance => _instance;
 
   @override
   bool get drawsOwnControls => Platform.isWindows;

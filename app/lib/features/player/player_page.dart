@@ -8,15 +8,26 @@ import 'package:window_manager/window_manager.dart';
 
 
 import '../../core/player/playback_api.dart';
+import '../../core/player/playback_session.dart';
 import '../../core/player/player_session_provider.dart';
 import '../../core/providers.dart';
 import '../../core/window/window_shell_impl.dart';
+import '../shell/title_bar.dart';
 import 'builtin_player_controller.dart';
 import 'player_engine.dart';
 
 /// Full-screen embedded player for a daemon-owned playback session.
 class PlayerPage extends ConsumerStatefulWidget {
-  const PlayerPage({super.key, this.controller});
+  const PlayerPage({
+    super.key,
+    this.controller,
+    this.sessionId,
+    this.standalone = false,
+  });
+
+  /// When opened in its own process/window, the daemon session is fetched by id.
+  final String? sessionId;
+  final bool standalone;
 
   /// Test seam: when given, the page uses this controller instead of creating
   /// a media_kit engine and calling the daemon.
@@ -31,6 +42,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   bool _ownsController = false;
   bool _fullscreen = false;
   bool _leaving = false;
+  bool _loadingSession = false;
   final _focus = FocusNode();
 
   @override
@@ -42,24 +54,52 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     } else {
       final session = ref.read(playerSessionProvider);
       if (session != null) {
-        _ownsController = true;
-        _controller = BuiltinPlayerController(
-          engine: MediaKitPlayerEngine(),
-          api: PlaybackApi(ref.read(apiClientProvider)),
-          session: session,
-        );
-        WindowManagerShell.instance.setBeforeClose(
-          () async => _controller?.close(),
-        );
+        _attachSession(session);
+      } else if (widget.sessionId != null && widget.sessionId!.isNotEmpty) {
+        unawaited(_loadSession(widget.sessionId!));
       }
     }
     _controller?.addListener(_onControllerChanged);
+    if (widget.controller != null || _controller != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _controller?.start();
+        _focus.requestFocus();
+      });
+    }
+  }
+
+  void _attachSession(PlaybackSession session) {
+    _ownsController = true;
+    _controller = BuiltinPlayerController(
+      engine: MediaKitPlayerEngine(),
+      api: PlaybackApi(ref.read(apiClientProvider)),
+      session: session,
+    );
+    WindowManagerShell.instance.setBeforeClose(() async => _controller?.close());
+  }
+
+  Future<void> _loadSession(String id) async {
+    setState(() => _loadingSession = true);
+    final session = await PlaybackApi(ref.read(apiClientProvider)).session(id);
+    if (!mounted) return;
+    if (session == null) {
+      setState(() => _loadingSession = false);
+      return;
+    }
+    _attachSession(session);
+    _controller!.addListener(_onControllerChanged);
+    _loadingSession = false;
+    setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _controller?.start();
       _focus.requestFocus();
     });
   }
+
+  bool get _customWindowControls =>
+      WindowManagerShell.maybeInstance?.drawsOwnControls ?? false;
 
   void _onControllerChanged() {
     if (!mounted) return;
@@ -78,6 +118,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (_fullscreen) await _toggleFullscreen();
     final c = _controller;
     await c?.close();
+    if (widget.standalone) {
+      if (_ownsController) {
+        WindowManagerShell.instance.setBeforeClose(null);
+      }
+      await WindowManagerShell.instance.close();
+      return;
+    }
     if (!mounted) return;
     if (_ownsController) {
       ref.read(playerSessionProvider.notifier).clear();
@@ -515,10 +562,24 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       return Scaffold(
         backgroundColor: Colors.black,
         body: Center(
-          child: Text(
-            i18n.t('player.noSession'),
-            style: const TextStyle(color: Colors.white),
-          ),
+          child: _loadingSession
+              ? const CircularProgressIndicator(color: Colors.white)
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      i18n.t('player.noSession'),
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    if (widget.standalone) ...[
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: _leave,
+                        child: Text(i18n.t('player.close')),
+                      ),
+                    ],
+                  ],
+                ),
         ),
       );
     }
@@ -631,6 +692,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                               ),
                             ),
                           ),
+                          if (_customWindowControls)
+                            const SizedBox(width: WindowButtons.width),
                         ],
                       ),
                     ),
@@ -657,6 +720,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                         ),
                       ),
                     ),
+                  ),
+                // Custom caption buttons for the standalone window on Windows.
+                if (_customWindowControls && !_fullscreen)
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: WindowButtons(overStage: true, height: 34),
                   ),
                 // Bottom OSD.
                 Positioned(

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/player/player_session_provider.dart';
+import '../../core/player/player_window.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/theme/page_chrome.dart';
@@ -39,8 +40,21 @@ class AppShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref.listen(playerSessionProvider, (previous, next) {
       if (next == null) return;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (context.mounted) context.push('/player');
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!context.mounted) return;
+        final session = ref.read(sessionProvider);
+        final launched = await openPlayerWindow(
+          configPath: session.configPath,
+          sessionId: next.id,
+          dev: session.dev,
+        );
+        if (!context.mounted) return;
+        if (launched) {
+          ref.read(playerSessionProvider.notifier).clear();
+        } else {
+          // Fallback to the in-window player if spawning fails.
+          context.push('/player');
+        }
       });
     });
     // Record where we are for the back button; navigation replaces the route
