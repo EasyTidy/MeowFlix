@@ -187,6 +187,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
     await native.setProperty('sub-border-size', '3');
     await native.setProperty('sub-font-size', '55');
     await native.setProperty('sub-margin-y', '34');
+    await native.setProperty('sub-ass-style-overrides', 'BorderStyle=1');
     await native.setProperty('sub-ass-override', 'force');
   }
 
@@ -244,7 +245,13 @@ class MediaKitPlayerEngine implements PlayerEngine {
     await native.setProperty('sub-border-size', style.outline.toStringAsFixed(1));
     await native.setProperty('sub-color', style.color);
     await native.setProperty('sub-margin-y', style.position == 'top' ? '40' : '34');
-    await native.setProperty('sub-ass-override', style.assOriginal ? 'scale' : 'force');
+    if (style.assOriginal) {
+      await native.setProperty('sub-ass-style-overrides', '');
+      await native.setProperty('sub-ass-override', 'scale');
+    } else {
+      await native.setProperty('sub-ass-style-overrides', 'BorderStyle=1');
+      await native.setProperty('sub-ass-override', 'force');
+    }
   }
 
   @override
