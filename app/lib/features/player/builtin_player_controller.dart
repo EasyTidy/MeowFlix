@@ -41,6 +41,10 @@ class BuiltinPlayerController extends ChangeNotifier {
   String? activeInternalSubtitle;
   bool _appliedInitialAudio = false;
   String? _failedCodec;
+  bool _tracksReady = false;
+  SubtitlePref? _pendingSubtitlePref;
+  SeriesSubtitlePref? _pendingSeriesPref;
+  Timer? _subtitleTracksFallback;
   String _prefKind = 'inner';
   String _prefKey = '';
 
@@ -97,6 +101,8 @@ class BuiltinPlayerController extends ChangeNotifier {
       loading = false;
       _showOsdThenHide();
       _notify();
+      _startSubtitleFallback();
+      unawaited(_loadSubtitlePrefs());
     } on Object catch (e) {
       _openTimer?.cancel();
       if (_closed) return;
@@ -139,6 +145,17 @@ class BuiltinPlayerController extends ChangeNotifier {
     });
     _subtitlesSub = engine.subtitleTracksStream.listen((tracks) {
       subtitleTracks = tracks;
+      if (activeExternalSubtitle == null) {
+        for (final t in tracks) {
+          if (t.selected) {
+            activeInternalSubtitle = t.id;
+            break;
+          }
+        }
+      }
+      if (!_tracksReady && tracks.isNotEmpty) {
+        _markSubtitleTracksReady();
+      }
       _notify();
     });
     _errorSub = engine.errorStream.listen((message) {
@@ -188,6 +205,29 @@ class BuiltinPlayerController extends ChangeNotifier {
     unawaited(_finish());
   }
 
+  void _markSubtitleTracksReady() {
+    if (_tracksReady) return;
+    _tracksReady = true;
+    _subtitleTracksFallback?.cancel();
+    _subtitleTracksFallback = null;
+    final pending = _pendingSubtitlePref;
+    final series = _pendingSeriesPref;
+    _pendingSubtitlePref = null;
+    _pendingSeriesPref = null;
+    if (pending != null) {
+      unawaited(_applySubtitlePref(pending));
+    } else if (series != null) {
+      unawaited(_applySeriesPref(series));
+    }
+  }
+
+  void _startSubtitleFallback() {
+    _subtitleTracksFallback?.cancel();
+    _subtitleTracksFallback = Timer(const Duration(seconds: 2), () {
+      if (!_closed && !_tracksReady) _markSubtitleTracksReady();
+    });
+  }
+
   Future<void> _loadSubtitlePrefs() async {
     final pref = await api.subtitlePref(session.itemId);
     if (_closed) return;
@@ -207,34 +247,93 @@ class BuiltinPlayerController extends ChangeNotifier {
         }
       }
       await engine.applySubtitleStyle(subtitleStyle);
-      switch (pref.kind) {
-        case 'off':
-          await engine.disableSubtitle();
-          activeExternalSubtitle = null;
-          activeInternalSubtitle = null;
-        case 'inner':
-          if (pref.key.isNotEmpty) await engine.selectSubtitleTrack(pref.key);
-          activeInternalSubtitle = pref.key;
-        case 'external':
-          ExternalSubtitle? match;
-          for (final s in session.externalSubtitles) {
-            if (s.path == pref.key) match = s;
-          }
-          if (match != null) {
-            await engine.selectExternalSubtitle(
-              match.cachePath,
-              title: match.title,
-              language: match.language,
-            );
-            activeExternalSubtitle = match.path;
-          }
+      // Wait until the loaded file's tracks are known; setting sid before
+      // that is overwritten by mpv's automatic subtitle selection.
+      if (_tracksReady) {
+        await _applySubtitlePref(pref);
+      } else {
+        _pendingSubtitlePref = pref;
       }
-      _notify();
       return;
     }
     if (session.seriesKey.isEmpty) return;
     final series = await api.seriesSubtitlePref(session.seriesKey);
     if (_closed || series == null || series.language.isEmpty) return;
+    if (_tracksReady) {
+      await _applySeriesPref(series);
+    } else {
+      _pendingSeriesPref = series;
+    }
+  }
+
+  Future<void> _applySubtitlePref(SubtitlePref pref) async {
+    if (_closed) return;
+    _prefKind = pref.kind;
+    _prefKey = pref.key;
+    switch (pref.kind) {
+      case 'off':
+        await engine.disableSubtitle();
+        activeExternalSubtitle = null;
+        activeInternalSubtitle = null;
+      case 'inner':
+        PlaybackSubtitleTrack? match;
+        for (final t in subtitleTracks) {
+          if (t.id == pref.key) {
+            match = t;
+            break;
+          }
+        }
+        if (match == null && pref.key.startsWith('{')) {
+          try {
+            final meta = jsonDecode(pref.key);
+            if (meta is Map) {
+              final title = meta['title']?.toString() ?? '';
+              final codec = meta['codec']?.toString() ?? '';
+              final lang = meta['language']?.toString() ?? '';
+              final id = meta['id']?.toString() ?? '';
+              for (final t in subtitleTracks) {
+                if (t.id == id) {
+                  match = t;
+                  break;
+                }
+              }
+              match ??= subtitleTracks
+                  .where((t) =>
+                      t.title == title && t.codec == codec && t.language == lang)
+                  .firstOrNull;
+            }
+          } on Object {
+            // Legacy plain track id.
+          }
+        }
+        if (match != null) {
+          await engine.selectSubtitleTrack(match.id);
+          activeInternalSubtitle = match.id;
+        } else if (pref.key.isNotEmpty && !pref.key.startsWith('{')) {
+          await engine.selectSubtitleTrack(pref.key);
+          activeInternalSubtitle = pref.key;
+        }
+        activeExternalSubtitle = null;
+      case 'external':
+        ExternalSubtitle? match;
+        for (final s in session.externalSubtitles) {
+          if (s.path == pref.key) match = s;
+        }
+        if (match != null) {
+          await engine.selectExternalSubtitle(
+            match.cachePath,
+            title: match.title,
+            language: match.language,
+          );
+          activeExternalSubtitle = match.path;
+          activeInternalSubtitle = null;
+        }
+    }
+    _notify();
+  }
+
+  Future<void> _applySeriesPref(SeriesSubtitlePref series) async {
+    if (_closed || series.language.isEmpty) return;
     final lang = series.language.toLowerCase();
     bool matches(String value) => value.toLowerCase().startsWith(lang);
     for (final s in session.externalSubtitles) {
@@ -258,7 +357,12 @@ class BuiltinPlayerController extends ChangeNotifier {
     activeInternalSubtitle = track.id;
     activeExternalSubtitle = null;
     _prefKind = 'inner';
-    _prefKey = track.id;
+    _prefKey = jsonEncode({
+      'id': track.id,
+      'title': track.title,
+      'language': track.language,
+      'codec': track.codec,
+    });
     _notify();
     if (save) {
       await api.saveSubtitlePref(
@@ -445,6 +549,11 @@ class BuiltinPlayerController extends ChangeNotifier {
     session = next;
     _appliedInitialAudio = false;
     _failedCodec = null;
+    _tracksReady = false;
+    _subtitleTracksFallback?.cancel();
+    _subtitleTracksFallback = null;
+    _pendingSubtitlePref = null;
+    _pendingSeriesPref = null;
     audioTracks = [];
     subtitleTracks = [];
     activeExternalSubtitle = null;
@@ -469,6 +578,7 @@ class BuiltinPlayerController extends ChangeNotifier {
       loading = false;
       _showOsdThenHide();
       _notify();
+      _startSubtitleFallback();
       unawaited(_loadSubtitlePrefs());
     } on Object catch (e) {
       error = '$e';
@@ -521,6 +631,8 @@ class BuiltinPlayerController extends ChangeNotifier {
     _closed = true;
     _ticker?.cancel();
     _openTimer?.cancel();
+    _subtitleTracksFallback?.cancel();
+    _subtitleTracksFallback?.cancel();
     _osdTimer?.cancel();
     // Do not await subscription teardown: cancelling a broadcast
     // subscription can complete on a later turn, and the daemon stop below
@@ -630,6 +742,8 @@ class BuiltinPlayerController extends ChangeNotifier {
     _disposed = true;
     _ticker?.cancel();
     _openTimer?.cancel();
+    _subtitleTracksFallback?.cancel();
+    _subtitleTracksFallback?.cancel();
     _osdTimer?.cancel();
     _noticeTimer?.cancel();
     _posSub?.cancel();
