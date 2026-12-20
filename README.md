@@ -392,6 +392,12 @@ untranslated keys fall back to English per key, so a work-in-progress table can
 be merged safely. Key rules and the lookup order are in
 [09-i18n.md](docs/zh-CN/09-i18n.md).
 
+## Trakt
+
+MeowFlix uses Trakt but is not endorsed or certified by Trakt.
+Connecting Trakt uses OAuth 2.0 PKCE; tokens are stored locally on your device.
+See the [Privacy Policy](PRIVACY.md).
+
 ## License
 
 [MIT](LICENSE)
