@@ -294,6 +294,7 @@ type Backend interface {
 	// Library management (stored in SQLite).
 	Libraries() ([]scrape.Library, error)
 	AddLibrary(name, path, kind string) (*scrape.Library, error)
+	AddLibraryWithSource(name, path, kind string, sourceID int64) (*scrape.Library, error)
 	UpdateLibrary(id int64, name, path, kind string, enabled bool) error
 	DeleteLibrary(id int64) error
 	ScrapeSettings() ScrapeSettings

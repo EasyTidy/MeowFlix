@@ -93,6 +93,9 @@ func (d *Daemon) subtitleCacheRoot() string {
 type cacheKey struct{ path, mod, size string }
 
 func (d *Daemon) externalSubtitlesFor(videoPath string) []ui.ExternalSubtitle {
+	if strings.HasPrefix(videoPath, "http://") || strings.HasPrefix(videoPath, "https://") {
+		return nil
+	}
 	subs := scanSubtitleFiles(videoPath)
 	for i := range subs {
 		cache, err := d.materializeSubtitle(subs[i].Path)

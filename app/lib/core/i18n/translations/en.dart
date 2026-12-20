@@ -823,4 +823,6 @@ const Map<String, String> enMessages = {
   'settings.sourceImportHint': 'Detect and import OpenList host/token from the config file',
   'settings.sourceImported': 'Imported {count} source(s)',
   'settings.sourceImportNone': 'No existing OpenList configuration found',
+  'settings.librarySource': 'Media source',
+  'settings.librarySourceLocal': 'Local folder',
 };

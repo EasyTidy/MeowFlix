@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +71,9 @@ var probeChaptersFile = func(ctx context.Context, path string) ([]ffprobe.Chapte
 }
 
 func (d *Daemon) chaptersForPath(path string) []ui.PlaybackChapter {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	chs, err := probeChaptersFile(ctx, path)
@@ -108,6 +113,18 @@ func (d *Daemon) prepareLocalItem(st *scrape.Store, itemID int64, first bool, op
 				paths = []string{opts.Path}
 				break
 			}
+		}
+	}
+	// Library items backed by a remote source play through the signed Stream
+	// Bridge instead of a host filesystem path.
+	if lib, lerr := st.LibraryByID(target.LibraryID); lerr == nil && lib.SourceID > 0 {
+		base := d.sourceStreamBase()
+		for i, p := range paths {
+			token, terr := daemonSourceBridge.Sign(lib.SourceID, p, 2*time.Hour)
+			if terr != nil {
+				return nil, terr
+			}
+			paths[i] = base + "/api/stream/" + token
 		}
 	}
 	start := 0.0
@@ -636,4 +653,24 @@ func (d *Daemon) SkipPlaybackSession(id, kind string) (ui.PlaybackSkipAction, er
 	}
 	_ = pos
 	return ui.PlaybackSkipAction{Kind: string(dec.Kind), SeekTo: dec.SeekTo, Notify: dec.Notify}, nil
+}
+
+// sourceStreamBase returns the loopback UI base URL used by stream bridge
+// links handed to the player.
+func (d *Daemon) sourceStreamBase() string {
+	listen := strings.TrimSpace(d.uiListen)
+	if listen == "" {
+		return "http://127.0.0.1:18096"
+	}
+	if strings.HasPrefix(listen, ":") {
+		listen = "127.0.0.1" + listen
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "http://" + listen
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }

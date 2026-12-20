@@ -209,6 +209,7 @@ class LibraryFolder {
     required this.root,
     required this.kind,
     required this.enabled,
+    this.sourceId = 0,
   });
 
   final int id;
@@ -216,6 +217,7 @@ class LibraryFolder {
   final String root;
   final String kind; // auto | movies | tv
   final bool enabled;
+  final int sourceId;
 
   factory LibraryFolder.fromJson(Map<String, dynamic> json) => LibraryFolder(
     id: (json['id'] as num?)?.toInt() ?? 0,
@@ -223,5 +225,6 @@ class LibraryFolder {
     root: json['root'] as String? ?? '',
     kind: json['kind'] as String? ?? 'auto',
     enabled: json['enabled'] as bool? ?? true,
+    sourceId: (json['source_id'] as num?)?.toInt() ?? 0,
   );
 }

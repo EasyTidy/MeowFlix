@@ -39,6 +39,7 @@ type Library struct {
 	Name      string    `json:"name"`
 	Root      string    `json:"root"`
 	Kind      string    `json:"kind"` // auto | movies | tv
+	SourceID  int64     `json:"source_id,omitempty"`
 	Enabled   bool      `json:"enabled"`
 	CreatedAt time.Time `json:"created_at"`
 }

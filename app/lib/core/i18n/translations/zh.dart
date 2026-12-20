@@ -796,4 +796,6 @@ const Map<String, String> zhMessages = {
   'settings.sourceImportHint': '自动检测并导入配置文件中的 OpenList 地址和 Token',
   'settings.sourceImported': '已导入 {count} 个来源',
   'settings.sourceImportNone': '没有发现可导入的 OpenList 配置',
+  'settings.librarySource': '媒体来源',
+  'settings.librarySourceLocal': '本地目录',
 };

@@ -375,6 +375,9 @@ func (f *fakeBackend) Libraries() ([]scrape.Library, error)            { return 
 func (f *fakeBackend) AddLibrary(string, string, string) (*scrape.Library, error) {
 	return &scrape.Library{}, nil
 }
+func (f *fakeBackend) AddLibraryWithSource(string, string, string, int64) (*scrape.Library, error) {
+	return &scrape.Library{}, nil
+}
 func (f *fakeBackend) UpdateLibrary(int64, string, string, string, bool) error { return nil }
 func (f *fakeBackend) DeleteLibrary(int64) error                               { return nil }
 func (f *fakeBackend) ScrapeSettings() ScrapeSettings                          { return ScrapeSettings{} }

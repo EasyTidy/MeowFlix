@@ -597,15 +597,26 @@ func (s *Store) AddLibrary(root, kind string) (*Library, error) {
 
 // AddLibraryFull registers a library with an explicit name.
 func (s *Store) AddLibraryFull(name, root, kind string) (*Library, error) {
-	root = filepath.Clean(root)
+	return s.AddLibraryFullSource(name, root, kind, 0)
+}
+
+// AddLibraryFullSource registers a library attached to a media source
+// (sourceID 0 means an ordinary local folder).
+func (s *Store) AddLibraryFullSource(name, root, kind string, sourceID int64) (*Library, error) {
+	if sourceID == 0 {
+		root = filepath.Clean(root)
+	} else if !strings.HasPrefix(root, "/") {
+		root = "/" + root
+	}
 	if kind == "" {
 		kind = "auto"
 	}
 	if name == "" {
-		name = filepath.Base(root)
+		name = filepath.Base(filepath.Clean(root))
 	}
-	_, err := s.db.Exec(`INSERT INTO libraries (root, kind, name, enabled, created_at) VALUES (?, ?, ?, 1, ?)`,
-		root, kind, name, time.Now().Unix())
+	_, err := s.db.Exec(`INSERT INTO libraries (root, kind, name, source_id, enabled, created_at) VALUES (?, ?, ?, ?, 1, ?)
+		ON CONFLICT(root) DO UPDATE SET kind = excluded.kind, source_id = excluded.source_id`,
+		root, kind, name, sourceID, time.Now().Unix())
 	if err != nil {
 		return nil, fmt.Errorf("scrape: add library: %w", err)
 	}
@@ -642,8 +653,26 @@ func (s *Store) LibraryByRoot(root string) (*Library, error) {
 	var l Library
 	var created int64
 	var en int
-	err := s.db.QueryRow(`SELECT id, name, root, kind, enabled, created_at FROM libraries WHERE root = ?`,
-		filepath.Clean(root)).Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &en, &created)
+	if err := s.db.QueryRow(`SELECT id, name, root, kind, source_id, enabled, created_at FROM libraries WHERE root = ?`,
+		root).Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &en, &created); err != nil {
+		// Local roots are still cleaned for callers that pass a raw path.
+		if lerr := s.db.QueryRow(`SELECT id, name, root, kind, source_id, enabled, created_at FROM libraries WHERE root = ?`,
+			filepath.Clean(root)).Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &en, &created); lerr != nil {
+			return nil, fmt.Errorf("scrape: read library: %w", err)
+		}
+	}
+	l.Enabled = en != 0
+	l.CreatedAt = time.Unix(created, 0)
+	return &l, nil
+}
+
+// LibraryByID loads one library by id.
+func (s *Store) LibraryByID(id int64) (*Library, error) {
+	var l Library
+	var created int64
+	var en int
+	err := s.db.QueryRow(`SELECT id, name, root, kind, source_id, enabled, created_at FROM libraries WHERE id = ?`, id).
+		Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &en, &created)
 	if err != nil {
 		return nil, fmt.Errorf("scrape: read library: %w", err)
 	}
@@ -654,7 +683,7 @@ func (s *Store) LibraryByRoot(root string) (*Library, error) {
 
 // Libraries lists configured roots.
 func (s *Store) Libraries() ([]Library, error) {
-	rows, err := s.db.Query(`SELECT id, name, root, kind, enabled, created_at FROM libraries ORDER BY name, root`)
+	rows, err := s.db.Query(`SELECT id, name, root, kind, source_id, enabled, created_at FROM libraries ORDER BY name, root`)
 	if err != nil {
 		return nil, err
 	}
@@ -664,7 +693,7 @@ func (s *Store) Libraries() ([]Library, error) {
 		var l Library
 		var created int64
 		var en int
-		if err := rows.Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &en, &created); err != nil {
+		if err := rows.Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &en, &created); err != nil {
 			return nil, err
 		}
 		l.Enabled = en != 0

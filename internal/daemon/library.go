@@ -5,6 +5,7 @@ package daemon
 // on first run; afterwards the database is authoritative.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/source"
 )
 
 const (
@@ -186,6 +188,33 @@ func (d *Daemon) AddLibrary(name, path, kind string) (*scrape.Library, error) {
 		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	lib, err := st.AddLibraryFull(name, path, kind)
+	if err != nil {
+		return nil, err
+	}
+	d.refreshScrapeConfig()
+	d.publishLibrary()
+	return lib, nil
+}
+
+// AddLibraryWithSource registers a library backed by a media source. The
+// stored root carries a source:// prefix so scans and playback can resolve it
+// back to the source + VFS path without colliding with local folders.
+func (d *Daemon) AddLibraryWithSource(name, path, kind string, sourceID int64) (*scrape.Library, error) {
+	st := d.local.Load()
+	if st == nil {
+		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if sourceID > 0 {
+		if _, err := d.sourceByID(sourceID); err != nil {
+			return nil, err
+		}
+		clean, err := source.CleanPath(path)
+		if err != nil {
+			return nil, err
+		}
+		path = fmt.Sprintf("source://%d%s", sourceID, clean)
+	}
+	lib, err := st.AddLibraryFullSource(name, path, kind, sourceID)
 	if err != nil {
 		return nil, err
 	}

@@ -22,7 +22,12 @@ class ImageCache {
 
   final ApiClient _client;
   final DiskImageCache? disk;
-  final Dio _dio = Dio();
+  final Dio _dio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 8),
+      receiveTimeout: const Duration(seconds: 20),
+    ),
+  );
   final LinkedHashMap<String, Uint8List> _entries =
       LinkedHashMap<String, Uint8List>();
   final Map<String, Future<Uint8List?>> _inflight = {};
@@ -172,21 +177,36 @@ class _MeowImageState extends ConsumerState<MeowImage> {
   /// The fetch finished without bytes. Only then is the empty placeholder
   /// shown; while the request is in flight the skeleton is painted instead.
   bool _failed = false;
+  int _attempts = 0;
+  Timer? _retryTimer;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // A provider change (new auth/session/source) is a good moment to retry a
+    // previously failed image instead of staying on the placeholder forever.
+    if (_failed) {
+      _retryTimer?.cancel();
+      _failed = false;
+      _bytes = null;
+      _loadedKey = null;
+      _attempts = 0;
+    }
     _maybeLoad();
   }
 
   @override
   void didUpdateWidget(MeowImage old) {
     super.didUpdateWidget(old);
-    if (old.ref != widget.ref) {
+    // Retry a previously failed image when the parent rebuilds (for example
+    // after a scan finishes), even if the reference itself is unchanged.
+    if (old.ref != widget.ref || _failed) {
+      _retryTimer?.cancel();
       setState(() {
         _bytes = null;
         _loadedKey = null;
         _failed = false;
+        _attempts = 0;
       });
       _maybeLoad();
     }
@@ -200,7 +220,11 @@ class _MeowImageState extends ConsumerState<MeowImage> {
     final uri = source.imageUrl(imageRef, width: widthHint);
     if (uri.toString() == _loadedKey) return;
     _loadedKey = uri.toString();
+    _attempts = 0;
+    _fetch(uri);
+  }
 
+  void _fetch(Uri uri) {
     final cache = ref.read(imageCacheProvider);
     final cached = cache.peek(uri);
     if (cached != null) {
@@ -210,14 +234,42 @@ class _MeowImageState extends ConsumerState<MeowImage> {
       });
       return;
     }
+    final attempt = ++_attempts;
     cache.load(uri).then((bytes) {
-      if (mounted && uri.toString() == _loadedKey) {
+      if (!mounted ||
+          uri.toString() != _loadedKey ||
+          attempt != _attempts) {
+        return;
+      }
+      if (bytes != null) {
         setState(() {
           _bytes = bytes;
-          _failed = bytes == null;
+          _failed = false;
         });
+        return;
       }
+      setState(() {
+        _bytes = null;
+        _failed = true;
+      });
+      _scheduleRetry(uri, attempt);
     });
+  }
+
+  void _scheduleRetry(Uri uri, int attempt) {
+    if (attempt > 2) return;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(Duration(milliseconds: 1500 * attempt), () {
+      if (!mounted || uri.toString() != _loadedKey) return;
+      setState(() => _failed = false);
+      _fetch(uri);
+    });
+  }
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    super.dispose();
   }
 
   int? get widthHint {
