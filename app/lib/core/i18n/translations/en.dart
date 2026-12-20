@@ -766,4 +766,5 @@ const Map<String, String> enMessages = {
   'player.audio': 'Audio tracks',
   'player.noChapters': 'No chapters',
   'player.noAudio': 'No audio tracks',
+  'player.fullscreen': 'Fullscreen',
 };

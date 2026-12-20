@@ -739,4 +739,5 @@ const Map<String, String> zhMessages = {
   'player.audio': '音轨',
   'player.noChapters': '暂无章节',
   'player.noAudio': '暂无音轨',
+  'player.fullscreen': '全屏',
 };

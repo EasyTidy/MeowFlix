@@ -91,6 +91,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     } on Object {
       // Non-desktop platforms have no window manager; keep the in-app view.
     }
+    if (mounted) setState(() {});
   }
 
   Future<void> _handleKey(KeyEvent event) async {
@@ -277,13 +278,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         onKeyEvent: _handleKey,
         child: MouseRegion(
           onHover: (_) => c.wakeOsd(),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: c.togglePlay,
-            child: Stack(
+          child: Stack(
               children: [
                 Positioned.fill(
-                  child: Center(child: c.engine.buildVideo()),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: c.togglePlay,
+                    child: Center(child: c.engine.buildVideo()),
+                  ),
                 ),
                 if (c.loading)
                   const Positioned.fill(
@@ -496,9 +498,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                   ),
                                 const Spacer(),
                                 IconButton(
-                                  onPressed: c.session.chapters.isEmpty
-                                      ? null
-                                      : _showChaptersSheet,
+                                  onPressed: _showChaptersSheet,
                                   icon: const Icon(
                                     Icons.bookmark,
                                     color: Colors.white,
@@ -524,9 +524,19 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                   tooltip: i18n.t('player.mute'),
                                 ),
                                 IconButton(
+                                  onPressed: _toggleFullscreen,
+                                  icon: Icon(
+                                    _fullscreen
+                                        ? Icons.fullscreen_exit
+                                        : Icons.fullscreen,
+                                    color: Colors.white,
+                                  ),
+                                  tooltip: i18n.t('player.fullscreen'),
+                                ),
+                                IconButton(
                                   onPressed: _leave,
                                   icon: const Icon(
-                                    Icons.fullscreen_exit,
+                                    Icons.logout,
                                     color: Colors.white,
                                   ),
                                   tooltip: i18n.t('player.exit'),
@@ -541,7 +551,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 ),
               ],
             ),
-          ),
         ),
       ),
     );

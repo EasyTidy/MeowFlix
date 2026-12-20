@@ -408,6 +408,26 @@ void main() {
     await c.close();
   });
 
+  test('unsupported TrueHD decoder switches to another audio track',
+      () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient();
+    final c = _controller(engine, api);
+    await c.start();
+    engine.emitAudioTracks(const [
+      PlaybackAudioTrack(id: 1, title: '英语', codec: 'truehd', selected: true),
+      PlaybackAudioTrack(id: 2, title: '英语 AC3', codec: 'ac3'),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    engine.emitError("Failed to initialize a decoder for codec 'truehd'.");
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(engine.selectedAudio, 2);
+    expect(c.closed, isFalse);
+    expect(c.error, isNull);
+    expect(c.notice, contains('英语 AC3'));
+    await c.close();
+  });
+
   test('audio tracks apply the initial ordinal and switch tracks', () async {
     final engine = FakePlayerEngine();
     final api = FakePlaybackClient()..nextSession = _nextSession;

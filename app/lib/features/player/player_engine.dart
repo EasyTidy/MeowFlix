@@ -8,12 +8,14 @@ class PlaybackAudioTrack {
     required this.id,
     this.title = '',
     this.language = '',
+    this.codec = '',
     this.selected = false,
   });
 
   final int id;
   final String title;
   final String language;
+  final String codec;
   final bool selected;
 }
 
@@ -71,6 +73,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
             id: id,
             title: t.title ?? '',
             language: t.language ?? '',
+            codec: t.codec ?? '',
             selected: id == selected,
           ));
         }

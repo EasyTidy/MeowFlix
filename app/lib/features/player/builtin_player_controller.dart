@@ -34,6 +34,7 @@ class BuiltinPlayerController extends ChangeNotifier {
   bool ended = false;
   List<PlaybackAudioTrack> audioTracks = [];
   bool _appliedInitialAudio = false;
+  String? _failedCodec;
 
   bool _started = false;
   bool _disposed = false;
@@ -113,6 +114,10 @@ class BuiltinPlayerController extends ChangeNotifier {
     _completedSub = engine.completedStream.listen((_) => _onCompleted());
     _tracksSub = engine.audioTracksStream.listen((tracks) {
       audioTracks = tracks;
+      if (_failedCodec != null && _applyAudioFallback()) {
+        _notify();
+        return;
+      }
       final wanted = session.audioTrack;
       if (!_appliedInitialAudio && wanted > 0 && tracks.isNotEmpty) {
         _appliedInitialAudio = true;
@@ -125,11 +130,49 @@ class BuiltinPlayerController extends ChangeNotifier {
     });
     _errorSub = engine.errorStream.listen((message) {
       if (_closed) return;
-      error = message;
-      loading = false;
-      _notify();
-      unawaited(_finish());
+      final decoder =
+          RegExp(r"Failed to initialize a decoder for codec '([^']+)'")
+              .firstMatch(message);
+      if (decoder != null) {
+        _failedCodec = decoder.group(1)!.toLowerCase();
+        if (_applyAudioFallback()) return;
+        if (audioTracks.isNotEmpty) _failOpen(message);
+        return;
+      }
+      _failOpen(message);
     });
+  }
+
+  /// TrueHD/DTS-HD streams can be unsupported by the bundled libmpv build.
+  /// Switch to another decodable audio track instead of ending playback.
+  bool _applyAudioFallback() {
+    final failed = _failedCodec;
+    if (failed == null) return false;
+    PlaybackAudioTrack? alt;
+    for (final t in audioTracks) {
+      final codec = t.codec.toLowerCase();
+      if (codec.isEmpty || codec == failed) continue;
+      if (!t.selected) {
+        alt = t;
+        break;
+      }
+      alt ??= t;
+    }
+    if (alt == null) return false;
+    _failedCodec = null;
+    final label = alt.title.isNotEmpty
+        ? alt.title
+        : (alt.language.isNotEmpty ? alt.language : 'Audio ${alt.id}');
+    unawaited(selectAudioTrack(alt.id));
+    _showNotice('已切换到音轨：$label');
+    return true;
+  }
+
+  void _failOpen(String message) {
+    error = message;
+    loading = false;
+    _notify();
+    unawaited(_finish());
   }
 
   Future<void> _report() async {
@@ -217,6 +260,7 @@ class BuiltinPlayerController extends ChangeNotifier {
   Future<void> _switchTo(PlaybackSession next) async {
     session = next;
     _appliedInitialAudio = false;
+    _failedCodec = null;
     audioTracks = [];
     position = Duration(milliseconds: (next.position * 1000).round());
     duration = next.duration > 0
