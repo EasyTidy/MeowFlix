@@ -39,6 +39,7 @@ type Library struct {
 	Name      string    `json:"name"`
 	Root      string    `json:"root"`
 	Kind      string    `json:"kind"` // auto | movies | tv
+	SourceID  int64     `json:"source_id,omitempty"`
 	Enabled   bool      `json:"enabled"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -176,7 +177,10 @@ type ItemMetadata struct {
 
 // Query filters ListItems.
 type Query struct {
-	LibraryID    int64
+	LibraryID int64
+	// LibraryIDs restricts results to these libraries (used by source filters).
+	// A nil slice means no restriction; an empty non-nil slice matches nothing.
+	LibraryIDs   []int64
 	Kind         Kind
 	SeriesKey    string
 	CollectionID int64

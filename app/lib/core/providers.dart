@@ -14,6 +14,7 @@ import 'models/agent_skill.dart';
 import 'models/config_doc.dart';
 import 'models/emby_server.dart';
 import 'models/media.dart';
+import 'models/media_source.dart';
 import 'models/scrape.dart';
 import 'models/trakt.dart';
 import 'models/status.dart';
@@ -607,6 +608,21 @@ final searchSourceProvider = Provider.family<MediaSource, bool>((
 ) {
   final client = ref.watch(apiClientProvider);
   return useServer ? LibSource(client) : LocalSource(client);
+}, dependencies: [apiClientProvider, sessionProvider]);
+
+/// Configured direct media sources (M1). Auto-disposed so re-entering the
+/// settings page always picks up changes made by the daemon.
+final mediaSourcesProvider =
+    FutureProvider.autoDispose<List<StoredMediaSource>>((ref) async {
+  final json = await ref
+      .watch(apiClientProvider)
+      .get<Map<String, dynamic>>('api/local/sources');
+  final raw = json['sources'];
+  if (raw is! List) return const [];
+  return [
+    for (final item in raw)
+      if (item is Map) StoredMediaSource.fromJson(Map<String, dynamic>.from(item)),
+  ];
 }, dependencies: [apiClientProvider, sessionProvider]);
 
 /// Saved media servers and the current selection. Read by the source picker

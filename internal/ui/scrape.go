@@ -244,15 +244,29 @@ func (h *handler) listLibraries(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) createLibrary(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
-		Path string `json:"path"`
-		Kind string `json:"kind"`
+		Name     string `json:"name"`
+		Path     string `json:"path"`
+		Kind     string `json:"kind"`
+		SourceID int64  `json:"source_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryFolderRequired))
 		return
 	}
-	lib, err := h.b.AddLibrary(req.Name, req.Path, req.Kind)
+	if req.SourceID > 0 && strings.TrimSpace(req.Path) == "" {
+		req.Path = "/"
+	}
+	if strings.TrimSpace(req.Path) == "" {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryFolderRequired))
+		return
+	}
+	var lib *scrape.Library
+	var err error
+	if req.SourceID > 0 {
+		lib, err = h.b.AddLibraryWithSource(req.Name, req.Path, req.Kind, req.SourceID)
+	} else {
+		lib, err = h.b.AddLibrary(req.Name, req.Path, req.Kind)
+	}
 	if err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return

@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+
+	"github.com/EasyTidy/MeowFlix/pkg/source"
 )
 
 // Matcher is the part of a metadata provider the engine needs. *TMDB
@@ -45,6 +47,11 @@ type RunOptions struct {
 	// to canonicalize genre names written by the scan (including NFO reuse
 	// and TMDB details). Empty keeps names as-is.
 	GenreLanguage string
+	// Source, when set, scans a remote/local VFS instead of the host disk.
+	// Root is the library identifier in the index; ScanRoot is the VFS path.
+	Source   source.Source
+	ScanRoot string
+	SourceID int64
 }
 
 // Result is what a pass produced.
@@ -63,7 +70,13 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	if e.Store == nil {
 		return nil, fmt.Errorf("scrape: engine has no store")
 	}
-	lib, err := e.Store.AddLibrary(opts.Root, opts.Kind)
+	var lib *Library
+	var err error
+	if opts.Source != nil {
+		lib, err = e.Store.AddLibraryFullSource("", opts.Root, opts.Kind, opts.SourceID)
+	} else {
+		lib, err = e.Store.AddLibrary(opts.Root, opts.Kind)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -84,9 +97,16 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		rawProgress(p)
 	}
 
-	scanRes, err := ScanWithProgressKind(ctx, opts.Root, opts.Kind, func(dirs int) {
-		progress(Progress{LibraryID: lib.ID, Phase: "scan", Dirs: dirs})
-	})
+	var scanRes *ScanResult
+	if opts.Source != nil {
+		scanRes, err = ScanSource(ctx, opts.Source, opts.ScanRoot, opts.Kind, func(dirs int) {
+			progress(Progress{LibraryID: lib.ID, Phase: "scan", Dirs: dirs})
+		})
+	} else {
+		scanRes, err = ScanWithProgressKind(ctx, opts.Root, opts.Kind, func(dirs int) {
+			progress(Progress{LibraryID: lib.ID, Phase: "scan", Dirs: dirs})
+		})
+	}
 	if err != nil {
 		run.Status, run.Message = "failed", err.Error()
 		_ = e.Store.FinishRun(run)
@@ -145,7 +165,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	renames := applyPreviousMatches(all, prev)
 	// Reuse metadata from local NFO files unless disabled. Manual matches in
 	// the database are the user's explicit decision and are left untouched.
-	if !opts.NoNFOReuse {
+	if !opts.NoNFOReuse && opts.Source == nil {
 		for _, it := range all {
 			if it.State == MatchManual {
 				continue

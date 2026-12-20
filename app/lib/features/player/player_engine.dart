@@ -186,6 +186,10 @@ class MediaKitPlayerEngine implements PlayerEngine {
   Future<void> _applyDefaultSubtitleStyle() async {
     final native = _native;
     if (native == null) return;
+    // The engine manages sidecar subtitles itself; disable libmpv's own
+    // filename-based auto-loading so a missing/renamed sidecar cannot emit a
+    // spurious error or duplicate tracks.
+    await native.setProperty('sub-auto', 'no');
     await native.setProperty('sub-border-style', 'outline-and-shadow');
     await native.setProperty('sub-back-color', '#00000000');
     await native.setProperty('sub-color', '#FFFFFFFF');

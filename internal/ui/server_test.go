@@ -22,6 +22,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/source"
 )
 
 type fakeBackend struct {
@@ -223,6 +224,28 @@ func (f *fakeBackend) SaveLocalSeriesSubtitlePref(p scrape.SeriesSubtitlePref) e
 func (f *fakeBackend) MountSubtitle(_ context.Context, path string) (ExternalSubtitle, error) {
 	return ExternalSubtitle{Path: path, CachePath: "/cache/utf8.srt", Title: "Manual"}, nil
 }
+func (f *fakeBackend) MediaSources() ([]scrape.MediaSourceRow, error) {
+	return []scrape.MediaSourceRow{{ID: 1, Kind: "webdav", Name: "NAS", Enabled: true}}, nil
+}
+func (f *fakeBackend) SaveMediaSource(row scrape.MediaSourceRow) (int64, error) {
+	return 1, nil
+}
+func (f *fakeBackend) DeleteMediaSource(int64) error { return nil }
+func (f *fakeBackend) TestMediaSource(context.Context, scrape.MediaSourceRow) error {
+	return nil
+}
+func (f *fakeBackend) ImportExistingSources() (int, error)              { return 0, nil }
+func (f *fakeBackend) TestMediaSourceByID(context.Context, int64) error { return nil }
+func (f *fakeBackend) BrowseMediaSource(context.Context, int64, string) ([]source.Entry, error) {
+	return []source.Entry{{Path: "/Movies", Name: "Movies", IsDir: true}}, nil
+}
+func (f *fakeBackend) SourceStreamToken(int64, string, int) (string, error) {
+	return "abc.def", nil
+}
+func (f *fakeBackend) ServeSourceStream(w http.ResponseWriter, r *http.Request, token string) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("stream:" + token))
+}
 func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
 	f.localCmd, f.localPos = command, position
 	return f.localPlaystateErr
@@ -350,6 +373,9 @@ func (f *fakeBackend) ScrapeMatch(context.Context, int64, int64) error { return 
 func (f *fakeBackend) ScrapeRefresh(context.Context, int64) error      { return nil }
 func (f *fakeBackend) Libraries() ([]scrape.Library, error)            { return nil, nil }
 func (f *fakeBackend) AddLibrary(string, string, string) (*scrape.Library, error) {
+	return &scrape.Library{}, nil
+}
+func (f *fakeBackend) AddLibraryWithSource(string, string, string, int64) (*scrape.Library, error) {
 	return &scrape.Library{}, nil
 }
 func (f *fakeBackend) UpdateLibrary(int64, string, string, string, bool) error { return nil }

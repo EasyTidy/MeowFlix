@@ -8,6 +8,7 @@ import '../../core/i18n/i18n.dart';
 import '../../core/media_actions.dart';
 import '../../core/models/api_error.dart';
 import '../../core/models/media.dart';
+import '../../core/models/media_source.dart';
 import '../../core/source/local_source.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
@@ -29,6 +30,7 @@ class _Filters {
     this.favorite = false,
     this.playStatus = 'any',
     this.certification = '',
+    this.sourceId,
   });
 
   final String? genre;
@@ -42,13 +44,17 @@ class _Filters {
   /// Empty = any certification.
   final String certification;
 
+  /// null = all sources, 0 = local folders, >0 = media source id.
+  final int? sourceId;
+
   int get count =>
       (genre != null ? 1 : 0) +
       (year != 'all' ? 1 : 0) +
       (rating != 'all' ? 1 : 0) +
       (favorite ? 1 : 0) +
       (playStatus != 'any' ? 1 : 0) +
-      (certification.isNotEmpty ? 1 : 0);
+      (certification.isNotEmpty ? 1 : 0) +
+      (sourceId != null ? 1 : 0);
 
   bool get active => count > 0;
 
@@ -152,6 +158,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
       playStatus: filters.playStatus == 'any' ? null : filters.playStatus,
       certification:
           filters.certification.isEmpty ? null : filters.certification,
+      sourceId: filters.sourceId,
     );
   }
 
@@ -168,6 +175,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
       favorite: p['favorite'] == '1',
       playStatus: _playOf(p['watch']) ?? 'any',
       certification: p['certification'] ?? '',
+      sourceId: int.tryParse(p['source'] ?? ''),
     );
     _scroll.addListener(_onScroll);
   }
@@ -202,6 +210,9 @@ class _BrowsePageState extends ConsumerState<BrowsePage> {
     }
     if (_filters.certification.isNotEmpty) {
       params['certification'] = _filters.certification;
+    }
+    if (_filters.sourceId != null) {
+      params['source'] = '${_filters.sourceId}';
     }
     final uri = Uri(
       path: '/all',
@@ -939,6 +950,13 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
   late bool _favorite = widget.initial.favorite;
   late String _playStatus = widget.initial.playStatus;
   late String _certification = widget.initial.certification;
+  int? _sourceId;
+
+  @override
+  void initState() {
+    super.initState();
+    _sourceId = widget.initial.sourceId;
+  }
 
   _Filters get _filters => _Filters(
         genre: _genre,
@@ -947,6 +965,7 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
         favorite: _favorite,
         playStatus: _playStatus,
         certification: _certification,
+        sourceId: _sourceId,
       );
 
   BrowseQuery get _query {
@@ -961,6 +980,7 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
       favorite: _favorite,
       playStatus: _playStatus == 'any' ? null : _playStatus,
       certification: _certification.isEmpty ? null : _certification,
+      sourceId: _sourceId,
     );
   }
 
@@ -1106,6 +1126,30 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
                         ),
                       ),
                     ),
+                    if (widget.local)
+                      SizedBox(
+                        width: 230,
+                        child: _Field(
+                          label: i18n.t('filter.source'),
+                          child: LumenSelect<String>(
+                            value: _sourceId == null ? '' : '$_sourceId',
+                            options: [
+                              ('', i18n.t('filter.sourceAll')),
+                              ('0', i18n.t('filter.sourceLocal')),
+                              for (final s in (ref
+                                          .watch(mediaSourcesProvider)
+                                          .asData
+                                          ?.value ??
+                                      const <StoredMediaSource>[]))
+                                ('${s.id}', s.name),
+                            ],
+                            onChanged: (value) {
+                              _sourceId = value.isEmpty ? null : int.tryParse(value);
+                              _update();
+                            },
+                          ),
+                        ),
+                      ),
                     SizedBox(
                       width: 230,
                       child: _Field(
@@ -1152,6 +1196,7 @@ class _FilterDialogState extends ConsumerState<_FilterDialog> {
                             _favorite = false;
                             _playStatus = 'any';
                             _certification = '';
+                            _sourceId = null;
                             _update();
                           }
                         : null,

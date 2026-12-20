@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/i18n/i18n.dart';
 import '../../core/image/image_cache.dart';
 import '../../core/models/media.dart';
+import '../../core/models/media_source.dart';
 import '../../core/models/scrape.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
@@ -58,6 +59,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   final _libName = TextEditingController();
   final _libPath = TextEditingController();
   String _libKind = 'auto';
+  int _libSourceId = 0;
 
   void _init(ScrapeSettings settings) {
     if (_initialized) return;
@@ -131,7 +133,8 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   }
 
   Future<void> _addLibrary() async {
-    final path = _libPath.text.trim();
+    final path =
+        _libPath.text.trim().isEmpty && _libSourceId > 0 ? '/' : _libPath.text.trim();
     if (path.isEmpty) return;
     try {
       await ref
@@ -142,12 +145,14 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
               'name': _libName.text.trim(),
               'path': path,
               'kind': _libKind,
+              'source_id': _libSourceId,
             },
           );
       setState(() {
         _libName.clear();
         _libPath.clear();
         _libKind = 'auto';
+        _libSourceId = 0;
       });
       ref.invalidate(librariesProvider);
     } on Object catch (error) {
@@ -158,7 +163,23 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   /// Native folder picker; also suggests the folder name when the name field
   /// is still empty.
   Future<void> _pickLibraryFolder() async {
-    final path = await pickFolder();
+    String? path;
+    if (_libSourceId > 0) {
+      final sources = ref.read(mediaSourcesProvider).asData?.value ?? const [];
+      String sourceName = 'source';
+      for (final s in sources) {
+        if (s.id == _libSourceId) sourceName = s.name;
+      }
+      path = await showDialog<String>(
+        context: context,
+        builder: (_) => _SourceLibraryPathDialog(
+          sourceId: _libSourceId,
+          sourceName: sourceName,
+        ),
+      );
+    } else {
+      path = await pickFolder();
+    }
     if (path == null || !mounted) return;
     _libPath.text = path;
     if (_libName.text.trim().isEmpty) {
@@ -498,6 +519,8 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   Widget _librariesSection(I18n i18n, List<LibraryFolder> libraries) {
     final p = LumenPalette.of(context);
     final status = ref.watch(scrapeStatusProvider);
+    final sources =
+        ref.watch(mediaSourcesProvider).asData?.value ?? const <StoredMediaSource>[];
     return SettingsSection(
       title: i18n.t('settings.libraryFolders'),
       children: [
@@ -543,13 +566,25 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
           ),
         ),
         SettingsField(
+          label: i18n.t('settings.librarySource'),
+          child: SettingsSelect<int>(
+            value: _libSourceId,
+            options: [
+              (0, i18n.t('settings.librarySourceLocal')),
+              for (final source in sources)
+                (source.id, '${source.name} (${source.kind})'),
+            ],
+            onChanged: (v) => setState(() => _libSourceId = v),
+          ),
+        ),
+        SettingsField(
           label: i18n.t('settings.libraryPath'),
           child: Row(
             children: [
               Expanded(
                 child: LumenTextField(
                   controller: _libPath,
-                  hint: i18n.t('settings.libraryPath'),
+                  hint: _libSourceId > 0 ? '/' : i18n.t('settings.libraryPath'),
                   onChanged: (_) => setState(() {}),
                 ),
               ),
@@ -681,6 +716,149 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
               onPressed: busy ? null : () => _post('api/scrape/repair'),
             ),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+
+/// Picks a directory inside a configured media source using its browse API.
+class _SourceLibraryPathDialog extends ConsumerStatefulWidget {
+  const _SourceLibraryPathDialog({
+    required this.sourceId,
+    required this.sourceName,
+  });
+
+  final int sourceId;
+  final String sourceName;
+
+  @override
+  ConsumerState<_SourceLibraryPathDialog> createState() =>
+      _SourceLibraryPathDialogState();
+}
+
+class _SourceLibraryPathDialogState
+    extends ConsumerState<_SourceLibraryPathDialog> {
+  String _path = '/';
+  List<SourceEntry> _entries = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load('/');
+  }
+
+  Future<void> _load(String path) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final json = await ref.read(apiClientProvider).get<Map<String, dynamic>>(
+            'api/local/sources/${widget.sourceId}/browse',
+            query: {'path': path},
+          );
+      final raw = json['entries'];
+      final entries = <SourceEntry>[
+        if (raw is List)
+          for (final item in raw)
+            if (item is Map)
+              SourceEntry.fromJson(Map<String, dynamic>.from(item)),
+      ]..removeWhere((e) => !e.isDir)
+       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      if (!mounted) return;
+      setState(() {
+        _path = path;
+        _entries = entries;
+        _loading = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  String get _parent {
+    if (_path == '/' || _path.isEmpty) return '/';
+    final trimmed = _path.replaceAll(RegExp(r'/+$'), '');
+    final idx = trimmed.lastIndexOf('/');
+    if (idx <= 0) return '/';
+    return trimmed.substring(0, idx);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final i18n = ref.watch(i18nProvider);
+    return AlertDialog(
+      title: Text('${i18n.t('settings.libraryPath')} · ${widget.sourceName}'),
+      content: SizedBox(
+        width: 520,
+        height: 380,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.arrow_upward),
+                  onPressed: _path == '/' ? null : () => _load(_parent),
+                ),
+                Expanded(
+                  child: Text(
+                    _path,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (_loading)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: _error != null
+                  ? Center(child: Text(_error!))
+                  : _entries.isEmpty
+                      ? Center(child: Text(i18n.t('settings.sourceBrowseEmpty')))
+                      : ListView.builder(
+                          itemCount: _entries.length,
+                          itemBuilder: (context, index) {
+                            final e = _entries[index];
+                            return ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.folder_outlined),
+                              title: Text(e.name),
+                              onTap: () => _load(
+                                e.path.startsWith('/')
+                                    ? e.path
+                                    : '${_path.replaceAll(RegExp(r'/+$'), '')}/${e.path}',
+                              ),
+                            );
+                          },
+                        ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(i18n.t('common.cancel')),
+        ),
+        LumenButton(
+          label: i18n.t('settings.sourceBrowsePick'),
+          size: LumenButtonSize.medium,
+          onPressed: _loading ? null : () => Navigator.of(context).pop(_path),
         ),
       ],
     );

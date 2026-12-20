@@ -17,6 +17,7 @@ class BrowseQuery {
     this.favorite = false,
     this.playStatus,
     this.certification,
+    this.sourceId,
   });
 
   /// recent | movies | tv | genre | collections | all | continue
@@ -35,6 +36,7 @@ class BrowseQuery {
   final bool favorite;
   final String? playStatus;
   final String? certification;
+  final int? sourceId;
 
   ItemQuery _filters({String? kind}) => ItemQuery(
         kind: kind,
@@ -47,6 +49,7 @@ class BrowseQuery {
         favorite: favorite,
         playStatus: playStatus,
         certification: certification,
+        sourceId: sourceId,
       );
 
   ItemQuery get itemQuery => switch (kind) {
@@ -77,7 +80,8 @@ class BrowseQuery {
       other.ratingMin == ratingMin &&
       other.favorite == favorite &&
       other.playStatus == playStatus &&
-      other.certification == certification;
+      other.certification == certification &&
+      other.sourceId == sourceId;
 
   @override
   int get hashCode => Object.hash(
@@ -91,6 +95,7 @@ class BrowseQuery {
         favorite,
         playStatus,
         certification,
+        sourceId,
       );
 }
 

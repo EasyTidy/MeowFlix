@@ -7,12 +7,15 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/source"
 )
 
 // Scraping controls for the settings page: start/cancel a scan, report
@@ -146,9 +149,33 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 				}
 			}
 		}
+		var src source.Source
+		var scanRoot string
+		var sourceID int64
+		if lib, lerr := st.LibraryByRoot(root); lerr == nil && lib.SourceID > 0 {
+			sourceID = lib.SourceID
+			if _, p, ok := parseSourceLibraryRoot(root); ok {
+				scanRoot = p
+			}
+			resolved, serr := d.sourceByID(lib.SourceID)
+			if serr != nil {
+				lastErr = serr
+				break
+			}
+			src = resolved
+		}
+		runExporter := exporter
+		noNFO := !d.scrapeConfig().ReuseNFO
+		if src != nil {
+			runExporter = nil
+			noNFO = true
+		}
 		res, err := engine.Run(ctx, scrape.RunOptions{
-			Root: root, Kind: kind, Matcher: matcher, Exporter: exporter,
-			NoNFOReuse:    !d.scrapeConfig().ReuseNFO,
+			Root: root, Kind: kind, Matcher: matcher, Exporter: runExporter,
+			NoNFOReuse:    noNFO,
+			Source:        src,
+			ScanRoot:      scanRoot,
+			SourceID:      sourceID,
 			GenreLanguage: d.scrapeConfig().TMDB.Language,
 			Progress: func(p scrape.Progress) {
 				d.scrapeMu.Lock()
@@ -822,4 +849,26 @@ func (d *Daemon) cancelScrape() {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// parseSourceLibraryRoot splits a stored remote library root such as
+// "source://2/Movies" into its source id and VFS path.
+func parseSourceLibraryRoot(root string) (int64, string, bool) {
+	if !strings.HasPrefix(root, "source://") {
+		return 0, "", false
+	}
+	rest := strings.TrimPrefix(root, "source://")
+	i := strings.IndexByte(rest, '/')
+	if i <= 0 {
+		return 0, "", false
+	}
+	id, err := strconv.ParseInt(rest[:i], 10, 64)
+	if err != nil || id <= 0 {
+		return 0, "", false
+	}
+	p := rest[i:]
+	if p == "" {
+		p = "/"
+	}
+	return id, p, true
 }

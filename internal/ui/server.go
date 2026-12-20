@@ -40,6 +40,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/source"
 )
 
 //go:embed web
@@ -219,6 +220,16 @@ type Backend interface {
 	SaveLocalSeriesSubtitlePref(pref scrape.SeriesSubtitlePref) error
 	// MountSubtitle converts an arbitrary local subtitle file for playback.
 	MountSubtitle(ctx context.Context, path string) (ExternalSubtitle, error)
+	// Media sources (schema v19) and Stream Bridge.
+	MediaSources() ([]scrape.MediaSourceRow, error)
+	SaveMediaSource(row scrape.MediaSourceRow) (int64, error)
+	DeleteMediaSource(id int64) error
+	TestMediaSource(ctx context.Context, row scrape.MediaSourceRow) error
+	ImportExistingSources() (int, error)
+	TestMediaSourceByID(ctx context.Context, id int64) error
+	BrowseMediaSource(ctx context.Context, id int64, path string) ([]source.Entry, error)
+	SourceStreamToken(id int64, path string, ttlSeconds int) (string, error)
+	ServeSourceStream(w http.ResponseWriter, r *http.Request, token string)
 	// LogTail returns the last lines of the daemon log file. It fails when
 	// logging goes to the console (no log.file configured).
 	LogTail(lines int) (string, error)
@@ -283,6 +294,7 @@ type Backend interface {
 	// Library management (stored in SQLite).
 	Libraries() ([]scrape.Library, error)
 	AddLibrary(name, path, kind string) (*scrape.Library, error)
+	AddLibraryWithSource(name, path, kind string, sourceID int64) (*scrape.Library, error)
 	UpdateLibrary(id int64, name, path, kind string, enabled bool) error
 	DeleteLibrary(id int64) error
 	ScrapeSettings() ScrapeSettings
@@ -455,6 +467,7 @@ func (h *handler) routes() http.Handler {
 	h.localRoutes(mux)
 	h.playbackRoutes(mux)
 	h.subtitleRoutes(mux)
+	h.sourceRoutes(mux)
 	h.scrapeRoutes(mux)
 	h.skipRoutes(mux)
 	h.traktRoutes(mux)
@@ -492,7 +505,7 @@ func (h *handler) recoverer(next http.Handler) http.Handler {
 func public(p string) bool {
 	p = cleanPath(p)
 	return p == "/login" || p == "/api/launch" || p == "/api/session" || p == "/oauth/trakt/callback" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/") ||
-		strings.HasPrefix(p, "/open-settings/")
+		strings.HasPrefix(p, "/open-settings/") || strings.HasPrefix(p, "/api/stream/")
 }
 
 // requireSession lets requests through with a session cookie (browser page)
