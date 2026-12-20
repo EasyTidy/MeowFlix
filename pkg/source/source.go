@@ -79,6 +79,8 @@ func New(cfg Config) (Source, error) {
 			return nil, errors.New("source: openlist url is required")
 		}
 		return NewOpenList(cfg), nil
+	case "smb":
+		return NewSMB(cfg)
 	default:
 		return nil, fmt.Errorf("source: unsupported kind %q", cfg.Kind)
 	}

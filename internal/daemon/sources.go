@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
@@ -136,4 +137,49 @@ func (d *Daemon) ServeSourceStream(w http.ResponseWriter, r *http.Request, token
 		}
 		return sourceFromRow(*row)
 	})
+}
+
+// ImportExistingSources turns an existing config-level OpenList (host+token)
+// into a managed media source so users do not configure it twice.
+func (d *Daemon) ImportExistingSources() (int, error) {
+	cfg := d.config()
+	if cfg == nil || strings.TrimSpace(cfg.Openlist.Host) == "" {
+		return 0, nil
+	}
+	st := d.local.Load()
+	if st == nil {
+		return 0, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	host := strings.TrimRight(strings.TrimSpace(cfg.Openlist.Host), "/")
+	rows, err := st.MediaSources()
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range rows {
+		if row.Kind != "openlist" {
+			continue
+		}
+		var existing source.Config
+		if json.Unmarshal([]byte(row.ConfigJSON), &existing) == nil && strings.TrimRight(strings.TrimSpace(existing.URL), "/") == host {
+			return 0, nil
+		}
+	}
+	cfgJSON, _ := json.Marshal(map[string]any{
+		"kind":            "openlist",
+		"url":             host,
+		"root":            "/",
+		"skip_tls_verify": false,
+	})
+	secret := "{}"
+	if cfg.Openlist.Token != "" {
+		raw, _ := json.Marshal(map[string]string{"token": cfg.Openlist.Token})
+		secret = string(raw)
+	}
+	if _, err := st.SaveMediaSource(scrape.MediaSourceRow{
+		Kind: "openlist", Name: "OpenList", ConfigJSON: string(cfgJSON),
+		SecretJSON: secret, Enabled: true,
+	}); err != nil {
+		return 0, err
+	}
+	return 1, nil
 }

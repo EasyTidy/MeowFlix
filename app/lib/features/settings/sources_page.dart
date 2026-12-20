@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -34,12 +35,14 @@ class _SourcesState extends ConsumerState<SourcesSettingsPage> {
         'local' => i18n.t('settings.sourceKindLocal'),
         'webdav' || 'rclone' => i18n.t('settings.sourceKindWebdav'),
         'openlist' => i18n.t('settings.sourceKindOpenlist'),
+        'smb' => i18n.t('settings.sourceKindSmb'),
         _ => kind,
       };
 
   IconData _kindIcon(String kind) => switch (kind) {
         'local' => Icons.folder_outlined,
         'openlist' => Icons.cloud_outlined,
+        'smb' => Icons.lan_outlined,
         _ => Icons.dns_outlined,
       };
 
@@ -86,6 +89,21 @@ class _SourcesState extends ConsumerState<SourcesSettingsPage> {
     if (saved != true) return;
     ref.invalidate(mediaSourcesProvider);
     _say(i18n.t('settings.sourceSaved'));
+  }
+
+  Future<void> _importExisting(I18n i18n) async {
+    try {
+      final json = await ref
+          .read(apiClientProvider)
+          .post<Map<String, dynamic>>('api/local/sources/import-existing');
+      final n = (json['imported'] as num?)?.toInt() ?? 0;
+      ref.invalidate(mediaSourcesProvider);
+      _say(n > 0
+          ? i18n.t('settings.sourceImported', {'count': '$n'})
+          : i18n.t('settings.sourceImportNone'));
+    } on Object catch (error) {
+      _say('$error');
+    }
   }
 
   Future<void> _delete(I18n i18n, StoredMediaSource source) async {
@@ -206,6 +224,17 @@ class _SourcesState extends ConsumerState<SourcesSettingsPage> {
             SettingsSection(
               title: i18n.t('settings.sourcesList'),
               children: [
+                SettingsRow(
+                  label: i18n.t('settings.sourceImport'),
+                  helper: i18n.t('settings.sourceImportHint'),
+                  child: LumenButton(
+                    icon: Icons.download_outlined,
+                    label: i18n.t('settings.sourceImport'),
+                    variant: LumenButtonVariant.secondary,
+                    size: LumenButtonSize.medium,
+                    onPressed: () => _importExisting(i18n),
+                  ),
+                ),
                 if (rows.isEmpty)
                   SettingsRow(
                     label: i18n.t('settings.sourceEmpty'),
@@ -322,6 +351,10 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
       cfg['url'] = _url.text.trim();
       cfg['skip_tls_verify'] = _skipTls;
       if (_root.text.trim().isNotEmpty) cfg['root'] = _root.text.trim();
+    } else if (_kind == 'smb') {
+      cfg['url'] = _url.text.trim();
+      cfg['root'] = _root.text.trim();
+      cfg['username'] = _username.text.trim();
     } else {
       cfg['url'] = _url.text.trim();
       cfg['root'] = _root.text.trim();
@@ -441,12 +474,26 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
     }
   }
 
+  Future<void> _pickLocalFolder() async {
+    try {
+      final path = await getDirectoryPath();
+      if (path == null || path.isEmpty || !mounted) return;
+      setState(() {
+        _root.text = path;
+        _testMessage = null;
+        _error = null;
+      });
+    } on Object {
+      // Platform picker unavailable; the path field remains editable.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final i18n = ref.watch(i18nProvider);
     final p = LumenPalette.of(context);
     final editing = _editing;
-    final kinds = const ['local', 'webdav', 'openlist'];
+    final kinds = const ['local', 'webdav', 'openlist', 'smb'];
     return AlertDialog(
       backgroundColor: p.overlay,
       title: Text(i18n.t(editing ? 'settings.sourceEdit' : 'settings.sourceAdd')),
@@ -470,6 +517,7 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
                       (k, i18n.t(switch (k) {
                         'local' => 'settings.sourceKindLocal',
                         'openlist' => 'settings.sourceKindOpenlist',
+                        'smb' => 'settings.sourceKindSmb',
                         _ => 'settings.sourceKindWebdav',
                       })),
                   ],
@@ -483,9 +531,23 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
               if (_kind == 'local')
                 _Field(
                   label: i18n.t('settings.sourceLocalRoot'),
-                  child: LumenTextField(
-                    controller: _root,
-                    hint: Platform.isWindows ? r'D:\Media' : '/media',
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: LumenTextField(
+                          controller: _root,
+                          hint: Platform.isWindows ? r'D:\Media' : '/media',
+                        ),
+                      ),
+                      const SizedBox(width: LumenSpace.sm),
+                      LumenButton(
+                        icon: Icons.folder_open_outlined,
+                        label: i18n.t('settings.sourceBrowse'),
+                        variant: LumenButtonVariant.secondary,
+                        size: LumenButtonSize.medium,
+                        onPressed: _pickLocalFolder,
+                      ),
+                    ],
                   ),
                 )
               else ...[
@@ -495,14 +557,19 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
                     controller: _url,
                     hint: _kind == 'openlist'
                         ? 'http://127.0.0.1:5244'
-                        : 'https://nas.example.com/dav',
+                        : _kind == 'smb'
+                            ? r'smb://192.168.1.10/share'
+                            : 'https://nas.example.com/dav',
                   ),
                 ),
                 if (_kind != 'openlist')
                   _Field(
                     label: i18n.t('settings.sourceRoot'),
                     helper: i18n.t('settings.sourceRootHint'),
-                    child: LumenTextField(controller: _root, hint: '/'),
+                    child: LumenTextField(
+                      controller: _root,
+                      hint: _kind == 'smb' ? i18n.t('settings.sourceRootHint') : '/',
+                    ),
                   ),
                 if (_kind == 'openlist' || _kind == 'webdav')
                   _Field(
@@ -515,7 +582,7 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
                       ),
                     ),
                   ),
-                if (_kind == 'webdav') ...[
+                if (_kind == 'webdav' || _kind == 'smb') ...[
                   _Field(
                     label: i18n.t('settings.sourceUsername'),
                     child: LumenTextField(controller: _username),

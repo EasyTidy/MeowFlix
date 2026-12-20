@@ -225,6 +225,7 @@ type Backend interface {
 	SaveMediaSource(row scrape.MediaSourceRow) (int64, error)
 	DeleteMediaSource(id int64) error
 	TestMediaSource(ctx context.Context, row scrape.MediaSourceRow) error
+	ImportExistingSources() (int, error)
 	TestMediaSourceByID(ctx context.Context, id int64) error
 	BrowseMediaSource(ctx context.Context, id int64, path string) ([]source.Entry, error)
 	SourceStreamToken(id int64, path string, ttlSeconds int) (string, error)

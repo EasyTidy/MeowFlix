@@ -791,4 +791,9 @@ const Map<String, String> zhMessages = {
   'settings.sourceKindOpenlist': 'OpenList',
   'settings.sourceReadOnly': '只读',
   'common.off': '已停用',
+  'settings.sourceKindSmb': 'SMB / Windows 共享',
+  'settings.sourceImport': '导入已有配置',
+  'settings.sourceImportHint': '自动检测并导入配置文件中的 OpenList 地址和 Token',
+  'settings.sourceImported': '已导入 {count} 个来源',
+  'settings.sourceImportNone': '没有发现可导入的 OpenList 配置',
 };

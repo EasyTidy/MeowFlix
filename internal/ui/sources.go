@@ -15,6 +15,7 @@ func (h *handler) sourceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/local/sources/{id}", h.sourceSave)
 	mux.HandleFunc("DELETE /api/local/sources/{id}", h.sourceDelete)
 	mux.HandleFunc("POST /api/local/sources/test", h.sourceTest)
+	mux.HandleFunc("POST /api/local/sources/import-existing", h.sourceImportExisting)
 	mux.HandleFunc("GET /api/local/sources/{id}/browse", h.sourceBrowse)
 	mux.HandleFunc("POST /api/local/sources/{id}/test", h.sourceTestStored)
 	mux.HandleFunc("POST /api/local/sources/{id}/stream-token", h.sourceStreamToken)
@@ -143,4 +144,13 @@ func (h *handler) sourceStreamToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"token": token, "url": "/api/stream/" + token})
+}
+
+func (h *handler) sourceImportExisting(w http.ResponseWriter, r *http.Request) {
+	n, err := h.b.ImportExistingSources()
+	if err != nil {
+		writeErr(w, r, http.StatusServiceUnavailable, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"imported": n})
 }

@@ -818,4 +818,9 @@ const Map<String, String> enMessages = {
   'settings.sourceKindOpenlist': 'OpenList',
   'settings.sourceReadOnly': 'Read-only',
   'common.off': 'Disabled',
+  'settings.sourceKindSmb': 'SMB / Windows share',
+  'settings.sourceImport': 'Import existing config',
+  'settings.sourceImportHint': 'Detect and import OpenList host/token from the config file',
+  'settings.sourceImported': 'Imported {count} source(s)',
+  'settings.sourceImportNone': 'No existing OpenList configuration found',
 };

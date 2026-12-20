@@ -234,6 +234,7 @@ func (f *fakeBackend) DeleteMediaSource(int64) error { return nil }
 func (f *fakeBackend) TestMediaSource(context.Context, scrape.MediaSourceRow) error {
 	return nil
 }
+func (f *fakeBackend) ImportExistingSources() (int, error)              { return 0, nil }
 func (f *fakeBackend) TestMediaSourceByID(context.Context, int64) error { return nil }
 func (f *fakeBackend) BrowseMediaSource(context.Context, int64, string) ([]source.Entry, error) {
 	return []source.Entry{{Path: "/Movies", Name: "Movies", IsDir: true}}, nil
