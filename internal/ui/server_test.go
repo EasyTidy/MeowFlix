@@ -222,6 +222,19 @@ func (f *fakeBackend) SaveLocalSeriesSubtitlePref(p scrape.SeriesSubtitlePref) e
 }
 func (f *fakeBackend) MountSubtitle(_ context.Context, path string) (ExternalSubtitle, error) {
 	return ExternalSubtitle{Path: path, CachePath: "/cache/utf8.srt", Title: "Manual"}, nil
+func (f *fakeBackend) MediaSources() ([]scrape.MediaSourceRow, error) {
+	return []scrape.MediaSourceRow{{ID: 1, Kind: "webdav", Name: "NAS", Enabled: true}}, nil
+}
+func (f *fakeBackend) SaveMediaSource(row scrape.MediaSourceRow) (int64, error) {
+	return 1, nil
+}
+func (f *fakeBackend) DeleteMediaSource(int64) error { return nil }
+func (f *fakeBackend) TestMediaSource(context.Context, scrape.MediaSourceRow) error {
+	return nil
+}
+func (f *fakeBackend) ServeSourceStream(w http.ResponseWriter, r *http.Request, token string) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("stream:" + token))
 }
 func (f *fakeBackend) LocalPlaystate(command string, position float64) error {
 	f.localCmd, f.localPos = command, position

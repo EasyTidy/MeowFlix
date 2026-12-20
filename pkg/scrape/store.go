@@ -19,7 +19,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 18
+const schemaVersion = 19
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -156,6 +156,16 @@ CREATE TABLE IF NOT EXISTS item_user_ratings (
 	item_id    INTEGER PRIMARY KEY,
 	rating     INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS media_sources (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	kind        TEXT NOT NULL,
+	name        TEXT NOT NULL,
+	config_json TEXT NOT NULL DEFAULT '{}',
+	secret_json TEXT NOT NULL DEFAULT '{}',
+	enabled     INTEGER NOT NULL DEFAULT 1,
+	created_at  INTEGER NOT NULL,
+	updated_at  INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS item_subtitle_prefs (
 	item_id    INTEGER PRIMARY KEY,
@@ -544,6 +554,15 @@ func Open(path string) (*Store, error) {
 		!strings.Contains(err.Error(), "duplicate column") {
 		db.Close()
 		return nil, fmt.Errorf("scrape: migrate trakt sync items: %w", err)
+	}
+	for _, stmt := range []string{
+		`ALTER TABLE libraries ADD COLUMN source_id INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE items ADD COLUMN source_id INTEGER NOT NULL DEFAULT 0`,
+	} {
+		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			db.Close()
+			return nil, fmt.Errorf("scrape: migrate source_id: %w", err)
+		}
 	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
 		db.Close()

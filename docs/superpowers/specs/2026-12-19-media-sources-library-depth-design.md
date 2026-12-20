@@ -122,7 +122,7 @@ type Entry struct {
 - `rclone`：由 MeowFlix 管理一个只监听 `127.0.0.1` 的 `rclone serve webdav` 子进程（随机端口、退出清理），通过 WebDAV VFS 访问；也允许用户直接填写已有 WebDAV 端点（OpenList WebDAV 或 rclone serve）。
 - 远程来源统一 **只读**；可写本地来源维持现有 NFO/海报导出能力。
 
-### 3.2 数据模型（SQLite schema v18 候补）
+### 3.2 数据模型（SQLite schema v19 候补；v18 已由字幕偏好占用）
 
 现有 `libraries`/`items` 以本地 `paths TEXT` 为核心；新增来源表并保持旧数据无缝：
 
@@ -333,7 +333,7 @@ STRM 是 Emby/Jellyfin/Infuse 生态中「文件本身只保存播放目标 URL�
 
 ## 9. 数据迁移与兼容
 
-- schema version 17 → 18：新表 `media_sources`、可选 `item_subtitle_prefs`（在播放器设计）、`item_extras`、`item_people`/`person_cache`、`items.source_id` / `libraries.source_id` 默认 0；现有本地库数据行为不变。
+- schema version 18 → 19：新表 `media_sources`、可选 `item_extras`、`item_people`/`person_cache`、`items.source_id` / `libraries.source_id` 默认 0（`item_subtitle_prefs` 已在 v18 完成）；现有本地库数据行为不变。
 - `GET /api/local/items`、home、detail JSON 字段向后兼容；新增字段 omitempty。
 - 旧 `openlist` 配置继续可用；首次进入媒体来源页可提示迁移为 OpenList 来源。
 - 配置字段新增（非敏感部分可进 YAML，凭据优先 SQLite 加密/系统密钥）：
@@ -365,7 +365,7 @@ playback:
 
 | 阶段 | 内容 |
 |---|---|
-| M1 | 统一 `MediaSource` + SQLite v18 来源表 + Stream Bridge（local/WebDAV/SMB/OpenList）；来源设置页与浏览 |
+| M1 | 统一 `MediaSource` + SQLite v19 来源表 + Stream Bridge（local/WebDAV/SMB/OpenList）；来源设置页与浏览 |
 | M2 | OpenList 一等来源迁移 + rclone `serve webdav` 适配；`.strm` 扫描/解析/播放；扫描进度/错误/取消；来源筛选与聚合 |
 | M3 | 媒体库深度：本地 Extras + TMDB 预告片；Editions 标签与版本选择；Next Up/缺集 |
 | M4 | 人物页与索引；性能压测（5k 条目/远程慢网/大文件 seek）；安全与凭据审计 |
