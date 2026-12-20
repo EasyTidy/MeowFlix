@@ -107,6 +107,8 @@ jobs:
           case "$GOOS" in
             windows)
               cp -r app/build/windows/x64/runner/Release/. "$UI/"
+              bash scripts/fetch-libmpv.sh "$RUNNER_TEMP/libmpv-2.dll"
+              cp -f "$RUNNER_TEMP/libmpv-2.dll" "$UI/libmpv-2.dll"
               ;;
             linux)
               cp -r app/build/linux/*/release/bundle/. "$UI/"

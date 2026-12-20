@@ -331,20 +331,20 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   child: AnimatedOpacity(
                     duration: const Duration(milliseconds: 200),
                     opacity: c.showOsd ? 1 : 0,
-                    child: IgnorePointer(
-                      ignoring: !c.showOsd,
-                      child: Container(
-                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 28),
-                        decoration: const BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Color(0xCC000000), Color(0x00000000)],
-                          ),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 28),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xCC000000), Color(0x00000000)],
                         ),
-                        child: Row(
-                          children: [
-                            IconButton(
+                      ),
+                      child: Row(
+                        children: [
+                          IgnorePointer(
+                            ignoring: !c.showOsd,
+                            child: IconButton(
                               onPressed: _leave,
                               icon: const Icon(
                                 Icons.arrow_back,
@@ -352,20 +352,28 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                               ),
                               tooltip: i18n.t('player.back'),
                             ),
-                            Expanded(
-                              child: Text(
-                                c.session.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
+                          ),
+                          Expanded(
+                            child: DragToMoveArea(
+                              child: SizedBox(
+                                height: 48,
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    c.session.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
