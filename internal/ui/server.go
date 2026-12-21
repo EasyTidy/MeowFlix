@@ -885,7 +885,7 @@ func (h *handler) configDoc() configDoc {
 		copied := *cfg
 		var genres []string
 		if st := h.b.LocalLibrary(); st != nil {
-			genres, _ = st.Genres(0)
+			genres, _ = st.Genres(0, h.vis(nil))
 		}
 		copied.Library.Shelves = cfg.Library.ResolvedShelves(genres)
 		h.normalizeConfigGenres(&copied)
@@ -894,7 +894,7 @@ func (h *handler) configDoc() configDoc {
 		copied := *doc.Config
 		var genres []string
 		if st := h.b.LocalLibrary(); st != nil {
-			genres, _ = st.Genres(0)
+			genres, _ = st.Genres(0, h.vis(nil))
 		}
 		copied.Library.Shelves = copied.Library.ResolvedShelves(genres)
 		h.normalizeConfigGenres(&copied)

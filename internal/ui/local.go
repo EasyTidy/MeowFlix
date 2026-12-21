@@ -31,7 +31,7 @@ type LocalLibrary interface {
 	SplitItem(id int64, path string) (*scrape.Item, error)
 	CombineItems(ids []int64) (*scrape.Item, error)
 	Counts(libraryID int64, vis ...scrape.Visibility) (map[scrape.Kind]int, error)
-	Genres(libraryID int64) ([]string, error)
+	Genres(libraryID int64, vis ...scrape.Visibility) ([]string, error)
 	GenreCounts(libraryID int64, vis ...scrape.Visibility) ([]scrape.GenreCount, error)
 	Collections(libraryID int64, vis ...scrape.Visibility) ([]scrape.Collection, error)
 	Collection(id int64, vis ...scrape.Visibility) (*scrape.Collection, error)

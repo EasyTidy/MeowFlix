@@ -51,7 +51,7 @@ func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 	}
 	counts := map[string]int{}
 	if st := d.local.Load(); st != nil {
-		if m, err := st.Counts(0); err == nil {
+		if m, err := st.Counts(0, d.uiVisibility()); err == nil {
 			for k, v := range m {
 				counts[string(k)] = v
 			}

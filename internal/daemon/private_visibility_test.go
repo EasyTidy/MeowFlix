@@ -124,6 +124,45 @@ func TestLocalPlayQueueExcludesPrivateWhenLocked(t *testing.T) {
 	}
 }
 
+func TestStatusAndScrapeCountsFollowVisibility(t *testing.T) {
+	st, err := scrape.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	lib, err := st.AddLibrary("/media", "movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*scrape.Item{
+		{Key: "m:pub", Kind: scrape.KindMovie, Title: "Pub", Genres: []string{"Drama"}},
+		{Key: "m:priv", Kind: scrape.KindMovie, Title: "Priv", Private: true, Genres: []string{"Secret"}},
+		{Key: "m:adult", Kind: scrape.KindMovie, Title: "Adult", Adult: true, Genres: []string{"Late"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := New(Options{ConfigPath: filepath.Join(t.TempDir(), "meowflix.yaml")})
+	d.local.Store(st)
+	installPrivateTestManager(t, d, false, "secret1")
+
+	check := func(want int) {
+		t.Helper()
+		if got := d.Status("en").LocalItems; got != want {
+			t.Fatalf("Status.LocalItems = %d, want %d", got, want)
+		}
+		if got := d.ScrapeStatus().Counts["movie"]; got != want {
+			t.Fatalf("ScrapeStatus.Counts[movie] = %d, want %d", got, want)
+		}
+	}
+	// Locked: public + adult count; private is hidden.
+	check(2)
+	if err := d.PrivateUnlock("password", "secret1"); err != nil {
+		t.Fatal(err)
+	}
+	// Unlocked: private joins the counts too.
+	check(3)
+}
+
 func TestTraktSkipsPrivateItems(t *testing.T) {
 	d, st := newSyncTestDaemon(t)
 	byKey := seedSyncTestItems(t, st)

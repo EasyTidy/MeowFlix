@@ -1764,7 +1764,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 	}
 	localItems := 0
 	if st := d.local.Load(); st != nil {
-		if counts, err := st.Counts(0); err == nil {
+		if counts, err := st.Counts(0, d.uiVisibility()); err == nil {
 			for _, n := range counts {
 				localItems += n
 			}

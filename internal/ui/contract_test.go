@@ -32,7 +32,9 @@ func (fixtureLib) ListItems(scrape.Query) ([]scrape.Item, int, error) { return n
 func (fixtureLib) GetItem(int64) (*scrape.Item, error)                { return nil, nil }
 func (fixtureLib) SplitItem(int64, string) (*scrape.Item, error)      { return nil, nil }
 func (fixtureLib) CombineItems([]int64) (*scrape.Item, error)         { return nil, nil }
-func (fixtureLib) Genres(int64) ([]string, error)                     { return nil, nil }
+func (fixtureLib) Genres(int64, ...scrape.Visibility) ([]string, error) {
+	return nil, nil
+}
 func (fixtureLib) GenreCounts(int64, ...scrape.Visibility) ([]scrape.GenreCount, error) {
 	return nil, nil
 }
