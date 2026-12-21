@@ -312,7 +312,7 @@ func (d *Daemon) clearTraktError() {
 // traktMediaFor maps a local item to the movie/episode Trakt scrobbles.
 // Private items never map, so they cannot be scrobbled or checked in.
 func (d *Daemon) traktMediaFor(st *scrape.Store, it *scrape.Item) (trakt.Media, bool) {
-	if it == nil || it.Private {
+	if hiddenFromTrakt(it) {
 		return trakt.Media{}, false
 	}
 	switch it.Kind {
@@ -325,7 +325,7 @@ func (d *Daemon) traktMediaFor(st *scrape.Store, it *scrape.Item) (trakt.Media, 
 			return trakt.Media{}, false
 		}
 		ser, err := st.ItemByKey(scrape.KindSeries, it.SeriesKey)
-		if err != nil || ser == nil || ser.TMDBID == 0 || ser.Private {
+		if err != nil || ser == nil || ser.TMDBID == 0 || hiddenFromTrakt(ser) {
 			return trakt.Media{}, false
 		}
 		return trakt.Media{ShowTMDB: ser.TMDBID, Season: it.Season, Episode: it.Episode}, true
@@ -336,7 +336,7 @@ func (d *Daemon) traktMediaFor(st *scrape.Store, it *scrape.Item) (trakt.Media, 
 // traktHistoryFor maps an item to a watched-history update. Private items are
 // skipped.
 func (d *Daemon) traktHistoryFor(st *scrape.Store, it *scrape.Item) (trakt.History, bool) {
-	if it == nil || it.Private {
+	if hiddenFromTrakt(it) {
 		return trakt.History{}, false
 	}
 	switch it.Kind {
@@ -367,7 +367,7 @@ func (d *Daemon) traktHistoryFor(st *scrape.Store, it *scrape.Item) (trakt.Histo
 // two-way sync owns writes (enabled and first sync confirmed) the sync engine
 // pushes through its outbox instead.
 func (d *Daemon) traktPushWatched(st *scrape.Store, it *scrape.Item, watched bool) {
-	if st == nil || it == nil || it.Private {
+	if st == nil || hiddenFromTrakt(it) {
 		return
 	}
 	if d.syncOwnsWrites(st) {
@@ -419,7 +419,7 @@ type traktScrobble struct {
 
 func (d *Daemon) startTraktScrobble(st *scrape.Store, it *scrape.Item, startSec float64) *traktScrobble {
 	// Private items are never reported to Trakt.
-	if st == nil || it == nil || it.Private {
+	if st == nil || hiddenFromTrakt(it) {
 		return nil
 	}
 	// Once two-way sync owns Trakt writes (enabled and first sync confirmed),

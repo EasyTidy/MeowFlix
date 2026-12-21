@@ -93,7 +93,7 @@ func (d *Daemon) SaveTraktSyncSettings(s traktsync.Settings) error {
 // Private items are never read from or written to Trakt, so they map to no
 // entity even when the rest of the library is unlocked.
 func traktEntityFor(st *scrape.Store, it *scrape.Item) (string, bool) {
-	if st == nil || it == nil || it.Private {
+	if st == nil || hiddenFromTrakt(it) {
 		return "", false
 	}
 	switch it.Kind {
@@ -106,7 +106,7 @@ func traktEntityFor(st *scrape.Store, it *scrape.Item) (string, bool) {
 			return "", false
 		}
 		ser, err := st.ItemByKey(scrape.KindSeries, it.SeriesKey)
-		if err != nil || ser == nil || ser.TMDBID <= 0 || ser.Private {
+		if err != nil || ser == nil || ser.TMDBID <= 0 || hiddenFromTrakt(ser) {
 			return "", false
 		}
 		return traktsync.EpisodeEntity(ser.TMDBID, it.Season, it.Episode), true
@@ -119,7 +119,7 @@ func traktEntityFor(st *scrape.Store, it *scrape.Item) (string, bool) {
 // disabled sync, private items, items without a TMDB match, and store errors
 // return ok=false so callers can count skipped changes.
 func (d *Daemon) enqueueTraktChange(st *scrape.Store, it *scrape.Item, field, op string, value float64, at int64) (string, bool) {
-	if st == nil || it == nil || it.Private || !d.syncOwnsWrites(st) {
+	if st == nil || hiddenFromTrakt(it) || !d.syncOwnsWrites(st) {
 		return "", false
 	}
 	return d.enqueueTraktRow(st, it, field, op, value, at)
@@ -128,7 +128,7 @@ func (d *Daemon) enqueueTraktChange(st *scrape.Store, it *scrape.Item, field, op
 // enqueueTraktRow is enqueueTraktChange without the sync-enabled check, for
 // callers that already checked once (e.g. a series expanded to its episodes).
 func (d *Daemon) enqueueTraktRow(st *scrape.Store, it *scrape.Item, field, op string, value float64, at int64) (string, bool) {
-	if it == nil || it.Private {
+	if hiddenFromTrakt(it) {
 		return "", false
 	}
 	entity, ok := traktEntityFor(st, it)
@@ -164,7 +164,7 @@ func (d *Daemon) deletePendingProgress(st *scrape.Store, entity string) {
 // clearPendingProgressForItem drops pending progress outbox rows for every
 // entity the item maps to (a series expands to its locally known episodes).
 func (d *Daemon) clearPendingProgressForItem(st *scrape.Store, it *scrape.Item) {
-	if st == nil || it == nil || it.Private {
+	if st == nil || hiddenFromTrakt(it) {
 		return
 	}
 	if it.Kind != scrape.KindSeries {
@@ -198,7 +198,7 @@ func (d *Daemon) clearPendingProgressForItem(st *scrape.Store, it *scrape.Item) 
 // watched also drops any pending progress outbox for those entities so an old
 // rewatch position cannot be pushed back after the unwatch.
 func (d *Daemon) enqueueWatchedChange(st *scrape.Store, it *scrape.Item, watched bool, at int64) {
-	if it == nil || it.Private || !d.syncOwnsWrites(st) {
+	if hiddenFromTrakt(it) || !d.syncOwnsWrites(st) {
 		return
 	}
 	op, value := "clear", 0.0
@@ -306,7 +306,7 @@ func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur f
 	}
 	// Private items keep local progress only: nothing about them is read from
 	// or written to Trakt (no outbox, watched transition, presence or backfill).
-	owns := !it.Private && d.syncOwnsWrites(st)
+	owns := !hiddenFromTrakt(it) && d.syncOwnsWrites(st)
 	reached := dur > 0 && pos >= dur*0.95
 	wasWatched := false
 	if owns && reached {

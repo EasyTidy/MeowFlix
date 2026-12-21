@@ -272,3 +272,44 @@ func TestTraktPresenceSkipsPrivateItem(t *testing.T) {
 		t.Fatalf("private presence made %d Trakt requests", got)
 	}
 }
+
+func TestStartedPlaybackQueueContinuesPrivateAfterLock(t *testing.T) {
+	d, st, ids := newBuiltinTestDaemon(t)
+	if err := st.SetPrivate([]int64{ids["m:2"]}, true); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.CreatePlaylist("Mixed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"m:1", "m:2", "e1"} {
+		if _, err := st.AddToPlaylist(p.ID, ids[k]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Queue started while unlocked includes the private movie.
+	d.privateUnlocked.Store(true)
+	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"], PlaylistID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.QueueLen != 3 {
+		t.Fatalf("queue len = %d, want 3", sess.QueueLen)
+	}
+	// Auto-lock mid-playback must not drop the already queued private movie.
+	d.privateUnlocked.Store(false)
+	next, err := d.AdvancePlaybackSession(sess.ID, 1, 90, 100)
+	if err != nil {
+		t.Fatalf("advance to private item: %v", err)
+	}
+	if next == nil || next.ItemID != ids["m:2"] || next.Title != "Movie 2" {
+		t.Fatalf("advance after lock = %+v, want private movie 2", next)
+	}
+	next, err = d.AdvancePlaybackSession(sess.ID, 1, 90, 100)
+	if err != nil {
+		t.Fatalf("advance past private item: %v", err)
+	}
+	if next == nil || next.ItemID != ids["e1"] || next.Title != "S1E1" {
+		t.Fatalf("next after private item = %+v, want episode e1", next)
+	}
+}

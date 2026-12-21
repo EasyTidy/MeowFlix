@@ -485,3 +485,130 @@ func TestLockedHidesPrivatePlaylistItems(t *testing.T) {
 		t.Fatalf("unlocked playlist: %d %s", code, body)
 	}
 }
+
+func TestLockedCollectionWritesDoNotLeakHiddenCollection(t *testing.T) {
+	st, err := scrape.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	lib, err := st.AddLibrary("/media/movies", "movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*scrape.Item{
+		{Key: "m:p1", Kind: scrape.KindMovie, Title: "Public One", Year: 2001, Paths: []string{"/p1.mkv"}},
+		{Key: "m:s1", Kind: scrape.KindMovie, Title: "Secret One", Year: 2003, Poster: "/secret1.jpg", Paths: []string{"/s1.mkv"}},
+		{Key: "m:s2", Kind: scrape.KindMovie, Title: "Secret Two", Year: 2004, Poster: "/secret2.jpg", Paths: []string{"/s2.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	item := func(key string) *scrape.Item {
+		it, err := st.ItemByKey(scrape.KindMovie, key)
+		if err != nil || it == nil {
+			t.Fatalf("item %s: %v %v", key, it, err)
+		}
+		return it
+	}
+	p1, s1 := item("m:p1"), item("m:s1")
+	s2 := item("m:s2")
+	if err := st.SetPrivate([]int64{s1.ID, s2.ID}, true); err != nil {
+		t.Fatal(err)
+	}
+	secretBox, err := st.CreateCollection("Secret Box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddToCollection(secretBox.ID, s1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddToCollection(secretBox.ID, s2.ID); err != nil {
+		t.Fatal(err)
+	}
+	mixedBox, err := st.CreateCollection("Mixed Box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddToCollection(mixedBox.ID, p1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddToCollection(mixedBox.ID, s1.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	s, b := startTest(t)
+	b.local = st
+	hdr := map[string]string{"Content-Type": "application/json"}
+	secretPath := s.URL() + "api/local/collections/" + strconv.FormatInt(secretBox.ID, 10)
+	secretItemsPath := s.URL() + "api/local/collection/" + strconv.FormatInt(secretBox.ID, 10)
+	secretIDJSON := strconv.FormatInt(secretBox.ID, 10)
+
+	// Locked: rename/add/remove/delete on a hidden manual collection answer
+	// 404 without revealing its name, artwork, years or count.
+	b.privateUnlocked = false
+	for _, req := range []struct {
+		method, path, body string
+	}{
+		{"PUT", secretPath, `{"name":"Renamed Secret"}`},
+		{"POST", secretItemsPath + "/items", `{"item_id":` + strconv.FormatInt(p1.ID, 10) + `}`},
+		{"DELETE", secretItemsPath + "/items/" + strconv.FormatInt(s1.ID, 10), ""},
+		{"DELETE", secretPath, ""},
+	} {
+		code, body := do(t, req.method, req.path, req.body, hdr)
+		if code != 404 {
+			t.Fatalf("locked %s %s: %d %s, want 404", req.method, req.path, code, body)
+		}
+		for _, leak := range []string{"Secret Box", "Renamed Secret", "secret1.jpg", secretIDJSON} {
+			if strings.Contains(body, leak) {
+				t.Fatalf("locked %s %s leaked %q: %s", req.method, req.path, leak, body)
+			}
+		}
+	}
+	all := scrape.Visibility{IncludePrivate: true, IncludeAdult: true}
+	got, err := st.ManualCollection(secretBox.ID, all)
+	if err != nil || got == nil || got.Name != "Secret Box" || got.Count != 2 {
+		t.Fatalf("hidden collection mutated while locked: %+v %v", got, err)
+	}
+	members, err := st.ManualCollectionItems(secretBox.ID)
+	if err != nil || len(members) != 2 {
+		t.Fatalf("hidden collection members changed while locked: %+v %v", members, err)
+	}
+
+	// Locked: removing the last visible member from a mixed collection
+	// succeeds and answers 200 with an empty visible summary (not a 404).
+	mixedPath := s.URL() + "api/local/collection/" + strconv.FormatInt(mixedBox.ID, 10)
+	code, body := do(t, "DELETE", mixedPath+"/items/"+strconv.FormatInt(p1.ID, 10), "", hdr)
+	if code != 200 {
+		t.Fatalf("locked remove last visible member: %d %s, want 200", code, body)
+	}
+	var resp struct {
+		Collection struct {
+			Name      string `json:"name"`
+			ItemCount int    `json:"item_count"`
+		} `json:"collection"`
+		Items []struct {
+			Name string `json:"name"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(body), &resp); err != nil {
+		t.Fatalf("remove response JSON: %v (%s)", err, body)
+	}
+	if resp.Collection.Name != "Mixed Box" || resp.Collection.ItemCount != 0 || len(resp.Items) != 0 {
+		t.Fatalf("remove last visible response = %+v body=%s", resp, body)
+	}
+	if strings.Contains(body, "Public One") || strings.Contains(body, "Secret One") {
+		t.Fatalf("remove response leaked item: %s", body)
+	}
+
+	// Unlocked: the hidden collection survived intact (and Mixed Box now
+	// holds only its private member).
+	b.privateUnlocked = true
+	code, body = do(t, "GET", s.URL()+"api/local/collection/"+secretIDJSON, "", nil)
+	if code != 200 || !strings.Contains(body, "Secret Box") || !strings.Contains(body, "Secret One") || !strings.Contains(body, "Secret Two") {
+		t.Fatalf("unlocked secret collection: %d %s", code, body)
+	}
+	code, body = do(t, "GET", mixedPath, "", nil)
+	if code != 200 || !strings.Contains(body, "Mixed Box") || !strings.Contains(body, "Secret One") || strings.Contains(body, "Public One") {
+		t.Fatalf("unlocked mixed collection: %d %s", code, body)
+	}
+}

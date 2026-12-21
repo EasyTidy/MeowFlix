@@ -39,7 +39,7 @@ const traktPresenceTimeout = 6 * time.Second
 // legacy scrobble or no realtime status in charge).
 func (d *Daemon) startTraktPresence(st *scrape.Store, it *scrape.Item) *traktPresence {
 	// Private items are never reported to Trakt.
-	if st == nil || it == nil || it.Private || !d.syncOwnsWrites(st) || !d.syncSettings(st).RealtimeStatus {
+	if st == nil || hiddenFromTrakt(it) || !d.syncOwnsWrites(st) || !d.syncSettings(st).RealtimeStatus {
 		return nil
 	}
 	c := d.traktClient(st)

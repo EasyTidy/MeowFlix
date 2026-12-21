@@ -58,6 +58,9 @@ func seriesTMDBForLibraryKey(st *scrape.Store, libraryID int64, seriesKey string
 	if err != nil {
 		return 0, false, err
 	}
+	if ser != nil && (ser.Private || ser.Adult) {
+		return 0, false, nil
+	}
 	if ser != nil {
 		exists = true
 		tmdb = ser.TMDBID
@@ -68,6 +71,9 @@ func seriesTMDBForLibraryKey(st *scrape.Store, libraryID int64, seriesKey string
 	any, err := st.ItemByKey(scrape.KindSeries, seriesKey)
 	if err != nil {
 		return 0, exists, err
+	}
+	if any != nil && (any.Private || any.Adult) {
+		return 0, false, nil
 	}
 	if any != nil {
 		exists = true
@@ -114,6 +120,10 @@ func earlierUnwatched(st *scrape.Store, libraryID int64, seriesKey string, tmdb 
 	var out []int64
 	for i := range eps {
 		ep := &eps[i]
+		// Private and adult episodes are never candidates for Trakt backfill.
+		if ep.Private || ep.Adult {
+			continue
+		}
 		if compareWatermark(ep.Season, ep.Episode, wmSeason, wmEpisode) >= 0 {
 			continue
 		}
@@ -139,6 +149,9 @@ func detectBackfillCandidate(st *scrape.Store, itemID int64) (*BackfillCandidate
 		return nil, err
 	}
 	if it == nil {
+		return nil, nil
+	}
+	if it.Private || it.Adult {
 		return nil, nil
 	}
 	if it.Kind != scrape.KindEpisode || it.SeriesKey == "" || it.Season <= 0 || it.Episode <= 0 {
@@ -290,6 +303,10 @@ func applyBackfillStore(st *scrape.Store, candidate BackfillCandidate, choice st
 				return err
 			}
 			if ep == nil || ep.Kind != scrape.KindEpisode || ep.Season <= 0 || ep.Episode <= 0 {
+				continue
+			}
+			// Never mark or enqueue a private/adult episode through backfill.
+			if ep.Private || ep.Adult {
 				continue
 			}
 			watched, err := tx.WatchedState(id)
@@ -517,7 +534,7 @@ func (e *Engine) previewBackfill(hist map[string]int64) (series, episodes int, e
 		seriesKeys := map[string]bool{}
 		var allEpisodeIDs []int64
 		for _, it := range items {
-			if it == nil {
+			if it == nil || it.Private || it.Adult {
 				continue
 			}
 			switch it.Kind {
@@ -545,7 +562,7 @@ func (e *Engine) previewBackfill(hist map[string]int64) (series, episodes int, e
 				if err != nil {
 					return 0, 0, err
 				}
-				if ser != nil && ser.TMDBID > 0 {
+				if ser != nil && !ser.Private && !ser.Adult && ser.TMDBID > 0 {
 					tmdb = ser.TMDBID
 				}
 			}
@@ -557,6 +574,9 @@ func (e *Engine) previewBackfill(hist map[string]int64) (series, episodes int, e
 			watched := make(map[int64]bool, len(eps))
 			for i := range eps {
 				ep := &eps[i]
+				if ep.Private || ep.Adult {
+					continue
+				}
 				w := watchInfo[ep.ID].Watched
 				if tmdb > 0 {
 					ent := EpisodeEntity(tmdb, ep.Season, ep.Episode)
@@ -582,6 +602,9 @@ func (e *Engine) previewBackfill(hist map[string]int64) (series, episodes int, e
 			count := 0
 			for i := range eps {
 				ep := &eps[i]
+				if ep.Private || ep.Adult {
+					continue
+				}
 				if compareWatermark(ep.Season, ep.Episode, maxS, maxE) >= 0 {
 					continue
 				}

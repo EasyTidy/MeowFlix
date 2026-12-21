@@ -1172,7 +1172,10 @@ type localPlaySession struct {
 	startIndex int
 	index      int
 	opts       ui.LocalPlayOptions
-	stopped    bool
+	// vis is the visibility snapshotted when the queue started. Later items
+	// in this queue keep using it even if the private library locks midway.
+	vis     scrape.Visibility
+	stopped bool
 }
 
 // localPlayQueue resolves which ordered item ids LocalPlay should run. A
@@ -1180,7 +1183,10 @@ type localPlaySession struct {
 // episodes, and a plain play follows the latest playlist that contains the
 // item (or plays just the item).
 func (d *Daemon) localPlayQueue(st *scrape.Store, itemID int64, opts ui.LocalPlayOptions) ([]int64, int, error) {
-	vis := d.localVisibility()
+	return localPlayQueueWithVisibility(st, itemID, opts, d.localVisibility())
+}
+
+func localPlayQueueWithVisibility(st *scrape.Store, itemID int64, opts ui.LocalPlayOptions, vis scrape.Visibility) ([]int64, int, error) {
 	if it, err := st.GetItem(itemID); err == nil && !itemVisible(it, vis) {
 		return nil, 0, i18n.Errorf(i18n.KeyLibraryNotFound)
 	}
@@ -1334,7 +1340,7 @@ func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
 		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	first := index == sess.startIndex
-	prep, err := d.prepareLocalItem(st, sess.ids[index], first, sess.opts)
+	prep, err := d.prepareLocalItem(st, sess.ids[index], first, sess.opts, sess.vis)
 	if err != nil {
 		return err
 	}
@@ -1461,11 +1467,12 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	}
 	// Switching to the external player replaces an active built-in session.
 	d.stopBuiltinCurrent()
-	ids, start, err := d.localPlayQueue(st, itemID, opts)
+	vis := d.localVisibility()
+	ids, start, err := localPlayQueueWithVisibility(st, itemID, opts, vis)
 	if err != nil {
 		return err
 	}
-	sess := &localPlaySession{ids: ids, startIndex: start, index: start, opts: opts}
+	sess := &localPlaySession{ids: ids, startIndex: start, index: start, opts: opts, vis: vis}
 	d.localPlayMu.Lock()
 	d.localPlaySess = sess
 	d.localPlayMu.Unlock()
@@ -1512,7 +1519,7 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 	}
 	if err == nil {
 		// Private items stay local-only: never push watched state to Trakt.
-		if !it.Private {
+		if !hiddenFromTrakt(it) {
 			if !watched {
 				// Unwatching must not leave an old rewatch position queued to push
 				// back to Trakt later.
@@ -1554,7 +1561,7 @@ func (d *Daemon) LocalClearProgress(itemID int64) error {
 		return err
 	}
 	// Private items stay local-only: never clear progress on Trakt.
-	if !it.Private && d.syncOwnsWrites(st) {
+	if !hiddenFromTrakt(it) && d.syncOwnsWrites(st) {
 		now := time.Now().Unix()
 		if _, ok := d.enqueueTraktChange(st, it, "progress", "clear", 0, now); ok {
 			d.requestTraktSync()

@@ -23,6 +23,10 @@ func (d *Daemon) localVisibility() scrape.Visibility {
 	return scrape.Visibility{IncludePrivate: d.PrivateUnlocked(), IncludeAdult: true}
 }
 
+// hiddenFromTrakt reports whether the item must stay out of Trakt sync. A nil
+// item is treated as hidden so guards stay safe for missing rows.
+func hiddenFromTrakt(it *scrape.Item) bool { return it == nil || it.Private || it.Adult }
+
 // itemVisible reports whether it is allowed by vis.
 func itemVisible(it *scrape.Item, vis scrape.Visibility) bool {
 	if it == nil {

@@ -809,6 +809,22 @@ func (h *handler) localCollectionCreate(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusCreated, map[string]any{"collection": h.toLocalCollection(c)})
 }
 
+// visibleManualCollection loads a manual collection that is visible under the
+// request's visibility (unlocked private / adult). Hidden collections answer
+// 404 so their name, artwork and counts never leak.
+func (h *handler) visibleManualCollection(w http.ResponseWriter, r *http.Request, st LocalLibrary, id int64) (*scrape.Collection, bool) {
+	c, err := st.ManualCollection(id, h.vis(r))
+	if err != nil {
+		writeCollectionErr(w, r, err)
+		return nil, false
+	}
+	if c == nil {
+		writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryCollectionNotFound))
+		return nil, false
+	}
+	return c, true
+}
+
 // localCollectionRename retitles a manual collection.
 func (h *handler) localCollectionRename(w http.ResponseWriter, r *http.Request) {
 	st := h.b.LocalLibrary()
@@ -818,6 +834,9 @@ func (h *handler) localCollectionRename(w http.ResponseWriter, r *http.Request) 
 	}
 	id, ok := manualCollectionID(w, r, "id")
 	if !ok {
+		return
+	}
+	if _, ok := h.visibleManualCollection(w, r, st, id); !ok {
 		return
 	}
 	var req struct {
@@ -831,10 +850,20 @@ func (h *handler) localCollectionRename(w http.ResponseWriter, r *http.Request) 
 		writeCollectionErr(w, r, err)
 		return
 	}
-	c, err := st.ManualCollection(id)
+	vis := h.vis(r)
+	c, err := st.ManualCollection(id, vis)
 	if err != nil || c == nil {
-		writeCollectionErr(w, r, orNotFound(err))
-		return
+		// The collection was visible a moment ago; fall back to an unfiltered
+		// existence lookup if the visibility changed concurrently.
+		if unfiltered, uerr := st.ManualCollection(id, scrape.Visibility{IncludePrivate: true, IncludeAdult: true}); uerr == nil && unfiltered != nil {
+			unfiltered.Count = 0
+			unfiltered.Poster, unfiltered.Backdrop = "", ""
+			unfiltered.Year, unfiltered.EndYear = 0, 0
+			c = unfiltered
+		} else {
+			writeCollectionErr(w, r, orNotFound(err))
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"collection": h.toLocalCollection(*c)})
 }
@@ -848,6 +877,9 @@ func (h *handler) localCollectionDelete(w http.ResponseWriter, r *http.Request) 
 	}
 	id, ok := manualCollectionID(w, r, "id")
 	if !ok {
+		return
+	}
+	if _, ok := h.visibleManualCollection(w, r, st, id); !ok {
 		return
 	}
 	if err := st.DeleteCollection(id); err != nil {
@@ -866,6 +898,9 @@ func (h *handler) localCollectionAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	id, ok := manualCollectionID(w, r, "id")
 	if !ok {
+		return
+	}
+	if _, ok := h.visibleManualCollection(w, r, st, id); !ok {
 		return
 	}
 	var req struct {
@@ -897,6 +932,9 @@ func (h *handler) localCollectionRemove(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if _, ok := h.visibleManualCollection(w, r, st, id); !ok {
+		return
+	}
 	itemID, err := strconv.ParseInt(r.PathValue("item"), 10, 64)
 	if err != nil || itemID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
@@ -914,17 +952,30 @@ func (h *handler) localCollectionRemove(w http.ResponseWriter, r *http.Request) 
 }
 
 // writeCollectionWithItems answers with the collection and its current members,
-// which is what the page renders after an edit.
+// which is what the page renders after an edit. Existence is checked without
+// visibility (the edit already succeeded), while the returned metadata, count
+// and items only describe members visible under the request's visibility.
 func (h *handler) writeCollectionWithItems(w http.ResponseWriter, r *http.Request, st LocalLibrary, id int64, status int) {
 	vis := h.vis(r)
+	exists, err := st.ManualCollection(id, scrape.Visibility{IncludePrivate: true, IncludeAdult: true})
+	if err != nil {
+		writeCollectionErr(w, r, err)
+		return
+	}
+	if exists == nil {
+		writeCollectionErr(w, r, scrape.ErrCollectionNotFound)
+		return
+	}
 	c, err := st.ManualCollection(id, vis)
 	if err != nil {
 		writeCollectionErr(w, r, err)
 		return
 	}
 	if c == nil {
-		writeCollectionErr(w, r, scrape.ErrCollectionNotFound)
-		return
+		// Removing the last visible member from a mixed collection leaves a
+		// collection that is hidden but still exists: report the edit success
+		// with an empty visible summary instead of a misleading 404.
+		c = &scrape.Collection{ID: exists.ID, Name: exists.Name}
 	}
 	items, err := st.ManualCollectionItems(id)
 	if err != nil {
@@ -936,6 +987,7 @@ func (h *handler) writeCollectionWithItems(w http.ResponseWriter, r *http.Reques
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
+	c.Count = len(items)
 	out = h.decorateUserRatings(st, out)
 	writeJSON(w, status, map[string]any{
 		"collection": h.toLocalCollection(*c),

@@ -24,11 +24,14 @@ import (
 // player (libmpv). The daemon keeps the queue, progress, watched threshold,
 // Trakt hooks and skip markers; the shell only renders and reports position.
 type builtinSession struct {
-	id           string
-	st           *scrape.Store
-	ids          []int64
-	index        int
-	opts         ui.LocalPlayOptions
+	id    string
+	st    *scrape.Store
+	ids   []int64
+	index int
+	opts  ui.LocalPlayOptions
+	// vis is the visibility snapshotted when the session started; advancing
+	// the queue keeps using it even if the private library locks midway.
+	vis          scrape.Visibility
 	target       *scrape.Item
 	title        string
 	paths        []string
@@ -96,9 +99,15 @@ func newBuiltinSessionID() string {
 }
 
 // prepareLocalItem resolves the concrete file, resume position, audio track
-// and skip markers for one queue item.
-func (d *Daemon) prepareLocalItem(st *scrape.Store, itemID int64, first bool, opts ui.LocalPlayOptions) (*localItemPrep, error) {
-	target, title, err := resolveLocalPlayTarget(st, itemID, d.localVisibility())
+// and skip markers for one queue item. Callers that advance an already started
+// queue pass the visibility snapshotted at queue start so a lock midway does
+// not drop queued private items.
+func (d *Daemon) prepareLocalItem(st *scrape.Store, itemID int64, first bool, opts ui.LocalPlayOptions, vis ...scrape.Visibility) (*localItemPrep, error) {
+	v := d.localVisibility()
+	if len(vis) > 0 {
+		v = vis[0]
+	}
+	target, title, err := resolveLocalPlayTarget(st, itemID, v)
 	if err != nil {
 		return nil, err
 	}
@@ -233,11 +242,12 @@ func (d *Daemon) CreatePlaybackSession(req ui.PlaybackSessionRequest) (*ui.Playb
 		FromStart: req.FromStart, FromHere: req.FromHere,
 		PlaylistID: req.PlaylistID, Path: req.Path, Audio: req.Audio,
 	}
-	ids, start, err := d.localPlayQueue(st, req.ItemID, opts)
+	vis := d.localVisibility()
+	ids, start, err := localPlayQueueWithVisibility(st, req.ItemID, opts, vis)
 	if err != nil {
 		return nil, err
 	}
-	prep, err := d.prepareLocalItem(st, ids[start], true, opts)
+	prep, err := d.prepareLocalItem(st, ids[start], true, opts, vis)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +255,7 @@ func (d *Daemon) CreatePlaybackSession(req ui.PlaybackSessionRequest) (*ui.Playb
 	d.LocalStop()
 
 	sess := &builtinSession{
-		id: newBuiltinSessionID(), st: st, ids: ids, index: start, opts: opts,
+		id: newBuiltinSessionID(), st: st, ids: ids, index: start, opts: opts, vis: vis,
 		target: prep.target, title: prep.title, paths: prep.paths, tracker: prep.tracker,
 		chapters: d.chaptersForPath(prep.paths[0]), audio: prep.audio,
 		seriesKey: prep.target.SeriesKey, externalSubs: d.externalSubtitlesFor(prep.paths[0]),
@@ -560,6 +570,7 @@ func (d *Daemon) AdvancePlaybackSession(id string, delta int, pos, dur float64) 
 	curIndex := sess.index
 	st := sess.st
 	opts := sess.opts
+	vis := sess.vis
 	sess.mu.Unlock()
 
 	nextIndex := curIndex + delta
@@ -576,7 +587,7 @@ func (d *Daemon) AdvancePlaybackSession(id string, delta int, pos, dur float64) 
 	var prep *localItemPrep
 	chosen := -1
 	for i := nextIndex; i >= 0 && i < len(sess.ids); i += delta {
-		p, perr := d.prepareLocalItem(st, sess.ids[i], true, opts)
+		p, perr := d.prepareLocalItem(st, sess.ids[i], true, opts, vis)
 		if perr == nil {
 			prep, chosen = p, i
 			break

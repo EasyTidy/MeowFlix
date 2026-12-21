@@ -45,6 +45,19 @@ func (s *Store) setItemFlag(ids []int64, column string, value bool) error {
 				return err
 			}
 		}
+		// Hiding an item drops its pending Trakt outbox rows: changes made
+		// before it became private/adult must not be pushed later.
+		if value {
+			if _, err := tx.Exec(`DELETE FROM trakt_outbox WHERE local_item_id = ?`, id); err != nil {
+				return err
+			}
+			if kind == string(KindSeries) {
+				if _, err := tx.Exec(`DELETE FROM trakt_outbox WHERE local_item_id IN
+					(SELECT id FROM items WHERE kind = 'episode' AND series_key = ?)`, key); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return tx.Commit()
 }

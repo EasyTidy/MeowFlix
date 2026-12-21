@@ -290,3 +290,77 @@ func TestUpsertPreservesFlags(t *testing.T) {
 		t.Fatalf("title after upsert = %+v %v, want renamed", got, err)
 	}
 }
+
+func TestSyncMappingAndOutboxExcludeHidden(t *testing.T) {
+	st := newTestStore(t)
+	pubID := mustInsert(t, st, Item{Key: "m:pub", Kind: KindMovie, Title: "Public", TMDBID: 101})
+	privID := mustInsert(t, st, Item{Key: "m:priv", Kind: KindMovie, Title: "Secret", TMDBID: 102})
+	seriesID := mustInsert(t, st, Item{Key: "s:show", Kind: KindSeries, Title: "Show", SeriesKey: "s:show", TMDBID: 202})
+	ep1ID := mustInsert(t, st, Item{Key: "e:s:show:1:1", Kind: KindEpisode, Title: "E1", SeriesKey: "s:show", Season: 1, Episode: 1})
+	ep2ID := mustInsert(t, st, Item{Key: "e:s:show:1:2", Kind: KindEpisode, Title: "E2", SeriesKey: "s:show", Season: 1, Episode: 2})
+	if err := st.SetPrivate([]int64{privID, ep2ID}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// TMDB -> local id mapping skips private items and private episodes.
+	if ids, err := st.LocalItemsForEntity("movie:102"); err != nil || len(ids) != 0 {
+		t.Fatalf("private movie mapping = %v %v, want none", ids, err)
+	}
+	if ids, err := st.LocalItemsForEntity("movie:101"); err != nil || len(ids) != 1 || ids[0] != pubID {
+		t.Fatalf("public movie mapping = %v %v, want [%d]", ids, err, pubID)
+	}
+	if ids, err := st.LocalItemsForEntity("episode:202:1:1"); err != nil || len(ids) != 1 || ids[0] != ep1ID {
+		t.Fatalf("public episode mapping = %v %v, want [%d]", ids, err, ep1ID)
+	}
+	if ids, err := st.LocalItemsForEntity("episode:202:1:2"); err != nil || len(ids) != 0 {
+		t.Fatalf("private episode mapping = %v %v, want none", ids, err)
+	}
+	eps, err := st.EpisodesForShowTMDB(202)
+	if err != nil || len(eps) != 1 || eps[0].ID != ep1ID {
+		t.Fatalf("EpisodesForShowTMDB = %+v %v, want only public episode", eps, err)
+	}
+
+	// Marking a series private cascades to episodes in the mapping helpers too.
+	if err := st.SetPrivate([]int64{seriesID}, true); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := st.LocalItemsForEntity("episode:202:1:1"); err != nil || len(ids) != 0 {
+		t.Fatalf("episode mapping after series private = %v %v, want none", ids, err)
+	}
+	if eps, err := st.EpisodesForShowTMDB(202); err != nil || len(eps) != 0 {
+		t.Fatalf("EpisodesForShowTMDB after series private = %+v %v, want none", eps, err)
+	}
+
+	// Marking items private clears pending Trakt outbox rows, including rows
+	// inherited by series cascade.
+	for _, entry := range []struct {
+		entity, field string
+		item          int64
+	}{
+		{"movie:101", "watched", pubID},
+		{"movie:102", "watched", privID},
+		{"episode:202:1:1", "watched", ep1ID},
+	} {
+		if err := st.EnqueueOutbox(entry.entity, entry.field, "set", 1, 100, entry.item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Marking the public movie & private movie hidden removes their rows.
+	if err := st.SetPrivate([]int64{pubID, privID}, true); err != nil {
+		t.Fatal(err)
+	}
+	out, err := st.Outbox()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 1 || out[0].Entity != "episode:202:1:1" {
+		t.Fatalf("outbox after movie SetPrivate = %+v, want only episode row", out)
+	}
+	// Re-marking the series (already private) drops the episode row too.
+	if err := st.SetPrivate([]int64{seriesID}, true); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = st.Outbox(); err != nil || len(out) != 0 {
+		t.Fatalf("outbox after series SetPrivate = %+v %v, want empty", out, err)
+	}
+}
