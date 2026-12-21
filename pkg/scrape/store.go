@@ -946,10 +946,10 @@ func (s *Store) ItemsByLibrary(libraryID int64) (map[string]*Item, error) {
 	return out, rows.Err()
 }
 
-// MigrateRenamedItems moves user data (play history and the favorite flag)
-// from rows whose key changed to their new rows. A parse fix, a rename or the
-// TMDB dedupe all change keys; without this, the next publish deleted the old
-// row and the cascade wiped the viewing progress.
+// MigrateRenamedItems moves user data (play history, the favorite flag and the
+// private/adult marks) from rows whose key changed to their new rows. A parse
+// fix, a rename or the TMDB dedupe all change keys; without this, the next
+// publish deleted the old row and the cascade wiped the viewing progress.
 func (s *Store) MigrateRenamedItems(libraryID int64, renames map[string]string) error {
 	if len(renames) == 0 {
 		return nil
@@ -994,6 +994,14 @@ func (s *Store) MigrateRenamedItems(libraryID int64, renames map[string]string) 
 		}
 		if _, err := tx.Exec(`UPDATE items SET favorite = COALESCE((SELECT favorite FROM items WHERE id = ?), 0)
 			WHERE id = ? AND favorite = 0`, oldID, newID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET is_private = 1 WHERE id = ? AND is_private = 0
+			AND COALESCE((SELECT is_private FROM items WHERE id = ?), 0) != 0`, newID, oldID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET is_adult = 1 WHERE id = ? AND is_adult = 0
+			AND COALESCE((SELECT is_adult FROM items WHERE id = ?), 0) != 0`, newID, oldID); err != nil {
 			return err
 		}
 	}
@@ -1352,10 +1360,11 @@ func (s *Store) SplitItem(itemID int64, path string) (*Item, error) {
 		return nil, err
 	}
 	res, err := tx.Exec(`INSERT INTO items
-		(library_id, key, kind, title, year, season, episode, series_key, paths, match_state, updated_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(library_id, key, kind, title, year, season, episode, series_key, paths, match_state, updated_at, created_at, is_private, is_adult)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		it.LibraryID, key, it.Kind, title, year, it.Season, it.Episode, it.SeriesKey,
 		jsonString([]string{path}), MatchUnmatched, now, now,
+		boolInt(it.Private), boolInt(it.Adult),
 	)
 	if err != nil {
 		return nil, err
@@ -1385,6 +1394,8 @@ func (s *Store) SplitItem(itemID int64, path string) (*Item, error) {
 		SeriesKey: it.SeriesKey,
 		Paths:     []string{path},
 		State:     MatchUnmatched,
+		Private:   it.Private,
+		Adult:     it.Adult,
 	}, nil
 }
 
@@ -1426,6 +1437,13 @@ func (s *Store) CombineItems(ids []int64) (*Item, error) {
 	}
 	paths := make([]string, 0, 4)
 	seen := map[string]struct{}{}
+	// Any member marked private/adult keeps the merged row marked, so the
+	// combined paths cannot leak back into public listings.
+	private, adult := false, false
+	for _, it := range items {
+		private = private || it.Private
+		adult = adult || it.Adult
+	}
 	// A merged file may come from a different library root (the same movie
 	// scanned twice). Its override must live under the library that owns the
 	// path so that library's scan sees it and does not recreate the row.
@@ -1450,8 +1468,8 @@ func (s *Store) CombineItems(ids []int64) (*Item, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.Exec(
-		`UPDATE items SET paths = ?, updated_at = ? WHERE id = ?`,
-		jsonString(paths), now, target.ID,
+		`UPDATE items SET paths = ?, updated_at = ?, is_private = ?, is_adult = ? WHERE id = ?`,
+		jsonString(paths), now, boolInt(target.Private || private), boolInt(target.Adult || adult), target.ID,
 	); err != nil {
 		return nil, err
 	}
@@ -1479,6 +1497,8 @@ func (s *Store) CombineItems(ids []int64) (*Item, error) {
 		return nil, err
 	}
 	target.Paths = paths
+	target.Private = target.Private || private
+	target.Adult = target.Adult || adult
 	return target, nil
 }
 
@@ -1489,6 +1509,8 @@ type duplicateRow struct {
 	kind    Kind
 	tmdb    int64
 	paths   []string
+	private bool
+	adult   bool
 }
 
 type duplicateEpisode struct {
@@ -1497,6 +1519,8 @@ type duplicateEpisode struct {
 	season  int64
 	episode int64
 	paths   []string
+	private bool
+	adult   bool
 }
 
 // MergeDuplicates joins rows the per-root scanner split across libraries: the
@@ -1542,7 +1566,7 @@ func (s *Store) MergeDuplicates() (int, error) {
 }
 
 func (s *Store) loadDuplicateRows() ([]duplicateRow, error) {
-	rows, err := s.db.Query(`SELECT id, library_id, key, kind, tmdb_id, paths FROM items`)
+	rows, err := s.db.Query(`SELECT id, library_id, key, kind, tmdb_id, paths, is_private, is_adult FROM items`)
 	if err != nil {
 		return nil, err
 	}
@@ -1551,10 +1575,13 @@ func (s *Store) loadDuplicateRows() ([]duplicateRow, error) {
 	for rows.Next() {
 		var r duplicateRow
 		var kind, paths string
-		if err := rows.Scan(&r.id, &r.library, &r.key, &kind, &r.tmdb, &paths); err != nil {
+		var priv, adult int
+		if err := rows.Scan(&r.id, &r.library, &r.key, &kind, &r.tmdb, &paths, &priv, &adult); err != nil {
 			return nil, err
 		}
 		r.kind = Kind(kind)
+		r.private = priv != 0
+		r.adult = adult != 0
 		_ = json.Unmarshal([]byte(paths), &r.paths)
 		out = append(out, r)
 	}
@@ -1624,7 +1651,11 @@ func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
 	paths := make([]string, 0)
 	seen := map[string]struct{}{}
 	owners := map[string]int64{}
+	// Marks on any folded copy stay on the surviving series.
+	private, adult := false, false
 	for _, r := range group {
+		private = private || r.private
+		adult = adult || r.adult
 		for _, p := range r.paths {
 			if p == "" {
 				continue
@@ -1637,6 +1668,8 @@ func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
 			paths = append(paths, p)
 		}
 	}
+	target.private = target.private || private
+	target.adult = target.adult || adult
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -1644,8 +1677,8 @@ func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
 	defer func() { _ = tx.Rollback() }()
 	now := time.Now().Unix()
 	if _, err := tx.Exec(
-		`UPDATE items SET paths=?, updated_at=? WHERE id=?`,
-		jsonString(paths), now, target.id,
+		`UPDATE items SET paths=?, updated_at=?, is_private=?, is_adult=? WHERE id=?`,
+		jsonString(paths), now, boolInt(target.private), boolInt(target.adult), target.id,
 	); err != nil {
 		return err
 	}
@@ -1676,7 +1709,7 @@ func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
 
 func (s *Store) episodesBySeries(tx *sql.Tx, seriesKey string) ([]duplicateEpisode, error) {
 	rows, err := tx.Query(
-		`SELECT id, library_id, season, episode, paths FROM items WHERE series_key=?`,
+		`SELECT id, library_id, season, episode, paths, is_private, is_adult FROM items WHERE series_key=?`,
 		seriesKey,
 	)
 	if err != nil {
@@ -1687,9 +1720,12 @@ func (s *Store) episodesBySeries(tx *sql.Tx, seriesKey string) ([]duplicateEpiso
 	for rows.Next() {
 		var ep duplicateEpisode
 		var paths string
-		if err := rows.Scan(&ep.id, &ep.library, &ep.season, &ep.episode, &paths); err != nil {
+		var priv, adult int
+		if err := rows.Scan(&ep.id, &ep.library, &ep.season, &ep.episode, &paths, &priv, &adult); err != nil {
 			return nil, err
 		}
+		ep.private = priv != 0
+		ep.adult = adult != 0
 		_ = json.Unmarshal([]byte(paths), &ep.paths)
 		out = append(out, ep)
 	}
@@ -1709,8 +1745,8 @@ func (s *Store) rekeyEpisode(tx *sql.Tx, ep duplicateEpisode, target duplicateRo
 	switch {
 	case err == sql.ErrNoRows:
 		if _, err := tx.Exec(
-			`UPDATE items SET key=?, series_key=? WHERE id=?`,
-			newKey, target.key, ep.id,
+			`UPDATE items SET key=?, series_key=?, is_private=MAX(is_private, ?), is_adult=MAX(is_adult, ?) WHERE id=?`,
+			newKey, target.key, boolInt(target.private), boolInt(target.adult), ep.id,
 		); err != nil {
 			return err
 		}
@@ -1718,7 +1754,7 @@ func (s *Store) rekeyEpisode(tx *sql.Tx, ep duplicateEpisode, target duplicateRo
 		return err
 	default:
 		// The surviving series already has this episode in the same library;
-		// fold the copy's files in and drop the extra row.
+		// fold the copy's files and marks in and drop the extra row.
 		var paths []string
 		_ = json.Unmarshal([]byte(existingPaths), &paths)
 		seen := map[string]struct{}{}
@@ -1731,8 +1767,9 @@ func (s *Store) rekeyEpisode(tx *sql.Tx, ep duplicateEpisode, target duplicateRo
 			}
 		}
 		if _, err := tx.Exec(
-			`UPDATE items SET paths=?, updated_at=? WHERE id=?`,
-			jsonString(paths), time.Now().Unix(), existingID,
+			`UPDATE items SET paths=?, updated_at=?, is_private=MAX(is_private, ?), is_adult=MAX(is_adult, ?) WHERE id=?`,
+			jsonString(paths), time.Now().Unix(),
+			boolInt(ep.private || target.private), boolInt(ep.adult || target.adult), existingID,
 		); err != nil {
 			return err
 		}
@@ -1989,9 +2026,10 @@ func (s *Store) GenreCounts(libraryID int64, vis ...Visibility) ([]GenreCount, e
 	return out, rows.Err()
 }
 
-// Genres lists just the genre names, most common first.
-func (s *Store) Genres(libraryID int64) ([]string, error) {
-	counts, err := s.GenreCounts(libraryID)
+// Genres lists just the genre names, most common first. Private and adult
+// items are hidden unless vis opts them in.
+func (s *Store) Genres(libraryID int64, vis ...Visibility) ([]string, error) {
+	counts, err := s.GenreCounts(libraryID, vis...)
 	if err != nil {
 		return nil, err
 	}

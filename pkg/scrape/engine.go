@@ -431,6 +431,10 @@ func applyPreviousMatches(items []*Item, prev map[string]*Item) map[string]strin
 			renames[old.Key] = it.Key
 		}
 		it.Favorite = it.Favorite || old.Favorite
+		// Private/adult flags are user marks on the old row; a key change must
+		// not silently drop them when the fresh scan carries no flags.
+		it.Private = it.Private || old.Private
+		it.Adult = it.Adult || old.Adult
 		it.CreatedAt = old.CreatedAt
 		switch old.State {
 		case MatchManual:

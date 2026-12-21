@@ -155,6 +155,121 @@ func TestVisibilityFilters(t *testing.T) {
 	}
 }
 
+func TestGenresHonorVisibility(t *testing.T) {
+	st := newTestStore(t)
+	libs, err := st.Libraries()
+	if err != nil || len(libs) == 0 {
+		t.Fatalf("libraries: %+v %v", libs, err)
+	}
+	libID := libs[0].ID
+	mustInsert(t, st, Item{Key: "pub", Kind: KindMovie, Title: "Pub", Genres: []string{"Drama"}})
+	mustInsert(t, st, Item{Key: "priv", Kind: KindMovie, Title: "Priv", Private: true, Genres: []string{"Secret"}})
+	mustInsert(t, st, Item{Key: "adult", Kind: KindMovie, Title: "Adult", Adult: true, Genres: []string{"Late"}})
+
+	got, err := st.Genres(libID)
+	if err != nil || len(got) != 1 || got[0] != "Drama" {
+		t.Fatalf("default Genres = %v %v, want [Drama]", got, err)
+	}
+	got, err = st.Genres(libID, Visibility{IncludeAdult: true})
+	if err != nil || len(got) != 2 || got[0] != "Drama" || got[1] != "Late" {
+		t.Fatalf("adult Genres = %v %v, want [Drama Late]", got, err)
+	}
+	got, err = st.Genres(libID, Visibility{IncludePrivate: true, IncludeAdult: true})
+	if err != nil || len(got) != 3 {
+		t.Fatalf("all Genres = %v %v, want 3 genres", got, err)
+	}
+}
+
+func TestMigrateRenamedItemsPreservesFlags(t *testing.T) {
+	st := newTestStore(t)
+	libs, err := st.Libraries()
+	if err != nil || len(libs) == 0 {
+		t.Fatalf("libraries: %+v %v", libs, err)
+	}
+	mustInsert(t, st, Item{Key: "m:old", Kind: KindMovie, Title: "Old", Private: true, Adult: true})
+	mustInsert(t, st, Item{Key: "m:new", Kind: KindMovie, Title: "New"})
+	if err := st.MigrateRenamedItems(libs[0].ID, map[string]string{"m:old": "m:new"}); err != nil {
+		t.Fatal(err)
+	}
+	it, err := st.ItemByKey(KindMovie, "m:new")
+	if err != nil || it == nil || !it.Private || !it.Adult {
+		t.Fatalf("renamed item = %+v %v, want private+adult", it, err)
+	}
+}
+
+func TestSplitItemPreservesFlags(t *testing.T) {
+	st := newTestStore(t)
+	id := mustInsert(t, st, Item{
+		Key: "m:multi", Kind: KindMovie, Title: "Multi", Private: true, Adult: true,
+		Paths: []string{"/media/test/a.mkv", "/media/test/b.mkv"},
+	})
+	split, err := st.SplitItem(id, "/media/test/b.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !split.Private || !split.Adult {
+		t.Fatalf("returned split item flags = %+v", split)
+	}
+	stored, err := st.GetItem(split.ID)
+	if err != nil || !stored.Private || !stored.Adult {
+		t.Fatalf("stored split item = %+v %v, want private+adult", stored, err)
+	}
+	orig, err := st.GetItem(id)
+	if err != nil || !orig.Private || !orig.Adult {
+		t.Fatalf("original item = %+v %v, want flags kept", orig, err)
+	}
+}
+
+func TestCombineItemsPreservesFlags(t *testing.T) {
+	st := newTestStore(t)
+	// The matched public row is the target; the marked version is folded in.
+	pubID := mustInsert(t, st, Item{Key: "m:pub", Kind: KindMovie, Title: "Pub", TMDBID: 42, State: MatchAuto})
+	privID := mustInsert(t, st, Item{Key: "m:priv", Kind: KindMovie, Title: "Priv", Private: true, Adult: true})
+	combined, err := st.CombineItems([]int64{pubID, privID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if combined.ID != pubID || !combined.Private || !combined.Adult {
+		t.Fatalf("combined = %+v, want target with private+adult", combined)
+	}
+	got, err := st.GetItem(pubID)
+	if err != nil || !got.Private || !got.Adult || len(got.Paths) != 2 {
+		t.Fatalf("stored combined = %+v %v, want private+adult with 2 paths", got, err)
+	}
+}
+
+func TestMergeDuplicatesPreservesFlags(t *testing.T) {
+	st := newTestStore(t)
+	libs, err := st.Libraries()
+	if err != nil || len(libs) == 0 {
+		t.Fatalf("libraries: %+v %v", libs, err)
+	}
+	if err := st.ReplaceItems(libs[0].ID, []*Item{
+		{Key: "s:en", Kind: KindSeries, Title: "Show", SeriesKey: "s:en", TMDBID: 99, State: MatchAuto, Paths: []string{"/media/en"}},
+		{Key: "e:s:en:1:1", Kind: KindEpisode, Title: "E1", SeriesKey: "s:en", Season: 1, Episode: 1, Paths: []string{"/media/a/s1e1.mkv"}},
+		{Key: "s:zh", Kind: KindSeries, Title: "Show", SeriesKey: "s:zh", TMDBID: 99, State: MatchAuto, Paths: []string{"/media/zh"}, Private: true},
+		{Key: "e:s:zh:1:1", Kind: KindEpisode, Title: "E1", SeriesKey: "s:zh", Season: 1, Episode: 1, Paths: []string{"/media/zh/s1e1.mkv"}, Adult: true},
+		{Key: "e:s:zh:2:1", Kind: KindEpisode, Title: "E2", SeriesKey: "s:zh", Season: 2, Episode: 1, Paths: []string{"/media/zh/s2e1.mkv"}, Adult: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.MergeDuplicates(); err != nil {
+		t.Fatal(err)
+	}
+	series, err := st.ItemByKey(KindSeries, "s:en")
+	if err != nil || series == nil || !series.Private {
+		t.Fatalf("surviving series = %+v %v, want private", series, err)
+	}
+	ep1, err := st.ItemByKey(KindEpisode, "e:s:en:1:1")
+	if err != nil || ep1 == nil || !ep1.Private || !ep1.Adult || len(ep1.Paths) != 2 {
+		t.Fatalf("folded episode = %+v %v, want private+adult with 2 paths", ep1, err)
+	}
+	ep2, err := st.ItemByKey(KindEpisode, "e:s:en:2:1")
+	if err != nil || ep2 == nil || !ep2.Private || !ep2.Adult {
+		t.Fatalf("re-keyed episode = %+v %v, want private+adult", ep2, err)
+	}
+}
+
 func TestItemFlagsAndSetters(t *testing.T) {
 	st := newTestStore(t)
 	idA := mustInsert(t, st, Item{Key: "a", Kind: KindMovie, Title: "A"})
