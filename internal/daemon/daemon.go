@@ -30,6 +30,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/install"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
+	"github.com/EasyTidy/MeowFlix/internal/private"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 	"github.com/EasyTidy/MeowFlix/internal/tray"
@@ -117,10 +118,11 @@ type Daemon struct {
 	// 0 means the config file's server. It resets when the daemon restarts.
 	currentServer atomic.Int64
 	local         atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
-	// privateUnlocked is the in-memory private-library lock state. The stub in
-	// private.go reads it until the real state machine replaces it; tests set
-	// it directly.
-	privateUnlocked atomic.Bool
+	// privateMgr is the in-memory private-library lock state. The unlocked
+	// session lives only here and in process memory; privateMu guards creating
+	// it and handing the private config section to it on reload.
+	privateMu       sync.Mutex
+	privateMgr      *private.Manager
 	agentTraktCache *agentTraktCache // 5-minute single-flight cache for agent reads
 	scrapeDBPath    string           // database currently open in local
 	imageBase       atomic.Value     // string: TMDB image base for the image proxy
@@ -572,6 +574,10 @@ func coreEqual(a, b *config.Config) bool {
 		// Agent (playback switch + LAN listener) is applied live too, so
 		// toggling it must not restart the cast session.
 		cp.Agent = config.AgentConfig{}
+		// Private-library settings are applied live by configurePrivate;
+		// changing them must never restart the cast session or interrupt
+		// playback, and disabling the library locks it in place.
+		cp.Private = config.PrivateConfig{}
 		// Skip settings hold *bool pointers; compared separately below.
 		cp.Playback.Skip = config.SkipConfig{}
 		return fmt.Sprintf("%+v", *cp)
@@ -629,6 +635,9 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	}
 	if old == nil || !reflect.DeepEqual(old.Library, cfg.Library) {
 		d.libCfg.Store(cfg.Library)
+	}
+	if old == nil || old.Private != cfg.Private {
+		d.configurePrivate(cfg.Private)
 	}
 	d.configureTraktSync()
 }

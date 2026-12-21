@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,10 +13,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/EasyTidy/MeowFlix/internal/agentskills"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/install"
+	"github.com/EasyTidy/MeowFlix/internal/private"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 	"github.com/EasyTidy/MeowFlix/internal/update"
@@ -55,11 +58,19 @@ type fakeBackend struct {
 	localSkipV        string
 	localSkipErr      error
 	privateUnlocked   bool
-	localPlayed       []int64
-	deletedID         int64
-	editMeta          scrape.ItemMetadata
-	clearProgID       int64
-	clearProgErr      error
+	// Private-library fake state, mirroring internal/private.Manager's
+	// externally visible behaviour (password check, failure limit, hello).
+	privatePassword       string
+	privateHello          bool
+	privateHelloAvailable bool
+	privateAutoLock       int
+	privateLastActivity   int64
+	privateFails          int
+	localPlayed           []int64
+	deletedID             int64
+	editMeta              scrape.ItemMetadata
+	clearProgID           int64
+	clearProgErr          error
 
 	traktStart         *TraktAuthStart
 	traktStartErr      error
@@ -172,25 +183,83 @@ func (f *fakeBackend) LocalPlay(id int64, _ LocalPlayOptions) error {
 }
 func (f *fakeBackend) PrivateUnlocked() bool { return f.privateUnlocked }
 func (f *fakeBackend) PrivateStatus() PrivateStatus {
-	return PrivateStatus{Enabled: true, Locked: !f.privateUnlocked}
+	st := PrivateStatus{
+		Enabled:         true,
+		Locked:          !f.privateUnlocked,
+		HelloAvailable:  f.privateHelloAvailable,
+		HelloEnabled:    f.privateHello,
+		AutoLockMinutes: f.privateAutoLock,
+	}
+	if f.privateUnlocked {
+		st.LastActivity = f.privateLastActivity
+	}
+	return st
 }
 func (f *fakeBackend) PrivateUnlock(method, password string) error {
-	if method == "password" && password != "" {
+	switch method {
+	case "password":
+		if f.privateFails >= 5 {
+			return private.ErrRateLimited
+		}
+		if f.privatePassword == "" {
+			return private.ErrNoPassword
+		}
+		if password != f.privatePassword {
+			f.privateFails++
+			return private.ErrInvalidPassword
+		}
+		f.privateFails = 0
 		f.privateUnlocked = true
+		f.privateLastActivity = time.Now().Unix()
 		return nil
+	case "hello":
+		if !f.privateHello {
+			return private.ErrHelloUnavailable
+		}
+		f.privateUnlocked = true
+		f.privateLastActivity = time.Now().Unix()
+		return nil
+	default:
+		return errors.New("unknown unlock method")
 	}
-	return errPrivateLocked
 }
 func (f *fakeBackend) PrivateLock() error {
 	f.privateUnlocked = false
 	return nil
 }
 func (f *fakeBackend) PrivateSetPassword(oldPassword, newPassword string) error {
+	if utf8.RuneCountInString(newPassword) < private.MinPasswordLen {
+		return private.ErrWeakPassword
+	}
+	if f.privatePassword != "" && !f.privateUnlocked {
+		if f.privateFails >= 5 {
+			return private.ErrRateLimited
+		}
+		if oldPassword != f.privatePassword {
+			f.privateFails++
+			return private.ErrInvalidPassword
+		}
+	}
+	f.privatePassword = newPassword
+	f.privateUnlocked = false
+	f.privateFails = 0
 	return nil
 }
-func (f *fakeBackend) PrivateSetHello(enabled bool) error { return nil }
+func (f *fakeBackend) PrivateSetHello(enabled bool) error {
+	if enabled && f.privatePassword == "" {
+		return private.ErrNoPassword
+	}
+	f.privateHello = enabled
+	return nil
+}
 func (f *fakeBackend) PrivateReset() error {
+	if !f.privateUnlocked {
+		return private.ErrLocked
+	}
+	f.privatePassword = ""
+	f.privateHello = false
 	f.privateUnlocked = false
+	f.privateFails = 0
 	return nil
 }
 func (f *fakeBackend) LocalStop() error { return nil }

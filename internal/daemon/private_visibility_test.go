@@ -105,7 +105,7 @@ func TestLocalPlayQueueExcludesPrivateWhenLocked(t *testing.T) {
 	}
 
 	// Unlocked: private movies and episodes join new queues again.
-	d.privateUnlocked.Store(true)
+	installPrivateTestManager(t, d, true, "secret1")
 	got, start, err = d.localPlayQueue(st, ids["m:1"], ui.LocalPlayOptions{PlaylistID: p.ID})
 	if err != nil || start != 0 || !equalIDs(got, []int64{ids["m:1"], ids["m:2"], ids["m:3"]}) {
 		t.Fatalf("unlocked playlist queue = %v start=%d err=%v, want [m1 m2 m3]", got, start, err)
@@ -288,7 +288,7 @@ func TestStartedPlaybackQueueContinuesPrivateAfterLock(t *testing.T) {
 		}
 	}
 	// Queue started while unlocked includes the private movie.
-	d.privateUnlocked.Store(true)
+	installPrivateTestManager(t, d, true, "secret1")
 	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"], PlaylistID: p.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +297,9 @@ func TestStartedPlaybackQueueContinuesPrivateAfterLock(t *testing.T) {
 		t.Fatalf("queue len = %d, want 3", sess.QueueLen)
 	}
 	// Auto-lock mid-playback must not drop the already queued private movie.
-	d.privateUnlocked.Store(false)
+	if err := d.PrivateLock(); err != nil {
+		t.Fatal(err)
+	}
 	next, err := d.AdvancePlaybackSession(sess.ID, 1, 90, 100)
 	if err != nil {
 		t.Fatalf("advance to private item: %v", err)

@@ -492,6 +492,9 @@ func (h *handler) routes() http.Handler {
 	h.skipRoutes(mux)
 	h.traktRoutes(mux)
 	h.agentRoutes(mux)
+	// The private-library API unlocks the private library, so it is served on
+	// the loopback settings page only and never on the LAN listener.
+	h.privateRoutes(mux)
 	// The agent-skills installer writes into the user's home directories, so
 	// it is served here (loopback settings page only), not on the LAN mux.
 	mux.HandleFunc("GET /api/agent/skills", h.agentSkills)
@@ -967,6 +970,8 @@ func (h *handler) putConfig(w http.ResponseWriter, r *http.Request) {
 			derr = json.Unmarshal(val, &base.Library)
 		case "agent":
 			derr = json.Unmarshal(val, &base.Agent)
+		case "private":
+			derr = json.Unmarshal(val, &base.Private)
 		default:
 			writeErr(w, r, http.StatusBadRequest, fmt.Errorf("unknown config section %q", key))
 			return

@@ -1,20 +1,70 @@
 package daemon
 
 import (
-	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
 
+	"github.com/EasyTidy/MeowFlix/internal/config"
+	"github.com/EasyTidy/MeowFlix/internal/private"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
+	"github.com/EasyTidy/MeowFlix/internal/winhello"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
-// errPrivateUnavailable is returned by the private-library stubs until the
-// real lock state machine is wired in.
-var errPrivateUnavailable = errors.New("private library is not available")
+// configurePrivate loads the private-library manager on first use and applies
+// the private config section. It runs on every config apply: disabling
+// private.enabled locks immediately, and an auto_lock_minutes change takes
+// effect without restarting the cast session or the unlocked session.
+func (d *Daemon) configurePrivate(pc config.PrivateConfig) {
+	m, err := d.ensurePrivateManager()
+	if err != nil {
+		if d.log != nil {
+			d.log.Error("private library unavailable", slog.String("err", err.Error()))
+		}
+		return
+	}
+	m.SetConfig(pc.Enabled, pc.AutoLockMinutes)
+}
 
-// PrivateUnlocked implements ui.Backend. The private lock state machine is
-// replaced by the real implementation in a later step; until then only tests
-// flip the in-memory flag.
-func (d *Daemon) PrivateUnlocked() bool { return d.privateUnlocked.Load() }
+// ensurePrivateManager returns the lock state machine, creating it on first
+// use. Credentials live in private.auth next to the config file.
+func (d *Daemon) ensurePrivateManager() (*private.Manager, error) {
+	d.privateMu.Lock()
+	defer d.privateMu.Unlock()
+	if d.privateMgr != nil {
+		return d.privateMgr, nil
+	}
+	dir := ""
+	if d.opts.ConfigPath != "" {
+		dir = filepath.Dir(d.opts.ConfigPath)
+	}
+	m, err := private.New(dir)
+	if err != nil {
+		return nil, err
+	}
+	pc := config.Default().Private
+	if cfg := d.config(); cfg != nil {
+		pc = cfg.Private
+	}
+	m.SetConfig(pc.Enabled, pc.AutoLockMinutes)
+	d.privateMgr = m
+	return m, nil
+}
+
+// loadedPrivateManager returns the manager without creating it, so hot paths
+// never touch the filesystem and a zero-value daemon stays locked.
+func (d *Daemon) loadedPrivateManager() *private.Manager {
+	d.privateMu.Lock()
+	defer d.privateMu.Unlock()
+	return d.privateMgr
+}
+
+// PrivateUnlocked implements ui.Backend.
+func (d *Daemon) PrivateUnlocked() bool {
+	m := d.loadedPrivateManager()
+	return m != nil && m.Unlocked()
+}
 
 // localVisibility is the visibility used when the local UI starts a new
 // playback queue. Private items join a new queue only while the private
@@ -52,24 +102,87 @@ func filterVisibleItems(items []scrape.Item, vis scrape.Visibility) []scrape.Ite
 	return out
 }
 
-// PrivateStatus implements ui.Backend.
+// PrivateStatus implements ui.Backend. A damaged credential file reports a
+// locked, password-only status instead of pretending the library is unlocked.
 func (d *Daemon) PrivateStatus() ui.PrivateStatus {
-	return ui.PrivateStatus{Enabled: false, Locked: true}
+	hello := winhello.AvailableFunc()
+	m, err := d.ensurePrivateManager()
+	if err != nil {
+		pc := config.Default().Private
+		if cfg := d.config(); cfg != nil {
+			pc = cfg.Private
+		}
+		return ui.PrivateStatus{
+			Enabled:         pc.Enabled,
+			Locked:          true,
+			HelloAvailable:  hello,
+			AutoLockMinutes: pc.AutoLockMinutes,
+		}
+	}
+	st := m.Status(hello)
+	return ui.PrivateStatus{
+		Enabled:         st.Enabled,
+		Locked:          st.Locked,
+		HelloAvailable:  st.HelloAvailable,
+		HelloEnabled:    st.HelloEnabled,
+		AutoLockMinutes: st.AutoLockMinutes,
+		LastActivity:    st.LastActivity,
+	}
 }
 
-// PrivateUnlock implements ui.Backend.
-func (d *Daemon) PrivateUnlock(method, password string) error { return errPrivateUnavailable }
+// PrivateUnlock implements ui.Backend. The "hello" method is only called by
+// the local UI handler after a successful Windows Hello verification.
+func (d *Daemon) PrivateUnlock(method, password string) error {
+	m, err := d.ensurePrivateManager()
+	if err != nil {
+		return err
+	}
+	switch method {
+	case "password":
+		return m.UnlockPassword(password)
+	case "hello":
+		return m.UnlockHello()
+	default:
+		return fmt.Errorf("unknown unlock method %q", method)
+	}
+}
 
-// PrivateLock implements ui.Backend. An always-locked stub has nothing to do.
-func (d *Daemon) PrivateLock() error { return nil }
+// PrivateLock implements ui.Backend. Playback already in progress is not
+// touched; locking only closes browse/unlock access.
+func (d *Daemon) PrivateLock() error {
+	m, err := d.ensurePrivateManager()
+	if err != nil {
+		// Without a loaded manager there is no unlocked session to close.
+		return nil
+	}
+	m.Lock()
+	return nil
+}
 
 // PrivateSetPassword implements ui.Backend.
 func (d *Daemon) PrivateSetPassword(oldPassword, newPassword string) error {
-	return errPrivateUnavailable
+	m, err := d.ensurePrivateManager()
+	if err != nil {
+		return err
+	}
+	return m.SetPassword(oldPassword, newPassword)
 }
 
-// PrivateSetHello implements ui.Backend.
-func (d *Daemon) PrivateSetHello(enabled bool) error { return errPrivateUnavailable }
+// PrivateSetHello implements ui.Backend. Enabling is only requested by the
+// local UI handler after a successful Windows Hello verification.
+func (d *Daemon) PrivateSetHello(enabled bool) error {
+	m, err := d.ensurePrivateManager()
+	if err != nil {
+		return err
+	}
+	return m.SetHelloEnabled(enabled)
+}
 
 // PrivateReset implements ui.Backend.
-func (d *Daemon) PrivateReset() error { return errPrivateUnavailable }
+func (d *Daemon) PrivateReset() error {
+	m, err := d.ensurePrivateManager()
+	if err != nil {
+		return err
+	}
+	return m.Reset()
+}
