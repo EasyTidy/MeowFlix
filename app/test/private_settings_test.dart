@@ -189,6 +189,10 @@ Future<GoRouter> _pumpDetail(
         builder: (_, state) =>
             Scaffold(body: DetailPage(id: state.pathParameters['id']!)),
       ),
+      GoRoute(
+        path: '/player',
+        builder: (_, _) => const Scaffold(body: Text('player-route')),
+      ),
     ],
   );
   addTearDown(router.dispose);
@@ -316,6 +320,51 @@ void main() {
     expect(find.text('秘密影片'), findsNothing);
   });
 
+  testWidgets('lock transition keeps a public detail page open', (tester) async {
+    final router = await _pumpDetail(
+      tester,
+      status: const PrivateStatus(enabled: true, locked: false),
+      source: _PrivateDetailSource(
+        const MediaDetail(
+          item: MediaItem(id: '1', title: '公共影片', type: 'movie', year: 2024),
+        ),
+      ),
+    );
+    expect(find.text('公共影片'), findsOneWidget);
+
+    final container =
+        ProviderScope.containerOf(tester.element(find.byType(DetailPage)));
+    container.read(privateStatusProvider.notifier).applyLockEvent(true);
+    await tester.pumpAndSettle();
+
+    expect(router.routerDelegate.currentConfiguration.uri.path, '/item/1');
+    expect(find.text('公共影片'), findsOneWidget);
+    expect(find.text('safe-home'), findsNothing);
+  });
+
+  testWidgets('lock does not pop a route pushed above a private detail page', (
+    tester,
+  ) async {
+    final router = await _pumpDetail(
+      tester,
+      status: const PrivateStatus(enabled: true, locked: false),
+    );
+    expect(find.text('秘密影片'), findsOneWidget);
+
+    router.push('/player');
+    await tester.pumpAndSettle();
+    expect(find.text('player-route'), findsOneWidget);
+
+    final container =
+        ProviderScope.containerOf(tester.element(find.text('player-route')));
+    container.read(privateStatusProvider.notifier).applyLockEvent(true);
+    await tester.pumpAndSettle();
+
+    // The detail page below must not replace the stack and pop the player.
+    expect(find.text('player-route'), findsOneWidget);
+    expect(find.text('safe-home'), findsNothing);
+  });
+
   testWidgets('unlocked private detail page is shown', (tester) async {
     final router = await _pumpDetail(
       tester,
@@ -419,6 +468,95 @@ void main() {
     await tester.pump();
     expect(unlockButton().onPressed, isNotNull);
     expect(find.text('请输入密码'), findsNothing);
+  });
+
+  testWidgets('Windows Hello unlock button requires hello_enabled', (
+    tester,
+  ) async {
+    await _pumpPrivatePage(
+      tester,
+      status: {
+        'enabled': true,
+        'locked': true,
+        'hello_available': true,
+        'hello_enabled': false,
+        'auto_lock_minutes': 15,
+        'last_activity': 0,
+      },
+    );
+
+    expect(find.byKey(const Key('private-unlock-submit')), findsOneWidget);
+    expect(find.byKey(const Key('private-hello-unlock')), findsNothing);
+    expect(find.text('尚未启用 Windows Hello，可先在上方开启'), findsOneWidget);
+  });
+
+  testWidgets('first enable retries status once to pick up hello availability', (
+    tester,
+  ) async {
+    final client = await _pumpPrivatePage(
+      tester,
+      status: {
+        'enabled': true,
+        'locked': true,
+        'hello_available': false,
+        'hello_enabled': false,
+        'auto_lock_minutes': 15,
+        'last_activity': 0,
+      },
+    );
+    expect(find.text('Windows Hello 解锁'), findsNothing);
+    expect(find.byKey(const Key('private-hello-unlock')), findsNothing);
+
+    // The background probe finishes after the first status read.
+    client.status = {...client.status, 'hello_available': true};
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pumpAndSettle();
+
+    expect(
+      client.gets.where((p) => p == 'api/private/status').length,
+      greaterThanOrEqualTo(2),
+    );
+    expect(find.text('Windows Hello 解锁'), findsOneWidget);
+    expect(find.text('尚未启用 Windows Hello，可先在上方开启'), findsOneWidget);
+    expect(find.byKey(const Key('private-hello-unlock')), findsNothing);
+  });
+
+  testWidgets('hello_canceled and hello_failed use localized copy', (
+    tester,
+  ) async {
+    final client = await _pumpPrivatePage(
+      tester,
+      status: {
+        'enabled': true,
+        'locked': true,
+        'hello_available': true,
+        'hello_enabled': true,
+        'auto_lock_minutes': 15,
+        'last_activity': 0,
+      },
+    );
+    client.failures['api/private/unlock'] = ApiException(
+      statusCode: 401,
+      code: 'hello_canceled',
+      message: 'windows hello verification was canceled',
+    );
+    await tester.tap(find.byKey(const Key('private-hello-unlock')));
+    await tester.pumpAndSettle();
+    expect(find.text('已取消 Windows Hello 验证'), findsOneWidget);
+    expect(find.text('密码错误，请重试'), findsNothing);
+    // Let the first SnackBar clear so the next one is shown immediately.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    client.failures['api/private/unlock'] = ApiException(
+      statusCode: 401,
+      code: 'hello_failed',
+      message: 'windows hello verification failed',
+    );
+    await tester.tap(find.byKey(const Key('private-hello-unlock')));
+    await tester.pumpAndSettle();
+    expect(find.text('Windows Hello 验证失败，请重试或使用密码'), findsOneWidget);
+    expect(find.text('密码错误，请重试'), findsNothing);
   });
 
   testWidgets('unlock_failed uses localized copy', (tester) async {
@@ -554,6 +692,47 @@ void main() {
     expect(container.read(libraryRevisionProvider), 2);
     await container.read(homeFeedProvider.future);
     expect(source.homeCalls, 3);
+  });
+
+  test('refresh invalidates lists when the lock state changes', () async {
+    final client = _FakePrivateClient(
+      status: {
+        'enabled': true,
+        'locked': false,
+        'hello_available': false,
+        'hello_enabled': false,
+        'auto_lock_minutes': 10,
+        'last_activity': 0,
+      },
+    );
+    final source = _CountingSource();
+    final session = Session(
+      client: client,
+      baseUrl: 'http://test/',
+      apiLevel: 1,
+      configPath: '',
+    );
+    final container = ProviderContainer(
+      overrides: [
+        sessionProvider.overrideWithValue(session),
+        mediaSourceProvider.overrideWithValue(source),
+      ],
+    );
+    addTearDown(container.dispose);
+    final notifier = container.read(privateStatusProvider.notifier);
+
+    await notifier.refresh();
+    expect(container.read(privateStatusProvider)?.locked, isFalse);
+    final revision = container.read(libraryRevisionProvider);
+    await container.read(homeFeedProvider.future);
+    final homeCalls = source.homeCalls;
+
+    client.status = {...client.status, 'locked': true};
+    await notifier.refresh();
+    expect(container.read(privateStatusProvider)?.locked, isTrue);
+    expect(container.read(libraryRevisionProvider), revision + 1);
+    await container.read(homeFeedProvider.future);
+    expect(source.homeCalls, homeCalls + 1);
   });
 
   test('private_locked API errors invalidate lists and mark the lock', () async {

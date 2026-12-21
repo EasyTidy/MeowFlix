@@ -318,6 +318,8 @@ const Map<String, String> zhMessages = {
   'settings.privateErrUnlockFailed': '密码错误，请重试',
   'settings.privateErrRateLimited': '尝试次数过多，请稍后再试',
   'settings.privateErrHelloUnavailable': '此设备未启用 Windows Hello 解锁',
+  'settings.privateErrHelloCanceled': '已取消 Windows Hello 验证',
+  'settings.privateErrHelloFailed': 'Windows Hello 验证失败，请重试或使用密码',
   'settings.privateErrLocked': '私密媒体库已锁定，请先解锁',
   'settings.privateErrBadRequest': '请求无效，或密码不符合要求（至少 6 位）',
 

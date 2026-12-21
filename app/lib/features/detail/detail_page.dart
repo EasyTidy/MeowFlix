@@ -24,10 +24,14 @@ import 'skip_markers_dialog.dart';
 
 /// Leaves a private detail page for the safe home page once the private
 /// library locks. Deferred to a post-frame callback so the navigation is not
-/// started from inside build.
+/// started from inside build, and skipped while another route (for example the
+/// fallback in-window player) covers this page: locking hides browsing only
+/// and must not pop the route above it.
 void _leaveLockedPrivate(BuildContext context) {
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (context.mounted) context.go('/home');
+    if (!context.mounted) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    context.go('/home');
   });
 }
 
@@ -49,9 +53,20 @@ class DetailPage extends ConsumerWidget {
     });
     // The private library auto-locks (idle, desktop lock, settings): leave a
     // detail page whose item may be private even if it is still loading or its
-    // fetch just failed with 404, so no private title stays on screen.
+    // fetch just failed with 404, so no private title stays on screen. A public
+    // detail page stays where it is.
     ref.listen(privateStatusProvider, (previous, next) {
-      if ((next?.locked ?? false) && previous != null && !previous.locked) {
+      if (!((next?.locked ?? false) && previous != null && !previous.locked)) {
+        return;
+      }
+      final async = ref.read(detailProvider(id));
+      final detail = async.hasValue ? async.value : null;
+      final loading = !async.hasValue && async.isLoading;
+      final error = async.hasError ? async.error : null;
+      final lockedNotFound = !async.hasValue &&
+          error is ApiException &&
+          error.statusCode == 404;
+      if ((detail != null && detail.item.isPrivate) || loading || lockedNotFound) {
         _leaveLockedPrivate(context);
       }
     });

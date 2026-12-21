@@ -408,7 +408,10 @@ class PrivateStatusNotifier extends Notifier<PrivateStatus?> {
           .read(apiClientProvider)
           .get<Map<String, dynamic>>('api/private/status');
       final status = PrivateStatus.fromJson(json);
-      if (ref.mounted) state = status;
+      // Route through apply so a lock change observed here (disabling the
+      // private library, SSE reconnect after an idle lock) also invalidates
+      // cached lists instead of waiting for a `private` event.
+      if (ref.mounted) apply(status);
       return status;
     } on Object {
       return null;

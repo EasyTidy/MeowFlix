@@ -336,6 +336,9 @@ const Map<String, String> enMessages = {
   'settings.privateErrRateLimited': 'Too many attempts. Try again later.',
   'settings.privateErrHelloUnavailable':
       'Windows Hello unlock is not enabled on this device.',
+  'settings.privateErrHelloCanceled': 'Windows Hello verification was canceled.',
+  'settings.privateErrHelloFailed':
+      'Windows Hello verification failed. Try again or use your password.',
   'settings.privateErrLocked': 'The private library is locked. Unlock it first.',
   'settings.privateErrBadRequest':
       'Invalid request, or the password is too short (at least 6 characters).',

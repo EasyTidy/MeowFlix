@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -22,6 +24,10 @@ String _privateErrorText(I18n i18n, Object error) {
         return i18n.t('settings.privateErrRateLimited');
       case 'hello_unavailable':
         return i18n.t('settings.privateErrHelloUnavailable');
+      case 'hello_canceled':
+        return i18n.t('settings.privateErrHelloCanceled');
+      case 'hello_failed':
+        return i18n.t('settings.privateErrHelloFailed');
       case 'private_locked':
         return i18n.t('settings.privateErrLocked');
       case 'bad_request':
@@ -60,6 +66,12 @@ class _PrivateState extends SettingsTabState<PrivateSettingsPage> {
   /// field shows a hint instead of a silent no-op.
   bool _unlockEmpty = true;
 
+  /// One delayed status re-read after enabling the library: the daemon's
+  /// Windows Hello capability probe runs asynchronously, so the first status
+  /// can say "unavailable" before the probe finishes.
+  Timer? _helloRetry;
+  bool _helloRetried = false;
+
   @override
   List<String> get sectionNames => const ['private'];
 
@@ -88,6 +100,7 @@ class _PrivateState extends SettingsTabState<PrivateSettingsPage> {
 
   @override
   void dispose() {
+    _helloRetry?.cancel();
     _unlockController.dispose();
     _oldController.dispose();
     _newController.dispose();
@@ -105,9 +118,23 @@ class _PrivateState extends SettingsTabState<PrivateSettingsPage> {
   }
 
   Future<void> _refreshStatus() async {
-    await ref.read(privateStatusProvider.notifier).refresh();
+    final status = await ref.read(privateStatusProvider.notifier).refresh();
     if (!mounted) return;
     setState(() => _statusLoading = false);
+    if (status == null || !status.enabled || status.helloAvailable) {
+      _helloRetried = false;
+      return;
+    }
+    // Enabled but the capability probe is still running: re-read once shortly
+    // after it should have finished so the Hello toggle appears without
+    // leaving the page.
+    if (!_helloRetried && _helloRetry == null) {
+      _helloRetry = Timer(const Duration(milliseconds: 1500), () {
+        _helloRetry = null;
+        _helloRetried = true;
+        if (mounted) _refreshStatus();
+      });
+    }
   }
 
   void _snack(String message) {
@@ -304,12 +331,9 @@ class _PrivateState extends SettingsTabState<PrivateSettingsPage> {
         SettingsSection(
           title: i18n.t('settings.privateUnlockSection'),
           children: [
-            if (status.helloAvailable)
+            if (status.helloAvailable && status.helloEnabled)
               SettingsRow(
                 label: i18n.t('settings.privateHelloUnlock'),
-                helper: status.helloEnabled
-                    ? null
-                    : i18n.t('settings.privateHelloNotEnabled'),
                 child: LumenButton(
                   key: const Key('private-hello-unlock'),
                   label: i18n.t('settings.privateHelloUnlockAction'),
@@ -318,6 +342,11 @@ class _PrivateState extends SettingsTabState<PrivateSettingsPage> {
                   loading: _busy == 'unlock-hello',
                   onPressed: _busy == null ? _unlockHello : null,
                 ),
+              )
+            else if (status.helloAvailable)
+              SettingsRow(
+                label: i18n.t('settings.privateHelloUnlock'),
+                helper: i18n.t('settings.privateHelloNotEnabled'),
               ),
             SettingsField(
               label: i18n.t('settings.privateUnlockPassword'),
