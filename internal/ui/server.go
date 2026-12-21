@@ -156,6 +156,17 @@ type EmbyServersStatus struct {
 	ConfigType string `json:"config_type,omitempty"`
 }
 
+// PrivateStatus reports the private-library lock state. It never carries
+// credentials or unlock material.
+type PrivateStatus struct {
+	Enabled         bool  `json:"enabled"`
+	Locked          bool  `json:"locked"`
+	HelloAvailable  bool  `json:"hello_available"`
+	HelloEnabled    bool  `json:"hello_enabled"`
+	AutoLockMinutes int   `json:"auto_lock_minutes"`
+	LastActivity    int64 `json:"last_activity"`
+}
+
 // LocalPlayOptions selects where and how local playback starts.
 type LocalPlayOptions struct {
 	FromStart  bool   // ignore saved progress
@@ -201,6 +212,15 @@ type Backend interface {
 	// LocalPlay plays a local-library item; LocalStop stops it.
 	LocalPlay(itemID int64, opts LocalPlayOptions) error
 	LocalStop() error
+	// Private-library lock. Unlock happens only through the local UI; the
+	// unlocked state lives in daemon memory and is never persisted.
+	PrivateUnlocked() bool
+	PrivateStatus() PrivateStatus
+	PrivateUnlock(method, password string) error
+	PrivateLock() error
+	PrivateSetPassword(oldPassword, newPassword string) error
+	PrivateSetHello(enabled bool) error
+	PrivateReset() error
 	// LocalPlaystate applies a transport command to local playback:
 	// PlayPause | Pause | Resume | Stop | Seek (position in seconds).
 	LocalPlaystate(command string, position float64) error

@@ -54,6 +54,8 @@ type fakeBackend struct {
 	savedTarget       string
 	localSkipV        string
 	localSkipErr      error
+	privateUnlocked   bool
+	localPlayed       []int64
 	deletedID         int64
 	editMeta          scrape.ItemMetadata
 	clearProgID       int64
@@ -163,9 +165,35 @@ func (f *fakeBackend) LocalImageBase() string {
 func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 	return config.LibraryConfig{GenreShelves: true}
 }
-func (f *fakeBackend) NavSettings() config.NavConfig           { return config.NavConfig{} }
-func (f *fakeBackend) LocalPlay(int64, LocalPlayOptions) error { return nil }
-func (f *fakeBackend) LocalStop() error                        { return nil }
+func (f *fakeBackend) NavSettings() config.NavConfig { return config.NavConfig{} }
+func (f *fakeBackend) LocalPlay(id int64, _ LocalPlayOptions) error {
+	f.localPlayed = append(f.localPlayed, id)
+	return nil
+}
+func (f *fakeBackend) PrivateUnlocked() bool { return f.privateUnlocked }
+func (f *fakeBackend) PrivateStatus() PrivateStatus {
+	return PrivateStatus{Enabled: true, Locked: !f.privateUnlocked}
+}
+func (f *fakeBackend) PrivateUnlock(method, password string) error {
+	if method == "password" && password != "" {
+		f.privateUnlocked = true
+		return nil
+	}
+	return errPrivateLocked
+}
+func (f *fakeBackend) PrivateLock() error {
+	f.privateUnlocked = false
+	return nil
+}
+func (f *fakeBackend) PrivateSetPassword(oldPassword, newPassword string) error {
+	return nil
+}
+func (f *fakeBackend) PrivateSetHello(enabled bool) error { return nil }
+func (f *fakeBackend) PrivateReset() error {
+	f.privateUnlocked = false
+	return nil
+}
+func (f *fakeBackend) LocalStop() error { return nil }
 func (f *fakeBackend) CreatePlaybackSession(req PlaybackSessionRequest) (*PlaybackSession, error) {
 	f.playSessionReq = req
 	if f.playSessionErr != nil {

@@ -1233,6 +1233,9 @@ func localFromHereQueue(st *scrape.Store, itemID int64) ([]int64, error) {
 	case scrape.KindEpisode:
 		eps, _, err := st.ListItems(scrape.Query{
 			Kind: scrape.KindEpisode, SeriesKey: it.SeriesKey, Sort: scrape.SortSeasonEp, Limit: 500,
+			// The UI has already authorized starting this item; the queue of
+			// its own episodes must include private/adult entries.
+			Visibility: scrape.Visibility{IncludePrivate: true, IncludeAdult: true},
 		})
 		if err != nil {
 			return nil, err
@@ -1250,6 +1253,7 @@ func localFromHereQueue(st *scrape.Store, itemID int64) ([]int64, error) {
 	case scrape.KindSeries:
 		eps, _, err := st.ListItems(scrape.Query{
 			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500,
+			Visibility: scrape.Visibility{IncludePrivate: true, IncludeAdult: true},
 		})
 		if err != nil {
 			return nil, err
@@ -1288,6 +1292,7 @@ func resolveLocalPlayTarget(st *scrape.Store, itemID int64) (target *scrape.Item
 	if it.Kind == scrape.KindSeries {
 		eps, _, err := st.ListItems(scrape.Query{
 			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 5000,
+			Visibility: scrape.Visibility{IncludePrivate: true, IncludeAdult: true},
 		})
 		if err != nil {
 			return nil, "", err

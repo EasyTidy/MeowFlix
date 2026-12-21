@@ -72,6 +72,7 @@ func (h *handler) localPlaylist(w http.ResponseWriter, r *http.Request) {
 		writePlaylistErr(w, r, err)
 		return
 	}
+	items = filterVisible(items, h.vis(r))
 	out := make([]localItem, 0, len(items))
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
@@ -169,6 +170,10 @@ func (h *handler) localPlaylistAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, errInvalidID)
 		return
 	}
+	if h.localItemLocked(req.ItemID) {
+		writePrivateLocked(w, r)
+		return
+	}
 	added, err := st.AddToPlaylist(id, req.ItemID)
 	if err != nil {
 		writePlaylistErr(w, r, err)
@@ -190,6 +195,10 @@ func (h *handler) localPlaylistRemove(w http.ResponseWriter, r *http.Request) {
 	itemID, err := strconv.ParseInt(r.PathValue("item"), 10, 64)
 	if err != nil || itemID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	if h.localItemLocked(itemID) {
+		writePrivateLocked(w, r)
 		return
 	}
 	if err := st.RemoveFromPlaylist(id, itemID); err != nil {
@@ -215,6 +224,12 @@ func (h *handler) localPlaylistReorder(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ItemIDs == nil {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryPlaylistInvalidOrder))
 		return
+	}
+	for _, itemID := range req.ItemIDs {
+		if h.localItemLocked(itemID) {
+			writePrivateLocked(w, r)
+			return
+		}
 	}
 	if err := st.ReorderPlaylist(id, req.ItemIDs); err != nil {
 		writePlaylistErr(w, r, err)
