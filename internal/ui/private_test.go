@@ -457,6 +457,24 @@ func TestPrivateTouchOnlyOnLocalUIActivity(t *testing.T) {
 		t.Fatalf("local UI POST touch calls = %d, want 2", b.touchCalls)
 	}
 
+	// Built-in player progress heartbeats (including paused:true ticks) do not
+	// extend the idle timer; otherwise a paused player would never auto-lock.
+	if code, body := do(t, "POST", s.URL()+"api/playback/sessions/1/progress",
+		`{"position":12,"duration":100,"paused":true}`, jsonHdr); code != 200 {
+		t.Fatalf("progress heartbeat: %d %s", code, body)
+	}
+	if b.touchCalls != 2 {
+		t.Fatalf("progress heartbeat touched the private timer: calls=%d, want 2", b.touchCalls)
+	}
+	// Explicit playback controls still refresh the timer.
+	if code, body := do(t, "POST", s.URL()+"api/local/playstate",
+		`{"command":"Pause"}`, jsonHdr); code != 200 {
+		t.Fatalf("playstate: %d %s", code, body)
+	}
+	if b.touchCalls != 3 {
+		t.Fatalf("explicit playstate touch calls = %d, want 3", b.touchCalls)
+	}
+
 	// Unauthenticated local requests never touch.
 	before := b.touchCalls
 	resp, err := http.Get(s.URL() + "api/config")

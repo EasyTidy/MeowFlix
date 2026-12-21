@@ -77,6 +77,20 @@ func (e *Exporter) Export(ctx context.Context, items []*Item, progress func(done
 		progress(d, total, cur)
 	}
 
+	// An episode of a private series must not be exported either, even if
+	// only the series row carries the flag (SetPrivate normally cascades).
+	privateSeries := map[string]bool{}
+	for _, it := range items {
+		if it != nil && it.Private && it.Kind == KindSeries {
+			if it.Key != "" {
+				privateSeries[it.Key] = true
+			}
+			if it.SeriesKey != "" {
+				privateSeries[it.SeriesKey] = true
+			}
+		}
+	}
+
 	workers := exportWorkers
 	if total < workers {
 		workers = total
@@ -101,6 +115,13 @@ func (e *Exporter) Export(ctx context.Context, items []*Item, progress func(done
 			for it := range jobs {
 				if ctx.Err() != nil {
 					return
+				}
+				// Private items never write NFO or download artwork: their
+				// metadata and images must not leave the app as sidecars.
+				if skipPrivateExport(it, privateSeries) {
+					st.Skipped++
+					report(it.DisplayTitle())
+					continue
 				}
 				if it.State != MatchAuto && it.State != MatchManual {
 					report(it.DisplayTitle())
@@ -131,8 +152,20 @@ send:
 	return merged
 }
 
+// skipPrivateExport reports whether it is private (directly, or as an episode
+// of a private series) and must not produce sidecar files or image downloads.
+func skipPrivateExport(it *Item, privateSeries map[string]bool) bool {
+	if it == nil {
+		return true
+	}
+	if it.Private {
+		return true
+	}
+	return it.Kind == KindEpisode && it.SeriesKey != "" && privateSeries[it.SeriesKey]
+}
+
 func (e *Exporter) exportMovie(ctx context.Context, it *Item, st *ExportStats) {
-	if len(it.Paths) == 0 {
+	if it == nil || it.Private || len(it.Paths) == 0 {
 		return
 	}
 	path := it.Paths[0]
@@ -158,7 +191,7 @@ func (e *Exporter) exportMovie(ctx context.Context, it *Item, st *ExportStats) {
 }
 
 func (e *Exporter) exportSeries(ctx context.Context, it *Item, st *ExportStats) {
-	if len(it.Paths) == 0 {
+	if it == nil || it.Private || len(it.Paths) == 0 {
 		return
 	}
 	dir := it.Paths[0]
@@ -168,7 +201,7 @@ func (e *Exporter) exportSeries(ctx context.Context, it *Item, st *ExportStats) 
 }
 
 func (e *Exporter) exportEpisode(ctx context.Context, it *Item, st *ExportStats) {
-	if len(it.Paths) == 0 {
+	if it == nil || it.Private || len(it.Paths) == 0 {
 		return
 	}
 	path := it.Paths[0]

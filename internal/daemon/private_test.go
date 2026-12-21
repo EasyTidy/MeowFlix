@@ -293,15 +293,35 @@ func TestSourceStreamTokenRejectsLockedPrivate(t *testing.T) {
 	if err := st.SetPrivate([]int64{secret.ID}, true); err != nil {
 		t.Fatal(err)
 	}
+	// A second source has an item with the same relative path "/secret.mkv".
+	// Private flags are scoped to their source: this one stays signable.
+	src2ID, err := st.SaveMediaSource(scrape.MediaSourceRow{
+		Kind: "local", Name: "Other Source", ConfigJSON: string(cfgJSON), Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib2, err := st.AddLibraryFullSource("Other Movies", fmt.Sprintf("source://%d/", src2ID), "movies", src2ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib2.ID, []*scrape.Item{
+		{Key: "m:other", Kind: scrape.KindMovie, Title: "Other Source Item", Paths: []string{"/secret.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Locked: signing a token for a private item's source path is refused;
-	// public paths and paths from other sources still sign.
+	// public paths and the same path in another source still sign.
 	if _, err := d.SourceStreamToken(srcID, "/secret.mkv", 60); err == nil ||
 		!errors.Is(err, private.ErrLocked) || !strings.Contains(err.Error(), "private_locked") {
 		t.Fatalf("locked private sign = %v, want private_locked / ErrLocked", err)
 	}
 	if _, err := d.SourceStreamToken(srcID, "/public.mkv", 60); err != nil {
 		t.Fatalf("locked public sign: %v", err)
+	}
+	if _, err := d.SourceStreamToken(src2ID, "/secret.mkv", 60); err != nil {
+		t.Fatalf("locked sign from another source with the same path: %v", err)
 	}
 
 	// Unlocked: signing the private path succeeds.

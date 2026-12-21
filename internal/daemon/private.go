@@ -117,8 +117,13 @@ func (d *Daemon) watchPrivateLock(ctx context.Context) {
 		case now := <-ticker.C:
 			resumed := privateResumed(last, now, interval)
 			last = now
-			if resumed || sessionStateLocked() {
+			switch {
+			case sessionStateLocked():
 				if d.onSessionLock() {
+					wasLocked = true
+				}
+			case resumed:
+				if d.lockPrivateForReason("session resumed from sleep") {
 					wasLocked = true
 				}
 			}
@@ -133,9 +138,16 @@ func privateResumed(last, now time.Time, interval time.Duration) bool {
 	return now.Sub(last) > interval+interval/2
 }
 
-// onSessionLock locks the private library for a desktop lock/switch-user or
-// wake-from-sleep event. It reports whether it locked an unlocked session.
+// onSessionLock locks the private library for a desktop lock / switch-user
+// event. It reports whether it locked an unlocked session.
 func (d *Daemon) onSessionLock() bool {
+	return d.lockPrivateForReason("desktop session locked")
+}
+
+// lockPrivateForReason locks the private library and broadcasts the lock
+// transition. The log records why the lock happened (session lock, sleep
+// resume, ...) and never includes titles or paths.
+func (d *Daemon) lockPrivateForReason(reason string) bool {
 	m := d.loadedPrivateManager()
 	if m == nil {
 		return false
@@ -145,7 +157,7 @@ func (d *Daemon) onSessionLock() bool {
 	if !wasUnlocked {
 		return false
 	}
-	d.log.Info("private library locked: desktop session locked")
+	d.log.Info("private library locked", slog.String("reason", reason))
 	d.publishPrivateLocked()
 	return true
 }
@@ -214,18 +226,6 @@ func (d *Daemon) sourcePathPrivate(sourceID int64, path string) (bool, error) {
 		}
 	}
 	return false, rows.Err()
-}
-
-// privateDisplayTitle is the log/status-safe title of a local item: a private
-// item's real title never reaches daemon logs, tray text or event payloads.
-func privateDisplayTitle(it *scrape.Item) string {
-	if it != nil && it.Private {
-		return "[私密]"
-	}
-	if it == nil {
-		return ""
-	}
-	return it.Title
 }
 
 // localVisibility is the visibility used when the local UI starts a new

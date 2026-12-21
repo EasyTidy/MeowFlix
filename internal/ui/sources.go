@@ -149,7 +149,7 @@ func (h *handler) sourceStreamToken(w http.ResponseWriter, r *http.Request) {
 	token, err := h.b.SourceStreamToken(id, req.Path, req.TTLSeconds)
 	if err != nil {
 		if errors.Is(err, private.ErrLocked) {
-			writeErrCode(w, r, http.StatusForbidden, "private_locked", err)
+			writeErrCode(w, r, http.StatusForbidden, "private_locked", errPrivateLocked)
 			return
 		}
 		writeErr(w, r, http.StatusBadGateway, err)

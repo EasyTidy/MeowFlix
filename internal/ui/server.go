@@ -542,6 +542,14 @@ func (h *handler) touchPrivate(r *http.Request) {
 		p == "/api/scrape/status" || strings.HasPrefix(p, "/api/agent/") {
 		return
 	}
+	// The built-in player reports a progress heartbeat every second — even
+	// while paused — so these ticks are playback keepalive, not user activity.
+	// Explicit controls (playstate, session create/next/previous/skip/stop)
+	// still count as activity.
+	if r.Method == http.MethodPost && strings.HasPrefix(p, "/api/playback/sessions/") &&
+		strings.HasSuffix(p, "/progress") {
+		return
+	}
 	// Optional backend capability: minimal test backends that only embed the
 	// interface keep working without implementing the touch hook.
 	if t, ok := h.b.(interface{ PrivateTouch() }); ok {
