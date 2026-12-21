@@ -41,6 +41,7 @@ type Library struct {
 	Kind      string    `json:"kind"` // auto | movies | tv
 	SourceID  int64     `json:"source_id,omitempty"`
 	Enabled   bool      `json:"enabled"`
+	Adult     bool      `json:"adult,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -77,6 +78,8 @@ type Item struct {
 	// "recently added" does not reshuffle on every scan.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	Favorite  bool      `json:"favorite,omitempty"`
+	Private   bool      `json:"private,omitempty"`
+	Adult     bool      `json:"adult,omitempty"`
 	// TMDB movie collection (franchise) this movie belongs to.
 	CollectionID       int64  `json:"collection_id,omitempty"`
 	CollectionName     string `json:"collection_name,omitempty"`
@@ -175,9 +178,19 @@ type ItemMetadata struct {
 	UserRating    *int
 }
 
+// Visibility controls whether private and/or adult items are included in
+// queries. The zero value hides both, so locked/untrusted callers never see
+// them by default.
+type Visibility struct {
+	IncludePrivate bool
+	IncludeAdult   bool
+}
+
 // Query filters ListItems.
 type Query struct {
 	LibraryID int64
+	// Visibility opts hidden items into listings; zero hides private and adult.
+	Visibility Visibility
 	// LibraryIDs restricts results to these libraries (used by source filters).
 	// A nil slice means no restriction; an empty non-nil slice matches nothing.
 	LibraryIDs   []int64

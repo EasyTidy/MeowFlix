@@ -11,12 +11,13 @@ type MediaSourceRow struct {
 	ConfigJSON string `json:"config_json"`
 	SecretJSON string `json:"secret_json,omitempty"`
 	Enabled    bool   `json:"enabled"`
+	Adult      bool   `json:"adult,omitempty"`
 	CreatedAt  int64  `json:"created_at"`
 	UpdatedAt  int64  `json:"updated_at"`
 }
 
 func (s *Store) MediaSources() ([]MediaSourceRow, error) {
-	rows, err := s.q().Query(`SELECT id, kind, name, config_json, secret_json, enabled, created_at, updated_at FROM media_sources ORDER BY id`)
+	rows, err := s.q().Query(`SELECT id, kind, name, config_json, secret_json, enabled, adult, created_at, updated_at FROM media_sources ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -24,11 +25,12 @@ func (s *Store) MediaSources() ([]MediaSourceRow, error) {
 	var out []MediaSourceRow
 	for rows.Next() {
 		var r MediaSourceRow
-		var en int
-		if err := rows.Scan(&r.ID, &r.Kind, &r.Name, &r.ConfigJSON, &r.SecretJSON, &en, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		var en, adult int
+		if err := rows.Scan(&r.ID, &r.Kind, &r.Name, &r.ConfigJSON, &r.SecretJSON, &en, &adult, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		r.Enabled = en != 0
+		r.Adult = adult != 0
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -36,13 +38,14 @@ func (s *Store) MediaSources() ([]MediaSourceRow, error) {
 
 func (s *Store) MediaSource(id int64) (*MediaSourceRow, error) {
 	var r MediaSourceRow
-	var en int
-	err := s.q().QueryRow(`SELECT id, kind, name, config_json, secret_json, enabled, created_at, updated_at FROM media_sources WHERE id=?`, id).
-		Scan(&r.ID, &r.Kind, &r.Name, &r.ConfigJSON, &r.SecretJSON, &en, &r.CreatedAt, &r.UpdatedAt)
+	var en, adult int
+	err := s.q().QueryRow(`SELECT id, kind, name, config_json, secret_json, enabled, adult, created_at, updated_at FROM media_sources WHERE id=?`, id).
+		Scan(&r.ID, &r.Kind, &r.Name, &r.ConfigJSON, &r.SecretJSON, &en, &adult, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return nil, nil
 	}
 	r.Enabled = en != 0
+	r.Adult = adult != 0
 	return &r, nil
 }
 
@@ -67,12 +70,12 @@ func (s *Store) SaveMediaSource(r MediaSourceRow) (int64, error) {
 				r.SecretJSON = existing
 			}
 		}
-		_, err := s.q().Exec(`UPDATE media_sources SET kind=?, name=?, config_json=?, secret_json=?, enabled=?, updated_at=? WHERE id=?`,
-			r.Kind, r.Name, r.ConfigJSON, r.SecretJSON, en, now, r.ID)
+		_, err := s.q().Exec(`UPDATE media_sources SET kind=?, name=?, config_json=?, secret_json=?, enabled=?, adult=?, updated_at=? WHERE id=?`,
+			r.Kind, r.Name, r.ConfigJSON, r.SecretJSON, en, boolInt(r.Adult), now, r.ID)
 		return r.ID, err
 	}
-	res, err := s.q().Exec(`INSERT INTO media_sources (kind, name, config_json, secret_json, enabled, created_at, updated_at) VALUES (?,?,?,?,?,?,?)`,
-		r.Kind, r.Name, r.ConfigJSON, r.SecretJSON, en, now, now)
+	res, err := s.q().Exec(`INSERT INTO media_sources (kind, name, config_json, secret_json, enabled, adult, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)`,
+		r.Kind, r.Name, r.ConfigJSON, r.SecretJSON, en, boolInt(r.Adult), now, now)
 	if err != nil {
 		return 0, err
 	}

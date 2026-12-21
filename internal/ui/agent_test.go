@@ -40,11 +40,11 @@ func (l agentLib) GetItem(id int64) (*scrape.Item, error) {
 	return nil, nil
 }
 
-func (l agentLib) Counts(int64) (map[scrape.Kind]int, error) {
+func (l agentLib) Counts(int64, ...scrape.Visibility) (map[scrape.Kind]int, error) {
 	return map[scrape.Kind]int{scrape.KindMovie: len(l.items)}, nil
 }
 
-func (l agentLib) GenreCounts(int64) ([]scrape.GenreCount, error) {
+func (l agentLib) GenreCounts(int64, ...scrape.Visibility) ([]scrape.GenreCount, error) {
 	return []scrape.GenreCount{{Name: "科幻", Count: 2}}, nil
 }
 

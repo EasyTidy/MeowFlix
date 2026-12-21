@@ -33,11 +33,15 @@ func (fixtureLib) GetItem(int64) (*scrape.Item, error)                { return n
 func (fixtureLib) SplitItem(int64, string) (*scrape.Item, error)      { return nil, nil }
 func (fixtureLib) CombineItems([]int64) (*scrape.Item, error)         { return nil, nil }
 func (fixtureLib) Genres(int64) ([]string, error)                     { return nil, nil }
-func (fixtureLib) GenreCounts(int64) ([]scrape.GenreCount, error)     { return nil, nil }
-func (fixtureLib) Collections(int64) ([]scrape.Collection, error)     { return nil, nil }
-func (fixtureLib) Collection(int64) (*scrape.Collection, error)       { return nil, nil }
-func (fixtureLib) Continue(int64, int) ([]scrape.ContinueItem, error) { return nil, nil }
-func (fixtureLib) ContinuePage(int64, int, int) ([]scrape.ContinueItem, int, error) {
+func (fixtureLib) GenreCounts(int64, ...scrape.Visibility) ([]scrape.GenreCount, error) {
+	return nil, nil
+}
+func (fixtureLib) Collections(int64) ([]scrape.Collection, error) { return nil, nil }
+func (fixtureLib) Collection(int64) (*scrape.Collection, error)   { return nil, nil }
+func (fixtureLib) Continue(int64, int, ...scrape.Visibility) ([]scrape.ContinueItem, error) {
+	return nil, nil
+}
+func (fixtureLib) ContinuePage(int64, int, int, ...scrape.Visibility) ([]scrape.ContinueItem, int, error) {
 	return nil, 0, nil
 }
 func (fixtureLib) RandomFeatured(int) ([]scrape.Item, error) { return nil, nil }
@@ -51,7 +55,9 @@ func (fixtureLib) ResumeEpisode(int64, string) (scrape.Item, float64, float64, b
 	return scrape.Item{}, 0, 0, false, nil
 }
 func (fixtureLib) ItemByKey(scrape.Kind, string) (*scrape.Item, error) { return nil, nil }
-func (fixtureLib) Counts(int64) (map[scrape.Kind]int, error)           { return nil, nil }
+func (fixtureLib) Counts(int64, ...scrape.Visibility) (map[scrape.Kind]int, error) {
+	return nil, nil
+}
 func (fixtureLib) SetItemFavorite(int64, bool) error                   { return nil }
 func (fixtureLib) SetItemWatched(int64, bool) error                    { return nil }
 func (fixtureLib) SetSeriesWatched(int64, string, bool) error          { return nil }

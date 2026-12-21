@@ -19,7 +19,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 19
+const schemaVersion = 20
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -564,6 +564,62 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("scrape: migrate source_id: %w", err)
 		}
 	}
+	// v20: private/adult item flags, adult source/library markers, and the
+	// adult metadata, external watch log and cinema clip tables.
+	for _, stmt := range []string{
+		`ALTER TABLE items ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE items ADD COLUMN is_adult INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE libraries ADD COLUMN adult INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE media_sources ADD COLUMN adult INTEGER NOT NULL DEFAULT 0`,
+		`CREATE INDEX IF NOT EXISTS idx_items_flags ON items(is_private, is_adult)`,
+		`CREATE TABLE IF NOT EXISTS adult_meta (
+			item_id    INTEGER PRIMARY KEY,
+			provider   TEXT NOT NULL DEFAULT '',
+			payload    TEXT NOT NULL DEFAULT '{}',
+			updated_at INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS external_watches (
+			id            INTEGER PRIMARY KEY AUTOINCREMENT,
+			title         TEXT NOT NULL,
+			year          INTEGER NOT NULL DEFAULT 0,
+			kind          TEXT NOT NULL DEFAULT 'movie',
+			tmdb_id       INTEGER NOT NULL DEFAULT 0,
+			watched_at    TEXT NOT NULL DEFAULT '',
+			venue         TEXT NOT NULL DEFAULT '',
+			venue_kind    TEXT NOT NULL DEFAULT '',
+			rating        REAL NOT NULL DEFAULT 0,
+			favorite      INTEGER NOT NULL DEFAULT 0,
+			note          TEXT NOT NULL DEFAULT '',
+			poster_path   TEXT NOT NULL DEFAULT '',
+			backdrop_path TEXT NOT NULL DEFAULT '',
+			overview      TEXT NOT NULL DEFAULT '',
+			is_adult      INTEGER NOT NULL DEFAULT 0,
+			match_state   TEXT NOT NULL DEFAULT 'unmatched',
+			created_at    INTEGER NOT NULL DEFAULT 0,
+			updated_at    INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_external_watches_tmdb ON external_watches(tmdb_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_external_watches_watched_at ON external_watches(watched_at)`,
+		`CREATE TABLE IF NOT EXISTS cinema_clips (
+			id               INTEGER PRIMARY KEY AUTOINCREMENT,
+			item_id          INTEGER NOT NULL DEFAULT 0,
+			source_id        INTEGER NOT NULL DEFAULT 0,
+			path             TEXT NOT NULL DEFAULT '',
+			clip_kind        TEXT NOT NULL DEFAULT 'trailer',
+			title            TEXT NOT NULL DEFAULT '',
+			duration_seconds INTEGER NOT NULL DEFAULT 0,
+			is_private       INTEGER NOT NULL DEFAULT 0,
+			is_adult         INTEGER NOT NULL DEFAULT 0,
+			created_at       INTEGER NOT NULL DEFAULT 0,
+			UNIQUE(source_id, path)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_cinema_clips_kind ON cinema_clips(clip_kind, item_id)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			db.Close()
+			return nil, fmt.Errorf("scrape: migrate v20: %w", err)
+		}
+	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("scrape: set schema version: %w", err)
@@ -652,16 +708,17 @@ func (s *Store) UpdateLibrary(id int64, name, root, kind string, enabled bool) e
 func (s *Store) LibraryByRoot(root string) (*Library, error) {
 	var l Library
 	var created int64
-	var en int
-	if err := s.db.QueryRow(`SELECT id, name, root, kind, source_id, enabled, created_at FROM libraries WHERE root = ?`,
-		root).Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &en, &created); err != nil {
+	var en, adult int
+	if err := s.db.QueryRow(`SELECT id, name, root, kind, source_id, adult, enabled, created_at FROM libraries WHERE root = ?`,
+		root).Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &adult, &en, &created); err != nil {
 		// Local roots are still cleaned for callers that pass a raw path.
-		if lerr := s.db.QueryRow(`SELECT id, name, root, kind, source_id, enabled, created_at FROM libraries WHERE root = ?`,
-			filepath.Clean(root)).Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &en, &created); lerr != nil {
+		if lerr := s.db.QueryRow(`SELECT id, name, root, kind, source_id, adult, enabled, created_at FROM libraries WHERE root = ?`,
+			filepath.Clean(root)).Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &adult, &en, &created); lerr != nil {
 			return nil, fmt.Errorf("scrape: read library: %w", err)
 		}
 	}
 	l.Enabled = en != 0
+	l.Adult = adult != 0
 	l.CreatedAt = time.Unix(created, 0)
 	return &l, nil
 }
@@ -670,20 +727,21 @@ func (s *Store) LibraryByRoot(root string) (*Library, error) {
 func (s *Store) LibraryByID(id int64) (*Library, error) {
 	var l Library
 	var created int64
-	var en int
-	err := s.db.QueryRow(`SELECT id, name, root, kind, source_id, enabled, created_at FROM libraries WHERE id = ?`, id).
-		Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &en, &created)
+	var en, adult int
+	err := s.db.QueryRow(`SELECT id, name, root, kind, source_id, adult, enabled, created_at FROM libraries WHERE id = ?`, id).
+		Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &adult, &en, &created)
 	if err != nil {
 		return nil, fmt.Errorf("scrape: read library: %w", err)
 	}
 	l.Enabled = en != 0
+	l.Adult = adult != 0
 	l.CreatedAt = time.Unix(created, 0)
 	return &l, nil
 }
 
 // Libraries lists configured roots.
 func (s *Store) Libraries() ([]Library, error) {
-	rows, err := s.db.Query(`SELECT id, name, root, kind, source_id, enabled, created_at FROM libraries ORDER BY name, root`)
+	rows, err := s.db.Query(`SELECT id, name, root, kind, source_id, adult, enabled, created_at FROM libraries ORDER BY name, root`)
 	if err != nil {
 		return nil, err
 	}
@@ -692,11 +750,12 @@ func (s *Store) Libraries() ([]Library, error) {
 	for rows.Next() {
 		var l Library
 		var created int64
-		var en int
-		if err := rows.Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &en, &created); err != nil {
+		var en, adult int
+		if err := rows.Scan(&l.ID, &l.Name, &l.Root, &l.Kind, &l.SourceID, &adult, &en, &created); err != nil {
 			return nil, err
 		}
 		l.Enabled = en != 0
+		l.Adult = adult != 0
 		l.CreatedAt = time.Unix(created, 0)
 		out = append(out, l)
 	}
@@ -752,8 +811,8 @@ func (s *Store) DeleteLibrary(id int64) error {
 var itemInsertSQL = `INSERT INTO items
 	(library_id, key, kind, title, year, end_year, status, season, episode, series_key, paths,
 	 tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
-	 collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, created_at)
-	VALUES (` + strings.Repeat("?,", 29) + `?)
+	 collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, created_at, is_private, is_adult)
+	VALUES (` + strings.Repeat("?,", 31) + `?)
 	ON CONFLICT(library_id, key) DO UPDATE SET
 		title=excluded.title, year=excluded.year, end_year=excluded.end_year, status=excluded.status,
 		season=excluded.season, episode=excluded.episode, series_key=excluded.series_key, paths=excluded.paths,
@@ -797,7 +856,8 @@ func execItem(stmt *sql.Stmt, libraryID int64, it *Item, now int64) error {
 	if _, err := stmt.Exec(libraryID, it.Key, string(it.Kind), it.Title, it.Year, it.EndYear, it.Status, it.Season, it.Episode,
 		it.SeriesKey, paths, it.TMDBID, it.Overview, it.Poster, it.Backdrop, it.Logo, it.Certification,
 		it.CollectionID, it.CollectionName, it.CollectionPoster, it.CollectionBackdrop, boolInt(it.CollectionChecked),
-		it.Rating, it.Runtime, genres, people, string(it.State), it.Score, now, created); err != nil {
+		it.Rating, it.Runtime, genres, people, string(it.State), it.Score, now, created,
+		boolInt(it.Private), boolInt(it.Adult)); err != nil {
 		return fmt.Errorf("scrape: upsert item %q: %w", it.Key, err)
 	}
 	return nil
@@ -977,11 +1037,29 @@ func personNeedle(name string) string {
 	return string(b[1 : len(b)-1]) // `"name":"Tom Hanks"`
 }
 
+// applyVisibility appends the private/adult visibility conditions to where.
+// The zero Visibility hides both flags. prefix is the SQL column qualifier
+// ("items." for unaliased items queries, "e." for aliased ones, "" otherwise).
+func applyVisibility(where []string, vis []Visibility, prefix string) []string {
+	var v Visibility
+	if len(vis) > 0 {
+		v = vis[0]
+	}
+	if !v.IncludePrivate {
+		where = append(where, prefix+"is_private = 0")
+	}
+	if !v.IncludeAdult {
+		where = append(where, prefix+"is_adult = 0")
+	}
+	return where
+}
+
 // queryWhere builds the WHERE clause shared by listings, counts and the
 // random picker.
 func queryWhere(q Query) (string, []any) {
 	where := []string{"1=1"}
 	args := []any{}
+	where = applyVisibility(where, []Visibility{q.Visibility}, "items.")
 	if q.LibraryID > 0 {
 		where = append(where, "library_id = ?")
 		args = append(args, q.LibraryID)
@@ -1148,7 +1226,8 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	args = append(args, limit, max(q.Start, 0))
 	rows, err := s.db.Query(`SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
 		paths, tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
-		collection_checked, rating, runtime, genres, people, match_state, match_score, items.updated_at, favorite, created_at
+		collection_checked, rating, runtime, genres, people, match_state, match_score, items.updated_at, favorite, created_at,
+		items.is_private, items.is_adult
 		FROM `+from+` WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
@@ -1698,7 +1777,8 @@ func (s *Store) OverriddenPaths(libraryID int64) (map[string]struct{}, error) {
 
 const itemColumns = `SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
 	paths, tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
-	collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite, created_at FROM items`
+	collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite, created_at,
+	is_private, is_adult FROM items`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -1706,11 +1786,12 @@ func scanItem(r rowScanner) (Item, error) {
 	var it Item
 	var kind, state, paths, genres, people string
 	var updated, created int64
-	var collectionChecked, favorite int
+	var collectionChecked, favorite, private, adult int
 	err := r.Scan(&it.ID, &it.LibraryID, &it.Key, &kind, &it.Title, &it.Year, &it.EndYear, &it.Status, &it.Season, &it.Episode,
 		&it.SeriesKey, &paths, &it.TMDBID, &it.Overview, &it.Poster, &it.Backdrop, &it.Logo, &it.Certification,
 		&it.CollectionID, &it.CollectionName, &it.CollectionPoster, &it.CollectionBackdrop, &collectionChecked,
-		&it.Rating, &it.Runtime, &genres, &people, &state, &it.Score, &updated, &favorite, &created)
+		&it.Rating, &it.Runtime, &genres, &people, &state, &it.Score, &updated, &favorite, &created,
+		&private, &adult)
 	if err != nil {
 		return it, err
 	}
@@ -1718,6 +1799,8 @@ func scanItem(r rowScanner) (Item, error) {
 	it.State = MatchState(state)
 	it.CollectionChecked = collectionChecked != 0
 	it.Favorite = favorite != 0
+	it.Private = private != 0
+	it.Adult = adult != 0
 	_ = json.Unmarshal([]byte(paths), &it.Paths)
 	_ = json.Unmarshal([]byte(genres), &it.Genres)
 	_ = json.Unmarshal([]byte(people), &it.People)
@@ -1743,14 +1826,15 @@ func (s *Store) ItemByKey(kind Kind, key string) (*Item, error) {
 }
 
 // Counts returns item counts by kind for a library (0 = all libraries).
-func (s *Store) Counts(libraryID int64) (map[Kind]int, error) {
-	q := `SELECT kind, COUNT(*) FROM items`
+// Private and adult items are hidden unless vis opts them in.
+func (s *Store) Counts(libraryID int64, vis ...Visibility) (map[Kind]int, error) {
+	where := applyVisibility([]string{"1=1"}, vis, "")
 	args := []any{}
 	if libraryID > 0 {
-		q += ` WHERE library_id = ?`
+		where = append(where, "library_id = ?")
 		args = append(args, libraryID)
 	}
-	q += ` GROUP BY kind`
+	q := `SELECT kind, COUNT(*) FROM items WHERE ` + strings.Join(where, " AND ") + ` GROUP BY kind`
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -1860,8 +1944,10 @@ type GenreCount struct {
 }
 
 // GenreCounts lists the genres with their title counts, most common first.
-func (s *Store) GenreCounts(libraryID int64) ([]GenreCount, error) {
-	q := `SELECT genres FROM items WHERE kind IN ('movie','series') AND genres != '[]'`
+// Private and adult items are hidden unless vis opts them in.
+func (s *Store) GenreCounts(libraryID int64, vis ...Visibility) ([]GenreCount, error) {
+	where := applyVisibility([]string{"kind IN ('movie','series')", "genres != '[]'"}, vis, "")
+	q := `SELECT genres FROM items WHERE ` + strings.Join(where, " AND ")
 	args := []any{}
 	if libraryID > 0 {
 		q += ` AND library_id = ?`
@@ -1988,18 +2074,22 @@ func (s *Store) SetSyncedProgress(itemID int64, position, duration float64) erro
 }
 
 // Continue lists episodes with unfinished local playback, newest first.
-func (s *Store) Continue(libraryID int64, limit int) ([]ContinueItem, error) {
-	items, _, err := s.ContinuePage(libraryID, 0, limit)
+// Private and adult items are hidden unless vis opts them in.
+func (s *Store) Continue(libraryID int64, limit int, vis ...Visibility) ([]ContinueItem, error) {
+	items, _, err := s.ContinuePage(libraryID, 0, limit, vis...)
 	return items, err
 }
 
 // ContinuePage is Continue with paging: it returns one page plus the total
 // number of unfinished episodes so the "继续观看 · 全部" page can paginate.
-func (s *Store) ContinuePage(libraryID int64, start, limit int) ([]ContinueItem, int, error) {
+func (s *Store) ContinuePage(libraryID int64, start, limit int, vis ...Visibility) ([]ContinueItem, int, error) {
 	if limit <= 0 {
 		limit = 12
 	}
 	where := `WHERE h.position > 0 AND (h.duration <= 0 OR h.position < h.duration * 0.95)`
+	for _, cond := range applyVisibility(nil, vis, "e.") {
+		where += ` AND ` + cond
+	}
 	args := []any{}
 	if libraryID > 0 {
 		where += ` AND e.library_id = ?`
