@@ -637,7 +637,7 @@ func (d *Daemon) runRepair(st *scrape.Store, m scrape.Matcher) {
 	for i := range all {
 		it := &all[i]
 		d.repairMu.Lock()
-		d.repairCurrent = it.Title
+		d.repairCurrent = privateDisplayTitle(it)
 		d.repairMu.Unlock()
 		ctx, cancel := context.WithTimeout(base, 3*time.Minute)
 		ok := false
@@ -719,7 +719,7 @@ func (d *Daemon) ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error {
 	if err != nil {
 		return err
 	}
-	return d.enqueueIdentify(identifyTask{itemID: itemID, tmdbID: tmdbID, state: scrape.MatchManual, title: it.Title})
+	return d.enqueueIdentify(identifyTask{itemID: itemID, tmdbID: tmdbID, state: scrape.MatchManual, title: privateDisplayTitle(it)})
 }
 
 // ScrapeRefresh re-fetches metadata for the item's current TMDB id without
@@ -741,7 +741,7 @@ func (d *Daemon) ScrapeRefresh(ctx context.Context, itemID int64) error {
 	if state != scrape.MatchAuto && state != scrape.MatchManual {
 		state = scrape.MatchAuto
 	}
-	return d.enqueueIdentify(identifyTask{itemID: itemID, tmdbID: it.TMDBID, state: state, title: it.Title})
+	return d.enqueueIdentify(identifyTask{itemID: itemID, tmdbID: it.TMDBID, state: state, title: privateDisplayTitle(it)})
 }
 
 func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scrape.MatchState, exportSidecars bool) error {

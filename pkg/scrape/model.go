@@ -101,6 +101,18 @@ type Item struct {
 	searchSet   bool
 }
 
+// DisplayTitle returns a title safe for logs, progress events and scrape
+// messages: a private item's real title is replaced by a placeholder.
+func (it *Item) DisplayTitle() string {
+	if it == nil {
+		return ""
+	}
+	if it.Private {
+		return "[私密]"
+	}
+	return it.Title
+}
+
 // searchName is the title to query TMDB with (the parsed name, not the
 // previous match's title).
 func (it *Item) searchName() string {

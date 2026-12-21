@@ -531,11 +531,30 @@ func public(p string) bool {
 		strings.HasPrefix(p, "/open-settings/") || strings.HasPrefix(p, "/api/stream/")
 }
 
+// touchPrivate feeds authenticated local UI activity into the private lock's
+// idle timer. Passive polls (status/events/scrape progress) and agent routes
+// do not count as user activity, so leaving a window open still auto-locks.
+// Only the loopback settings server runs this middleware; the LAN listener
+// never touches the local unlocked session.
+func (h *handler) touchPrivate(r *http.Request) {
+	p := r.URL.Path
+	if p == "/api/status" || p == "/api/events" || p == "/api/private/status" ||
+		p == "/api/scrape/status" || strings.HasPrefix(p, "/api/agent/") {
+		return
+	}
+	// Optional backend capability: minimal test backends that only embed the
+	// interface keep working without implementing the touch hook.
+	if t, ok := h.b.(interface{ PrivateTouch() }); ok {
+		t.PrivateTouch()
+	}
+}
+
 // requireSession lets requests through with a session cookie (browser page)
 // or a Bearer token (desktop shell).
 func (h *handler) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if tok, ok := bearerToken(r); ok && h.auth.validSession(tok) {
+			h.touchPrivate(r)
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -545,6 +564,7 @@ func (h *handler) requireSession(next http.Handler) http.Handler {
 			if strings.HasPrefix(r.URL.Path, "/api/") {
 				h.setSessionCookie(w, c.Value)
 			}
+			h.touchPrivate(r)
 			next.ServeHTTP(w, r)
 			return
 		}

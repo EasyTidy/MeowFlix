@@ -103,7 +103,7 @@ func (e *Exporter) Export(ctx context.Context, items []*Item, progress func(done
 					return
 				}
 				if it.State != MatchAuto && it.State != MatchManual {
-					report(it.Title)
+					report(it.DisplayTitle())
 					continue
 				}
 				switch it.Kind {
@@ -114,7 +114,7 @@ func (e *Exporter) Export(ctx context.Context, items []*Item, progress func(done
 				case KindEpisode:
 					e.exportEpisode(ctx, it, &st)
 				}
-				report(it.Title)
+				report(it.DisplayTitle())
 			}
 		}()
 	}

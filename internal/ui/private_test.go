@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
+	"github.com/EasyTidy/MeowFlix/internal/private"
 	"github.com/EasyTidy/MeowFlix/internal/winhello"
 )
 
@@ -423,5 +424,85 @@ func TestPrivateConfigRoundTrip(t *testing.T) {
 	}
 	if doc.Config.Private != want {
 		t.Fatalf("private config after partial save = %+v, want %+v", doc.Config.Private, want)
+	}
+}
+
+func TestPrivateTouchOnlyOnLocalUIActivity(t *testing.T) {
+	s, b := startTest(t)
+	b.privateUnlocked = true
+	b.touchCalls = 0
+
+	// Passive polls and agent reads do not extend the unlocked session, so a
+	// window left open still auto-locks after the idle timeout.
+	for _, path := range []string{"api/status", "api/scrape/status", "api/private/status", "api/agent/overview"} {
+		if code, body := do(t, "GET", s.URL()+path, "", nil); code != 200 {
+			t.Fatalf("GET %s: %d %s", path, code, body)
+		}
+	}
+	if b.touchCalls != 0 {
+		t.Fatalf("passive polls touched the private timer %d times", b.touchCalls)
+	}
+
+	// Authenticated local UI operations refresh the idle timer.
+	if code, body := do(t, "GET", s.URL()+"api/config", "", nil); code != 200 {
+		t.Fatalf("get config: %d %s", code, body)
+	}
+	if b.touchCalls != 1 {
+		t.Fatalf("local UI GET touch calls = %d, want 1", b.touchCalls)
+	}
+	if code, body := do(t, "POST", s.URL()+"api/reload", `{}`, jsonHdr); code != 200 {
+		t.Fatalf("reload: %d %s", code, body)
+	}
+	if b.touchCalls != 2 {
+		t.Fatalf("local UI POST touch calls = %d, want 2", b.touchCalls)
+	}
+
+	// Unauthenticated local requests never touch.
+	before := b.touchCalls
+	resp, err := http.Get(s.URL() + "api/config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || b.touchCalls != before {
+		t.Fatalf("unauthenticated local GET: status=%d touchCalls=%d, want 401 and unchanged %d",
+			resp.StatusCode, b.touchCalls, before)
+	}
+
+	// LAN requests (and their agent routes) never touch the local unlock state.
+	lan := NewLANHandler(b, slog.New(slog.NewTextHandler(io.Discard, nil)), LANOptions{Token: "tok"}, nil)
+	srv := httptest.NewServer(lan)
+	defer srv.Close()
+	req, err := http.NewRequest("GET", srv.URL+"/api/agent/overview", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer tok")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("LAN agent overview: %d", resp.StatusCode)
+	}
+	if b.touchCalls != before {
+		t.Fatalf("LAN request touched the private timer: %d, want %d", b.touchCalls, before)
+	}
+}
+
+func TestSourceStreamTokenPrivateLockedResponse(t *testing.T) {
+	s, b := startTest(t)
+	b.streamTokenErr = private.ErrLocked
+	code, body := do(t, "POST", s.URL()+"api/local/sources/1/stream-token",
+		`{"path":"/secret.mkv","ttl_seconds":60}`, jsonHdr)
+	if code != http.StatusForbidden || !strings.Contains(body, `"code":"private_locked"`) {
+		t.Fatalf("locked private stream token: %d %s, want 403 private_locked", code, body)
+	}
+	b.streamTokenErr = nil
+	code, body = do(t, "POST", s.URL()+"api/local/sources/1/stream-token",
+		`{"path":"/public.mkv","ttl_seconds":60}`, jsonHdr)
+	if code != http.StatusOK || !strings.Contains(body, `"token":"abc.def"`) {
+		t.Fatalf("public stream token: %d %s", code, body)
 	}
 }

@@ -520,7 +520,7 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, genreLang string, p
 					}
 					d, ma, fa := done, matched, failed
 					mu.Unlock()
-					progress(d, ma, fa, it.Title, it)
+					progress(d, ma, fa, it.DisplayTitle(), it)
 					continue
 				}
 				err := MatchItem(matchCtx, m, it)
@@ -532,7 +532,7 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, genreLang string, p
 				if err != nil {
 					failed++
 					if len(messages) < 5 {
-						messages = append(messages, fmt.Sprintf("%s: %v", it.Title, err))
+						messages = append(messages, fmt.Sprintf("%s: %v", it.DisplayTitle(), err))
 					}
 					errStreak++
 					if errStreak >= maxConsecutiveErrors && warning == "" {
@@ -549,7 +549,7 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, genreLang string, p
 				}
 				d, ma, fa := done, matched, failed
 				mu.Unlock()
-				progress(d, ma, fa, it.Title, it)
+				progress(d, ma, fa, it.DisplayTitle(), it)
 				if atomic.LoadInt32(&aborted) != 0 {
 					return
 				}

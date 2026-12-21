@@ -165,7 +165,9 @@ func (l *queryLib) RandomItem(q scrape.Query) (*scrape.Item, error) {
 	return l.random, nil
 }
 
-func (l *queryLib) Certifications(int64, scrape.Kind) ([]string, error) { return l.certs, nil }
+func (l *queryLib) Certifications(int64, scrape.Kind, ...scrape.Visibility) ([]string, error) {
+	return l.certs, nil
+}
 
 func (l *queryLib) ProgressBatch([]int64) (map[int64]scrape.WatchInfo, error) {
 	return l.progress, nil

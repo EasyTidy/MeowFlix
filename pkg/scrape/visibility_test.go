@@ -364,3 +364,16 @@ func TestSyncMappingAndOutboxExcludeHidden(t *testing.T) {
 		t.Fatalf("outbox after series SetPrivate = %+v %v, want empty", out, err)
 	}
 }
+
+func TestDisplayTitleMasksPrivate(t *testing.T) {
+	if got := (&Item{Title: "Secret Movie", Private: true}).DisplayTitle(); got != "[私密]" {
+		t.Fatalf("private DisplayTitle = %q, want placeholder", got)
+	}
+	if got := (&Item{Title: "Public Movie"}).DisplayTitle(); got != "Public Movie" {
+		t.Fatalf("public DisplayTitle = %q", got)
+	}
+	var nilItem *Item
+	if got := nilItem.DisplayTitle(); got != "" {
+		t.Fatalf("nil DisplayTitle = %q, want empty", got)
+	}
+}

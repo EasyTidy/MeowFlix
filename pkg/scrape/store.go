@@ -1259,9 +1259,11 @@ func (s *Store) RandomItem(q Query) (*Item, error) {
 }
 
 // Certifications lists the distinct non-empty certifications in the index,
-// sorted for the filter dropdown.
-func (s *Store) Certifications(libraryID int64, kind Kind) ([]string, error) {
-	q := `SELECT DISTINCT certification FROM items WHERE certification != ''`
+// sorted for the filter dropdown. Private and adult items are hidden unless
+// vis opts them in.
+func (s *Store) Certifications(libraryID int64, kind Kind, vis ...Visibility) ([]string, error) {
+	where := applyVisibility([]string{"certification != ''"}, vis, "")
+	q := `SELECT DISTINCT certification FROM items WHERE ` + strings.Join(where, " AND ")
 	args := []any{}
 	if libraryID > 0 {
 		q += ` AND library_id = ?`

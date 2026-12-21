@@ -80,14 +80,23 @@ type Manager struct {
 // and returns a manager that starts disabled and locked. The caller enables it
 // with SetConfig from the loaded configuration.
 func New(authDir string) (*Manager, error) {
+	return NewWithClock(authDir, time.Now)
+}
+
+// NewWithClock is New with an injectable time source. Production code uses
+// New; tests use NewWithClock to exercise the idle timeout without sleeping.
+func NewWithClock(authDir string, now func() time.Time) (*Manager, error) {
 	rec, err := loadAuth(authDir)
 	if err != nil {
 		return nil, err
 	}
+	if now == nil {
+		now = time.Now
+	}
 	return &Manager{
 		autoLockMinutes: defaultAutoLockMinutes,
 		rec:             rec,
-		now:             time.Now,
+		now:             now,
 		authDir:         authDir,
 	}, nil
 }

@@ -48,7 +48,7 @@ type LocalLibrary interface {
 	SetItemWatched(id int64, watched bool) error
 	SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error
 	RandomItem(scrape.Query) (*scrape.Item, error)
-	Certifications(libraryID int64, kind scrape.Kind) ([]string, error)
+	Certifications(libraryID int64, kind scrape.Kind, vis ...scrape.Visibility) ([]string, error)
 	SetItemMetadata(id int64, meta scrape.ItemMetadata) error
 	SetItemImages(id int64, poster, backdrop string) error
 	// UserRating returns the personal rating (1..10) of an item, 0 when unrated.
@@ -339,6 +339,24 @@ func (h *handler) localImageURL(path, size string) string {
 		"&v=" + localImageCacheVersion
 }
 
+// visibleGenreNames lists the genres of items visible under vis, most common
+// first. It backs the home page and the shelf resolver so a private-only genre
+// never leaks while the private library is locked (adult genres stay visible
+// to the local UI, matching h.vis).
+func visibleGenreNames(st LocalLibrary, vis scrape.Visibility) []string {
+	counts, err := st.GenreCounts(0, vis)
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(counts))
+	for _, c := range counts {
+		if c.Name != "" {
+			names = append(names, c.Name)
+		}
+	}
+	return names
+}
+
 // featuredItems returns up to ten random movies/series with artwork and an
 // overview. The draw is cached for the life of the daemon, so navigating back
 // to the home keeps the same billboard; restarting picks a new set. Playback
@@ -371,7 +389,7 @@ func (h *handler) featuredItems(st LocalLibrary, vis scrape.Visibility) []localI
 				d.Position, d.Duration = pos, dur
 			}
 		case scrape.KindSeries:
-			if _, pos, dur, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
+			if ep, pos, dur, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok && (!ep.Private || vis.IncludePrivate) {
 				d.Position, d.Duration = pos, dur
 			}
 		}
@@ -445,7 +463,7 @@ type builtShelf struct {
 // and the settings shelf list, so the configured order, auto-picked genre
 // rows, de-duplication and counts stay identical between the two.
 func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConfig, lang string, vis scrape.Visibility) []builtShelf {
-	genres, _ := st.Genres(0)
+	genres := visibleGenreNames(st, vis)
 	specs := homeShelves(settings, genres)
 
 	// Cross-shelf dedupe: a poster shows only in the first shelf that claims
@@ -578,7 +596,7 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	vis := h.vis(r)
 
 	featured := h.featuredItems(st, vis)
-	genres, _ := st.Genres(0)
+	genres := visibleGenreNames(st, vis)
 
 	rows := make([]localRow, 0)
 	for _, built := range h.buildLocalShelves(st, settings, lang, vis) {
@@ -1356,7 +1374,7 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 		if m, err := st.SeriesPlayed(it.LibraryID, []string{it.Key}); err == nil {
 			d.Played = m[it.Key]
 		}
-		if _, pos, dur, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
+		if ep, pos, dur, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok && (!ep.Private || h.vis(r).IncludePrivate) {
 			d.Position, d.Duration = pos, dur
 		}
 	}
@@ -1855,7 +1873,7 @@ func (h *handler) localCertifications(w http.ResponseWriter, r *http.Request) {
 	if q := r.URL.Query().Get("kind"); q == "series" || q == "tv" {
 		kind = scrape.KindSeries
 	}
-	certs, err := st.Certifications(0, kind)
+	certs, err := st.Certifications(0, kind, h.vis(r))
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return

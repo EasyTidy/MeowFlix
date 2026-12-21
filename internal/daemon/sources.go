@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/private"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 	"github.com/EasyTidy/MeowFlix/pkg/source"
 )
@@ -117,6 +118,18 @@ func (d *Daemon) BrowseMediaSource(ctx context.Context, id int64, path string) (
 func (d *Daemon) SourceStreamToken(id int64, path string, ttlSeconds int) (string, error) {
 	if _, err := d.sourceByID(id); err != nil {
 		return "", err
+	}
+	// Locked private library: refuse new tokens for private items' files.
+	// Tokens already signed stay valid until their TTL (Bridge.Verify/Serve
+	// never consult the lock), so playback in progress is not interrupted.
+	if !d.PrivateUnlocked() {
+		priv, err := d.sourcePathPrivate(id, path)
+		if err != nil {
+			return "", err
+		}
+		if priv {
+			return "", fmt.Errorf("private_locked: %w", private.ErrLocked)
+		}
 	}
 	ttl := time.Duration(ttlSeconds) * time.Second
 	if ttl <= 0 {

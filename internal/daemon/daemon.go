@@ -346,6 +346,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.reload(true)
 	d.cleanupShellDirs()
 	d.maybeHealShell()
+	// Lock the private library when the desktop session locks, switches user
+	// or resumes from sleep. Polling avoids needing a window message loop in
+	// the daemon process.
+	d.safeGo("private lock watcher", func() { d.watchPrivateLock(ctx) })
 	if d.opts.OpenSettings {
 		d.openSettings()
 	}

@@ -32,9 +32,12 @@ func privateTestStore(t *testing.T) privateFixture {
 		t.Fatal(err)
 	}
 	if err := st.ReplaceItems(lib.ID, []*scrape.Item{
-		{Key: "m:public", Kind: scrape.KindMovie, Title: "Public Movie", Year: 2020, Paths: []string{"/public.mkv"}},
-		{Key: "m:secret", Kind: scrape.KindMovie, Title: "Secret Movie", Year: 2021, Paths: []string{"/secret.mkv"}},
-		{Key: "m:adult", Kind: scrape.KindMovie, Title: "Adult Movie", Year: 2022, Paths: []string{"/adult.mkv"}},
+		{Key: "m:public", Kind: scrape.KindMovie, Title: "Public Movie", Year: 2020, Paths: []string{"/public.mkv"},
+			Genres: []string{"PublicGenre"}, Certification: "PUBLICCERT"},
+		{Key: "m:secret", Kind: scrape.KindMovie, Title: "Secret Movie", Year: 2021, Paths: []string{"/secret.mkv"},
+			Genres: []string{"SecretGenre"}, Certification: "SECRETCERT"},
+		{Key: "m:adult", Kind: scrape.KindMovie, Title: "Adult Movie", Year: 2022, Paths: []string{"/adult.mkv"},
+			Genres: []string{"AdultGenre"}, Certification: "ADULTCERT"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -610,5 +613,157 @@ func TestLockedCollectionWritesDoNotLeakHiddenCollection(t *testing.T) {
 	code, body = do(t, "GET", mixedPath, "", nil)
 	if code != 200 || !strings.Contains(body, "Mixed Box") || !strings.Contains(body, "Secret One") || strings.Contains(body, "Public One") {
 		t.Fatalf("unlocked mixed collection: %d %s", code, body)
+	}
+}
+
+func TestLockedHidesPrivateGenresCertificationsAndProgress(t *testing.T) {
+	fx := privateTestStore(t)
+	st := fx.st
+	if err := st.SetProgress(fx.sec, 20, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProgress(fx.pub, 30, 100); err != nil {
+		t.Fatal(err)
+	}
+	s, b := startTest(t)
+	b.local = st
+
+	b.privateUnlocked = false
+	code, body := do(t, "GET", s.URL()+"api/local/genres", "", nil)
+	if code != 200 || !strings.Contains(body, "PublicGenre") || !strings.Contains(body, "AdultGenre") {
+		t.Fatalf("locked genres: %d %s", code, body)
+	}
+	if strings.Contains(body, "SecretGenre") {
+		t.Fatalf("locked genres leaked private genre: %s", body)
+	}
+	code, body = do(t, "GET", s.URL()+"api/local/home", "", nil)
+	if code != 200 || strings.Contains(body, "SecretGenre") || strings.Contains(body, "Secret Movie") {
+		t.Fatalf("locked home leaked private genre/item: %d %s", code, body)
+	}
+	if !strings.Contains(body, "PublicGenre") {
+		t.Fatalf("locked home missing visible genre: %s", body)
+	}
+	code, body = do(t, "GET", s.URL()+"api/local/certifications?kind=movie", "", nil)
+	if code != 200 || !strings.Contains(body, "PUBLICCERT") || !strings.Contains(body, "ADULTCERT") {
+		t.Fatalf("locked certifications: %d %s", code, body)
+	}
+	if strings.Contains(body, "SECRETCERT") {
+		t.Fatalf("locked certifications leaked private certification: %s", body)
+	}
+	code, body = do(t, "GET", s.URL()+"api/local/continue", "", nil)
+	if code != 200 || !strings.Contains(body, "Public Movie") || strings.Contains(body, "Secret Movie") {
+		t.Fatalf("locked continue leaked private progress: %d %s", code, body)
+	}
+
+	b.privateUnlocked = true
+	for _, tc := range []struct {
+		path, want string
+	}{
+		{"api/local/genres", "SecretGenre"},
+		{"api/local/home", "SecretGenre"},
+		{"api/local/certifications?kind=movie", "SECRETCERT"},
+		{"api/local/continue", "Secret Movie"},
+	} {
+		code, body = do(t, "GET", s.URL()+tc.path, "", nil)
+		if code != 200 || !strings.Contains(body, tc.want) {
+			t.Fatalf("unlocked %s missing %q: %d %s", tc.path, tc.want, code, body)
+		}
+	}
+}
+
+func TestLockedHomeShelvesExcludePrivate(t *testing.T) {
+	st, err := scrape.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	lib, err := st.AddLibrary("/media/movies", "movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := make([]*scrape.Item, 0, 7)
+	for i := 1; i <= 6; i++ {
+		items = append(items, &scrape.Item{
+			Key: "m:pub" + strconv.Itoa(i), Kind: scrape.KindMovie,
+			Title: "Public " + strconv.Itoa(i), Year: 2000 + i,
+			Paths: []string{"/p" + strconv.Itoa(i) + ".mkv"}, Genres: []string{"PublicGenre"},
+			Certification: "PGCERT", Backdrop: "/b.jpg", Overview: "overview",
+		})
+	}
+	items = append(items, &scrape.Item{
+		Key: "m:secret", Kind: scrape.KindMovie, Title: "Secret Movie", Year: 2021,
+		Paths: []string{"/secret.mkv"}, Genres: []string{"SecretOnlyGenre"},
+		Certification: "SECRETCERT", Backdrop: "/sb.jpg", Overview: "secret overview",
+	})
+	if err := st.ReplaceItems(lib.ID, items); err != nil {
+		t.Fatal(err)
+	}
+	secret, err := st.ItemByKey(scrape.KindMovie, "m:secret")
+	if err != nil || secret == nil {
+		t.Fatalf("secret item: %v %v", secret, err)
+	}
+	pub, err := st.ItemByKey(scrape.KindMovie, "m:pub1")
+	if err != nil || pub == nil {
+		t.Fatalf("public item: %v %v", pub, err)
+	}
+	if err := st.SetPrivate([]int64{secret.ID}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProgress(secret.ID, 10, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProgress(pub.ID, 20, 100); err != nil {
+		t.Fatal(err)
+	}
+
+	s, b := startTest(t)
+	b.local = st
+
+	shelfTotals := func() map[string]int {
+		t.Helper()
+		code, body := do(t, "GET", s.URL()+"api/local/shelves", "", nil)
+		if code != 200 {
+			t.Fatalf("shelves: %d %s", code, body)
+		}
+		var out struct {
+			Shelves []struct {
+				Kind  string `json:"kind"`
+				Total int    `json:"total"`
+			} `json:"shelves"`
+		}
+		if err := json.Unmarshal([]byte(body), &out); err != nil {
+			t.Fatalf("shelves JSON: %v (%s)", err, body)
+		}
+		totals := map[string]int{}
+		for _, sh := range out.Shelves {
+			totals[sh.Kind] = sh.Total
+		}
+		return totals
+	}
+
+	b.privateUnlocked = false
+	if got := shelfTotals()["recent"]; got != 6 {
+		t.Fatalf("locked recent shelf total = %d, want 6", got)
+	}
+	code, body := do(t, "GET", s.URL()+"api/local/home", "", nil)
+	if code != 200 || strings.Contains(body, "Secret Movie") || strings.Contains(body, "SecretOnlyGenre") || strings.Contains(body, "secret overview") {
+		t.Fatalf("locked home leaked private data: %d %s", code, body)
+	}
+	code, body = do(t, "GET", s.URL()+"api/local/continue", "", nil)
+	if code != 200 || strings.Contains(body, "Secret Movie") || !strings.Contains(body, `"total":1`) {
+		t.Fatalf("locked continue: %d %s", code, body)
+	}
+
+	b.privateUnlocked = true
+	if got := shelfTotals()["recent"]; got != 7 {
+		t.Fatalf("unlocked recent shelf total = %d, want 7", got)
+	}
+	code, body = do(t, "GET", s.URL()+"api/local/home", "", nil)
+	if code != 200 || !strings.Contains(body, "Secret Movie") || !strings.Contains(body, "SecretOnlyGenre") {
+		t.Fatalf("unlocked home missing private item: %d %s", code, body)
+	}
+	code, body = do(t, "GET", s.URL()+"api/local/continue", "", nil)
+	if code != 200 || !strings.Contains(body, "Secret Movie") || !strings.Contains(body, `"total":2`) {
+		t.Fatalf("unlocked continue: %d %s", code, body)
 	}
 }

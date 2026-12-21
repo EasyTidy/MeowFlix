@@ -66,6 +66,8 @@ type fakeBackend struct {
 	privateAutoLock       int
 	privateLastActivity   int64
 	privateFails          int
+	touchCalls            int
+	streamTokenErr        error
 	localPlayed           []int64
 	deletedID             int64
 	editMeta              scrape.ItemMetadata
@@ -182,6 +184,7 @@ func (f *fakeBackend) LocalPlay(id int64, _ LocalPlayOptions) error {
 	return nil
 }
 func (f *fakeBackend) PrivateUnlocked() bool { return f.privateUnlocked }
+func (f *fakeBackend) PrivateTouch()         { f.touchCalls++ }
 func (f *fakeBackend) PrivateStatus() PrivateStatus {
 	st := PrivateStatus{
 		Enabled:         true,
@@ -337,6 +340,9 @@ func (f *fakeBackend) BrowseMediaSource(context.Context, int64, string) ([]sourc
 	return []source.Entry{{Path: "/Movies", Name: "Movies", IsDir: true}}, nil
 }
 func (f *fakeBackend) SourceStreamToken(int64, string, int) (string, error) {
+	if f.streamTokenErr != nil {
+		return "", f.streamTokenErr
+	}
 	return "abc.def", nil
 }
 func (f *fakeBackend) ServeSourceStream(w http.ResponseWriter, r *http.Request, token string) {
