@@ -54,7 +54,9 @@ type PrivateConfig struct {
 	// AutoLockMinutes locks the unlocked session after this many idle minutes.
 	// 0 disables the idle timeout; the maximum is 1440 (one day).
 	AutoLockMinutes int `yaml:"auto_lock_minutes" json:"auto_lock_minutes"`
-	// HideWhenLocked hides every private entry from the UI while locked.
+	// HideWhenLocked hides every private entry from the UI while locked. It is
+	// fixed at true: Validate rejects false, and a missing key keeps the
+	// default. Private entries are never shown while the lock is engaged.
 	HideWhenLocked bool `yaml:"hide_when_locked" json:"hide_when_locked"`
 }
 
@@ -63,6 +65,9 @@ const MaxPrivateAutoLockMinutes = 1440
 
 // Validate checks the private section on its own.
 func (p PrivateConfig) Validate() error {
+	if !p.HideWhenLocked {
+		return fmt.Errorf("private.hide_when_locked must be true: private entries are always hidden while locked")
+	}
 	if p.AutoLockMinutes < 0 || p.AutoLockMinutes > MaxPrivateAutoLockMinutes {
 		return fmt.Errorf("private.auto_lock_minutes must be between 0 and %d, got %d", MaxPrivateAutoLockMinutes, p.AutoLockMinutes)
 	}

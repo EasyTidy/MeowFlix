@@ -32,6 +32,9 @@ func authPath(dir string) string { return filepath.Join(dir, authFileName) }
 // valid empty record (no password, hello off); any other read/decrypt/parse
 // failure is an error so a damaged file is not silently treated as "no lock".
 func loadAuth(dir string) (*authRecord, error) {
+	if dir == "" {
+		return nil, errors.New("private: empty auth directory")
+	}
 	path := authPath(dir)
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -36,6 +36,9 @@ var (
 
 const (
 	defaultAutoLockMinutes = 10
+	// MaxAutoLockMinutes caps the idle timeout at one day, mirroring
+	// config.MaxPrivateAutoLockMinutes.
+	MaxAutoLockMinutes = 1440
 
 	// maxUnlockFails is the number of consecutive failures that triggers a
 	// backoff window.
@@ -91,10 +94,14 @@ func New(authDir string) (*Manager, error) {
 
 // SetConfig applies the private config section, typically on startup and on
 // hot reload. Disabling the private library locks it immediately. A negative
-// autoLockMinutes is treated as 0 (no idle timeout).
+// autoLockMinutes is treated as 0 (no idle timeout); values above
+// MaxAutoLockMinutes are clamped to MaxAutoLockMinutes.
 func (m *Manager) SetConfig(enabled bool, autoLockMinutes int) {
 	if autoLockMinutes < 0 {
 		autoLockMinutes = 0
+	}
+	if autoLockMinutes > MaxAutoLockMinutes {
+		autoLockMinutes = MaxAutoLockMinutes
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -171,6 +178,19 @@ func (m *Manager) UnlockPassword(pw string) error {
 		return ErrLocked
 	}
 	now := m.now()
+	if err := m.verifyPasswordLocked(pw, now); err != nil {
+		return err
+	}
+	m.unlockLocked(now)
+	return nil
+}
+
+// verifyPasswordLocked checks pw against the stored password hash under the
+// shared rate limit: during a backoff window it returns ErrRateLimited without
+// verifying, and a wrong password counts as a failure. Every password-checking
+// entry point (unlock and changing the password) must go through it so none
+// becomes a brute-force oracle. Callers hold m.mu.
+func (m *Manager) verifyPasswordLocked(pw string, now time.Time) error {
 	if now.Before(m.lockedUntil) {
 		return ErrRateLimited
 	}
@@ -185,7 +205,6 @@ func (m *Manager) UnlockPassword(pw string) error {
 		m.recordFailure(now)
 		return ErrInvalidPassword
 	}
-	m.unlockLocked(now)
 	return nil
 }
 
@@ -212,10 +231,15 @@ func (m *Manager) HelloEnabled() bool {
 }
 
 // SetHelloEnabled turns Windows Hello unlock on or off and persists the flag.
-// Enabling it requires a successful Hello verification by the caller first.
+// Enabling it requires a successful Hello verification by the caller first and
+// an existing password, so the password always remains a fallback. Disabling
+// is always allowed.
 func (m *Manager) SetHelloEnabled(enabled bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if enabled && (m.rec == nil || m.rec.Password == "") {
+		return ErrNoPassword
+	}
 	if m.rec == nil {
 		m.rec = &authRecord{Version: authVersion}
 	}
@@ -233,24 +257,23 @@ func (m *Manager) SetHelloEnabled(enabled bool) error {
 
 // SetPassword sets the first password or changes the current one. When a
 // password already exists and the library is locked, old must match it; while
-// unlocked the old password may be empty. A successful change locks the
-// private library, as required by the lock triggers.
+// unlocked the old password may be empty. Old-password checks share the unlock
+// rate limit (backoff window and failure counting), so this cannot be used as
+// a guessing oracle. A successful change locks the private library, as
+// required by the lock triggers.
 func (m *Manager) SetPassword(old, new string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if utf8.RuneCountInString(new) < MinPasswordLen {
 		return ErrWeakPassword
 	}
+	now := m.now()
+	// Apply the idle timeout first: an expired session must not skip the
+	// old-password check.
+	m.expireLocked(now)
 	if m.rec != nil && m.rec.Password != "" && !m.unlocked {
-		if old == "" {
-			return ErrInvalidPassword
-		}
-		ok, err := VerifyPassword(old, m.rec.Password)
-		if err != nil {
+		if err := m.verifyPasswordLocked(old, now); err != nil {
 			return err
-		}
-		if !ok {
-			return ErrInvalidPassword
 		}
 	}
 	hash, err := HashPassword(new)
@@ -273,11 +296,19 @@ func (m *Manager) SetPassword(old, new string) error {
 }
 
 // Reset clears the password and disables Windows Hello and locks the manager.
+// It is only allowed while the library is unlocked (including an unexpired
+// idle session); while locked it returns ErrLocked. There is no API-level
+// recovery for a forgotten password: deleting private.auth from the local
+// filesystem is the documented recovery path (local file trust boundary).
 // Item private flags in the library are untouched; the user can set a new
 // password afterwards and see them again.
 func (m *Manager) Reset() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.expireLocked(m.now())
+	if !m.unlocked {
+		return ErrLocked
+	}
 	prev := authRecord{Version: authVersion}
 	if m.rec != nil {
 		prev = *m.rec

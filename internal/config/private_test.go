@@ -27,16 +27,32 @@ func TestPrivateConfigDefaultsAndValidate(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatalf("auto_lock_minutes=1440 should pass: %v", err)
 	}
+	// hide_when_locked is fixed at true.
+	c.Private.HideWhenLocked = false
+	if err := c.Validate(); err == nil {
+		t.Fatal("hide_when_locked=false must fail validation")
+	}
+	if err := c.Private.Validate(); err == nil {
+		t.Fatal("PrivateConfig.Validate must reject hide_when_locked=false")
+	}
+	// A config without a private section keeps the safe default.
+	parsed, err := ParseBytes([]byte("server:\n  enabled: false\n"), "bare.yaml", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parsed.Private.HideWhenLocked || parsed.Private.Enabled || parsed.Private.AutoLockMinutes != 10 {
+		t.Fatalf("bare config private defaults: %+v", parsed.Private)
+	}
 }
 
 func TestPrivateConfigYAMLRoundTrip(t *testing.T) {
 	c := Default()
-	c.Private = PrivateConfig{Enabled: true, AutoLockMinutes: 25, HideWhenLocked: false}
+	c.Private = PrivateConfig{Enabled: true, AutoLockMinutes: 25, HideWhenLocked: true}
 	raw, err := yaml.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"private:", "auto_lock_minutes: 25", "hide_when_locked: false"} {
+	for _, key := range []string{"private:", "auto_lock_minutes: 25", "hide_when_locked: true"} {
 		if !strings.Contains(string(raw), key) {
 			t.Fatalf("serialized config missing %q:\n%s", key, raw)
 		}

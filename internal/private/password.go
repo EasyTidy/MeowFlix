@@ -24,9 +24,14 @@ const (
 	argonKeyLen  = 32
 	argonSaltLen = 16
 
-	// maxArgonMemory guards VerifyPassword against absurd parameters in a
-	// tampered auth record (1 GiB); a real record never needs that much.
-	maxArgonMemory = 1024 * 1024
+	// maxArgonMemory / maxArgonTime / maxArgonThreads / maxArgonKeyLen guard
+	// VerifyPassword against absurd parameters in a tampered auth record that
+	// would burn CPU or memory. A real record uses argonTime/argonThreads/
+	// argonKeyLen and 64 MiB.
+	maxArgonMemory  = 1024 * 1024 // KiB (1 GiB)
+	maxArgonTime    = 10
+	maxArgonThreads = 64
+	maxArgonKeyLen  = 1024
 )
 
 var saltEncoding = base64.RawStdEncoding
@@ -81,7 +86,10 @@ func VerifyPassword(pw, encoded string) (bool, error) {
 	if h.Algo != "argon2id" {
 		return false, fmt.Errorf("private: unsupported password hash algorithm %q", h.Algo)
 	}
-	if h.Time == 0 || h.Memory == 0 || h.Memory > maxArgonMemory || h.Threads == 0 || h.KeyLen == 0 {
+	if h.Time == 0 || h.Time > maxArgonTime ||
+		h.Memory == 0 || h.Memory > maxArgonMemory ||
+		h.Threads == 0 || h.Threads > maxArgonThreads ||
+		h.KeyLen == 0 || h.KeyLen > maxArgonKeyLen {
 		return false, errors.New("private: invalid password hash parameters")
 	}
 	salt, err := saltEncoding.DecodeString(h.Salt)

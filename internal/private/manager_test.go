@@ -282,26 +282,245 @@ func TestPrivateSetPasswordAndReset(t *testing.T) {
 		t.Fatal("password change must lock even when previously unlocked")
 	}
 
-	// Reset clears password and hello but fails nothing else.
+	// Reset clears password and hello but only while unlocked.
 	if err := m.SetHelloEnabled(true); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Reset(); err != nil {
-		t.Fatalf("Reset: %v", err)
+	before, err := os.ReadFile(authPath(dir))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if m.HelloEnabled() {
-		t.Fatal("Reset must clear hello")
+	if err := m.Reset(); !errors.Is(err, ErrLocked) {
+		t.Fatalf("Reset while locked: got %v, want ErrLocked", err)
 	}
-	if err := m.UnlockPassword("thirdpw1"); !errors.Is(err, ErrNoPassword) {
-		t.Fatalf("after reset: got %v, want ErrNoPassword", err)
+	after, err := os.ReadFile(authPath(dir))
+	if err != nil {
+		t.Fatal(err)
 	}
+	if string(before) != string(after) {
+		t.Fatal("Reset while locked must not touch the auth file")
+	}
+	// The password still works after a refused reset, and the password
+	// survives a reload (no reset happened).
 	m2, _ := newTestManager(t, dir)
 	m2.SetConfig(true, 10)
+	if err := m2.UnlockPassword("thirdpw1"); err != nil {
+		t.Fatalf("password after refused reset: %v", err)
+	}
+	if err := m2.Reset(); err != nil {
+		t.Fatalf("Reset while unlocked: %v", err)
+	}
+	if m2.Unlocked() {
+		t.Fatal("Reset must lock")
+	}
 	if m2.HelloEnabled() {
+		t.Fatal("Reset must clear hello")
+	}
+	if err := m2.UnlockPassword("thirdpw1"); !errors.Is(err, ErrNoPassword) {
+		t.Fatalf("after reset: got %v, want ErrNoPassword", err)
+	}
+	m3, _ := newTestManager(t, dir)
+	m3.SetConfig(true, 10)
+	if m3.HelloEnabled() {
 		t.Fatal("Reset must persist cleared hello")
 	}
-	if err := m2.UnlockPassword("anything"); !errors.Is(err, ErrNoPassword) {
+	if err := m3.UnlockPassword("anything"); !errors.Is(err, ErrNoPassword) {
 		t.Fatalf("reloaded after reset: got %v, want ErrNoPassword", err)
+	}
+}
+
+func TestPrivateResetRequiresUnexpiredUnlock(t *testing.T) {
+	dir := t.TempDir()
+	m, clk := newTestManager(t, dir)
+	m.SetConfig(true, 10)
+	if err := m.SetPassword("", "secret1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UnlockPassword("secret1"); err != nil {
+		t.Fatal(err)
+	}
+	// An idle-expired session is locked even though the in-memory flag was
+	// never cleared explicitly.
+	clk.advance(11 * time.Minute)
+	if err := m.Reset(); !errors.Is(err, ErrLocked) {
+		t.Fatalf("Reset after idle expiry: got %v, want ErrLocked", err)
+	}
+	if err := m.UnlockPassword("secret1"); err != nil {
+		t.Fatalf("password must still exist after refused reset: %v", err)
+	}
+	if err := m.Reset(); err != nil {
+		t.Fatalf("Reset while freshly unlocked: %v", err)
+	}
+}
+
+func TestPrivateSetPasswordSharesRateLimit(t *testing.T) {
+	dir := t.TempDir()
+	m, clk := newTestManager(t, dir)
+	m.SetConfig(true, 10)
+	if err := m.SetPassword("", "secret1"); err != nil {
+		t.Fatal(err)
+	}
+	// Wrong old passwords through SetPassword count toward the unlock rate
+	// limit; the 5th consecutive failure starts the backoff window.
+	for i := 0; i < 5; i++ {
+		if err := m.SetPassword("bad-pass", "newpass1"); !errors.Is(err, ErrInvalidPassword) {
+			t.Fatalf("attempt %d: got %v, want ErrInvalidPassword", i+1, err)
+		}
+	}
+	if err := m.SetPassword("secret1", "newpass1"); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("correct old during backoff: got %v, want ErrRateLimited", err)
+	}
+	if err := m.SetPassword("", "newpass1"); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("empty old during backoff: got %v, want ErrRateLimited", err)
+	}
+	if err := m.UnlockPassword("secret1"); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("unlock during shared backoff: got %v, want ErrRateLimited", err)
+	}
+	clk.advance(31 * time.Second)
+	if err := m.SetPassword("secret1", "newpass1"); err != nil {
+		t.Fatalf("SetPassword after backoff: %v", err)
+	}
+	if err := m.UnlockPassword("newpass1"); err != nil {
+		t.Fatalf("new password after change: %v", err)
+	}
+}
+
+func TestPrivateSetPasswordExpiredSessionNeedsOld(t *testing.T) {
+	dir := t.TempDir()
+	m, clk := newTestManager(t, dir)
+	m.SetConfig(true, 10)
+	if err := m.SetPassword("", "secret1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UnlockPassword("secret1"); err != nil {
+		t.Fatal(err)
+	}
+	clk.advance(11 * time.Minute)
+	if err := m.SetPassword("", "newpass1"); !errors.Is(err, ErrInvalidPassword) {
+		t.Fatalf("expired session skipped old password: got %v, want ErrInvalidPassword", err)
+	}
+	if err := m.SetPassword("secret1", "newpass1"); err != nil {
+		t.Fatalf("expired session with correct old: %v", err)
+	}
+}
+
+func TestPrivateRateLimitCap(t *testing.T) {
+	dir := t.TempDir()
+	m, clk := newTestManager(t, dir)
+	m.SetConfig(true, 10)
+	if err := m.SetPassword("", "secret1"); err != nil {
+		t.Fatal(err)
+	}
+	// The first four failures do not start a backoff window.
+	for i := 0; i < maxUnlockFails-1; i++ {
+		if err := m.UnlockPassword("bad-pass"); !errors.Is(err, ErrInvalidPassword) {
+			t.Fatalf("failure %d: got %v, want ErrInvalidPassword", i+1, err)
+		}
+		if !m.lockedUntil.IsZero() {
+			t.Fatalf("failure %d must not start backoff", i+1)
+		}
+	}
+	if err := m.UnlockPassword("bad-pass"); !errors.Is(err, ErrInvalidPassword) {
+		t.Fatalf("5th failure: got %v, want ErrInvalidPassword", err)
+	}
+	// 5 failures -> 30s, then each further failure doubles: 60s, 120s, 240s,
+	// and 480s is capped at 300s; the cap holds for further failures too.
+	want := []time.Duration{30 * time.Second, 60 * time.Second, 120 * time.Second, 240 * time.Second, 300 * time.Second, 300 * time.Second}
+	for i, w := range want {
+		if got := m.lockedUntil.Sub(clk.t); got != w {
+			t.Fatalf("backoff %d = %v, want %v", i, got, w)
+		}
+		if i == len(want)-1 {
+			break
+		}
+		// One second before expiry is still rate limited.
+		clk.advance(w - time.Second)
+		if err := m.UnlockPassword("secret1"); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("one second before end of %v backoff: got %v, want ErrRateLimited", w, err)
+		}
+		// Exactly at expiry a wrong attempt is allowed and sets the next backoff.
+		clk.advance(time.Second)
+		if err := m.UnlockPassword("bad-pass"); !errors.Is(err, ErrInvalidPassword) {
+			t.Fatalf("after %v backoff: got %v, want ErrInvalidPassword", w, err)
+		}
+	}
+}
+
+func TestPrivateHelloRequiresPassword(t *testing.T) {
+	dir := t.TempDir()
+	m, _ := newTestManager(t, dir)
+	m.SetConfig(true, 10)
+	if err := m.SetHelloEnabled(true); !errors.Is(err, ErrNoPassword) {
+		t.Fatalf("hello without password: got %v, want ErrNoPassword", err)
+	}
+	if m.HelloEnabled() {
+		t.Fatal("hello must stay disabled without a password")
+	}
+	if err := m.SetHelloEnabled(false); err != nil {
+		t.Fatalf("disabling hello without password: %v", err)
+	}
+}
+
+func TestPrivateSetConfigClampsAutoLock(t *testing.T) {
+	dir := t.TempDir()
+	m, _ := newTestManager(t, dir)
+	m.SetConfig(true, -5)
+	if got := m.Status(false).AutoLockMinutes; got != 0 {
+		t.Fatalf("negative auto lock = %d, want 0", got)
+	}
+	m.SetConfig(true, 99999)
+	if got := m.Status(false).AutoLockMinutes; got != MaxAutoLockMinutes {
+		t.Fatalf("huge auto lock = %d, want %d", got, MaxAutoLockMinutes)
+	}
+}
+
+func TestPrivateAuthFileErrors(t *testing.T) {
+	if _, err := New(""); err == nil {
+		t.Fatal("New(\"\") must fail")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(authPath(dir), []byte("not a valid auth file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(dir); err == nil {
+		t.Fatal("New must fail on a corrupt/undecryptable auth file")
+	}
+	// An empty file is treated as a fresh record.
+	dir2 := t.TempDir()
+	if err := os.WriteFile(authPath(dir2), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(dir2)
+	if err != nil {
+		t.Fatalf("New on empty auth file: %v", err)
+	}
+	if m.HelloEnabled() {
+		t.Fatal("empty auth file must load as no password, hello off")
+	}
+}
+
+func TestPrivateVerifyPasswordRejectsTamperedParams(t *testing.T) {
+	encoded, err := HashPassword("secret1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(encoded), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]any{"time": 11, "memory": 2 * 1024 * 1024, "threads": 65, "keyLen": 2048} {
+		bad := make(map[string]any, len(doc))
+		for kk, vv := range doc {
+			bad[kk] = vv
+		}
+		bad[k] = v
+		raw, err := json.Marshal(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := VerifyPassword("secret1", string(raw)); err == nil || ok {
+			t.Fatalf("tampered %s=%v must be rejected, got ok=%v err=%v", k, v, ok, err)
+		}
 	}
 }
 
