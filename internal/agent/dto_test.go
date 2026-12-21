@@ -38,3 +38,25 @@ func TestItemJSONHasNoPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestNowPlayingPrivateJSONShape(t *testing.T) {
+	// Masked session: exactly the placeholder, no id/title/source fields.
+	raw, err := json.Marshal(NowPlaying{Playing: true, Private: true})
+	if err != nil || string(raw) != `{"playing":true,"private":true}` {
+		t.Fatalf("masked now_playing = %s (%v)", raw, err)
+	}
+	// Idle session: private is omitted, playing is always present.
+	raw, _ = json.Marshal(NowPlaying{})
+	if string(raw) != `{"playing":false}` {
+		t.Fatalf("idle now_playing = %s", raw)
+	}
+	// Public session: private stays omitted (omitempty).
+	raw, _ = json.Marshal(NowPlaying{Playing: true, Source: "local", ID: "1", Title: "T"})
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil || m["playing"] != true || m["id"] != "1" || m["title"] != "T" {
+		t.Fatalf("public now_playing = %s (%v)", raw, err)
+	}
+	if _, ok := m["private"]; ok {
+		t.Fatalf("public now_playing must omit private: %s", raw)
+	}
+}

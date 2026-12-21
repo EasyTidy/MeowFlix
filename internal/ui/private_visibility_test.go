@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
@@ -245,6 +247,20 @@ func TestAgentNeverSeesPrivate(t *testing.T) {
 	}
 }
 
+// assertMaskedNowPlaying checks the exact placeholder shape the agent sees for
+// a masked session: no id, title, source, position or other session fields.
+func assertMaskedNowPlaying(t *testing.T, body string) {
+	t.Helper()
+	var got map[string]any
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("now_playing JSON: %v (%s)", err, body)
+	}
+	want := map[string]any{"playing": true, "private": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("now_playing = %v, want exactly %v", got, want)
+	}
+}
+
 func TestAgentNowPlayingMasksPrivateWhenLocked(t *testing.T) {
 	fx := privateTestStore(t)
 	st, secID := fx.st, fx.sec
@@ -260,11 +276,22 @@ func TestAgentNowPlayingMasksPrivateWhenLocked(t *testing.T) {
 			}
 
 			code, body := do(t, "GET", s.URL()+"api/agent/now_playing", "", nil)
-			if code != 200 || !strings.Contains(body, `"playing":true`) || !strings.Contains(body, `"private":true`) {
+			if code != 200 {
 				t.Fatalf("now_playing: %d %s", code, body)
 			}
-			if strings.Contains(body, "Secret") || strings.Contains(body, `"id"`) {
+			assertMaskedNowPlaying(t, body)
+			if strings.Contains(body, "Secret") || strings.Contains(body, secIDStr) {
 				t.Fatalf("now_playing leaked private item: %s", body)
+			}
+
+			// item_detail (GET /api/agent/item) treats the private item as
+			// nonexistent whether or not the local UI is unlocked.
+			code, body = do(t, "GET", s.URL()+"api/agent/item?source=local&id="+secIDStr, "", nil)
+			if code != http.StatusNotFound || !strings.Contains(body, `"code":"not_found"`) {
+				t.Fatalf("item_detail: %d %s, want 404 not_found", code, body)
+			}
+			if strings.Contains(body, "Secret") || strings.Contains(body, secIDStr) {
+				t.Fatalf("item_detail leaked private item: %s", body)
 			}
 		})
 	}
@@ -289,10 +316,11 @@ func TestAgentNowPlayingMasksAdultAndUnknown(t *testing.T) {
 			b.localNow = &playback.NowPlaying{ItemID: tc.id, Title: tc.title, Position: 5, Duration: 60}
 
 			code, body := do(t, "GET", s.URL()+"api/agent/now_playing", "", nil)
-			if code != 200 || !strings.Contains(body, `"playing":true`) || !strings.Contains(body, `"private":true`) {
+			if code != 200 {
 				t.Fatalf("now_playing: %d %s", code, body)
 			}
-			if strings.Contains(body, tc.title) || strings.Contains(body, tc.id) || strings.Contains(body, `"id"`) {
+			assertMaskedNowPlaying(t, body)
+			if strings.Contains(body, tc.title) || strings.Contains(body, tc.id) {
 				t.Fatalf("now_playing leaked %s session: %s", tc.name, body)
 			}
 		})
@@ -306,6 +334,193 @@ func TestAgentNowPlayingMasksAdultAndUnknown(t *testing.T) {
 	code, body := do(t, "GET", s.URL()+"api/agent/now_playing", "", nil)
 	if code != 200 || !strings.Contains(body, "Public Movie") || strings.Contains(body, `"private"`) {
 		t.Fatalf("public now_playing: %d %s", code, body)
+	}
+}
+
+func TestAgentOverviewExcludesPrivate(t *testing.T) {
+	fx := privateTestStore(t)
+
+	for _, unlocked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unlocked=%v", unlocked), func(t *testing.T) {
+			s, b := startTest(t)
+			b.local = fx.st
+			b.privateUnlocked = unlocked
+
+			code, body := do(t, "GET", s.URL()+"api/agent/overview", "", nil)
+			if code != 200 {
+				t.Fatalf("overview: %d %s", code, body)
+			}
+			var out struct {
+				Local struct {
+					OK     bool           `json:"ok"`
+					Counts map[string]int `json:"counts"`
+					Genres []struct {
+						Name  string `json:"name"`
+						Count int    `json:"count"`
+					} `json:"genres"`
+				} `json:"local"`
+			}
+			if err := json.Unmarshal([]byte(body), &out); err != nil {
+				t.Fatalf("overview JSON: %v (%s)", err, body)
+			}
+			if !out.Local.OK {
+				t.Fatalf("local overview not ok: %s", body)
+			}
+			if out.Local.Counts["movie"] != 1 || len(out.Local.Counts) != 1 {
+				t.Fatalf("local counts = %v, want only the 1 public movie: %s", out.Local.Counts, body)
+			}
+			if len(out.Local.Genres) != 1 || out.Local.Genres[0].Name != "PublicGenre" || out.Local.Genres[0].Count != 1 {
+				t.Fatalf("local genres = %+v, want only PublicGenre: %s", out.Local.Genres, body)
+			}
+			for _, hidden := range []string{"SecretGenre", "AdultGenre"} {
+				if strings.Contains(body, hidden) {
+					t.Fatalf("overview leaked %q: %s", hidden, body)
+				}
+			}
+		})
+	}
+}
+
+func TestAgentHistoryAndTasteExcludePrivate(t *testing.T) {
+	st, err := scrape.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	lib, err := st.AddLibrary("/media/movies", "movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*scrape.Item{
+		{Key: "m:pub", Kind: scrape.KindMovie, Title: "Public Movie", Year: 2020, Rating: 7.5,
+			TMDBID: 1001, Genres: []string{"PublicGenre"}, Paths: []string{"/public.mkv"},
+			People: []scrape.Person{{Name: "Public Person"}}},
+		{Key: "m:sec", Kind: scrape.KindMovie, Title: "Secret Movie", Year: 2021, Rating: 9.9,
+			TMDBID: 2002, Genres: []string{"SecretGenre"}, Paths: []string{"/secret.mkv"},
+			People: []scrape.Person{{Name: "Secret Person"}}},
+		{Key: "m:adult", Kind: scrape.KindMovie, Title: "Adult Movie", Year: 2022, Rating: 9.8,
+			TMDBID: 3003, Genres: []string{"AdultGenre"}, Paths: []string{"/adult.mkv"},
+			People: []scrape.Person{{Name: "Adult Person"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	idOf := func(key string) int64 {
+		it, err := st.ItemByKey(scrape.KindMovie, key)
+		if err != nil || it == nil {
+			t.Fatalf("item %s: %v %v", key, it, err)
+		}
+		return it.ID
+	}
+	pubID, secID, adultID := idOf("m:pub"), idOf("m:sec"), idOf("m:adult")
+	if err := st.SetPrivate([]int64{secID}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAdult([]int64{adultID}, true); err != nil {
+		t.Fatal(err)
+	}
+	// Only the public movie is watched; all three are favorites. A leaked
+	// private item would show up in watched_count/favorite_count/genres/gems.
+	if err := st.SetProgress(pubID, 100, 100); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{pubID, secID, adultID} {
+		if err := st.SetItemFavorite(id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, unlocked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unlocked=%v", unlocked), func(t *testing.T) {
+			s, b := startTest(t)
+			b.local = st
+			b.privateUnlocked = unlocked
+			b.traktHist = []trakt.HistoryItem{
+				{Type: "movie", MovieTMDB: 1001, Title: "Trakt Public"},
+				{Type: "movie", MovieTMDB: 2002, Title: "Trakt Secret"},
+				{Type: "movie", MovieTMDB: 3003, Title: "Trakt Adult"},
+			}
+			b.traktRates = []trakt.RatingItem{{Rating: 9, MovieTMDB: 2002}}
+
+			// history: Trakt entries stay (they are external), but none may
+			// align with a private/adult local item.
+			code, body := do(t, "GET", s.URL()+"api/agent/history?source=local", "", nil)
+			if code != 200 {
+				t.Fatalf("history: %d %s", code, body)
+			}
+			var hist struct {
+				Items []struct {
+					Title     string `json:"Title"`
+					InLibrary bool   `json:"in_library"`
+					Source    string `json:"source"`
+					ID        string `json:"id"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal([]byte(body), &hist); err != nil {
+				t.Fatalf("history JSON: %v (%s)", err, body)
+			}
+			type histEntry struct {
+				inLib      bool
+				source, id string
+			}
+			byTitle := map[string]histEntry{}
+			for _, it := range hist.Items {
+				byTitle[it.Title] = histEntry{it.InLibrary, it.Source, it.ID}
+			}
+			if got := byTitle["Trakt Public"]; !got.inLib || got.source != "local" || got.id != strconv.FormatInt(pubID, 10) {
+				t.Fatalf("history public entry = %+v, want in_library local %d: %s", got, pubID, body)
+			}
+			for _, title := range []string{"Trakt Secret", "Trakt Adult"} {
+				got, ok := byTitle[title]
+				if !ok {
+					t.Fatalf("history missing %q: %s", title, body)
+				}
+				if got.inLib || got.source != "" || got.id != "" {
+					t.Fatalf("history %q aligned with private item: %+v (%s)", title, got, body)
+				}
+			}
+			for _, leak := range []string{"Secret Movie", "Adult Movie",
+				`"id":"` + strconv.FormatInt(secID, 10) + `"`,
+				`"id":"` + strconv.FormatInt(adultID, 10) + `"`} {
+				if strings.Contains(body, leak) {
+					t.Fatalf("history leaked %q: %s", leak, body)
+				}
+			}
+
+			// taste: local watched/favorites/genres/gems exclude private/adult.
+			code, body = do(t, "GET", s.URL()+"api/agent/taste?source=local", "", nil)
+			if code != 200 {
+				t.Fatalf("taste: %d %s", code, body)
+			}
+			var profile struct {
+				WatchedCount  int `json:"watched_count"`
+				FavoriteCount int `json:"favorite_count"`
+				Genres        []struct {
+					Name  string `json:"name"`
+					Count int    `json:"count"`
+				} `json:"genres"`
+				GemsUnwatched []struct {
+					Title string `json:"title"`
+				} `json:"gems_unwatched"`
+			}
+			if err := json.Unmarshal([]byte(body), &profile); err != nil {
+				t.Fatalf("taste JSON: %v (%s)", err, body)
+			}
+			if profile.WatchedCount != 1 || profile.FavoriteCount != 1 {
+				t.Fatalf("taste watched/favorites = %d/%d, want 1/1: %s",
+					profile.WatchedCount, profile.FavoriteCount, body)
+			}
+			if len(profile.Genres) != 1 || profile.Genres[0].Name != "PublicGenre" || profile.Genres[0].Count != 1 {
+				t.Fatalf("taste genres = %+v, want only PublicGenre: %s", profile.Genres, body)
+			}
+			if len(profile.GemsUnwatched) != 0 {
+				t.Fatalf("taste gems leaked unwatched private/adult items: %s", body)
+			}
+			for _, leak := range []string{"SecretGenre", "AdultGenre", "Secret Person", "Adult Person", "Secret Movie", "Adult Movie"} {
+				if strings.Contains(body, leak) {
+					t.Fatalf("taste leaked %q: %s", leak, body)
+				}
+			}
+		})
 	}
 }
 
