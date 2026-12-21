@@ -2527,10 +2527,15 @@ const collectionAggregate = `SELECT collection_id, MAX(collection_name), MAX(col
 
 // Collections lists the TMDB movie collections present in the index, newest
 // first. Artwork and name come from the movies' stored collection data.
+// Private and adult movies are hidden unless vis opts them in; the member
+// count only includes the visible movies.
 // A franchise the library holds only one movie of is not a collection: it is
 // simply that movie, so it is left out (HAVING COUNT(*) > 1).
-func (s *Store) Collections(libraryID int64) ([]Collection, error) {
+func (s *Store) Collections(libraryID int64, vis ...Visibility) ([]Collection, error) {
 	q := collectionAggregate
+	for _, cond := range applyVisibility(nil, vis, "") {
+		q += ` AND ` + cond
+	}
 	args := []any{}
 	if libraryID > 0 {
 		q += ` AND library_id = ?`
@@ -2555,9 +2560,14 @@ func (s *Store) Collections(libraryID int64) ([]Collection, error) {
 
 // Collection loads one collection aggregate row; nil when no indexed movie
 // belongs to it or when only one movie is present (a lone movie is not shown
-// as a collection).
-func (s *Store) Collection(id int64) (*Collection, error) {
-	row := s.db.QueryRow(collectionAggregate+` AND collection_id = ? GROUP BY collection_id HAVING COUNT(*) > 1`, id)
+// as a collection). Private and adult movies are hidden unless vis opts them in.
+func (s *Store) Collection(id int64, vis ...Visibility) (*Collection, error) {
+	q := collectionAggregate
+	for _, cond := range applyVisibility(nil, vis, "") {
+		q += ` AND ` + cond
+	}
+	q += ` AND collection_id = ? GROUP BY collection_id HAVING COUNT(*) > 1`
+	row := s.db.QueryRow(q, id)
 	c, err := scanCollection(row)
 	if err == sql.ErrNoRows {
 		return nil, nil

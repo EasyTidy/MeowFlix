@@ -33,8 +33,8 @@ type LocalLibrary interface {
 	Counts(libraryID int64, vis ...scrape.Visibility) (map[scrape.Kind]int, error)
 	Genres(libraryID int64) ([]string, error)
 	GenreCounts(libraryID int64, vis ...scrape.Visibility) ([]scrape.GenreCount, error)
-	Collections(libraryID int64) ([]scrape.Collection, error)
-	Collection(id int64) (*scrape.Collection, error)
+	Collections(libraryID int64, vis ...scrape.Visibility) ([]scrape.Collection, error)
+	Collection(id int64, vis ...scrape.Visibility) (*scrape.Collection, error)
 	Continue(libraryID int64, limit int, vis ...scrape.Visibility) ([]scrape.ContinueItem, error)
 	ContinuePage(libraryID int64, start, limit int, vis ...scrape.Visibility) ([]scrape.ContinueItem, int, error)
 	RandomFeatured(limit int) ([]scrape.Item, error)
@@ -58,8 +58,8 @@ type LocalLibrary interface {
 
 	// Manual collections: the box sets a user builds by hand. Their ids live
 	// above scrape.CollectionManualBase so they share the TMDB id space.
-	ManualCollections() ([]scrape.Collection, error)
-	ManualCollection(id int64) (*scrape.Collection, error)
+	ManualCollections(vis ...scrape.Visibility) ([]scrape.Collection, error)
+	ManualCollection(id int64, vis ...scrape.Visibility) (*scrape.Collection, error)
 	ManualCollectionItems(id int64) ([]scrape.Item, error)
 	CreateCollection(name string) (scrape.Collection, error)
 	RenameCollection(id int64, name string) error
@@ -490,7 +490,7 @@ func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConf
 		case "favorites":
 			return countItems(scrape.Query{Favorite: true})
 		case "collections":
-			if cols, err := st.Collections(0); err == nil {
+			if cols, err := st.Collections(0, vis); err == nil {
 				return len(cols)
 			}
 		case "genre":
@@ -542,7 +542,7 @@ func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConf
 		case "favorites":
 			row = itemShelf(s, "favorites", i18n.T(lang, i18n.KeyLibraryFavorites), "", "", scrape.Query{Sort: scrape.SortUpdated, Favorite: true})
 		case "collections":
-			if cols, err := st.Collections(0); err == nil && len(cols) > 0 {
+			if cols, err := st.Collections(0, vis); err == nil && len(cols) > 0 {
 				row = &localRow{Kind: "collections", Title: i18n.T(lang, i18n.KeyLibraryCollections), Total: len(cols)}
 				for _, c := range cols {
 					row.Items = append(row.Items, h.toLocalCollection(c))
@@ -679,13 +679,14 @@ func (h *handler) localCollections(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
 		return
 	}
-	cols, err := st.Collections(0)
+	vis := h.vis(r)
+	cols, err := st.Collections(0, vis)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
 	}
 	// Hand-built box sets sit in their own table but share the grid.
-	manual, err := st.ManualCollections()
+	manual, err := st.ManualCollections(vis)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
@@ -718,12 +719,12 @@ func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
 	var c *scrape.Collection
 	var items []scrape.Item
 	if editable {
-		c, err = st.ManualCollection(id)
+		c, err = st.ManualCollection(id, vis)
 		if err == nil && c != nil {
 			items, err = st.ManualCollectionItems(id)
 		}
 	} else {
-		c, err = st.Collection(id)
+		c, err = st.Collection(id, vis)
 		if err == nil && c != nil {
 			items, _, err = st.ListItems(scrape.Query{
 				Kind: scrape.KindMovie, CollectionID: id, Sort: scrape.SortYear, Limit: 200,
@@ -915,7 +916,8 @@ func (h *handler) localCollectionRemove(w http.ResponseWriter, r *http.Request) 
 // writeCollectionWithItems answers with the collection and its current members,
 // which is what the page renders after an edit.
 func (h *handler) writeCollectionWithItems(w http.ResponseWriter, r *http.Request, st LocalLibrary, id int64, status int) {
-	c, err := st.ManualCollection(id)
+	vis := h.vis(r)
+	c, err := st.ManualCollection(id, vis)
 	if err != nil {
 		writeCollectionErr(w, r, err)
 		return
@@ -929,7 +931,7 @@ func (h *handler) writeCollectionWithItems(w http.ResponseWriter, r *http.Reques
 		writeCollectionErr(w, r, err)
 		return
 	}
-	items = filterVisible(items, h.vis(r))
+	items = filterVisible(items, vis)
 	out := make([]localItem, 0, len(items))
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
@@ -1284,7 +1286,7 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	// nothing but that same movie. The stored fields stay intact, so the
 	// collection appears as soon as a second film is added.
 	if d.CollectionID > 0 {
-		if c, err := st.Collection(d.CollectionID); err != nil || c == nil {
+		if c, err := st.Collection(d.CollectionID, h.vis(r)); err != nil || c == nil {
 			d.CollectionID, d.CollectionName = 0, ""
 		}
 	}

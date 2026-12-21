@@ -38,7 +38,8 @@ const traktPresenceTimeout = 6 * time.Second
 // item maps to a Trakt movie/episode. It returns nil otherwise (leaving the
 // legacy scrobble or no realtime status in charge).
 func (d *Daemon) startTraktPresence(st *scrape.Store, it *scrape.Item) *traktPresence {
-	if st == nil || it == nil || !d.syncOwnsWrites(st) || !d.syncSettings(st).RealtimeStatus {
+	// Private items are never reported to Trakt.
+	if st == nil || it == nil || it.Private || !d.syncOwnsWrites(st) || !d.syncSettings(st).RealtimeStatus {
 		return nil
 	}
 	c := d.traktClient(st)

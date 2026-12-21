@@ -399,23 +399,24 @@ func (h *handler) agentNowPlayingSnapshot() agent.NowPlaying {
 }
 
 // agentNowPlayingPrivate reports whether a local now-playing snapshot must be
-// masked. Private items are masked whether or not the UI is unlocked; a local
-// session whose item cannot be resolved is masked while the private library is
-// locked, so a locked private session can never leak through.
+// masked. Private and adult items are masked whether or not the UI is
+// unlocked. A local session whose item cannot be resolved (malformed id, no
+// store, deleted row) is masked too: fail closed so an unresolvable session
+// can never leak a title or id to the agent.
 func (h *handler) agentNowPlayingPrivate(np *playback.NowPlaying) bool {
 	id, err := strconv.ParseInt(np.ItemID, 10, 64)
 	if err != nil {
-		return !h.b.PrivateUnlocked()
+		return true
 	}
 	st := h.b.LocalLibrary()
 	if st == nil {
-		return !h.b.PrivateUnlocked()
+		return true
 	}
 	it, err := st.GetItem(id)
 	if err != nil || it == nil {
-		return !h.b.PrivateUnlocked()
+		return true
 	}
-	return it.Private
+	return it.Private || it.Adult
 }
 
 func (h *handler) agentNowPlaying(w http.ResponseWriter, r *http.Request) {

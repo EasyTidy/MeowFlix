@@ -203,6 +203,71 @@ func TestItemFlagsAndSetters(t *testing.T) {
 	}
 }
 
+func TestSeriesFlagCascade(t *testing.T) {
+	st := newTestStore(t)
+	seriesID := mustInsert(t, st, Item{Key: "s:show", Kind: KindSeries, Title: "Show", SeriesKey: "s:show"})
+	ep1ID := mustInsert(t, st, Item{Key: "e:s:show:1:1", Kind: KindEpisode, Title: "E1", SeriesKey: "s:show", Season: 1, Episode: 1})
+	ep2ID := mustInsert(t, st, Item{Key: "e:s:show:1:2", Kind: KindEpisode, Title: "E2", SeriesKey: "s:show", Season: 1, Episode: 2})
+	epOtherID := mustInsert(t, st, Item{Key: "e:s:other:1:1", Kind: KindEpisode, Title: "Other E1", SeriesKey: "s:other", Season: 1, Episode: 1})
+	both := Visibility{IncludePrivate: true, IncludeAdult: true}
+
+	// Marking a series private must hide its episodes from search/listings too.
+	if err := st.SetPrivate([]int64{seriesID}, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id   int64
+		want bool
+	}{
+		{seriesID, true}, {ep1ID, true}, {ep2ID, true}, {epOtherID, false},
+	} {
+		private, adult, err := st.ItemFlags(tc.id)
+		if err != nil || private != tc.want || adult {
+			t.Fatalf("flags after SetPrivate(series) id=%d = %v/%v %v, want private=%v adult=false", tc.id, private, adult, err, tc.want)
+		}
+	}
+	if eps, total, err := st.ListItems(Query{Kind: KindEpisode}); err != nil || total != 1 || len(eps) != 1 || eps[0].ID != epOtherID {
+		t.Fatalf("default episode list after series private = %+v total=%d err=%v, want only the other show", eps, total, err)
+	}
+	if eps, total, err := st.ListItems(Query{Kind: KindEpisode, SeriesKey: "s:show"}); err != nil || total != 0 || len(eps) != 0 {
+		t.Fatalf("default episodes of private series = %+v total=%d err=%v, want none", eps, total, err)
+	}
+	if eps, total, err := st.ListItems(Query{Kind: KindEpisode, SeriesKey: "s:show", Visibility: both}); err != nil || total != 2 || len(eps) != 2 {
+		t.Fatalf("visible episodes of private series = %+v total=%d err=%v, want 2", eps, total, err)
+	}
+
+	// Clearing the series flag restores the episodes as well.
+	if err := st.SetPrivate([]int64{seriesID}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{seriesID, ep1ID, ep2ID} {
+		if private, _, err := st.ItemFlags(id); err != nil || private {
+			t.Fatalf("flags after clearing series private id=%d = private %v err=%v, want false", id, private, err)
+		}
+	}
+
+	// The same cascade applies to the adult flag.
+	if err := st.SetAdult([]int64{seriesID}, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{seriesID, ep1ID, ep2ID} {
+		if _, adult, err := st.ItemFlags(id); err != nil || !adult {
+			t.Fatalf("flags after SetAdult(series) id=%d = adult %v err=%v, want true", id, adult, err)
+		}
+	}
+	if eps, total, err := st.ListItems(Query{Kind: KindEpisode, SeriesKey: "s:show"}); err != nil || total != 0 || len(eps) != 0 {
+		t.Fatalf("default episodes of adult series = %+v total=%d err=%v, want none", eps, total, err)
+	}
+	if err := st.SetAdult([]int64{seriesID}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{seriesID, ep1ID, ep2ID} {
+		if _, adult, err := st.ItemFlags(id); err != nil || adult {
+			t.Fatalf("flags after clearing series adult id=%d = adult %v err=%v, want false", id, adult, err)
+		}
+	}
+}
+
 func TestUpsertPreservesFlags(t *testing.T) {
 	st := newTestStore(t)
 	id := mustInsert(t, st, Item{Key: "a", Kind: KindMovie, Title: "A"})

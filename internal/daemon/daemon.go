@@ -115,13 +115,17 @@ type Daemon struct {
 	restartCh chan struct{}
 	// currentServer is a runtime-only Emby server choice (side nav switch);
 	// 0 means the config file's server. It resets when the daemon restarts.
-	currentServer   atomic.Int64
-	local           atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
-	agentTraktCache *agentTraktCache             // 5-minute single-flight cache for agent reads
-	scrapeDBPath    string                       // database currently open in local
-	imageBase       atomic.Value                 // string: TMDB image base for the image proxy
-	libCfg          atomic.Value                 // config.LibraryConfig for the UI
-	scrapeCfg       atomic.Value                 // config.ScrapeConfig for the scraper UI
+	currentServer atomic.Int64
+	local         atomic.Pointer[scrape.Store] // local scraped library (nil when disabled)
+	// privateUnlocked is the in-memory private-library lock state. The stub in
+	// private.go reads it until the real state machine replaces it; tests set
+	// it directly.
+	privateUnlocked atomic.Bool
+	agentTraktCache *agentTraktCache // 5-minute single-flight cache for agent reads
+	scrapeDBPath    string           // database currently open in local
+	imageBase       atomic.Value     // string: TMDB image base for the image proxy
+	libCfg          atomic.Value     // config.LibraryConfig for the UI
+	scrapeCfg       atomic.Value     // config.ScrapeConfig for the scraper UI
 
 	localPlayMu   sync.Mutex
 	localPlaySess *localPlaySession
@@ -1176,11 +1180,15 @@ type localPlaySession struct {
 // episodes, and a plain play follows the latest playlist that contains the
 // item (or plays just the item).
 func (d *Daemon) localPlayQueue(st *scrape.Store, itemID int64, opts ui.LocalPlayOptions) ([]int64, int, error) {
+	vis := d.localVisibility()
+	if it, err := st.GetItem(itemID); err == nil && !itemVisible(it, vis) {
+		return nil, 0, i18n.Errorf(i18n.KeyLibraryNotFound)
+	}
 	if opts.PlaylistID > 0 {
-		return localPlaylistQueue(st, opts.PlaylistID, itemID)
+		return localPlaylistQueue(st, opts.PlaylistID, itemID, vis)
 	}
 	if opts.FromHere {
-		ids, err := localFromHereQueue(st, itemID)
+		ids, err := localFromHereQueue(st, itemID, vis)
 		return ids, 0, err
 	}
 	pid, err := st.LatestPlaylistContaining(itemID)
@@ -1188,14 +1196,14 @@ func (d *Daemon) localPlayQueue(st *scrape.Store, itemID int64, opts ui.LocalPla
 		return nil, 0, err
 	}
 	if pid > 0 {
-		if ids, start, qerr := localPlaylistQueue(st, pid, itemID); qerr == nil && start >= 0 {
+		if ids, start, qerr := localPlaylistQueue(st, pid, itemID, vis); qerr == nil && start >= 0 {
 			return ids, start, nil
 		}
 	}
 	return []int64{itemID}, 0, nil
 }
 
-func localPlaylistQueue(st *scrape.Store, playlistID, itemID int64) ([]int64, int, error) {
+func localPlaylistQueue(st *scrape.Store, playlistID, itemID int64, vis scrape.Visibility) ([]int64, int, error) {
 	p, err := st.Playlist(playlistID)
 	if err != nil {
 		return nil, 0, err
@@ -1207,6 +1215,7 @@ func localPlaylistQueue(st *scrape.Store, playlistID, itemID int64) ([]int64, in
 	if err != nil {
 		return nil, 0, err
 	}
+	items = filterVisibleItems(items, vis)
 	if len(items) == 0 {
 		return nil, 0, i18n.Errorf(i18n.KeyLibraryPlaylistEmpty)
 	}
@@ -1224,18 +1233,19 @@ func localPlaylistQueue(st *scrape.Store, playlistID, itemID int64) ([]int64, in
 	return ids, start, nil
 }
 
-func localFromHereQueue(st *scrape.Store, itemID int64) ([]int64, error) {
+func localFromHereQueue(st *scrape.Store, itemID int64, vis scrape.Visibility) ([]int64, error) {
 	it, err := st.GetItem(itemID)
 	if err != nil {
 		return nil, err
+	}
+	if !itemVisible(it, vis) {
+		return nil, i18n.Errorf(i18n.KeyLibraryNotFound)
 	}
 	switch it.Kind {
 	case scrape.KindEpisode:
 		eps, _, err := st.ListItems(scrape.Query{
 			Kind: scrape.KindEpisode, SeriesKey: it.SeriesKey, Sort: scrape.SortSeasonEp, Limit: 500,
-			// The UI has already authorized starting this item; the queue of
-			// its own episodes must include private/adult entries.
-			Visibility: scrape.Visibility{IncludePrivate: true, IncludeAdult: true},
+			Visibility: vis,
 		})
 		if err != nil {
 			return nil, err
@@ -1253,7 +1263,7 @@ func localFromHereQueue(st *scrape.Store, itemID int64) ([]int64, error) {
 	case scrape.KindSeries:
 		eps, _, err := st.ListItems(scrape.Query{
 			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500,
-			Visibility: scrape.Visibility{IncludePrivate: true, IncludeAdult: true},
+			Visibility: vis,
 		})
 		if err != nil {
 			return nil, err
@@ -1262,7 +1272,7 @@ func localFromHereQueue(st *scrape.Store, itemID int64) ([]int64, error) {
 			return nil, i18n.Errorf(i18n.KeyLibrarySeriesNoEpisodes)
 		}
 		start := 0
-		if ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
+		if ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok && itemVisible(&ep, vis) {
 			for i := range eps {
 				if eps[i].ID == ep.ID {
 					start = i
@@ -1282,17 +1292,21 @@ func localFromHereQueue(st *scrape.Store, itemID int64) ([]int64, error) {
 
 // resolveLocalPlayTarget turns a library row into the concrete item/file to
 // play: a series resolves to its resume episode (or first episode), while a
-// movie or episode plays itself.
-func resolveLocalPlayTarget(st *scrape.Store, itemID int64) (target *scrape.Item, title string, err error) {
+// movie or episode plays itself. Hidden private/adult items are skipped
+// according to vis.
+func resolveLocalPlayTarget(st *scrape.Store, itemID int64, vis scrape.Visibility) (target *scrape.Item, title string, err error) {
 	it, err := st.GetItem(itemID)
 	if err != nil {
 		return nil, "", err
+	}
+	if !itemVisible(it, vis) {
+		return nil, "", i18n.Errorf(i18n.KeyLibraryNotFound)
 	}
 	target, title = it, it.Title
 	if it.Kind == scrape.KindSeries {
 		eps, _, err := st.ListItems(scrape.Query{
 			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 5000,
-			Visibility: scrape.Visibility{IncludePrivate: true, IncludeAdult: true},
+			Visibility: vis,
 		})
 		if err != nil {
 			return nil, "", err
@@ -1301,7 +1315,7 @@ func resolveLocalPlayTarget(st *scrape.Store, itemID int64) (target *scrape.Item
 			return nil, "", i18n.Errorf(i18n.KeyLibrarySeriesNoEpisodes)
 		}
 		target = &eps[0]
-		if ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
+		if ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok && itemVisible(&ep, vis) {
 			target = &ep
 		}
 		if target.Title != "" {
@@ -1497,19 +1511,22 @@ func (d *Daemon) LocalWatched(itemID int64, watched bool) error {
 		err = st.SetItemWatched(itemID, watched)
 	}
 	if err == nil {
-		if !watched {
-			// Unwatching must not leave an old rewatch position queued to push
-			// back to Trakt later.
-			d.clearPendingProgressForItem(st, it)
-		}
-		if d.syncOwnsWrites(st) {
-			d.enqueueWatchedChange(st, it, watched, time.Now().Unix())
-			if watched {
-				d.detectBackfillOnWatched(st, itemID)
+		// Private items stay local-only: never push watched state to Trakt.
+		if !it.Private {
+			if !watched {
+				// Unwatching must not leave an old rewatch position queued to push
+				// back to Trakt later.
+				d.clearPendingProgressForItem(st, it)
 			}
-			d.requestTraktSync()
-		} else {
-			d.traktPushWatched(st, it, watched)
+			if d.syncOwnsWrites(st) {
+				d.enqueueWatchedChange(st, it, watched, time.Now().Unix())
+				if watched {
+					d.detectBackfillOnWatched(st, itemID)
+				}
+				d.requestTraktSync()
+			} else {
+				d.traktPushWatched(st, it, watched)
+			}
 		}
 		if it.Kind == scrape.KindSeries {
 			d.publishLibrary() // all episodes changed
@@ -1536,7 +1553,8 @@ func (d *Daemon) LocalClearProgress(itemID int64) error {
 	if err := st.ClearProgress(itemID); err != nil {
 		return err
 	}
-	if d.syncOwnsWrites(st) {
+	// Private items stay local-only: never clear progress on Trakt.
+	if !it.Private && d.syncOwnsWrites(st) {
 		now := time.Now().Unix()
 		if _, ok := d.enqueueTraktChange(st, it, "progress", "clear", 0, now); ok {
 			d.requestTraktSync()

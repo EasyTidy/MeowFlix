@@ -36,8 +36,12 @@ func (fixtureLib) Genres(int64) ([]string, error)                     { return n
 func (fixtureLib) GenreCounts(int64, ...scrape.Visibility) ([]scrape.GenreCount, error) {
 	return nil, nil
 }
-func (fixtureLib) Collections(int64) ([]scrape.Collection, error) { return nil, nil }
-func (fixtureLib) Collection(int64) (*scrape.Collection, error)   { return nil, nil }
+func (fixtureLib) Collections(int64, ...scrape.Visibility) ([]scrape.Collection, error) {
+	return nil, nil
+}
+func (fixtureLib) Collection(int64, ...scrape.Visibility) (*scrape.Collection, error) {
+	return nil, nil
+}
 func (fixtureLib) Continue(int64, int, ...scrape.Visibility) ([]scrape.ContinueItem, error) {
 	return nil, nil
 }

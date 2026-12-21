@@ -98,7 +98,7 @@ func newBuiltinSessionID() string {
 // prepareLocalItem resolves the concrete file, resume position, audio track
 // and skip markers for one queue item.
 func (d *Daemon) prepareLocalItem(st *scrape.Store, itemID int64, first bool, opts ui.LocalPlayOptions) (*localItemPrep, error) {
-	target, title, err := resolveLocalPlayTarget(st, itemID)
+	target, title, err := resolveLocalPlayTarget(st, itemID, d.localVisibility())
 	if err != nil {
 		return nil, err
 	}

@@ -25,8 +25,25 @@ func (s *Store) setItemFlag(ids []int64, column string, value bool) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, id := range ids {
+		var kind, key string
+		err := tx.QueryRow(`SELECT kind, key FROM items WHERE id = ?`, id).Scan(&kind, &key)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`UPDATE items SET `+column+` = ? WHERE id = ?`, boolInt(value), id); err != nil {
 			return err
+		}
+		// Flagging a series flags all of its episodes too, so a private or
+		// adult show cannot leak through episode listings, search, playback
+		// queues or the agent. Clearing the flag clears the episodes too.
+		if kind == string(KindSeries) {
+			if _, err := tx.Exec(`UPDATE items SET `+column+` = ? WHERE kind = 'episode' AND series_key = ?`,
+				boolInt(value), key); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()

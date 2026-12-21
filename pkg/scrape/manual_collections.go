@@ -103,23 +103,44 @@ func (s *Store) RemoveFromCollection(id, itemID int64) error {
 	return err
 }
 
-// ManualCollections lists every manual collection with its artwork taken from
-// the first item added and its year span from the members.
-func (s *Store) ManualCollections() ([]Collection, error) {
-	rows, err := s.db.Query(`
+// manualItemCond is the SQL suffix that applies the visibility rules to items
+// joined with the alias i.
+func manualItemCond(vis []Visibility) string {
+	conds := applyVisibility(nil, vis, "i.")
+	if len(conds) == 0 {
+		return ""
+	}
+	return " AND " + strings.Join(conds, " AND ")
+}
+
+const manualCollectionColumns = `
 SELECT c.id, c.name,
        COALESCE((SELECT i.poster FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id
-                 WHERE ci.collection_id = c.id ORDER BY ci.added_at LIMIT 1), ''),
+                 WHERE ci.collection_id = c.id%[1]s ORDER BY ci.added_at LIMIT 1), ''),
        COALESCE((SELECT i.backdrop FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id
-                 WHERE ci.collection_id = c.id ORDER BY ci.added_at LIMIT 1), ''),
+                 WHERE ci.collection_id = c.id%[1]s ORDER BY ci.added_at LIMIT 1), ''),
        (SELECT COUNT(*) FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id
-        WHERE ci.collection_id = c.id),
+        WHERE ci.collection_id = c.id%[1]s),
        COALESCE((SELECT MIN(i.year) FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id
-                 WHERE ci.collection_id = c.id), 0),
+                 WHERE ci.collection_id = c.id%[1]s), 0),
        COALESCE((SELECT MAX(i.year) FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id
-                 WHERE ci.collection_id = c.id), 0)
-FROM manual_collections c
-ORDER BY c.name COLLATE NOCASE`)
+                 WHERE ci.collection_id = c.id%[1]s), 0)
+FROM manual_collections c`
+
+// manualCollectionVisible limits a manual collection to one that has either no
+// resolvable members (a new/empty box) or at least one visible member. A box
+// holding only hidden items stays hidden as a whole.
+var manualCollectionVisible = `(NOT EXISTS (SELECT 1 FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id WHERE ci.collection_id = c.id)
+ OR EXISTS (SELECT 1 FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id WHERE ci.collection_id = c.id%[1]s))`
+
+// ManualCollections lists every manual collection with its artwork taken from
+// the first visible item added and its year span/count from the visible
+// members. Collections whose only members are hidden by vis are omitted.
+func (s *Store) ManualCollections(vis ...Visibility) ([]Collection, error) {
+	cond := manualItemCond(vis)
+	q := fmt.Sprintf(manualCollectionColumns, cond) +
+		fmt.Sprintf("\nWHERE "+manualCollectionVisible+"\nORDER BY c.name COLLATE NOCASE", cond)
+	rows, err := s.db.Query(q)
 	if err != nil {
 		return nil, err
 	}
@@ -135,25 +156,17 @@ ORDER BY c.name COLLATE NOCASE`)
 	return out, rows.Err()
 }
 
-// ManualCollection reads one manual collection, nil when it does not exist.
-func (s *Store) ManualCollection(id int64) (*Collection, error) {
+// ManualCollection reads one manual collection, nil when it does not exist or
+// when all of its members are hidden by vis.
+func (s *Store) ManualCollection(id int64, vis ...Visibility) (*Collection, error) {
 	raw, err := manualID(id)
 	if err != nil {
 		return nil, err
 	}
-	row := s.db.QueryRow(`
-SELECT c.id, c.name,
-       COALESCE((SELECT i.poster FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id
-                 WHERE ci.collection_id = c.id ORDER BY ci.added_at LIMIT 1), ''),
-       COALESCE((SELECT i.backdrop FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id
-                 WHERE ci.collection_id = c.id ORDER BY ci.added_at LIMIT 1), ''),
-       (SELECT COUNT(*) FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id
-        WHERE ci.collection_id = c.id),
-       COALESCE((SELECT MIN(i.year) FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id
-                 WHERE ci.collection_id = c.id), 0),
-       COALESCE((SELECT MAX(i.year) FROM manual_collection_items ci JOIN items i ON i.id = ci.item_id
-                 WHERE ci.collection_id = c.id), 0)
-FROM manual_collections c WHERE c.id = ?`, raw)
+	cond := manualItemCond(vis)
+	q := fmt.Sprintf(manualCollectionColumns, cond) +
+		fmt.Sprintf("\nWHERE c.id = ? AND "+manualCollectionVisible, cond)
+	row := s.db.QueryRow(q, raw)
 	c, err := scanManualCollection(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
