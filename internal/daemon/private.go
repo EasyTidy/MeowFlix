@@ -43,13 +43,19 @@ func (d *Daemon) ensurePrivateManager() (*private.Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	pc := config.Default().Private
-	if cfg := d.config(); cfg != nil {
-		pc = cfg.Private
-	}
+	pc := d.privateConfig()
 	m.SetConfig(pc.Enabled, pc.AutoLockMinutes)
 	d.privateMgr = m
 	return m, nil
+}
+
+// privateConfig returns the applied private config section, or the safe
+// defaults before the first config was loaded.
+func (d *Daemon) privateConfig() config.PrivateConfig {
+	if cfg := d.config(); cfg != nil {
+		return cfg.Private
+	}
+	return config.Default().Private
 }
 
 // loadedPrivateManager returns the manager without creating it, so hot paths
@@ -104,13 +110,15 @@ func filterVisibleItems(items []scrape.Item, vis scrape.Visibility) []scrape.Ite
 
 // PrivateStatus implements ui.Backend. A damaged credential file reports a
 // locked, password-only status instead of pretending the library is unlocked.
+// Windows Hello availability is only queried when the private library is
+// enabled (Available itself is cached and never blocks on the probe).
 func (d *Daemon) PrivateStatus() ui.PrivateStatus {
-	hello := winhello.AvailableFunc()
 	m, err := d.ensurePrivateManager()
 	if err != nil {
-		pc := config.Default().Private
-		if cfg := d.config(); cfg != nil {
-			pc = cfg.Private
+		pc := d.privateConfig()
+		hello := false
+		if pc.Enabled {
+			hello = winhello.AvailableFunc()
 		}
 		return ui.PrivateStatus{
 			Enabled:         pc.Enabled,
@@ -119,7 +127,10 @@ func (d *Daemon) PrivateStatus() ui.PrivateStatus {
 			AutoLockMinutes: pc.AutoLockMinutes,
 		}
 	}
-	st := m.Status(hello)
+	st := m.Status(false)
+	if st.Enabled {
+		st.HelloAvailable = winhello.AvailableFunc()
+	}
 	return ui.PrivateStatus{
 		Enabled:         st.Enabled,
 		Locked:          st.Locked,

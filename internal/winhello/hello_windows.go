@@ -3,9 +3,11 @@
 package winhello
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,12 +25,14 @@ const (
 
 	availTimeout  = 15 * time.Second
 	verifyTimeout = 2 * time.Minute
-	// availCacheTTL avoids spawning PowerShell for every status poll.
-	availCacheTTL = 30 * time.Second
 
 	// verifyMessage is shown inside the Windows Hello prompt.
 	verifyMessage = "验证以解锁 MeowFlix 私密媒体库"
 )
+
+// verifyMu serializes Verify so two requests cannot open two system prompts
+// at once.
+var verifyMu sync.Mutex
 
 // psPreamble loads the WinRT projection in Windows PowerShell 5.1 and defines
 // a small Await-Result helper: WinRT async operations are IAsyncOperation<T>,
@@ -66,51 +70,49 @@ $r = Await-Result $op ([Windows.Security.Credentials.UI.UserConsentVerificationR
 `, b64)
 }
 
-var availCache struct {
-	mu    sync.Mutex
-	valid bool
-	at    time.Time
-	ok    bool
-}
-
-// Available reports whether Windows Hello (UserConsentVerifier) can verify
-// this user right now. The result is cached briefly because it costs a helper
-// process spawn.
-func Available() bool {
-	availCache.mu.Lock()
-	defer availCache.mu.Unlock()
-	if availCache.valid && time.Since(availCache.at) < availCacheTTL {
-		return availCache.ok
-	}
-	ok := checkAvailable()
-	availCache.valid = true
-	availCache.at = time.Now()
-	availCache.ok = ok
-	return ok
-}
-
+// checkAvailable performs the real capability probe. Available only calls it
+// from a background goroutine, never from the HTTP request path.
 func checkAvailable() bool {
 	out, err := runPowerShell(psAvailabilityScript, availTimeout)
 	if err != nil {
+		slog.Warn("windows hello availability check failed", "err", err)
 		return false
 	}
 	n, ok := parseEnum(out)
-	return ok && n == 0 // UserConsentVerifierAvailability.Available
+	if !ok {
+		slog.Warn("windows hello availability check: unexpected result", "out", truncateOutput(strings.TrimSpace(out), 256))
+		return false
+	}
+	return n == 0 // UserConsentVerifierAvailability.Available
 }
 
 // Verify shows the Windows Hello prompt and reports whether the user proved
-// their identity. It returns nil only on Verified; all other outcomes are
-// sentinel errors so callers fall back to the password.
+// their identity. It returns nil only on Verified; all other outcomes are one
+// of the fixed sentinel errors so callers fall back to the password. Bridge
+// details (including PowerShell stderr) are logged server-side and never
+// returned to the caller.
 func Verify() error {
+	verifyMu.Lock()
+	defer verifyMu.Unlock()
 	out, err := runPowerShell(verifyScript(verifyMessage), verifyTimeout)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrFailed, err)
+		slog.Error("windows hello verification failed", "err", err)
+		return ErrFailed
 	}
 	n, ok := parseEnum(out)
 	if !ok {
-		return fmt.Errorf("%w: unexpected verification result %q", ErrFailed, strings.TrimSpace(out))
+		slog.Error("windows hello verification failed", "reason", "unexpected result",
+			"out", truncateOutput(strings.TrimSpace(out), 256))
+		return helperResult(n, ok)
 	}
-	return verificationError(n)
+	if verr := helperResult(n, ok); verr != nil {
+		if verr != ErrCanceled {
+			slog.Warn("windows hello verification did not succeed", "result", n, "err", verr)
+		}
+		return verr
+	}
+	markHelloVerified()
+	return nil
 }
 
 func runPowerShell(script string, timeout time.Duration) (string, error) {
@@ -124,10 +126,15 @@ func runPowerShell(script string, timeout time.Duration) (string, error) {
 		"-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
 		"-EncodedCommand", encodeCommand(script))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("powershell timed out: %w", ctx.Err())
+		}
+		if detail := truncateOutput(strings.TrimSpace(stderr.String()), 1024); detail != "" {
+			return "", fmt.Errorf("powershell: %w: %s", err, detail)
 		}
 		return "", fmt.Errorf("powershell: %w", err)
 	}
@@ -158,4 +165,12 @@ func encodeCommand(script string) string {
 		buf[i*2+1] = byte(c >> 8)
 	}
 	return base64.StdEncoding.EncodeToString(buf)
+}
+
+// truncateOutput bounds helper diagnostics written to the server log.
+func truncateOutput(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
 }

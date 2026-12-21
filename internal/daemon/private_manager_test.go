@@ -170,3 +170,36 @@ func TestDaemonPrivateConfigAppliesLive(t *testing.T) {
 		t.Fatal("private config changes must apply live, not restart the cast session")
 	}
 }
+
+func TestPrivateStatusSkipsHelloProbeWhenDisabled(t *testing.T) {
+	oldAvail := winhello.AvailableFunc
+	t.Cleanup(func() { winhello.AvailableFunc = oldAvail })
+	calls := 0
+	winhello.AvailableFunc = func() bool {
+		calls++
+		return true
+	}
+
+	configPath := filepath.Join(t.TempDir(), "meowflix.yaml")
+	d := New(Options{ConfigPath: configPath})
+	d.configurePrivate(config.PrivateConfig{Enabled: false, AutoLockMinutes: 10, HideWhenLocked: true})
+
+	st := d.PrivateStatus()
+	if calls != 0 || st.HelloAvailable {
+		t.Fatalf("disabled private probed hello: calls=%d status=%+v", calls, st)
+	}
+	// Repeated status polls while disabled still never probe.
+	for i := 0; i < 3; i++ {
+		_ = d.PrivateStatus()
+	}
+	if calls != 0 {
+		t.Fatalf("disabled private status probed hello %d times", calls)
+	}
+
+	// Once enabled, status reports the platform capability.
+	d.configurePrivate(config.PrivateConfig{Enabled: true, AutoLockMinutes: 10, HideWhenLocked: true})
+	st = d.PrivateStatus()
+	if calls != 1 || !st.HelloAvailable {
+		t.Fatalf("enabled private status: calls=%d status=%+v", calls, st)
+	}
+}

@@ -184,15 +184,22 @@ func TestPrivateUnlockErrors(t *testing.T) {
 	}
 
 	// Hello verification failing with unavailable -> 409 hello_unavailable.
+	// Hello must be enabled on the backend so the request reaches Verify.
 	b.privateFails = 0
-	hookVerify(t, func() error { return winhello.ErrUnavailable })
+	b.privateHello = true
+	unavailCalls := hookVerify(t, func() error { return winhello.ErrUnavailable })
 	code, body = do(t, "POST", s.URL()+"api/private/unlock", `{"method":"hello"}`, jsonHdr)
 	if code != http.StatusConflict || !strings.Contains(body, `"code":"hello_unavailable"`) {
 		t.Fatalf("hello unavailable: %d %s, want 409 hello_unavailable", code, body)
 	}
+	if *unavailCalls != 1 {
+		t.Fatalf("hello unavailable Verify calls = %d, want 1", *unavailCalls)
+	}
+	if b.PrivateUnlocked() {
+		t.Fatal("unavailable hello must not unlock")
+	}
 	// Canceled prompt is not an unlock (401 unlock_failed), and the backend is not called.
 	calls := hookVerify(t, func() error { return winhello.ErrCanceled })
-	b.privateHello = true
 	code, body = do(t, "POST", s.URL()+"api/private/unlock", `{"method":"hello"}`, jsonHdr)
 	if code != http.StatusUnauthorized || !strings.Contains(body, `"code":"unlock_failed"`) {
 		t.Fatalf("hello canceled: %d %s, want 401 unlock_failed", code, body)

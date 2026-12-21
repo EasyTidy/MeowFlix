@@ -13,6 +13,8 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 var (
@@ -46,6 +48,80 @@ var (
 	// replace it so status calls never spawn a platform helper.
 	AvailableFunc = Available
 )
+
+var (
+	// checkAvailableFunc performs the platform capability probe. Tests replace
+	// it to control probe timing without starting a helper process.
+	checkAvailableFunc = checkAvailable
+	// availabilityTTL is how long a probe result is served before a background
+	// refresh is started.
+	availabilityTTL = 30 * time.Second
+)
+
+var availCache struct {
+	mu         sync.Mutex
+	hasValue   bool
+	ok         bool
+	at         time.Time
+	refreshing bool
+}
+
+// Available reports whether Windows Hello can verify this user right now. It
+// never blocks on the platform probe: it returns the cached result (false
+// until the first probe completes) and, when the cache is missing or stale,
+// starts a single background probe that refreshes the cache.
+func Available() bool {
+	availCache.mu.Lock()
+	defer availCache.mu.Unlock()
+	if !availCache.refreshing && (!availCache.hasValue || time.Since(availCache.at) >= availabilityTTL) {
+		availCache.refreshing = true
+		go refreshAvailability()
+	}
+	return availCache.ok
+}
+
+// refreshAvailability runs one probe and stores its result.
+func refreshAvailability() {
+	markAvailability(probeAvailability())
+}
+
+func probeAvailability() (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	return checkAvailableFunc()
+}
+
+func markAvailability(ok bool) {
+	availCache.mu.Lock()
+	availCache.hasValue = true
+	availCache.ok = ok
+	availCache.at = time.Now()
+	availCache.refreshing = false
+	availCache.mu.Unlock()
+}
+
+// markHelloVerified refreshes the cached availability after a successful
+// Windows Hello prompt so a stale "unavailable" does not linger.
+func markHelloVerified() {
+	availCache.mu.Lock()
+	availCache.hasValue = true
+	availCache.ok = true
+	availCache.at = time.Now()
+	availCache.mu.Unlock()
+}
+
+// helperResult maps the bridge's parsed result to Verify's public error. Only
+// the fixed sentinel errors are ever returned to callers; bridge details stay
+// in the server log.
+func helperResult(n int, parsed bool) error {
+	if !parsed {
+		return ErrFailed
+	}
+	return verificationError(n)
+}
 
 // verificationError maps a UserConsentVerificationResult value to a sentinel
 // error; 0 (Verified) is nil.
