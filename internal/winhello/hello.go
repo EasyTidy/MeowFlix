@@ -64,6 +64,9 @@ var availCache struct {
 	ok         bool
 	at         time.Time
 	refreshing bool
+	// generation is bumped by markHelloVerified so a probe that started before
+	// the successful verification cannot overwrite its result with stale data.
+	generation uint64
 }
 
 // Available reports whether Windows Hello can verify this user right now. It
@@ -75,14 +78,16 @@ func Available() bool {
 	defer availCache.mu.Unlock()
 	if !availCache.refreshing && (!availCache.hasValue || time.Since(availCache.at) >= availabilityTTL) {
 		availCache.refreshing = true
-		go refreshAvailability()
+		gen := availCache.generation
+		go refreshAvailability(gen)
 	}
 	return availCache.ok
 }
 
-// refreshAvailability runs one probe and stores its result.
-func refreshAvailability() {
-	markAvailability(probeAvailability())
+// refreshAvailability runs one probe and stores its result unless a verified
+// result superseded this probe while it was in flight.
+func refreshAvailability(gen uint64) {
+	markAvailability(gen, probeAvailability())
 }
 
 func probeAvailability() (ok bool) {
@@ -94,23 +99,29 @@ func probeAvailability() (ok bool) {
 	return checkAvailableFunc()
 }
 
-func markAvailability(ok bool) {
+func markAvailability(gen uint64, ok bool) {
 	availCache.mu.Lock()
+	defer availCache.mu.Unlock()
+	if gen != availCache.generation {
+		return
+	}
 	availCache.hasValue = true
 	availCache.ok = ok
 	availCache.at = time.Now()
 	availCache.refreshing = false
-	availCache.mu.Unlock()
 }
 
 // markHelloVerified refreshes the cached availability after a successful
-// Windows Hello prompt so a stale "unavailable" does not linger.
+// Windows Hello prompt so a stale "unavailable" does not linger. It also
+// invalidates any probe already in flight.
 func markHelloVerified() {
 	availCache.mu.Lock()
+	defer availCache.mu.Unlock()
 	availCache.hasValue = true
 	availCache.ok = true
 	availCache.at = time.Now()
-	availCache.mu.Unlock()
+	availCache.generation++
+	availCache.refreshing = false
 }
 
 // helperResult maps the bridge's parsed result to Verify's public error. Only

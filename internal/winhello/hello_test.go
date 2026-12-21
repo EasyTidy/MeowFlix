@@ -139,6 +139,7 @@ func resetAvailabilityCache() {
 	availCache.ok = false
 	availCache.at = time.Time{}
 	availCache.refreshing = false
+	availCache.generation = 0
 	availCache.mu.Unlock()
 }
 
@@ -258,5 +259,36 @@ func TestMarkHelloVerifiedRefreshesCache(t *testing.T) {
 	}
 	if probes.Load() != 0 {
 		t.Fatalf("fresh cache must not start a probe, got %d", probes.Load())
+	}
+}
+
+func TestVerifiedHelloIgnoresInFlightProbeResult(t *testing.T) {
+	origProbe := checkAvailableFunc
+	t.Cleanup(func() {
+		checkAvailableFunc = origProbe
+		resetAvailabilityCache()
+	})
+	resetAvailabilityCache()
+
+	// Simulate a probe that started before a successful verification.
+	availCache.mu.Lock()
+	availCache.refreshing = true
+	startedGen := availCache.generation
+	availCache.mu.Unlock()
+
+	markHelloVerified()
+	markAvailability(startedGen, false)
+	if !Available() {
+		t.Fatal("stale in-flight probe overwrote the verified availability")
+	}
+
+	// A probe started after the verification still updates the cache normally.
+	availCache.mu.Lock()
+	availCache.refreshing = true
+	nextGen := availCache.generation
+	availCache.mu.Unlock()
+	markAvailability(nextGen, false)
+	if Available() {
+		t.Fatal("a probe started after verification should still be applied")
 	}
 }

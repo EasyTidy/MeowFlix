@@ -161,14 +161,17 @@ func (h *handler) publishPrivate(locked bool) {
 
 // writeHelloErr maps a Windows Hello verification failure. An unavailable
 // prompt is 409 hello_unavailable (the UI hides the button); a canceled or
-// failed prompt counts as a failed unlock attempt (401 unlock_failed) and the
-// password stays available.
+// failed prompt gets its own code so the UI shows Hello-specific copy instead
+// of "wrong password" (the password stays available).
 func (h *handler) writeHelloErr(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, winhello.ErrUnavailable) {
+	switch {
+	case errors.Is(err, winhello.ErrUnavailable):
 		writeErrCode(w, r, http.StatusConflict, "hello_unavailable", err)
-		return
+	case errors.Is(err, winhello.ErrCanceled):
+		writeErrCode(w, r, http.StatusUnauthorized, "hello_canceled", err)
+	default:
+		writeErrCode(w, r, http.StatusUnauthorized, "hello_failed", err)
 	}
-	writeErrCode(w, r, http.StatusUnauthorized, "unlock_failed", err)
 }
 
 // writePrivateErr maps the private.Manager sentinel errors to the API codes

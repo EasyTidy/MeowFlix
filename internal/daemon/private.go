@@ -28,7 +28,19 @@ func (d *Daemon) configurePrivate(pc config.PrivateConfig) {
 		}
 		return
 	}
+	wasUnlocked := m.Unlocked()
 	m.SetConfig(pc.Enabled, pc.AutoLockMinutes)
+	// Disabling the library locks it without going through the HTTP lock
+	// route; broadcast the transition so open shells drop their cached lists
+	// immediately instead of waiting for the next auto-lock poll.
+	if wasUnlocked && !m.Unlocked() {
+		d.publishPrivateLocked()
+	}
+	if pc.Enabled {
+		// Warm the Windows Hello capability probe so the first status request
+		// after enabling can report it instead of racing a background probe.
+		winhello.AvailableFunc()
+	}
 }
 
 // ensurePrivateManager returns the lock state machine, creating it on first
@@ -228,12 +240,16 @@ func (d *Daemon) sourcePathPrivate(sourceID int64, path string) (bool, error) {
 	return false, rows.Err()
 }
 
-// localVisibility is the visibility used when the local UI starts a new
-// playback queue. Private items join a new queue only while the private
-// library is unlocked; adult items are part of the local library UI.
-func (d *Daemon) localVisibility() scrape.Visibility {
+// uiVisibility mirrors the local UI's query visibility (ui.handler.vis):
+// private items are visible only while the private library is unlocked;
+// adult items belong to the local library UI and are always visible there.
+func (d *Daemon) uiVisibility() scrape.Visibility {
 	return scrape.Visibility{IncludePrivate: d.PrivateUnlocked(), IncludeAdult: true}
 }
+
+// localVisibility is the visibility used when the local UI starts a new
+// playback queue. It shares uiVisibility so counts, genres and queues agree.
+func (d *Daemon) localVisibility() scrape.Visibility { return d.uiVisibility() }
 
 // hiddenFromTrakt reports whether the item must stay out of Trakt sync. A nil
 // item is treated as hidden so guards stay safe for missing rows.

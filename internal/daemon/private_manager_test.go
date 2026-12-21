@@ -196,10 +196,15 @@ func TestPrivateStatusSkipsHelloProbeWhenDisabled(t *testing.T) {
 		t.Fatalf("disabled private status probed hello %d times", calls)
 	}
 
-	// Once enabled, status reports the platform capability.
+	// Once enabled, configurePrivate pre-warms the capability probe so the first
+	// status read reports the cached result instead of waiting on a background
+	// probe.
 	d.configurePrivate(config.PrivateConfig{Enabled: true, AutoLockMinutes: 10, HideWhenLocked: true})
+	if calls != 1 {
+		t.Fatalf("enabling private did not pre-warm hello probe: calls=%d", calls)
+	}
 	st = d.PrivateStatus()
-	if calls != 1 || !st.HelloAvailable {
+	if calls != 2 || !st.HelloAvailable {
 		t.Fatalf("enabled private status: calls=%d status=%+v", calls, st)
 	}
 }

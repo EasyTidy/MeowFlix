@@ -253,6 +253,40 @@ func TestLockTriggers(t *testing.T) {
 	})
 }
 
+func TestDisablingPrivatePublishesLockEvent(t *testing.T) {
+	d := New(Options{ConfigPath: filepath.Join(t.TempDir(), "meowflix.yaml")})
+	d.configurePrivate(enabledPrivateConfig(10))
+	if err := d.PrivateSetPassword("", "secret1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PrivateUnlock("password", "secret1"); err != nil {
+		t.Fatal(err)
+	}
+	events, _, cancel := d.events.Subscribe()
+	defer cancel()
+
+	disabled := enabledPrivateConfig(10)
+	disabled.Enabled = false
+	d.configurePrivate(disabled)
+	select {
+	case ev := <-events:
+		pe, ok := ev.Data.(ui.PrivateEvent)
+		if ev.Name != ui.EventPrivate || !ok || !pe.Locked {
+			t.Fatalf("disabling private event = %s %#v, want locked private event", ev.Name, ev.Data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("disabling private did not publish a lock event")
+	}
+
+	// Re-applying the disabled config while already locked stays quiet.
+	d.configurePrivate(disabled)
+	select {
+	case ev := <-events:
+		t.Fatalf("unexpected event while already locked: %+v", ev)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
 func TestSourceStreamTokenRejectsLockedPrivate(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "public.mkv"), []byte("PUBLIC-DATA"), 0o600); err != nil {

@@ -199,14 +199,24 @@ func TestPrivateUnlockErrors(t *testing.T) {
 	if b.PrivateUnlocked() {
 		t.Fatal("unavailable hello must not unlock")
 	}
-	// Canceled prompt is not an unlock (401 unlock_failed), and the backend is not called.
+	// Canceled prompt is not an unlock; it carries its own code so the UI does
+	// not show "wrong password", and the backend is not called.
 	calls := hookVerify(t, func() error { return winhello.ErrCanceled })
 	code, body = do(t, "POST", s.URL()+"api/private/unlock", `{"method":"hello"}`, jsonHdr)
-	if code != http.StatusUnauthorized || !strings.Contains(body, `"code":"unlock_failed"`) {
-		t.Fatalf("hello canceled: %d %s, want 401 unlock_failed", code, body)
+	if code != http.StatusUnauthorized || !strings.Contains(body, `"code":"hello_canceled"`) {
+		t.Fatalf("hello canceled: %d %s, want 401 hello_canceled", code, body)
 	}
 	if *calls != 1 || b.PrivateUnlocked() {
 		t.Fatalf("canceled hello: calls=%d unlocked=%v", *calls, b.PrivateUnlocked())
+	}
+	// Other prompt failures use hello_failed too, never unlock_failed.
+	failedCalls := hookVerify(t, func() error { return winhello.ErrFailed })
+	code, body = do(t, "POST", s.URL()+"api/private/unlock", `{"method":"hello"}`, jsonHdr)
+	if code != http.StatusUnauthorized || !strings.Contains(body, `"code":"hello_failed"`) {
+		t.Fatalf("hello failed: %d %s, want 401 hello_failed", code, body)
+	}
+	if *failedCalls != 1 || b.PrivateUnlocked() {
+		t.Fatalf("failed hello: calls=%d unlocked=%v", *failedCalls, b.PrivateUnlocked())
 	}
 	// Hello disabled on the backend -> 409 hello_unavailable without prompting.
 	noPrompt := hookVerify(t, func() error { return nil })
