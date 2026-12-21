@@ -13,8 +13,10 @@ import 'i18n/i18n.dart';
 import 'models/agent_skill.dart';
 import 'models/config_doc.dart';
 import 'models/emby_server.dart';
+import 'models/api_error.dart';
 import 'models/media.dart';
 import 'models/media_source.dart';
+import 'models/private.dart';
 import 'models/scrape.dart';
 import 'models/trakt.dart';
 import 'models/status.dart';
@@ -249,6 +251,13 @@ class EventStreamController {
       await _sub?.cancel();
       if (_disposed || generation != _generation) return;
       _client = client;
+      // Learn the lock state as soon as the session is live; later changes
+      // arrive as `private` events.
+      try {
+        _ref.read(privateStatusProvider.notifier).refresh();
+      } on Object {
+        // A shell without the override (tests) still renders fine.
+      }
       _sub = client.connect().listen(
         _dispatch,
         onError: (_) => _scheduleReconnect(),
@@ -328,6 +337,14 @@ class EventStreamController {
         // The daemon is about to resend the snapshot; its library event
         // carries the authoritative revision, so only cached config is stale.
         _ref.invalidate(configProvider);
+      case 'private':
+        // Lock-state change: update the flag immediately so open pages leave
+        // private content, then refresh the full status (hello availability
+        // and auto-lock value can change alongside).
+        final locked = ev.data['locked'] as bool? ?? true;
+        final notifier = _ref.read(privateStatusProvider.notifier);
+        notifier.applyLocked(locked);
+        notifier.refresh();
     }
   }
 
@@ -360,6 +377,58 @@ class NowPlayingNotifier extends Notifier<NowPlaying?> {
   NowPlaying? build() => null;
 
   void apply(NowPlaying? value) => state = value;
+}
+
+/// The private-library lock state. Null until the first status read (or the
+/// first `private` event) arrives; pages treat null as "unknown", while the
+/// daemon itself never serves private content before it is unlocked.
+final privateStatusProvider =
+    NotifierProvider<PrivateStatusNotifier, PrivateStatus?>(
+      PrivateStatusNotifier.new,
+      dependencies: [apiClientProvider, sessionProvider],
+    );
+
+class PrivateStatusNotifier extends Notifier<PrivateStatus?> {
+  @override
+  PrivateStatus? build() => null;
+
+  /// Reads the lock state from the daemon. Failures leave the last known state
+  /// (the settings page shows a retry notice when nothing was loaded yet).
+  Future<PrivateStatus?> refresh() async {
+    try {
+      final json = await ref
+          .read(apiClientProvider)
+          .get<Map<String, dynamic>>('api/private/status');
+      final status = PrivateStatus.fromJson(json);
+      if (ref.mounted) state = status;
+      return status;
+    } on Object {
+      return null;
+    }
+  }
+
+  void apply(PrivateStatus? value) {
+    if (value != null) state = value;
+  }
+
+  /// Applies a `private` event's lock flag while keeping the fields we already
+  /// know; the follow-up [refresh] fills the rest.
+  void applyLocked(bool locked) {
+    final current = state;
+    state = current == null
+        ? PrivateStatus(locked: locked, enabled: true)
+        : current.copyWith(locked: locked);
+  }
+
+  /// Handles an API error: a 403 `private_locked` marks the library locked so
+  /// listening pages return to a safe page. Reports whether it was one.
+  bool handleLockedError(Object error) {
+    if (error is ApiException && error.code == 'private_locked') {
+      applyLocked(true);
+      return true;
+    }
+    return false;
+  }
 }
 
 final scrapeStatusProvider =

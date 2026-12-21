@@ -22,6 +22,15 @@ import '../../core/widgets/message_view.dart';
 import '../../core/widgets/stage_backdrop.dart';
 import 'skip_markers_dialog.dart';
 
+/// Leaves a private detail page for the safe home page once the private
+/// library locks. Deferred to a post-frame callback so the navigation is not
+/// started from inside build.
+void _leaveLockedPrivate(BuildContext context) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (context.mounted) context.go('/home');
+  });
+}
+
 /// One detail page for both sources. Seasons, episodes and cast come from the
 /// same `/api/local/item/{id}` call the old page used; nothing here branches on
 /// which backend answered.
@@ -33,9 +42,19 @@ class DetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final i18n = ref.watch(i18nProvider);
+    final privateLocked = ref.watch(privateStatusProvider)?.locked ?? false;
     // A scan or a manual match changes the item under our feet.
     ref.listen<int>(libraryRevisionProvider, (_, _) {
       ref.invalidate(detailProvider(id));
+    });
+    // The private library auto-locks (idle, desktop lock, settings): a private
+    // detail page must not stay on screen while the lock is engaged.
+    ref.listen(privateStatusProvider, (_, next) {
+      if ((next?.locked ?? false) &&
+          (ref.read(detailProvider(id)).asData?.value?.item.isPrivate ??
+              false)) {
+        _leaveLockedPrivate(context);
+      }
     });
     final async = ref.watch(detailProvider(id));
 
@@ -62,6 +81,10 @@ class DetailPage extends ConsumerWidget {
             icon: Icons.search_off_outlined,
             text: i18n.t('detail.notFound'),
           );
+        }
+        if (detail.item.isPrivate && privateLocked) {
+          _leaveLockedPrivate(context);
+          return const SizedBox.shrink();
         }
         return _DetailView(detail: detail);
       },
@@ -233,8 +256,12 @@ class _DetailViewState extends ConsumerState<_DetailView> {
           );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(friendlyError(error))));
+        if (ref.read(privateStatusProvider.notifier).handleLockedError(error)) {
+          _leaveLockedPrivate(context);
+        } else {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(friendlyError(error))));
+        }
       }
     } finally {
       if (mounted) setState(() => _busy = false);

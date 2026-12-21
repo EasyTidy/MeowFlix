@@ -95,6 +95,7 @@ class MediaItem {
     this.paths = const [],
     this.played = false,
     this.favorite = false,
+    this.isPrivate = false,
     this.itemCount,
     this.seriesId,
     this.seriesName,
@@ -144,6 +145,10 @@ class MediaItem {
   final List<String> paths;
   final bool played;
   final bool favorite;
+
+  /// Marked as part of the private library. Only present when the daemon
+  /// serves the item (unlocked); locked requests answer 404.
+  final bool isPrivate;
 
   /// Movie count for a collection card ("含 N 部"); null for normal items.
   final int? itemCount;

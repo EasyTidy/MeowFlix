@@ -263,6 +263,7 @@ const Map<String, String> enMessages = {
   'settings.server': 'Media server',
   'settings.scrape': 'Scraping',
   'settings.library': 'Library',
+  'settings.private': 'Private library',
   'settings.update': 'Updates',
   'settings.agent': 'AI access',
   'settings.about': 'About',
@@ -274,9 +275,62 @@ const Map<String, String> enMessages = {
   'settings.scrapeDesc': 'TMDB, library folders, scanning and manual matching',
   'settings.traktDesc': 'Trakt account authorization and sync',
   'settings.libraryDesc': 'Home shelves, genres and artwork ambience',
+  'settings.privateDesc':
+      'Unlock with password or Windows Hello, auto-lock and private playback',
   'settings.updateDesc': 'Check for and install new versions',
   'settings.agentDesc': 'MCP / CLI access and local playback control',
   'settings.aboutDesc': 'Version, connection status and the recent log',
+
+  // Private library (private section).
+  'settings.privateStatusSection': 'Lock status',
+  'settings.privateStatus': 'Current state',
+  'settings.privateStatusLocked': 'Locked',
+  'settings.privateStatusUnlocked': 'Unlocked',
+  'settings.privateStatusDisabled': 'Off',
+  'settings.privateHello': 'Windows Hello unlock',
+  'settings.privateHelloHint':
+      'Once enabled, the system biometric unlock can be used; the password keeps working',
+  'settings.privateHelloNotEnabled':
+      'Windows Hello is not enabled yet; turn it on above first',
+  'settings.privateUnlockSection': 'Unlock',
+  'settings.privateHelloUnlock': 'Windows Hello',
+  'settings.privateHelloUnlockAction': 'Use Windows Hello',
+  'settings.privateUnlockPassword': 'Password',
+  'settings.privatePasswordHint': 'Enter the private library password',
+  'settings.privateUnlockAction': 'Unlock',
+  'settings.privateLockSection': 'Lock',
+  'settings.privateLockNow': 'Lock now',
+  'settings.privateLockNowAction': 'Lock now',
+  'settings.privateLockHint':
+      'Hides entries and browsing only; playback already in progress continues',
+  'settings.privatePasswordSection': 'Password',
+  'settings.privateOldPassword': 'Current password',
+  'settings.privateOldPasswordHint':
+      'Leave empty when setting the first password; required while locked once a password exists',
+  'settings.privateNewPassword': 'New password',
+  'settings.privateNewPasswordHint':
+      'At least 6 characters; a successful change locks the private library immediately',
+  'settings.privateChangePassword': 'Set / change password',
+  'settings.privatePasswordChanged':
+      'Password updated; the private library is locked',
+  'settings.privateResetSection': 'Reset',
+  'settings.privateReset': 'Reset private lock',
+  'settings.privateResetHint':
+      'Clears the password and Windows Hello settings; only available while unlocked',
+  'settings.privateResetAction': 'Reset',
+  'settings.privateResetConfirmTitle': 'Reset the private lock',
+  'settings.privateResetConfirmBody':
+      'This clears the password and Windows Hello settings and locks immediately; a new password must be set afterwards. Private item flags are kept.',
+  'settings.privateResetOk': 'Reset',
+  'settings.privateResetDone': 'Reset; set a new password',
+  'settings.privateConfigSection': 'Private library settings',
+  'settings.privateEnable': 'Enable private library',
+  'settings.privateEnableHint':
+      'Turning this off locks immediately; enable, save, then set a password',
+  'settings.privateAutoLock': 'Auto-lock (minutes)',
+  'settings.privateAutoLockHint':
+      'Locks after this many idle minutes; 0 disables auto-lock; range 0–1440',
+  'settings.privateAutoLockInvalid': 'Enter a whole number between 0 and 1440',
 
   // AI access (agent section).
   'settings.agentTitle': 'MCP integration',

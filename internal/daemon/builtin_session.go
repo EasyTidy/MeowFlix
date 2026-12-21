@@ -14,6 +14,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/ffprobe"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/private"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
@@ -237,6 +238,14 @@ func (d *Daemon) CreatePlaybackSession(req ui.PlaybackSessionRequest) (*ui.Playb
 	st := d.local.Load()
 	if st == nil {
 		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	// Locked private library: refuse a new session for a private item with
+	// private_locked. Sessions already started stay untouched; only this new
+	// playback entry point consults the unlock state.
+	if !d.PrivateUnlocked() {
+		if it, ierr := st.GetItem(req.ItemID); ierr == nil && it != nil && it.Private {
+			return nil, fmt.Errorf("private_locked: %w", private.ErrLocked)
+		}
 	}
 	opts := ui.LocalPlayOptions{
 		FromStart: req.FromStart, FromHere: req.FromHere,

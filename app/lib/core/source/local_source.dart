@@ -359,6 +359,7 @@ class LocalSource implements MediaSource {
       paths: _strings(json['paths']),
       played: json['played'] as bool? ?? false,
       favorite: json['favorite'] as bool? ?? false,
+      isPrivate: json['private'] == true,
       itemCount: (json['item_count'] as num?)?.toInt(),
       seriesId: _positive(json['series_id'])?.toString(),
       seriesName: _nonEmpty(json['series_name']),

@@ -119,6 +119,9 @@ type localItem struct {
 	CollectionName string `json:"collection_name,omitempty"`
 	ItemCount      int    `json:"item_count,omitempty"`
 	Favorite       bool   `json:"favorite,omitempty"`
+	// Private marks a private-library item in unlocked local-UI responses so
+	// the shell can leave its detail page when the library locks.
+	Private bool `json:"private,omitempty"`
 	// Paths is only set by the detail endpoint (not list/home responses): the
 	// files of a movie (best version first), an episode file, or a series dir.
 	Paths []string `json:"paths,omitempty"`
@@ -273,6 +276,7 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		Season: it.Season, Episode: it.Episode,
 		SeriesKey: it.SeriesKey, TMDBID: it.TMDBID, MatchState: string(it.State),
 		Favorite:       it.Favorite,
+		Private:        it.Private,
 		Paths:          it.Paths,
 		Genres:         it.Genres,
 		CollectionID:   it.CollectionID,
