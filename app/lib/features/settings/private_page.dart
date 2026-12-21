@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n/i18n.dart';
 import '../../core/models/api_error.dart';
 import '../../core/models/private.dart';
 import '../../core/providers.dart';
@@ -9,6 +10,26 @@ import '../../core/widgets/lumen.dart';
 import 'settings_draft.dart';
 import 'settings_tab.dart';
 import 'settings_widgets.dart';
+
+/// Maps the private API's error codes to localized copy; unknown errors keep
+/// the daemon's message via [friendlyError].
+String _privateErrorText(I18n i18n, Object error) {
+  if (error is ApiException) {
+    switch (error.code) {
+      case 'unlock_failed':
+        return i18n.t('settings.privateErrUnlockFailed');
+      case 'rate_limited':
+        return i18n.t('settings.privateErrRateLimited');
+      case 'hello_unavailable':
+        return i18n.t('settings.privateErrHelloUnavailable');
+      case 'private_locked':
+        return i18n.t('settings.privateErrLocked');
+      case 'bad_request':
+        return i18n.t('settings.privateErrBadRequest');
+    }
+  }
+  return friendlyError(error);
+}
 
 /// Settings → 私密媒体库. The page is the single control surface for the
 /// private-library lock: status, unlock (password and Windows Hello when the
@@ -31,13 +52,38 @@ class _PrivateState extends SettingsTabState<PrivateSettingsPage> {
   String? _busy;
   bool _statusLoading = true;
 
+  /// Whether the auto-lock field currently holds an in-range value. An invalid
+  /// edit keeps the old draft value, so saving is blocked until it is fixed.
+  bool _autoLockValid = true;
+
+  /// The unlock password is empty: the submit button stays disabled and the
+  /// field shows a hint instead of a silent no-op.
+  bool _unlockEmpty = true;
+
   @override
   List<String> get sectionNames => const ['private'];
 
   @override
   void initState() {
     super.initState();
+    _unlockController.addListener(_onUnlockChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _refreshStatus());
+  }
+
+  void _onUnlockChanged() {
+    final empty = _unlockController.text.isEmpty;
+    if (empty != _unlockEmpty && mounted) {
+      setState(() => _unlockEmpty = empty);
+    }
+  }
+
+  @override
+  Future<bool> saveNow() async {
+    if (!_autoLockValid) {
+      _snack(ref.read(i18nProvider).t('settings.privateAutoLockInvalid'));
+      return false;
+    }
+    return super.saveNow();
   }
 
   @override
@@ -84,7 +130,7 @@ class _PrivateState extends SettingsTabState<PrivateSettingsPage> {
     try {
       await action();
     } on Object catch (error) {
-      if (mounted) _snack(friendlyError(error));
+      if (mounted) _snack(_privateErrorText(ref.read(i18nProvider), error));
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -92,7 +138,10 @@ class _PrivateState extends SettingsTabState<PrivateSettingsPage> {
 
   Future<void> _unlockPassword() => _act('unlock', () async {
         final password = _unlockController.text;
-        if (password.isEmpty) return;
+        if (password.isEmpty) {
+          if (mounted) setState(() => _unlockEmpty = true);
+          return;
+        }
         final res =
             await ref.read(apiClientProvider).post<Map<String, dynamic>>(
           'api/private/unlock',
@@ -272,6 +321,9 @@ class _PrivateState extends SettingsTabState<PrivateSettingsPage> {
               ),
             SettingsField(
               label: i18n.t('settings.privateUnlockPassword'),
+              helper: _unlockEmpty
+                  ? i18n.t('settings.privateUnlockPasswordRequired')
+                  : null,
               child: LumenTextField(
                 key: const Key('private-unlock-password'),
                 controller: _unlockController,
@@ -287,7 +339,9 @@ class _PrivateState extends SettingsTabState<PrivateSettingsPage> {
                   label: i18n.t('settings.privateUnlockAction'),
                   size: LumenButtonSize.medium,
                   loading: _busy == 'unlock',
-                  onPressed: _busy == null ? _unlockPassword : null,
+                  onPressed: _busy == null && !_unlockEmpty
+                      ? _unlockPassword
+                      : null,
                 ),
               ],
             ),
@@ -382,6 +436,7 @@ class _PrivateState extends SettingsTabState<PrivateSettingsPage> {
               invalidText: i18n.t('settings.privateAutoLockInvalid'),
               onChanged: (v) =>
                   setState(() => draft.set('private', 'auto_lock_minutes', v)),
+              onValidityChanged: (valid) => _autoLockValid = valid,
             ),
           ),
         ],
@@ -399,11 +454,16 @@ class _AutoLockField extends StatefulWidget {
     required this.value,
     required this.invalidText,
     required this.onChanged,
+    required this.onValidityChanged,
   });
 
   final int value;
   final String invalidText;
   final ValueChanged<int> onChanged;
+
+  /// Reports whether the field holds a valid value so the page can block a
+  /// save that would otherwise silently write the previous number back.
+  final ValueChanged<bool> onValidityChanged;
 
   @override
   State<_AutoLockField> createState() => _AutoLockFieldState();
@@ -418,7 +478,10 @@ class _AutoLockFieldState extends State<_AutoLockField> {
   @override
   void didUpdateWidget(_AutoLockField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_invalid && widget.value.toString() != _controller.text) {
+    if (widget.value.toString() != _controller.text) {
+      final wasInvalid = _invalid;
+      _invalid = false;
+      if (wasInvalid) widget.onValidityChanged(true);
       _controller.value = TextEditingValue(
         text: '${widget.value}',
         selection: TextSelection.collapsed(offset: '${widget.value}'.length),
@@ -436,6 +499,7 @@ class _AutoLockFieldState extends State<_AutoLockField> {
     final value = int.tryParse(raw.trim());
     final valid = value != null && value >= 0 && value <= 1440;
     setState(() => _invalid = !valid);
+    widget.onValidityChanged(valid);
     if (valid) widget.onChanged(value);
   }
 

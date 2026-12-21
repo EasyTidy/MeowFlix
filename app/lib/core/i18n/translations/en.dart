@@ -296,6 +296,7 @@ const Map<String, String> enMessages = {
   'settings.privateHelloUnlock': 'Windows Hello',
   'settings.privateHelloUnlockAction': 'Use Windows Hello',
   'settings.privateUnlockPassword': 'Password',
+  'settings.privateUnlockPasswordRequired': 'Enter the password',
   'settings.privatePasswordHint': 'Enter the private library password',
   'settings.privateUnlockAction': 'Unlock',
   'settings.privateLockSection': 'Lock',
@@ -331,6 +332,13 @@ const Map<String, String> enMessages = {
   'settings.privateAutoLockHint':
       'Locks after this many idle minutes; 0 disables auto-lock; range 0–1440',
   'settings.privateAutoLockInvalid': 'Enter a whole number between 0 and 1440',
+  'settings.privateErrUnlockFailed': 'Wrong password. Try again.',
+  'settings.privateErrRateLimited': 'Too many attempts. Try again later.',
+  'settings.privateErrHelloUnavailable':
+      'Windows Hello unlock is not enabled on this device.',
+  'settings.privateErrLocked': 'The private library is locked. Unlock it first.',
+  'settings.privateErrBadRequest':
+      'Invalid request, or the password is too short (at least 6 characters).',
 
   // AI access (agent section).
   'settings.agentTitle': 'MCP integration',

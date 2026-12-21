@@ -47,12 +47,11 @@ class DetailPage extends ConsumerWidget {
     ref.listen<int>(libraryRevisionProvider, (_, _) {
       ref.invalidate(detailProvider(id));
     });
-    // The private library auto-locks (idle, desktop lock, settings): a private
-    // detail page must not stay on screen while the lock is engaged.
-    ref.listen(privateStatusProvider, (_, next) {
-      if ((next?.locked ?? false) &&
-          (ref.read(detailProvider(id)).asData?.value?.item.isPrivate ??
-              false)) {
+    // The private library auto-locks (idle, desktop lock, settings): leave a
+    // detail page whose item may be private even if it is still loading or its
+    // fetch just failed with 404, so no private title stays on screen.
+    ref.listen(privateStatusProvider, (previous, next) {
+      if ((next?.locked ?? false) && previous != null && !previous.locked) {
         _leaveLockedPrivate(context);
       }
     });
@@ -66,17 +65,28 @@ class DetailPage extends ConsumerWidget {
           child: CircularProgressIndicator(strokeWidth: 2),
         ),
       ),
-      error: (error, _) => MessageView(
-        icon: Icons.cloud_off_outlined,
-        text: i18n.t('common.loadFailed'),
-        detail: '$error',
-        action: TextButton(
-          onPressed: () => ref.invalidate(detailProvider(id)),
-          child: Text(i18n.t('common.retry')),
-        ),
-      ),
+      error: (error, _) {
+        // Deep link into a private item while locked: the daemon answers 404.
+        if (privateLocked && error is ApiException && error.statusCode == 404) {
+          _leaveLockedPrivate(context);
+          return const SizedBox.shrink();
+        }
+        return MessageView(
+          icon: Icons.cloud_off_outlined,
+          text: i18n.t('common.loadFailed'),
+          detail: '$error',
+          action: TextButton(
+            onPressed: () => ref.invalidate(detailProvider(id)),
+            child: Text(i18n.t('common.retry')),
+          ),
+        );
+      },
       data: (detail) {
         if (detail == null) {
+          if (privateLocked) {
+            _leaveLockedPrivate(context);
+            return const SizedBox.shrink();
+          }
           return MessageView(
             icon: Icons.search_off_outlined,
             text: i18n.t('detail.notFound'),

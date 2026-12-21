@@ -286,6 +286,7 @@ const Map<String, String> zhMessages = {
   'settings.privateHelloUnlock': 'Windows Hello',
   'settings.privateHelloUnlockAction': '使用 Windows Hello',
   'settings.privateUnlockPassword': '密码',
+  'settings.privateUnlockPasswordRequired': '请输入密码',
   'settings.privatePasswordHint': '输入私密媒体库密码',
   'settings.privateUnlockAction': '解锁',
   'settings.privateLockSection': '上锁',
@@ -314,6 +315,11 @@ const Map<String, String> zhMessages = {
   'settings.privateAutoLock': '自动锁定（分钟）',
   'settings.privateAutoLockHint': '无操作超过该时间后自动上锁；0 表示不自动锁定，范围 0–1440',
   'settings.privateAutoLockInvalid': '请输入 0–1440 之间的整数',
+  'settings.privateErrUnlockFailed': '密码错误，请重试',
+  'settings.privateErrRateLimited': '尝试次数过多，请稍后再试',
+  'settings.privateErrHelloUnavailable': '此设备未启用 Windows Hello 解锁',
+  'settings.privateErrLocked': '私密媒体库已锁定，请先解锁',
+  'settings.privateErrBadRequest': '请求无效，或密码不符合要求（至少 6 位）',
 
   // AI access (agent section).
   'settings.agentTitle': 'MCP 集成',

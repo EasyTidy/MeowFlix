@@ -181,7 +181,7 @@ final eventStreamProvider = Provider.family<EventStreamController, Session>((
   // provider is still being built, which Riverpod forbids.
   Future.microtask(controller.start);
   return controller;
-});
+}, dependencies: [privateStatusProvider]);
 
 class EventStreamController {
   EventStreamController(this._ref, this._session);
@@ -259,7 +259,7 @@ class EventStreamController {
         // A shell without the override (tests) still renders fine.
       }
       _sub = client.connect().listen(
-        _dispatch,
+        dispatch,
         onError: (_) => _scheduleReconnect(),
         onDone: _scheduleReconnect,
         cancelOnError: true,
@@ -269,7 +269,9 @@ class EventStreamController {
     }
   }
 
-  void _dispatch(DaemonEvent ev) {
+  /// Applies one event to the shell state. Public so the SSE stream and tests
+  /// exercise the exact same dispatch path.
+  void dispatch(DaemonEvent ev) {
     _ref.read(connectionProvider.notifier).set(StreamState.live);
     switch (ev.name) {
       case 'status':
@@ -339,11 +341,12 @@ class EventStreamController {
         _ref.invalidate(configProvider);
       case 'private':
         // Lock-state change: update the flag immediately so open pages leave
-        // private content, then refresh the full status (hello availability
-        // and auto-lock value can change alongside).
+        // private content, drop the cached lists so locked entries disappear
+        // (and unlocked ones reappear), then refresh the full status (hello
+        // availability and auto-lock value can change alongside).
         final locked = ev.data['locked'] as bool? ?? true;
         final notifier = _ref.read(privateStatusProvider.notifier);
-        notifier.applyLocked(locked);
+        notifier.applyLockEvent(locked);
         notifier.refresh();
     }
   }
@@ -385,7 +388,12 @@ class NowPlayingNotifier extends Notifier<NowPlaying?> {
 final privateStatusProvider =
     NotifierProvider<PrivateStatusNotifier, PrivateStatus?>(
       PrivateStatusNotifier.new,
-      dependencies: [apiClientProvider, sessionProvider],
+      dependencies: [
+        apiClientProvider,
+        sessionProvider,
+        homeFeedProvider,
+        libraryRevisionProvider,
+      ],
     );
 
 class PrivateStatusNotifier extends Notifier<PrivateStatus?> {
@@ -408,23 +416,41 @@ class PrivateStatusNotifier extends Notifier<PrivateStatus?> {
   }
 
   void apply(PrivateStatus? value) {
-    if (value != null) state = value;
+    if (value == null) return;
+    final previous = state;
+    state = value;
+    // The daemon only publishes a `private` event for lock changes; a status
+    // returned by unlock/lock/password/reset has to refresh the lists itself.
+    if (previous == null || previous.locked != value.locked) {
+      _invalidateLists();
+    }
   }
 
   /// Applies a `private` event's lock flag while keeping the fields we already
   /// know; the follow-up [refresh] fills the rest.
-  void applyLocked(bool locked) {
+  void applyLockEvent(bool locked) {
     final current = state;
     state = current == null
         ? PrivateStatus(locked: locked, enabled: true)
         : current.copyWith(locked: locked);
+    // Locking hides private entries and unlocking makes them visible again,
+    // while the daemon sends no `library` event for either transition.
+    _invalidateLists();
+  }
+
+  /// Drops cached list/home data so the next read follows the new lock state.
+  void _invalidateLists() {
+    ref.invalidate(homeFeedProvider);
+    final next = ref.read(libraryRevisionProvider) + 1;
+    ref.read(libraryRevisionProvider.notifier).set(next);
   }
 
   /// Handles an API error: a 403 `private_locked` marks the library locked so
-  /// listening pages return to a safe page. Reports whether it was one.
+  /// listening pages return to a safe page and lists refresh. Reports whether
+  /// it was one.
   bool handleLockedError(Object error) {
     if (error is ApiException && error.code == 'private_locked') {
-      applyLocked(true);
+      applyLockEvent(true);
       return true;
     }
     return false;
