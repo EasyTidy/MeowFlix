@@ -13,26 +13,19 @@ import (
 // basic fields TMDB provides (title, original title, overview, images, cast,
 // genres, runtime, rating).
 type tmdbAdultScraper struct {
-	tmdb  *TMDB
-	cache *adultDetailCache
+	tmdb    *TMDB
+	cache   *adultDetailCache
+	timeout time.Duration
 }
 
 func newTMDBAdultScraper(opts AdultOptions) (*tmdbAdultScraper, error) {
-	if strings.TrimSpace(opts.APIKey) == "" {
-		return nil, fmt.Errorf("scrape: TMDB API key is empty")
-	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = adultDefaultTimeout
 	}
 	hc := opts.HTTPClient
-	delay := 100 * time.Millisecond
 	if hc == nil {
 		hc = newHTTPClient(timeout, nil)
-	} else {
-		// Injected clients are used by tests and embedders; avoid the polite
-		// production pacing delay there.
-		delay = time.Millisecond
 	}
 	t, err := NewTMDB(TMDBOptions{
 		APIKey:    opts.APIKey,
@@ -40,22 +33,35 @@ func newTMDBAdultScraper(opts AdultOptions) (*tmdbAdultScraper, error) {
 		ImageBase: opts.ImageBase,
 		Language:  opts.Language,
 		Client:    hc,
-		Delay:     delay,
+		// Always keep the TMDB client's polite pacing (about 10 req/s),
+		// regardless of whether the caller injected an HTTPClient.
+		Delay: 100 * time.Millisecond,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &tmdbAdultScraper{tmdb: t, cache: newAdultDetailCache()}, nil
+	return &tmdbAdultScraper{tmdb: t, cache: newAdultDetailCache(), timeout: timeout}, nil
 }
 
 func (s *tmdbAdultScraper) Name() string { return "tmdb" }
+
+// requestContext applies the configured per-request timeout even when the
+// caller injected an HTTPClient without a Timeout of its own.
+func (s *tmdbAdultScraper) requestContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.timeout <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, s.timeout)
+}
 
 func (s *tmdbAdultScraper) Search(ctx context.Context, q AdultQuery) ([]AdultCandidate, error) {
 	query := q.QueryText()
 	if query == "" {
 		return nil, nil
 	}
-	hits, err := s.tmdb.SearchMovieAdult(ctx, query, 0, true)
+	rctx, cancel := s.requestContext(ctx)
+	defer cancel()
+	hits, err := s.tmdb.SearchMovieAdult(rctx, query, 0, true)
 	if err != nil {
 		return nil, fmt.Errorf("scrape: tmdb adult search: %w", err)
 	}
@@ -86,7 +92,9 @@ func (s *tmdbAdultScraper) Detail(ctx context.Context, id string) (AdultDetail, 
 	if d, ok := s.cache.get(cacheKey); ok {
 		return d, nil
 	}
-	m, err := s.tmdb.Movie(ctx, tmdbID)
+	rctx, cancel := s.requestContext(ctx)
+	defer cancel()
+	m, err := s.tmdb.Movie(rctx, tmdbID)
 	if err != nil {
 		return AdultDetail{}, fmt.Errorf("scrape: tmdb adult detail: %w", err)
 	}

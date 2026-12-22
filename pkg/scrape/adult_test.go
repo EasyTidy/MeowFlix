@@ -179,6 +179,24 @@ func TestMatchAdultItemProviderFallsBackToScraperName(t *testing.T) {
 	}
 }
 
+func TestMatchAdultItemPrivateMasked(t *testing.T) {
+	f := &fakeAdultScraper{name: "fake"}
+	it := &Item{Title: "Secret Title ABC-123", Private: true, Paths: []string{"/media/ABC-123/ABC-123.mkv"}}
+	_, err := MatchAdultItem(context.Background(), f, it)
+	if err == nil {
+		t.Fatal("empty candidate list must fail")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "[私密]") {
+		t.Fatalf("private error must mask the hint with [私密]: %v", err)
+	}
+	for _, leak := range []string{"Secret Title", "ABC-123", "/media"} {
+		if strings.Contains(msg, leak) {
+			t.Fatalf("private error leaked %q: %v", leak, msg)
+		}
+	}
+}
+
 func TestNewAdultScraperValidation(t *testing.T) {
 	if _, err := NewAdultScraper(AdultOptions{}); err == nil {
 		t.Fatal("empty provider must fail")

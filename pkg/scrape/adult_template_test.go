@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -50,9 +51,12 @@ const testCustomTemplate = `{
 }`
 
 func TestCustomTemplateMapping(t *testing.T) {
+	var mu sync.Mutex
 	var lastAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		lastAuth = r.Header.Get("Authorization")
+		mu.Unlock()
 		switch r.URL.Path {
 		case "/api/v1/search":
 			q := r.URL.Query()
@@ -117,8 +121,11 @@ func TestCustomTemplateMapping(t *testing.T) {
 	if cands[1].ID != "item-2" || cands[1].Number != "XYZ-999" {
 		t.Fatalf("second candidate = %+v", cands[1])
 	}
-	if lastAuth != "Bearer custom-token" {
-		t.Fatalf("Authorization = %q", lastAuth)
+	mu.Lock()
+	gotAuth := lastAuth
+	mu.Unlock()
+	if gotAuth != "Bearer custom-token" {
+		t.Fatalf("Authorization = %q", gotAuth)
 	}
 
 	d, err := sc.Detail(context.Background(), cands[0].ID)
@@ -190,6 +197,30 @@ func TestCustomTemplateExampleValid(t *testing.T) {
 	}
 	if _, err := decodeAdultJSON([]byte(ExampleCustomTemplate)); err != nil {
 		t.Fatalf("example template is not valid JSON: %v", err)
+	}
+}
+
+func TestCustomTemplatePathSegmentEscaping(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.EscapedPath(); got != "/api/seg/a%2Fb%20c/items" {
+			t.Errorf("escaped path = %q, want /api/seg/a%%2Fb%%20c/items", got)
+		}
+		fmt.Fprint(w, `{"items":[]}`)
+	}))
+	defer srv.Close()
+	tpl := `{
+	  "search": {"path": "/api/seg/{{.Query}}/items", "items_path": "items", "id_path": "id", "title_path": "title"},
+	  "detail": {"path": "/item/{{.ID}}", "fields": {"title": "title"}}
+	}`
+	sc, err := NewAdultScraper(AdultOptions{
+		Provider: "custom", APIBase: srv.URL, Template: tpl,
+		Timeout: time.Second, HTTPClient: srv.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.Search(context.Background(), AdultQuery{Title: "a/b c"}); err != nil {
+		t.Fatal(err)
 	}
 }
 

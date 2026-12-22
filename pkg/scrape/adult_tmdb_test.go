@@ -2,15 +2,18 @@ package scrape
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestTMDBAdultProviderUsesIncludeAdult(t *testing.T) {
+	var mu sync.Mutex
 	var searchAdult, searchQuery, regularAdult string
 	var detailCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -18,12 +21,16 @@ func TestTMDBAdultProviderUsesIncludeAdult(t *testing.T) {
 		switch r.URL.Path {
 		case "/search/movie":
 			if q.Get("query") == "Regular Query" {
+				mu.Lock()
 				regularAdult = q.Get("include_adult")
+				mu.Unlock()
 				fmt.Fprint(w, `{"results":[]}`)
 				return
 			}
+			mu.Lock()
 			searchAdult = q.Get("include_adult")
 			searchQuery = q.Get("query")
+			mu.Unlock()
 			fmt.Fprint(w, `{"results":[{
 				"id":42,"title":"Example Adult Title","original_title":"Original Adult Title",
 				"release_date":"2020-01-02","poster_path":"/p.jpg","backdrop_path":"/b.jpg",
@@ -63,12 +70,18 @@ func TestTMDBAdultProviderUsesIncludeAdult(t *testing.T) {
 		t.Fatalf("name = %q", sc.Name())
 	}
 
+	// Even with an injected HTTPClient the TMDB client keeps its polite pacing:
+	// the second request (Detail after Search) waits ~100ms.
+	start := time.Now()
 	cands, err := sc.Search(context.Background(), AdultQuery{Number: "ABC-123"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if searchAdult != "true" || searchQuery != "ABC-123" {
-		t.Fatalf("search include_adult=%q query=%q", searchAdult, searchQuery)
+	mu.Lock()
+	gotAdult, gotQuery := searchAdult, searchQuery
+	mu.Unlock()
+	if gotAdult != "true" || gotQuery != "ABC-123" {
+		t.Fatalf("search include_adult=%q query=%q", gotAdult, gotQuery)
 	}
 	if len(cands) != 1 {
 		t.Fatalf("candidates = %+v", cands)
@@ -81,6 +94,9 @@ func TestTMDBAdultProviderUsesIncludeAdult(t *testing.T) {
 	d, err := sc.Detail(context.Background(), c.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 80*time.Millisecond {
+		t.Fatalf("TMDB pacing was skipped for an injected HTTPClient: Search+Detail took %v, want >= 80ms", elapsed)
 	}
 	if d.Title != "Example Adult Title" || d.OriginalTitle != "Original Adult Title" ||
 		d.Outline != "Full overview" || d.ReleaseDate != "2020-01-02" ||
@@ -120,15 +136,18 @@ func TestTMDBAdultProviderUsesIncludeAdult(t *testing.T) {
 	if _, err := plain.SearchMovie(context.Background(), "Regular Query", 0); err != nil {
 		t.Fatal(err)
 	}
-	if regularAdult != "false" {
-		t.Fatalf("regular SearchMovie include_adult = %q, want false", regularAdult)
+	mu.Lock()
+	gotRegular := regularAdult
+	mu.Unlock()
+	if gotRegular != "false" {
+		t.Fatalf("regular SearchMovie include_adult = %q, want false", gotRegular)
 	}
 }
 
 func TestTMDBAdultSearchMovieIncludeAdultFlag(t *testing.T) {
-	var gotAdult string
+	gotAdult := make(chan string, 2)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAdult = r.URL.Query().Get("include_adult")
+		gotAdult <- r.URL.Query().Get("include_adult")
 		fmt.Fprint(w, `{"results":[]}`)
 	}))
 	defer srv.Close()
@@ -139,13 +158,38 @@ func TestTMDBAdultSearchMovieIncludeAdultFlag(t *testing.T) {
 	if _, err := c.SearchMovieAdult(context.Background(), "x", 0, false); err != nil {
 		t.Fatal(err)
 	}
-	if gotAdult != "false" {
-		t.Fatalf("SearchMovieAdult(false) include_adult = %q", gotAdult)
+	if adult := <-gotAdult; adult != "false" {
+		t.Fatalf("SearchMovieAdult(false) include_adult = %q", adult)
 	}
 	if _, err := c.SearchMovieAdult(context.Background(), "x", 0, true); err != nil {
 		t.Fatal(err)
 	}
-	if gotAdult != "true" {
-		t.Fatalf("SearchMovieAdult(true) include_adult = %q", gotAdult)
+	if adult := <-gotAdult; adult != "true" {
+		t.Fatalf("SearchMovieAdult(true) include_adult = %q", adult)
+	}
+}
+
+func TestTMDBAdultTimeoutWithInjectedClient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	sc, err := NewAdultScraper(AdultOptions{
+		Provider: "tmdb", APIKey: "tmdb-key", APIBase: srv.URL,
+		Timeout: 40 * time.Millisecond, HTTPClient: srv.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = sc.Search(context.Background(), AdultQuery{Number: "ABC-123"})
+	if err == nil {
+		t.Fatal("timeout must return an error")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want context deadline exceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("timeout took too long: %v", elapsed)
 	}
 }

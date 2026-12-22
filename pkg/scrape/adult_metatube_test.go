@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,10 +14,13 @@ import (
 
 func TestMetatubeClientSearchDetail(t *testing.T) {
 	var searchCalls, detailCalls atomic.Int32
+	var mu sync.Mutex
 	var lastAuth, lastLang string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		lastAuth = r.Header.Get("Authorization")
 		lastLang = r.Header.Get("Accept-Language")
+		mu.Unlock()
 		switch r.URL.Path {
 		case "/v1/movies/search":
 			searchCalls.Add(1)
@@ -78,11 +82,14 @@ func TestMetatubeClientSearchDetail(t *testing.T) {
 	if c.Provider != "PROV1" || c.ID != "PROV1#abc123" || c.Title != "Example Release One" || c.Number != "ABC-123" {
 		t.Fatalf("candidate = %+v", c)
 	}
-	if lastAuth != "Bearer tok-secret" {
-		t.Fatalf("Authorization = %q", lastAuth)
+	mu.Lock()
+	gotAuth, gotLang := lastAuth, lastLang
+	mu.Unlock()
+	if gotAuth != "Bearer tok-secret" {
+		t.Fatalf("Authorization = %q", gotAuth)
 	}
-	if lastLang != "zh-CN" {
-		t.Fatalf("Accept-Language = %q", lastLang)
+	if gotLang != "zh-CN" {
+		t.Fatalf("Accept-Language = %q", gotLang)
 	}
 
 	d, err := sc.Detail(context.Background(), c.ID)

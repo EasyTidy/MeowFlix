@@ -32,7 +32,7 @@ import (
 //	  },
 //	  "detail": {
 //	    "method": "GET",
-//	    "path": "/api/items/{{.ID}}", // {{.ID}} is path-escaped
+//	    "path": "/api/items/{{.ID}}", // path segments are path-escaped; query portion is query-escaped
 //	    "query_params": {"id": "{{.ID}}"},
 //	    "fields": {                   // AdultDetail JSON keys -> response paths
 //	      "num": "data.number",
@@ -43,12 +43,13 @@ import (
 //	  }
 //	}
 //
-// Placeholders are replaced with url.QueryEscape values in paths, query
-// parameters and JSON bodies ({{.ID}} in a path is path-escaped instead). The
-// response path syntax is dot/bracket dotted paths such as
-// "data.items[0].name", `data["key"]` or ".a.b"; no third-party library is
-// needed. No real site domains or sample data are embedded; APIBase supplies
-// the endpoint.
+// Placeholders are substituted with url.PathEscape in path segments and
+// url.QueryEscape in the query portion of a path template. Query parameter
+// values and JSON body fields are substituted raw and then escaped exactly once
+// by url.Values.Encode / encoding/json respectively. The response path syntax
+// is dot/bracket dotted paths such as "data.items[0].name", `data["key"]` or
+// ".a.b"; no third-party library is needed. No real site domains or sample data
+// are embedded; APIBase supplies the endpoint.
 
 // CustomConfig is the JSON mapping template of the "custom" provider.
 type CustomConfig struct {
@@ -165,17 +166,16 @@ func newCustomScraper(opts AdultOptions) (*customScraper, error) {
 	if raw == "" {
 		return nil, fmt.Errorf("scrape: adult provider custom requires a template")
 	}
-	data := []byte(raw)
-	if !strings.HasPrefix(raw, "{") {
-		b, err := os.ReadFile(raw)
-		if err != nil {
+	var cfg CustomConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		// Not inline JSON: treat Template as a path to a JSON file.
+		b, ferr := os.ReadFile(raw)
+		if ferr != nil {
 			return nil, fmt.Errorf("scrape: adult custom template: %w", err)
 		}
-		data = b
-	}
-	var cfg CustomConfig
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("scrape: adult custom template: %w", err)
+		if jerr := json.Unmarshal(b, &cfg); jerr != nil {
+			return nil, fmt.Errorf("scrape: adult custom template %s: %w", raw, jerr)
+		}
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -231,10 +231,9 @@ func expandAdultTemplate(tmpl string, vars map[string]string, mode adultEscapeMo
 		case adultEscapeRaw:
 			return val
 		case adultEscapePath:
-			if strings.EqualFold(sub[1], "id") {
-				return url.PathEscape(val)
-			}
-			return url.QueryEscape(val)
+			// Path segments are escaped for path context; the query part of a
+			// path template is expanded with adultEscapeQuery instead.
+			return url.PathEscape(val)
 		case adultEscapeQuery:
 			return url.QueryEscape(val)
 		default:
@@ -243,12 +242,24 @@ func expandAdultTemplate(tmpl string, vars map[string]string, mode adultEscapeMo
 	})
 }
 
+// expandAdultPathTemplate expands placeholders in a path template: segments
+// before the first '?' are path-escaped, the query portion is query-escaped.
+// ID is the common path placeholder ("/items/{{.ID}}"), while {{.Query}} is
+// typically used in the query portion ("/search?q={{.Query}}").
+func expandAdultPathTemplate(tmpl string, vars map[string]string) string {
+	if i := strings.IndexByte(tmpl, '?'); i >= 0 {
+		return expandAdultTemplate(tmpl[:i], vars, adultEscapePath) +
+			"?" + expandAdultTemplate(tmpl[i+1:], vars, adultEscapeQuery)
+	}
+	return expandAdultTemplate(tmpl, vars, adultEscapePath)
+}
+
 func (c *customScraper) do(ctx context.Context, method, pathTmpl string, queryParams, bodyParams map[string]string, vars map[string]string) ([]byte, error) {
 	method = strings.ToUpper(strings.TrimSpace(method))
 	if method == "" {
 		method = http.MethodGet
 	}
-	renderedPath := expandAdultTemplate(pathTmpl, vars, adultEscapePath)
+	renderedPath := expandAdultPathTemplate(pathTmpl, vars)
 	if !strings.HasPrefix(renderedPath, "/") {
 		renderedPath = "/" + renderedPath
 	}
