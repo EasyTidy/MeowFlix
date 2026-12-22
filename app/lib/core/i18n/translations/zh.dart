@@ -388,7 +388,7 @@ const Map<String, String> zhMessages = {
       '此链接只能在本机打开；要给电视/手机等设备播放，请填写对外地址',
   'settings.agentStreamRevoke': '吊销串流链接',
   'settings.agentStreamRevokeHint': '让已签发的串流链接立即失效',
-  'settings.agentStreamRevokeAction': '吊销全部链接',
+  'settings.agentStreamRevokeAction': '吊销全部串流链接',
   'settings.agentStreamRevokeConfirmTitle': '吊销全部串流链接',
   'settings.agentStreamRevokeConfirmBody':
       '已签发的串流链接会立即失效，正在播放的设备需要重新获取链接。',

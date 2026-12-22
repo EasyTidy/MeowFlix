@@ -405,7 +405,7 @@ const Map<String, String> enMessages = {
       'This link only opens on this machine; to play on a TV, phone or other device, fill in the public base URL',
   'settings.agentStreamRevoke': 'Revoke stream links',
   'settings.agentStreamRevokeHint': 'Invalidates every issued stream link immediately',
-  'settings.agentStreamRevokeAction': 'Revoke all links',
+  'settings.agentStreamRevokeAction': 'Revoke all stream links',
   'settings.agentStreamRevokeConfirmTitle': 'Revoke all stream links',
   'settings.agentStreamRevokeConfirmBody':
       'Issued stream links stop working immediately; devices that are playing need to request a new link.',

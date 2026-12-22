@@ -24,15 +24,6 @@ class AgentSettingsPage extends SettingsTab {
   ConsumerState<AgentSettingsPage> createState() => _AgentState();
 }
 
-/// Maps the stream API's error codes to localized copy; unknown errors keep
-/// the daemon's message via [friendlyError].
-String _streamErrorText(I18n i18n, Object error) {
-  if (error is ApiException && error.code == 'revoke_failed') {
-    return i18n.t('settings.agentStreamRevokeFailed');
-  }
-  return friendlyError(error);
-}
-
 /// The stream-link lifetime the daemon accepts (agent.stream.ttl_minutes).
 const _minStreamTtl = 1;
 const _maxStreamTtl = 120;
@@ -288,9 +279,11 @@ LAN client: POST the endpoint above with
           .post<Map<String, dynamic>>('api/agent/stream-revoke');
       if (!mounted) return;
       _snack(i18n.t('settings.agentStreamRevokeDone'));
-    } on Object catch (error) {
+    } on Object {
       if (!mounted) return;
-      _snack(_streamErrorText(i18n, error));
+      // Every failure (daemon code or transport) stays in the user's
+      // language; the raw error text can be an English transport message.
+      _snack(i18n.t('settings.agentStreamRevokeFailed'));
     } finally {
       if (mounted) setState(() => _revoking = false);
     }
@@ -638,14 +631,6 @@ LAN client: POST the endpoint above with
           ),
         ],
       ),
-      if (_read(draft, 'stream', 'enabled', false) &&
-          _read(draft, 'stream', 'public_base_url', '').trim().isEmpty)
-        SettingsColumn(
-          child: SettingsNotice(
-            key: const Key('agent-stream-local-only'),
-            text: i18n.t('settings.agentStreamLocalOnly'),
-          ),
-        ),
       _streamSection(draft, i18n),
       SettingsSection(
         title: i18n.t('settings.agentUsage'),
@@ -669,6 +654,7 @@ LAN client: POST the endpoint above with
     final enabled = _read(draft, 'stream', 'enabled', false);
     final baseUrl = _read(draft, 'stream', 'public_base_url', '');
     return SettingsSection(
+      key: const ValueKey('agent-stream-section'),
       title: i18n.t('settings.agentStreamSection'),
       children: [
         SettingsToggle(
@@ -724,6 +710,13 @@ LAN client: POST the endpoint above with
             onPressed: _revoking ? null : _revokeStreams,
           ),
         ),
+        // Kept as the last child so showing or hiding it never shifts the
+        // fields above and remounts their state (typed text, inline errors).
+        if (enabled && baseUrl.trim().isEmpty)
+          SettingsNotice(
+            key: const Key('agent-stream-local-only'),
+            text: i18n.t('settings.agentStreamLocalOnly'),
+          ),
       ],
     );
   }
@@ -765,16 +758,33 @@ class _StreamTtlFieldState extends State<_StreamTtlField> {
   bool _invalid = false;
 
   @override
+  void initState() {
+    super.initState();
+    // A (re)mounted field starts from the draft value; report that validity
+    // so the page's save guard matches what the field shows.
+    final valid =
+        widget.value >= _minStreamTtl && widget.value <= _maxStreamTtl;
+    _invalid = !valid;
+    widget.onValidityChanged(valid);
+  }
+
+  @override
   void didUpdateWidget(_StreamTtlField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.value.toString() != _controller.text) {
-      final wasInvalid = _invalid;
-      _invalid = false;
-      if (wasInvalid) widget.onValidityChanged(true);
+    // Only an external change of the draft value (a reload) may overwrite the
+    // controller. A rebuild from a sibling control must leave the user's
+    // edit — including an invalid one and its inline error — alone.
+    if (widget.value == oldWidget.value) return;
+    final text = '${widget.value}';
+    if (_controller.text != text) {
       _controller.value = TextEditingValue(
-        text: '${widget.value}',
-        selection: TextSelection.collapsed(offset: '${widget.value}'.length),
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
       );
+    }
+    if (_invalid) {
+      _invalid = false;
+      widget.onValidityChanged(true);
     }
   }
 
@@ -844,16 +854,31 @@ class _StreamUrlFieldState extends State<_StreamUrlField> {
   bool _invalid = false;
 
   @override
+  void initState() {
+    super.initState();
+    // A (re)mounted field starts from the draft value; report that validity
+    // so the page's save guard matches what the field shows.
+    final valid = _validPublicBaseUrl(widget.value);
+    _invalid = !valid;
+    widget.onValidityChanged(valid);
+  }
+
+  @override
   void didUpdateWidget(_StreamUrlField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.value != _controller.text) {
-      final wasInvalid = _invalid;
-      _invalid = false;
-      if (wasInvalid) widget.onValidityChanged(true);
+    // Only an external change of the draft value (a reload) may overwrite the
+    // controller. A rebuild from a sibling control must leave the user's
+    // edit — including an invalid one and its inline error — alone.
+    if (widget.value == oldWidget.value) return;
+    if (_controller.text != widget.value) {
       _controller.value = TextEditingValue(
         text: widget.value,
         selection: TextSelection.collapsed(offset: widget.value.length),
       );
+    }
+    if (_invalid) {
+      _invalid = false;
+      widget.onValidityChanged(true);
     }
   }
 

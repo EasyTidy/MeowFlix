@@ -20,7 +20,7 @@ class _FakeClient extends ApiClient {
   final List<(String, Object?)> posts = [];
 
   /// When set, the next POST to that path throws this error.
-  final Map<String, ApiException> postFailures = {};
+  final Map<String, Object> postFailures = {};
 
   @override
   Future<T> get<T>(String path, {Map<String, dynamic>? query}) async {
@@ -289,6 +289,10 @@ void main() {
     expect(find.text('有未保存的修改'), findsNothing);
 
     await _tapSwitch(tester, 'agent-stream-enabled');
+    // The rebuild the toggle triggers must not discard the invalid edit or
+    // clear its error.
+    expect(_fieldText(tester, 'agent-stream-public-url'), 'media.example.com');
+    expect(find.text(_urlInvalid), findsOneWidget);
     await _tapSave(tester);
     expect(client.puts, isEmpty);
     await tester.pump(const Duration(seconds: 5));
@@ -325,6 +329,84 @@ void main() {
     expect(find.text(_localOnly), findsNothing);
   });
 
+  testWidgets('invalid edits survive sibling rebuilds and keep blocking the save',
+      (tester) async {
+    final client = await _pump(tester);
+
+    await _enter(tester, 'agent-stream-ttl', '0');
+    await _enter(tester, 'agent-stream-public-url', 'ftp://media.example.com');
+    expect(find.text(_ttlInvalid), findsOneWidget);
+    expect(find.text(_urlInvalid), findsOneWidget);
+
+    // Unrelated switches rebuild the page; the invalid text and its inline
+    // errors stay, and the save is still refused.
+    await _tapSwitch(tester, 'agent-stream-bind-ip');
+    await _tapSwitch(tester, 'agent-allow-stream');
+    await _tapSwitch(tester, 'agent-include-adult');
+    expect(_fieldText(tester, 'agent-stream-ttl'), '0');
+    expect(
+      _fieldText(tester, 'agent-stream-public-url'),
+      'ftp://media.example.com',
+    );
+    expect(find.text(_ttlInvalid), findsOneWidget);
+    expect(find.text(_urlInvalid), findsOneWidget);
+    expect(find.text('有未保存的修改'), findsOneWidget);
+
+    await _tapSave(tester);
+    expect(client.puts, isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    await _enter(tester, 'agent-stream-ttl', '20');
+    await _enter(tester, 'agent-stream-public-url', 'https://media.example.com');
+    expect(find.text(_ttlInvalid), findsNothing);
+    expect(find.text(_urlInvalid), findsNothing);
+    await _tapSave(tester);
+    expect(client.puts, hasLength(1));
+    final stream = _lastAgent(client)['stream'] as Map<String, dynamic>;
+    expect(stream['ttl_minutes'], 20);
+    expect(stream['public_base_url'], 'https://media.example.com');
+    expect(stream['bind_client_ip'], isTrue);
+    expect(stream['enabled'], isFalse);
+  });
+
+  testWidgets('local_only notice toggling does not desync validation state',
+      (tester) async {
+    final client = await _pump(tester);
+
+    await _tapSwitch(tester, 'agent-stream-enabled');
+    expect(find.text(_localOnly), findsOneWidget);
+
+    // Another edit makes the draft dirty while the URL is invalid.
+    await _enter(tester, 'agent-stream-public-url', 'ftp://media.example.com');
+    await _tapSwitch(tester, 'agent-include-adult');
+    expect(find.text(_urlInvalid), findsOneWidget);
+
+    // Turning stream off removes the notice from the section; the invalid
+    // field and its error survive and still block the save.
+    await _tapSwitch(tester, 'agent-stream-enabled');
+    expect(find.text(_localOnly), findsNothing);
+    expect(_fieldText(tester, 'agent-stream-public-url'), 'ftp://media.example.com');
+    expect(find.text(_urlInvalid), findsOneWidget);
+
+    await _tapSave(tester);
+    expect(client.puts, isEmpty);
+    expect(find.text(_urlInvalid), findsWidgets);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    // Fixing the URL lets the save through and clears the error.
+    await _enter(tester, 'agent-stream-public-url', 'https://media.example.com');
+    expect(find.text(_urlInvalid), findsNothing);
+    await _tapSave(tester);
+    expect(client.puts, hasLength(1));
+    final agent = _lastAgent(client);
+    final stream = agent['stream'] as Map<String, dynamic>;
+    expect(stream['public_base_url'], 'https://media.example.com');
+    expect(stream['enabled'], isFalse);
+    expect(agent['include_adult'], isTrue);
+  });
+
   testWidgets('revoke button confirms and calls POST api/agent/stream-revoke',
       (tester) async {
     final client = await _pump(tester);
@@ -337,7 +419,13 @@ void main() {
     );
     await tester.tap(revoke);
     await tester.pumpAndSettle();
-    expect(find.text('吊销全部串流链接'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('吊销全部串流链接'),
+      ),
+      findsOneWidget,
+    );
 
     // Cancel leaves the links alone.
     await tester.tap(find.byKey(const Key('agent-stream-revoke-cancel')));
@@ -354,27 +442,46 @@ void main() {
     expect(find.text('已吊销全部串流链接'), findsOneWidget);
   });
 
-  testWidgets('revoke failure shows localized copy', (tester) async {
+  testWidgets('revoke failure shows localized copy for every error kind',
+      (tester) async {
     final client = await _pump(tester);
-    client.postFailures['api/agent/stream-revoke'] = ApiException(
-      statusCode: 500,
-      code: 'revoke_failed',
-      message: 'could not revoke stream links',
-    );
-
     final revoke = find.byKey(const Key('agent-stream-revoke'));
     await tester.scrollUntilVisible(
       revoke,
       120,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(revoke);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('agent-stream-revoke-ok')));
-    await tester.pumpAndSettle();
 
-    expect(client.posts, hasLength(1));
-    expect(find.text('吊销串流链接失败，请稍后重试'), findsOneWidget);
-    expect(find.text('could not revoke stream links'), findsNothing);
+    Future<void> attempt(Object failure, String raw) async {
+      client.postFailures['api/agent/stream-revoke'] = failure;
+      await tester.tap(revoke);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('agent-stream-revoke-ok')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('吊销串流链接失败，请稍后重试'), findsOneWidget);
+      expect(find.textContaining(raw), findsNothing);
+      // Let the SnackBar clear before the next attempt.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    }
+
+    await attempt(
+      ApiException(
+        statusCode: 500,
+        code: 'revoke_failed',
+        message: 'could not revoke stream links',
+      ),
+      'could not revoke stream links',
+    );
+    await attempt(
+      ApiException(statusCode: 500, code: 'internal', message: 'unexpected boom'),
+      'unexpected boom',
+    );
+    await attempt(
+      TransportException('connection reset by peer'),
+      'connection reset by peer',
+    );
+    expect(client.posts, hasLength(3));
   });
 }
