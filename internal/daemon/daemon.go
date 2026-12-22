@@ -124,10 +124,14 @@ type Daemon struct {
 	privateMu       sync.Mutex
 	privateMgr      *private.Manager
 	agentTraktCache *agentTraktCache // 5-minute single-flight cache for agent reads
-	scrapeDBPath    string           // database currently open in local
-	imageBase       atomic.Value     // string: TMDB image base for the image proxy
-	libCfg          atomic.Value     // config.LibraryConfig for the UI
-	scrapeCfg       atomic.Value     // config.ScrapeConfig for the scraper UI
+	// streamGen is the generation stamped into agent stream tokens. It is
+	// random per process start and bumped by RevokeAgentStreams, so tokens die
+	// on restart and on explicit revocation.
+	streamGen    atomic.Int64
+	scrapeDBPath string       // database currently open in local
+	imageBase    atomic.Value // string: TMDB image base for the image proxy
+	libCfg       atomic.Value // config.LibraryConfig for the UI
+	scrapeCfg    atomic.Value // config.ScrapeConfig for the scraper UI
 
 	localPlayMu   sync.Mutex
 	localPlaySess *localPlaySession
@@ -278,6 +282,7 @@ func New(opts Options) *Daemon {
 		quitCh:          make(chan struct{}),
 	}
 	d.log = slog.New(slog.NewTextHandler(d.sink, &slog.HandlerOptions{Level: d.level}))
+	d.streamGen.Store(newAgentStreamGen())
 	d.st.state = "starting"
 	d.st.notes = map[string]i18n.Msg{}
 	return d
