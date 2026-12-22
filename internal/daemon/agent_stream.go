@@ -80,27 +80,6 @@ func (d *Daemon) RevokeAgentStreams() error {
 	return nil
 }
 
-// ResolveStreamBase picks the URL base clients use to reach the daemon:
-//
-//  1. agent.stream.public_base_url (trimmed) when configured -> "configured";
-//  2. a request that arrived via the LAN listener -> scheme + Host -> "lan";
-//  3. otherwise loopback http://127.0.0.1:<ui-port> -> "local_only".
-func ResolveStreamBase(cfg config.AgentStreamConfig, isLAN bool, reqHost, scheme, uiPort string) (base, reachableFrom string) {
-	if pub := strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/"); pub != "" {
-		return pub, "configured"
-	}
-	if isLAN {
-		if host := strings.TrimRight(strings.TrimSpace(reqHost), "/"); host != "" {
-			sc := strings.ToLower(strings.TrimSpace(scheme))
-			if sc == "" {
-				sc = "http"
-			}
-			return sc + "://" + host, "lan"
-		}
-	}
-	return "http://127.0.0.1:" + streamUIPort(uiPort), "local_only"
-}
-
 // streamReachableFrom classifies an already resolved base URL for the
 // reachable_from field of StreamLink.
 func streamReachableFrom(cfg config.AgentStreamConfig, base string) string {
@@ -117,25 +96,6 @@ func streamReachableFrom(cfg config.AgentStreamConfig, base string) string {
 		return "lan"
 	}
 	return "local_only"
-}
-
-func streamUIPort(uiPort string) string {
-	defaultPort := "18096"
-	if _, p, err := net.SplitHostPort(config.DefaultUIListen); err == nil && p != "" {
-		defaultPort = p
-	}
-	p := strings.TrimSpace(uiPort)
-	if p == "" {
-		return defaultPort
-	}
-	if _, port, err := net.SplitHostPort(p); err == nil && port != "" {
-		return port
-	}
-	p = strings.TrimPrefix(p, ":")
-	if p == "" {
-		return defaultPort
-	}
-	return p
 }
 
 // streamTTL resolves the link lifetime from agent.stream.ttl_minutes (clamped
@@ -169,8 +129,8 @@ type streamSubtitleFile struct {
 }
 
 // IssueAgentStream creates a direct-play link for one local library item.
-// The base URL is resolved by the caller with ResolveStreamBase (trimmed
-// here). ttlOverride is optional; when omitted the lifetime comes from
+// The base URL is resolved by the UI handler (agentStreamBase, trimmed here).
+// ttlOverride is optional; when omitted the lifetime comes from
 // agent.stream.ttl_minutes. Missing items, private items and adult items while
 // agent.include_adult is off all return agent.ErrNotFound so their existence
 // is never revealed. The caller is responsible for gating on

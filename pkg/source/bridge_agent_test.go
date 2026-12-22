@@ -329,6 +329,9 @@ func TestServeRangeHelperReuse(t *testing.T) {
 	if got := rec.Header().Get("Content-Length"); got != "4" {
 		t.Fatalf("Content-Length = %q", got)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("Cache-Control = %q, want private, no-store", got)
+	}
 
 	// HEAD with local file must not open the file.
 	headRec := httptest.NewRecorder()

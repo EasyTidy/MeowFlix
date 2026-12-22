@@ -272,43 +272,7 @@ func TestStreamTokenGenerationRevoke(t *testing.T) {
 	}
 }
 
-func TestStreamBaseURLResolution(t *testing.T) {
-	t.Run("configured", func(t *testing.T) {
-		cfg := config.AgentStreamConfig{Enabled: true, TTLMinutes: 15, PublicBaseURL: "http://192.168.31.10:18096"}
-		base, from := ResolveStreamBase(cfg, true, "10.0.0.9:18097", "https", "18096")
-		if base != "http://192.168.31.10:18096" || from != "configured" {
-			t.Fatalf("ResolveStreamBase = %q, %q, want configured public base", base, from)
-		}
-		cfg.PublicBaseURL = " http://192.168.31.10:18096/ "
-		base, from = ResolveStreamBase(cfg, false, "", "http", "")
-		if base != "http://192.168.31.10:18096" || from != "configured" {
-			t.Fatalf("trimmed public base = %q, %q", base, from)
-		}
-	})
-	t.Run("lan", func(t *testing.T) {
-		base, from := ResolveStreamBase(config.AgentStreamConfig{}, true, "192.168.31.10:18097", "http", "18096")
-		if base != "http://192.168.31.10:18097" || from != "lan" {
-			t.Fatalf("ResolveStreamBase = %q, %q, want lan request host", base, from)
-		}
-		base, from = ResolveStreamBase(config.AgentStreamConfig{}, true, "192.168.31.10:18443", "https", "18096")
-		if base != "https://192.168.31.10:18443" || from != "lan" {
-			t.Fatalf("ResolveStreamBase https = %q, %q", base, from)
-		}
-		base, from = ResolveStreamBase(config.AgentStreamConfig{}, true, "192.168.31.10:18097", "", "18096")
-		if base != "http://192.168.31.10:18097" || from != "lan" {
-			t.Fatalf("ResolveStreamBase default scheme = %q, %q", base, from)
-		}
-	})
-	t.Run("local_only", func(t *testing.T) {
-		base, from := ResolveStreamBase(config.AgentStreamConfig{}, false, "127.0.0.1:18096", "http", "18097")
-		if base != "http://127.0.0.1:18097" || from != "local_only" {
-			t.Fatalf("ResolveStreamBase = %q, %q, want loopback local_only", base, from)
-		}
-		base, from = ResolveStreamBase(config.AgentStreamConfig{}, false, "", "", ":18098")
-		if base != "http://127.0.0.1:18098" || from != "local_only" {
-			t.Fatalf("ResolveStreamBase colon port = %q, %q", base, from)
-		}
-	})
+func TestStreamReachableFrom(t *testing.T) {
 	t.Run("link reachable_from", func(t *testing.T) {
 		dir := t.TempDir()
 		video := writeStreamFile(t, dir, "movie.mkv", []byte("abc"))
