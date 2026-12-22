@@ -29,6 +29,11 @@ class _FakeClient extends ApiClient {
   /// When set, the next PUT records the attempt and throws this error.
   ApiException? putFailure;
 
+  /// When set, the next adult-scrape POST records the attempt and throws.
+  ApiException? postFailure;
+  int adultScrapeProcessed = 2;
+  int adultScrapeFailed = 1;
+
   @override
   Future<T> get<T>(String path, {Map<String, dynamic>? query}) async {
     if (path == 'api/local/sources') {
@@ -48,6 +53,17 @@ class _FakeClient extends ApiClient {
     posts.add((path, body));
     if (path == 'api/local/sources' || path == 'api/local/sources/test') {
       return {'id': 2} as T;
+    }
+    if (path == 'api/local/adult-scrape') {
+      final failure = postFailure;
+      if (failure != null) {
+        postFailure = null;
+        throw failure;
+      }
+      return <String, dynamic>{
+        'processed': adultScrapeProcessed,
+        'failed': adultScrapeFailed,
+      } as T;
     }
     throw StateError('unexpected POST $path');
   }
@@ -107,6 +123,7 @@ Widget _shell(Widget page) {
 Future<_FakeClient> _pumpScrapePage(
   WidgetTester tester, {
   Map<String, dynamic> scrape = const {},
+  ScrapeStatus? status,
   ConfigDocument Function()? document,
   Future<ConfigDocument> Function()? configFuture,
   Object? configError,
@@ -135,7 +152,7 @@ Future<_FakeClient> _pumpScrapePage(
         librariesProvider.overrideWith((ref) async => const []),
         scrapeItemsProvider('unmatched').overrideWith((ref) async => const []),
         scrapeStatusProvider.overrideWith(
-          () => _FixedScrapeStatus(const ScrapeStatus(tmdb: true)),
+          () => _FixedScrapeStatus(status ?? const ScrapeStatus(tmdb: true)),
         ),
       ],
       child: _shell(const ScrapeSettingsPage()),
@@ -633,10 +650,9 @@ void main() {
         find.byKey(const Key('adult-api-base')),
         'https://metadata.example',
       );
-      await tester.enterText(
-        find.byKey(const Key('adult-template')),
-        '{"path": "/v1/movies"}',
-      );
+      const template =
+          '{"search":{"path":"/search"},"detail":{"path":"/item/{{.ID}}","fields":{"title":"title"}}}';
+      await tester.enterText(find.byKey(const Key('adult-template')), template);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('adult-scrape-save')));
       await tester.pumpAndSettle();
@@ -644,7 +660,138 @@ void main() {
       final adult = _lastAdult(client);
       expect(adult['provider'], 'custom');
       expect(adult['api_base'], 'https://metadata.example');
-      expect(adult['template'], '{"path": "/v1/movies"}');
+      expect(adult['template'], template);
+    });
+
+    testWidgets('unscraped count shows and disabled config hides the run button', (
+      tester,
+    ) async {
+      await _pumpScrapePage(
+        tester,
+        status: const ScrapeStatus(tmdb: true, adultUnscraped: 3),
+      );
+      expect(find.text('有 3 条成人条目未刮削'), findsOneWidget);
+      expect(find.byKey(const Key('adult-scrape-run')), findsNothing);
+    });
+
+    testWidgets('invalid enabled config hides the run button', (tester) async {
+      await _pumpScrapePage(
+        tester,
+        scrape: {
+          'adult': {
+            'enabled': true,
+            'provider': 'metatube',
+            'api_base': '',
+            'timeout_seconds': 15,
+            'concurrency': 1,
+          },
+        },
+      );
+      expect(find.byKey(const Key('adult-scrape-run')), findsNothing);
+    });
+
+    testWidgets('valid enabled config shows the run button', (tester) async {
+      await _pumpScrapePage(
+        tester,
+        scrape: {
+          'adult': {
+            'enabled': true,
+            'provider': 'tmdb',
+            'timeout_seconds': 15,
+            'concurrency': 1,
+          },
+        },
+      );
+      expect(find.byKey(const Key('adult-scrape-run')), findsOneWidget);
+    });
+
+    testWidgets('running adult scrape shows results and localizes disabled errors', (
+      tester,
+    ) async {
+      final client = await _pumpScrapePage(
+        tester,
+        scrape: {
+          'adult': {
+            'enabled': true,
+            'provider': 'tmdb',
+            'timeout_seconds': 15,
+            'concurrency': 1,
+          },
+        },
+        status: const ScrapeStatus(tmdb: true, adultUnscraped: 2),
+      );
+      client.adultScrapeProcessed = 3;
+      client.adultScrapeFailed = 1;
+      await tester.tap(find.byKey(const Key('adult-scrape-run')));
+      await tester.pumpAndSettle();
+      expect(client.posts, hasLength(1));
+      expect(client.posts.single.$1, 'api/local/adult-scrape');
+      expect(find.text('刮削完成：成功 3 条，失败 1 条'), findsOneWidget);
+
+      client.postFailure = ApiException(
+        statusCode: 403,
+        code: 'adult_scraper_disabled',
+        message: 'adult scraping is not enabled',
+      );
+      await tester.tap(find.byKey(const Key('adult-scrape-run')));
+      await tester.pumpAndSettle();
+      expect(client.posts, hasLength(2));
+      expect(find.text('成人刮削未启用或配置无效，请先保存并开启成人刮削'), findsOneWidget);
+    });
+
+    testWidgets('api_base is trimmed and custom template is required and valid', (
+      tester,
+    ) async {
+      final client = await _pumpScrapePage(tester);
+      await _confirmEnable(tester);
+      expect(client.puts, hasLength(1));
+
+      await tester.enterText(
+        find.byKey(const Key('adult-api-base')),
+        '  https://metadata.example  ',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('adult-scrape-save')));
+      await tester.pumpAndSettle();
+      expect(client.puts, hasLength(2));
+      expect(_lastAdult(client)['api_base'], 'https://metadata.example');
+
+      await _pickProvider(tester, 'Custom');
+      await tester.enterText(
+        find.byKey(const Key('adult-api-base')),
+        'https://metadata.example',
+      );
+      await tester.pump();
+      await tester.enterText(find.byKey(const Key('adult-api-key')), 'k');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('adult-scrape-save')));
+      await tester.pumpAndSettle();
+      expect(client.puts, hasLength(2));
+      expect(find.text('Custom 来源需要填写自定义模板'), findsOneWidget);
+      expect(find.byKey(const Key('adult-scrape-run')), findsNothing);
+
+      await tester.enterText(
+        find.byKey(const Key('adult-template')),
+        '{"search":{"path":"/s"},"detail":{"path":"/d","fields":{}}}',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('adult-scrape-save')));
+      await tester.pumpAndSettle();
+      expect(client.puts, hasLength(2));
+      expect(
+        find.text('自定义模板需要是包含 search.path、detail.path 和 detail.fields 的 JSON 对象'),
+        findsOneWidget,
+      );
+
+      const template =
+          '{"search":{"path":"/s"},"detail":{"path":"/d/{{.ID}}","fields":{"title":"title"}}}';
+      await tester.enterText(find.byKey(const Key('adult-template')), template);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('adult-scrape-save')));
+      await tester.pumpAndSettle();
+      expect(client.puts, hasLength(3));
+      expect(_lastAdult(client)['template'], template);
+      expect(find.byKey(const Key('adult-scrape-run')), findsOneWidget);
     });
 
     testWidgets('a 409 conflict offers a reload that restores the saved config', (

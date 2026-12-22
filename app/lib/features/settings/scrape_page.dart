@@ -746,6 +746,9 @@ class _AdultSectionState extends ConsumerState<_AdultSection> {
   bool _saving = false;
   bool _conflict = false;
   String? _saveError;
+  bool _adultScrapeBusy = false;
+  String? _adultScrapeMessage;
+  bool _adultScrapeFailed = false;
 
   final _providersController = TextEditingController();
   final _sitesController = TextEditingController();
@@ -759,6 +762,38 @@ class _AdultSectionState extends ConsumerState<_AdultSection> {
 
   static bool _isHttpUrl(String value) =>
       value.startsWith('http://') || value.startsWith('https://');
+
+  /// Returns an error key when an inline JSON template lacks the required
+  /// search.path / detail.path / detail.fields structure. Non-JSON values are
+  /// template file paths and pass here.
+  static String? _templateProblem(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      return 'settings.adultTemplateInvalid';
+    }
+    if (decoded is! Map) return 'settings.adultTemplateInvalid';
+    final search = decoded['search'];
+    final detail = decoded['detail'];
+    if (search is! Map ||
+        search['path'] is! String ||
+        (search['path'] as String).trim().isEmpty) {
+      return 'settings.adultTemplateInvalid';
+    }
+    if (detail is! Map ||
+        detail['path'] is! String ||
+        (detail['path'] as String).trim().isEmpty) {
+      return 'settings.adultTemplateInvalid';
+    }
+    final fields = detail['fields'];
+    if (fields is! Map || fields.isEmpty || fields.values.any((v) => v is! String)) {
+      return 'settings.adultTemplateInvalid';
+    }
+    return null;
+  }
 
   static int? _parseRange(String raw, int min, int max) {
     final value = int.tryParse(raw.trim());
@@ -877,6 +912,8 @@ class _AdultSectionState extends ConsumerState<_AdultSection> {
       _draft = null;
       _saveError = null;
       _conflict = false;
+      _adultScrapeMessage = null;
+      _adultScrapeFailed = false;
       _providersError = null;
       _sitesError = null;
       _providersValid = true;
@@ -1152,6 +1189,17 @@ class _AdultSectionState extends ConsumerState<_AdultSection> {
     if (apiBase.isNotEmpty && !_isHttpUrl(apiBase)) {
       return i18n.t('settings.adultApiBaseInvalid');
     }
+    if (enabled && provider == 'custom') {
+      var template = _read<String>(draft, 'template', '').trim();
+      if (template.isEmpty) {
+        template = (_readSites(draft)['template'] ?? '').trim();
+      }
+      if (template.isEmpty) {
+        return i18n.t('settings.adultTemplateRequired');
+      }
+      final problem = _templateProblem(template);
+      if (problem != null) return i18n.t(problem);
+    }
     if (!_providersValid) {
       return _providersError ?? i18n.t('settings.adultProvidersInvalid');
     }
@@ -1178,6 +1226,44 @@ class _AdultSectionState extends ConsumerState<_AdultSection> {
       }
     }
     return null;
+  }
+
+  Future<void> _runAdultScrape() async {
+    if (_adultScrapeBusy) return;
+    final i18n = ref.read(i18nProvider);
+    setState(() {
+      _adultScrapeBusy = true;
+      _adultScrapeMessage = null;
+      _adultScrapeFailed = false;
+    });
+    try {
+      final res = await ref
+          .read(apiClientProvider)
+          .post<Map<String, dynamic>>(
+            'api/local/adult-scrape',
+            body: const <String, dynamic>{},
+          );
+      final processed = (res['processed'] as num?)?.toInt() ?? 0;
+      final failed = (res['failed'] as num?)?.toInt() ?? 0;
+      if (!mounted) return;
+      setState(() {
+        _adultScrapeBusy = false;
+        _adultScrapeMessage = i18n.t('settings.adultScrapeResult', {
+          'processed': processed,
+          'failed': failed,
+        });
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      final message = error is ApiException && error.code == 'adult_scraper_disabled'
+          ? i18n.t('settings.adultScraperDisabled')
+          : friendlyError(error);
+      setState(() {
+        _adultScrapeBusy = false;
+        _adultScrapeFailed = true;
+        _adultScrapeMessage = message;
+      });
+    }
   }
 
   Future<bool> _save(SettingsDraft draft) async {
@@ -1262,6 +1348,9 @@ class _AdultSectionState extends ConsumerState<_AdultSection> {
     final provider = _read<String>(draft, 'provider', '');
     final apiBase = _read<String>(draft, 'api_base', '');
     final showFields = _showsFields(draft);
+    final status = ref.watch(scrapeStatusProvider);
+    final unscraped = status?.adultUnscraped ?? 0;
+    final adultConfigValid = _validate(draft, i18n) == null;
     final providerHint =
         (enabled && provider.isEmpty) ||
                 (provider.isNotEmpty && !_providers.contains(provider))
@@ -1278,6 +1367,15 @@ class _AdultSectionState extends ConsumerState<_AdultSection> {
     return SettingsSection(
       title: i18n.t('settings.adultScrapeSection'),
       children: [
+        if (unscraped > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: LumenSpace.md),
+            child: Text(
+              i18n.t('settings.adultUnscrapedCount', {'n': unscraped}),
+              key: const Key('adult-unscraped-count'),
+              style: SettingsText.secondary(context).copyWith(color: p.warning),
+            ),
+          ),
         SettingsToggle(
           key: const Key('adult-scrape-enabled'),
           label: i18n.t('settings.adultScrape'),
@@ -1320,7 +1418,7 @@ class _AdultSectionState extends ConsumerState<_AdultSection> {
               onChanged: (v) => setState(() {
                 _saveError = null;
                 _conflict = false;
-                _put(draft, 'api_base', v);
+                _put(draft, 'api_base', v.trim());
               }),
             ),
           ),
@@ -1458,11 +1556,27 @@ class _AdultSectionState extends ConsumerState<_AdultSection> {
                 ),
             ],
           ),
+        if (_adultScrapeMessage != null)
+          SettingsNotice(
+            key: const Key('adult-scrape-result'),
+            text: _adultScrapeMessage!,
+            error: _adultScrapeFailed,
+          ),
         // Always offered: turning adult scraping back off goes through an
         // immediate save, and editing a disabled-but-invalid config needs a
         // way to persist the fix.
         SettingsActions(
           children: [
+            if (enabled && adultConfigValid)
+              LumenButton(
+                key: const Key('adult-scrape-run'),
+                label: i18n.t('settings.adultRunScrape'),
+                variant: LumenButtonVariant.secondary,
+                size: LumenButtonSize.medium,
+                icon: Icons.playlist_play_rounded,
+                loading: _adultScrapeBusy,
+                onPressed: _adultScrapeBusy ? null : _runAdultScrape,
+              ),
             LumenButton(
               key: const Key('adult-scrape-save'),
               label: i18n.t('common.save'),

@@ -96,6 +96,7 @@ class MediaItem {
     this.played = false,
     this.favorite = false,
     this.isPrivate = false,
+    this.isAdult = false,
     this.itemCount,
     this.seriesId,
     this.seriesName,
@@ -149,6 +150,10 @@ class MediaItem {
   /// Marked as part of the private library. Only present when the daemon
   /// serves the item (unlocked); locked requests answer 404.
   final bool isPrivate;
+
+  /// Marked as an adult item: handled only by the adult scraper and hidden
+  /// from AI unless agent.include_adult is on.
+  final bool isAdult;
 
   /// Movie count for a collection card ("含 N 部"); null for normal items.
   final int? itemCount;

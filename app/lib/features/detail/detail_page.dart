@@ -134,6 +134,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
   bool _flagBusy = false;
   late bool _watched;
   late bool _favorite;
+  late bool _adult;
 
   /// File version and audio track chosen on this page. The version is null
   /// until the user picks one; the server then probes the first file.
@@ -146,6 +147,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     _season = _pickSeason(widget.detail);
     _watched = widget.detail.item.played;
     _favorite = widget.detail.item.favorite;
+    _adult = widget.detail.item.isAdult;
     _overlay = ref.read(stageOverlayProvider.notifier);
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance
@@ -189,6 +191,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
       // A different item must not inherit the previous file/audio choice.
       _versionPath = null;
       _audio = 0;
+      _adult = widget.detail.item.isAdult;
     }
     // Keep the chosen season while it still exists; otherwise pick a fresh one.
     final seasons = widget.detail.seasons;
@@ -204,6 +207,12 @@ class _DetailViewState extends ConsumerState<_DetailView> {
           _watched = item.played;
           _favorite = item.favorite;
         });
+      }
+      // Adopt the server's adult flag only when the refreshed item actually
+      // changed; a stale refetch must not undo the optimistic toggle.
+      final serverAdult = item.isAdult;
+      if (serverAdult != old.detail.item.isAdult && serverAdult != _adult) {
+        setState(() => _adult = serverAdult);
       }
     }
   }
@@ -242,6 +251,43 @@ class _DetailViewState extends ConsumerState<_DetailView> {
         setState(() => _favorite = !next);
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _flagBusy = false);
+    }
+  }
+
+  Future<void> _toggleAdult(MediaItem item) async {
+    if (_flagBusy) return;
+    final id = int.tryParse(item.id);
+    if (id == null) return;
+    final i18n = ref.read(i18nProvider);
+    final next = !_adult;
+    setState(() {
+      _adult = next;
+      _flagBusy = true;
+    });
+    try {
+      await ref.read(apiClientProvider).post<void>(
+        'api/local/item/flags',
+        body: {
+          'ids': [id],
+          'adult': next,
+        },
+      );
+      if (!mounted) return;
+      ref.invalidate(detailProvider(item.id));
+      ref.invalidate(homeFeedProvider);
+      final revision = ref.read(libraryRevisionProvider);
+      ref.read(libraryRevisionProvider.notifier).set(revision + 1);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _adult = !next);
+        final message = error is ApiException && error.code == 'private_locked'
+            ? i18n.t('detail.adultPrivateLocked')
+            : i18n.t('detail.adultToggleFailed', {'msg': friendlyError(error)});
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
       }
     } finally {
       if (mounted) setState(() => _flagBusy = false);
@@ -366,6 +412,8 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                         onMediaChoice: _onMediaChoice,
                         onToggleWatched: () => _toggleWatched(item),
                         onToggleFavorite: () => _toggleFavorite(item),
+                        adult: _adult,
+                        onToggleAdult: () => _toggleAdult(item),
                         genresClickable: ref.watch(sourceCapsProvider).genres,
                         onEditSkip: item.type == mediaKindEpisode
                             ? null
@@ -489,6 +537,8 @@ class _Info extends StatelessWidget {
     required this.onMediaChoice,
     required this.onToggleWatched,
     required this.onToggleFavorite,
+    required this.adult,
+    required this.onToggleAdult,
     required this.genresClickable,
     this.onEditSkip,
   });
@@ -503,6 +553,8 @@ class _Info extends StatelessWidget {
   final void Function(String? path, int audio) onMediaChoice;
   final VoidCallback onToggleWatched;
   final VoidCallback onToggleFavorite;
+  final bool adult;
+  final VoidCallback onToggleAdult;
   final bool genresClickable;
   final VoidCallback? onEditSkip;
 
@@ -621,6 +673,14 @@ class _Info extends StatelessWidget {
               variant: LumenButtonVariant.secondary,
               loading: flagBusy,
               onPressed: onToggleFavorite,
+            ),
+            LumenButton(
+              key: const Key('detail-toggle-adult'),
+              label: i18n.t(adult ? 'detail.unmarkAdult' : 'detail.markAdult'),
+              icon: adult ? Icons.explicit : Icons.explicit_outlined,
+              variant: LumenButtonVariant.secondary,
+              loading: flagBusy,
+              onPressed: onToggleAdult,
             ),
             if (onEditSkip != null)
               LumenButton(

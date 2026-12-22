@@ -13,6 +13,7 @@ class ScrapeStatus {
     this.error = '',
     this.tmdb = false,
     this.db = '',
+    this.adultUnscraped = 0,
     this.dirs = 0,
     this.emptyDirs = 0,
     this.identifyRunning = false,
@@ -38,6 +39,7 @@ class ScrapeStatus {
   final String error;
   final bool tmdb;
   final String db;
+  final int adultUnscraped;
   final int dirs;
   final int emptyDirs;
 
@@ -83,6 +85,7 @@ class ScrapeStatus {
       error: strOf('error'),
       tmdb: boolOf('tmdb'),
       db: strOf('db'),
+      adultUnscraped: intOf('adult_unscraped'),
       dirs: intOf('dirs'),
       emptyDirs: intOf('empty_dirs'),
       identifyRunning: boolOf('identify_running'),
