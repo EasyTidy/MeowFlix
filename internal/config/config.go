@@ -5,6 +5,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -286,12 +287,13 @@ func (a ScrapeAdultConfig) Validate() error {
 	if a.Enabled && a.Provider == "" {
 		return fmt.Errorf("scrape.adult.provider is required when scrape.adult.enabled is true")
 	}
+	apiBase := strings.TrimSpace(a.APIBase)
 	if a.Provider == "metatube" || a.Provider == "custom" {
-		if strings.TrimSpace(a.APIBase) == "" {
+		if apiBase == "" {
 			return fmt.Errorf("scrape.adult.api_base is required when scrape.adult.provider is %s", a.Provider)
 		}
 	}
-	if a.APIBase != "" && !strings.HasPrefix(a.APIBase, "http://") && !strings.HasPrefix(a.APIBase, "https://") {
+	if apiBase != "" && !strings.HasPrefix(apiBase, "http://") && !strings.HasPrefix(apiBase, "https://") {
 		return fmt.Errorf("scrape.adult.api_base must start with http:// or https://")
 	}
 	if a.TimeoutSeconds < 1 || a.TimeoutSeconds > MaxAdultTimeoutSeconds {
@@ -301,12 +303,66 @@ func (a ScrapeAdultConfig) Validate() error {
 		return fmt.Errorf("scrape.adult.concurrency must be between 1 and %d, got %d", MaxAdultConcurrency, a.Concurrency)
 	}
 	for site, base := range a.Sites {
-		if base == "" {
+		if site == "template" || base == "" {
 			continue
 		}
 		if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
 			return fmt.Errorf("scrape.adult.sites[%q] must start with http:// or https://", site)
 		}
+	}
+	if a.Enabled && a.Provider == "custom" {
+		raw := strings.TrimSpace(a.Template)
+		if raw == "" {
+			raw = strings.TrimSpace(a.Sites["template"])
+		}
+		if raw == "" {
+			return fmt.Errorf("scrape.adult.template is required when scrape.adult.provider is custom")
+		}
+		// Inline JSON is checked here so a broken mapping fails on save. A
+		// value that is not JSON (or cannot be parsed as JSON) is a file path
+		// and is validated when the scraper loads it.
+		if err := ValidateAdultTemplateJSON(raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateAdultTemplateJSON checks the basic structure of an inline custom
+// adult scraper template. Non-JSON values (template file paths) are accepted
+// untouched.
+func ValidateAdultTemplateJSON(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
+		return nil
+	}
+	var doc any
+	if err := json.Unmarshal([]byte(trimmed), &doc); err != nil {
+		return fmt.Errorf("scrape.adult.template: invalid JSON: %w", err)
+	}
+	if _, ok := doc.(map[string]any); !ok {
+		return fmt.Errorf("scrape.adult.template: must be a JSON object")
+	}
+	var tpl struct {
+		Search struct {
+			Path string `json:"path"`
+		} `json:"search"`
+		Detail struct {
+			Path   string            `json:"path"`
+			Fields map[string]string `json:"fields"`
+		} `json:"detail"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &tpl); err != nil {
+		return fmt.Errorf("scrape.adult.template: %w", err)
+	}
+	if strings.TrimSpace(tpl.Search.Path) == "" {
+		return fmt.Errorf("scrape.adult.template: search.path is required")
+	}
+	if strings.TrimSpace(tpl.Detail.Path) == "" {
+		return fmt.Errorf("scrape.adult.template: detail.path is required")
+	}
+	if len(tpl.Detail.Fields) == 0 {
+		return fmt.Errorf("scrape.adult.template: detail.fields is required")
 	}
 	return nil
 }

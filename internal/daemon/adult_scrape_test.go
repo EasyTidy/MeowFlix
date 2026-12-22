@@ -66,6 +66,7 @@ func TestAdultOptionsFromConfig(t *testing.T) {
 		APIKey: "tmdb-secret", APIBase: "https://tmdb.example/3",
 		ImageBase: "https://img.example/t/p", Language: "en-US",
 	}
+	c.Scrape.Proxy = config.ProxyConfig{Mode: "http", URL: "http://127.0.0.1:7890"}
 
 	// Disabled or provider-less config yields nil options.
 	if got := adultOptionsFromConfig(c.Scrape); got != nil {
@@ -87,7 +88,8 @@ func TestAdultOptionsFromConfig(t *testing.T) {
 	}
 	if !got.Enabled || got.Provider != "tmdb" || got.APIKey != "tmdb-secret" ||
 		got.APIBase != "https://tmdb.example/3" || got.ImageBase != "https://img.example/t/p" ||
-		got.Language != "en-US" || got.Timeout != 15*time.Second || got.Concurrency != 2 {
+		got.Language != "en-US" || got.Timeout != 15*time.Second || got.Concurrency != 2 ||
+		got.Proxy.Mode != "http" || got.Proxy.URL != "http://127.0.0.1:7890" {
 		t.Fatalf("tmdb adult options = %+v", got)
 	}
 
@@ -106,7 +108,7 @@ func TestAdultOptionsFromConfig(t *testing.T) {
 	if got.Provider != "custom" || got.APIBase != "https://meta.example" || got.APIKey != "" ||
 		got.Template != `{"search":{}}` || got.Sites["site1"] != "https://s1.example" ||
 		len(got.Providers) != 1 || got.Timeout != 20*time.Second || got.Concurrency != 2 ||
-		got.Language != "en-US" {
+		got.Language != "en-US" || got.Proxy.Mode != "http" || got.Proxy.URL != "http://127.0.0.1:7890" {
 		t.Fatalf("custom adult options = %+v", got)
 	}
 }
@@ -236,6 +238,9 @@ func TestManualAdultScrape(t *testing.T) {
 	if _, _, err := d.ManualAdultScrape(context.Background(), []int64{it.ID}); !errors.Is(err, ui.ErrAdultScraperDisabled) {
 		t.Fatalf("disabled ManualAdultScrape err = %v, want ErrAdultScraperDisabled", err)
 	}
+	if got := d.ScrapeStatus().AdultUnscraped; got != 1 {
+		t.Fatalf("ScrapeStatus adult_unscraped before scrape = %d, want 1", got)
+	}
 
 	cfg := d.scrapeConfig()
 	cfg.Adult.Enabled = true
@@ -257,6 +262,9 @@ func TestManualAdultScrape(t *testing.T) {
 	provider, payload, err := st.AdultMeta(it.ID)
 	if err != nil || provider != "PROV" || !strings.Contains(payload, "Scraped Adult Title") {
 		t.Fatalf("adult_meta = provider %q payload %q err=%v", provider, payload, err)
+	}
+	if got := d.ScrapeStatus().AdultUnscraped; got != 0 {
+		t.Fatalf("ScrapeStatus adult_unscraped after scrape = %d, want 0", got)
 	}
 	// Manual adult scrapes write sidecars when export is enabled, including
 	// absolute-URL artwork and the adult NFO fields.

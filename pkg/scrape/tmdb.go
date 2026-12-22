@@ -486,7 +486,7 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 			}
 			return nil
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-			lastErr = fmt.Errorf("scrape: TMDB %s: %s", path, resp.Status)
+			lastErr = &tmdbStatusError{code: resp.StatusCode, msg: fmt.Sprintf("scrape: TMDB %s: %s", path, resp.Status)}
 			if attempt == 3 {
 				break // no point sleeping after the last try
 			}
@@ -511,11 +511,30 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 			if len(snippet) > 200 {
 				snippet = snippet[:200]
 			}
-			return fmt.Errorf("scrape: TMDB %s: %s: %s", path, resp.Status, snippet)
+			return &tmdbStatusError{code: resp.StatusCode, msg: fmt.Sprintf("scrape: TMDB %s: %s: %s", path, resp.Status, snippet)}
 		}
 	}
 	return lastErr
 }
+
+// tmdbStatusError is a non-200 TMDB response. Its Error text matches the
+// previous plain error formatting.
+type tmdbStatusError struct {
+	code int
+	msg  string
+}
+
+func (e *tmdbStatusError) Error() string { return e.msg }
+
+// tmdbTransportError is a TMDB transport/timeout failure. It keeps the
+// underlying error available for errors.Is/As while the message stays scrubbed.
+type tmdbTransportError struct {
+	err error
+	msg string
+}
+
+func (e *tmdbTransportError) Error() string { return e.msg }
+func (e *tmdbTransportError) Unwrap() error { return e.err }
 
 // safeErr strips the request URL (which carries api_key) from transport
 // errors; those strings are shown in the identify dialog and stored in run
@@ -528,7 +547,7 @@ func (t *TMDB) safeErr(err error, path string) error {
 	if t.key != "" {
 		msg = strings.ReplaceAll(msg, t.key, "***")
 	}
-	return fmt.Errorf("scrape: TMDB %s: %s", path, msg)
+	return &tmdbTransportError{err: err, msg: fmt.Sprintf("scrape: TMDB %s: %s", path, msg)}
 }
 
 // wait paces requests. The lock is held across the sleep so concurrent

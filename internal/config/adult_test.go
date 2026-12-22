@@ -85,8 +85,12 @@ func TestAdultConfigDefaultsAndValidate(t *testing.T) {
 		t.Fatal("non-http api_base must fail validation")
 	}
 	c.Scrape.Adult.APIBase = "https://127.0.0.1:8080"
+	if err := c.Validate(); err == nil {
+		t.Fatal("custom provider without template must fail validation")
+	}
+	c.Scrape.Adult.Template = `{"search":{"path":"/search"},"detail":{"path":"/item/{{.ID}}","fields":{"title":"title"}}}`
 	if err := c.Validate(); err != nil {
-		t.Fatalf("custom provider with https api_base: %v", err)
+		t.Fatalf("custom provider with https api_base and template: %v", err)
 	}
 }
 
@@ -136,6 +140,69 @@ func TestAdultConfigYAMLRoundTrip(t *testing.T) {
 	}
 	if bare.Agent.IncludeAdult {
 		t.Fatal("bare agent.include_adult must default to false")
+	}
+}
+
+func TestAdultConfigTrimsAPIBase(t *testing.T) {
+	c := Default()
+	c.Server.Enabled = false
+	c.Scrape.Adult = ScrapeAdultConfig{
+		Enabled: true, Provider: "metatube", APIBase: "  https://127.0.0.1:8080  ",
+		TimeoutSeconds: 15, Concurrency: 1,
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("padded api_base should validate: %v", err)
+	}
+	c.Scrape.Adult.APIBase = "  ftp://bad  "
+	if err := c.Validate(); err == nil {
+		t.Fatal("padded non-http api_base must fail validation")
+	}
+}
+
+func TestAdultConfigCustomTemplateValidation(t *testing.T) {
+	c := Default()
+	c.Server.Enabled = false
+	c.Scrape.Adult = ScrapeAdultConfig{
+		Enabled: true, Provider: "custom", APIBase: "https://meta.example",
+		TimeoutSeconds: 15, Concurrency: 1,
+	}
+	if err := c.Validate(); err == nil {
+		t.Fatal("enabled custom without template must fail validation")
+	}
+	// A site-level template is the documented fallback.
+	c.Scrape.Adult.Sites = map[string]string{"template": `{"search":{"path":"/s"},"detail":{"path":"/d/{{.ID}}","fields":{"title":"title"}}}`}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("sites.template fallback should validate: %v", err)
+	}
+	c.Scrape.Adult.Sites = nil
+
+	valid := `{"search":{"path":"/search"},"detail":{"path":"/item/{{.ID}}","fields":{"title":"data.title"}}}`
+	c.Scrape.Adult.Template = valid
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid template: %v", err)
+	}
+	// A non-JSON value is treated as a template file path.
+	c.Scrape.Adult.Template = "/etc/meowflix/template.json"
+	if err := c.Validate(); err != nil {
+		t.Fatalf("template file path should validate: %v", err)
+	}
+	for name, tpl := range map[string]string{
+		"missing search.path":  `{"search":{},"detail":{"path":"/d","fields":{"title":"t"}}}`,
+		"missing detail.path":  `{"search":{"path":"/s"},"detail":{"fields":{"title":"t"}}}`,
+		"missing detail.fields": `{"search":{"path":"/s"},"detail":{"path":"/d","fields":{}}}`,
+		"not an object":        `[]`,
+		"malformed json":       `{"search":`,
+	} {
+		c.Scrape.Adult.Template = tpl
+		if err := c.Validate(); err == nil {
+			t.Fatalf("%s: template %s must fail validation", name, tpl)
+		}
+	}
+	// Disabled custom needs no template.
+	c.Scrape.Adult.Enabled = false
+	c.Scrape.Adult.Template = ""
+	if err := c.Validate(); err != nil {
+		t.Fatalf("disabled custom without template should validate: %v", err)
 	}
 }
 

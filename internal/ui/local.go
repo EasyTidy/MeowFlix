@@ -122,6 +122,9 @@ type localItem struct {
 	// Private marks a private-library item in unlocked local-UI responses so
 	// the shell can leave its detail page when the library locks.
 	Private bool `json:"private,omitempty"`
+	// Adult marks an adult item so the detail page can offer "mark adult /
+	// clear adult" in the right state.
+	Adult bool `json:"adult,omitempty"`
 	// Paths is only set by the detail endpoint (not list/home responses): the
 	// files of a movie (best version first), an episode file, or a series dir.
 	Paths []string `json:"paths,omitempty"`
@@ -279,6 +282,7 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		SeriesKey: it.SeriesKey, TMDBID: it.TMDBID, MatchState: string(it.State),
 		Favorite:       it.Favorite,
 		Private:        it.Private,
+		Adult:          it.Adult,
 		Paths:          it.Paths,
 		Genres:         it.Genres,
 		CollectionID:   it.CollectionID,

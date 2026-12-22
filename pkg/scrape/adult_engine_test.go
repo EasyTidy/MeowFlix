@@ -82,7 +82,9 @@ func (m *recordingMatcher) movieIDs() []int64 {
 type adultEngineServer struct {
 	srv      *httptest.Server
 	fail     atomic.Bool
+	empty    atomic.Bool
 	searches atomic.Int64
+	requests atomic.Int64
 	mu       sync.Mutex
 	queries  []string
 }
@@ -91,6 +93,15 @@ func newAdultEngineServer(t *testing.T) *adultEngineServer {
 	t.Helper()
 	s := &adultEngineServer{}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.requests.Add(1)
+		if s.empty.Load() {
+			if r.URL.Path == "/v1/movies/search" {
+				fmt.Fprint(w, `{"data":[]}`)
+				return
+			}
+			http.NotFound(w, r)
+			return
+		}
 		if s.fail.Load() {
 			http.Error(w, `{"error":"upstream down"}`, http.StatusInternalServerError)
 			return
@@ -339,6 +350,116 @@ func TestEngineAdultNoFallback(t *testing.T) {
 			t.Fatalf("stored adult_meta lost after failed rescrape: %q err=%v", payload, err)
 		}
 	})
+}
+
+// A provider that keeps failing (5xx) must not keep a scan busy for hours:
+// after maxConsecutiveErrors adult service failures the remaining adult items
+// are skipped, a warning is set, and ordinary items are still matched.
+func TestEngineAdultCircuitBreaker(t *testing.T) {
+	srv := newAdultEngineServer(t)
+	srv.fail.Store(true)
+	root := t.TempDir()
+	for i := 0; i < 5; i++ {
+		touch(t, filepath.Join(root, fmt.Sprintf("ABC-%03d.mkv", 100+i)))
+	}
+	touch(t, filepath.Join(root, "Normal.Film.{tmdb-11}.2020.mkv"))
+
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng := &Engine{Store: st}
+	// Index first without matching, then mark only the ABC files adult so the
+	// ordinary item exercises the regular matcher.
+	if _, err := eng.Run(context.Background(), RunOptions{Root: root, Kind: "movies"}); err != nil {
+		t.Fatal(err)
+	}
+	indexed, _, err := st.ListItems(Query{Kind: KindMovie, Visibility: Visibility{IncludeAdult: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var adultIDs []int64
+	for i := range indexed {
+		if strings.HasPrefix(filepath.Base(indexed[i].Title), "ABC-") {
+			adultIDs = append(adultIDs, indexed[i].ID)
+		}
+	}
+	if len(adultIDs) != 5 {
+		t.Fatalf("indexed adult ids = %v, want 5", adultIDs)
+	}
+	if err := st.SetAdult(adultIDs, true); err != nil {
+		t.Fatal(err)
+	}
+	m := &recordingMatcher{fakeMatcher: fakeMatcher{
+		movieHits: []SearchResult{{ID: 11, Title: "Inception", ReleaseDate: "2010-07-15"}},
+	}}
+	res, err := eng.Run(context.Background(), RunOptions{
+		Root: root, Kind: "movies", Matcher: m, AdultOptions: srv.options(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res == nil || !strings.Contains(res.Warning, "成人刮削连续请求失败") {
+		t.Fatalf("warning = %q, want adult circuit-breaker notice", res.Warning)
+	}
+	if got := srv.requests.Load(); got != 2 {
+		t.Fatalf("adult provider requests = %d, want 2 (stopped after threshold)", got)
+	}
+	if got := m.calls(); got == 0 {
+		t.Fatal("ordinary item matching stopped when the adult provider failed")
+	}
+	items, _, err := st.ListItems(Query{Kind: KindMovie, Visibility: Visibility{IncludeAdult: true}})
+	if err != nil || len(items) != 6 {
+		t.Fatalf("items = %d err=%v, want 6", len(items), err)
+	}
+	var normal *Item
+	adultStates := map[MatchState]int{}
+	for i := range items {
+		it := &items[i]
+		if it.Adult {
+			adultStates[it.State]++
+			continue
+		}
+		normal = it
+	}
+	if normal == nil || normal.State != MatchAuto || normal.TMDBID != 11 || normal.Title != "Inception" {
+		t.Fatalf("ordinary item = %+v, want matched Inception", normal)
+	}
+	// The first two adult items were tried and failed; the rest were left
+	// untouched for a later manual scrape.
+	if adultStates[MatchFailed] != 2 || adultStates[MatchUnmatched] != 3 {
+		t.Fatalf("adult states = %v, want 2 failed and 3 unmatched", adultStates)
+	}
+}
+
+// An empty search result is not a service failure: every adult item is still
+// processed and no circuit-breaker warning is emitted.
+func TestEngineAdultNoCandidatesDoesNotTripBreaker(t *testing.T) {
+	srv := newAdultEngineServer(t)
+	srv.empty.Store(true)
+	root := t.TempDir()
+	for i := 0; i < 4; i++ {
+		touch(t, filepath.Join(root, fmt.Sprintf("ABC-%03d.mkv", 200+i)))
+	}
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng := &Engine{Store: st}
+	res, err := eng.Run(context.Background(), RunOptions{
+		Root: root, Kind: "movies", Adult: true, AdultOptions: srv.options(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Warning != "" {
+		t.Fatalf("warning = %q, want none for empty candidate results", res.Warning)
+	}
+	if got := srv.requests.Load(); got != 4 {
+		t.Fatalf("adult provider requests = %d, want 4 (empty results must not trip the breaker)", got)
+	}
 }
 
 func TestEngineAdultDisabledSkips(t *testing.T) {

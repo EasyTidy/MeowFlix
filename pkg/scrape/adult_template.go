@@ -180,7 +180,10 @@ func newCustomScraper(opts AdultOptions) (*customScraper, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	hc, timeout := adultClientAndTimeout(opts)
+	hc, timeout, err := adultClientAndTimeout(opts)
+	if err != nil {
+		return nil, err
+	}
 	return &customScraper{
 		base:     base,
 		key:      strings.TrimSpace(opts.APIKey),

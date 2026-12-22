@@ -32,6 +32,11 @@ const (
 	adultDetailCacheMax   = 256
 )
 
+// ErrAdultNoCandidates reports a successful search with no hits. It is not a
+// service failure, so the engine's consecutive-error circuit breaker ignores
+// it.
+var ErrAdultNoCandidates = errors.New("scrape: adult match: no candidates")
+
 // AdultScraper searches and fetches adult metadata from one provider.
 type AdultScraper interface {
 	Name() string
@@ -114,6 +119,11 @@ type AdultOptions struct {
 	// ImageBase overrides the TMDB image host for provider "tmdb"; empty uses
 	// DefaultTMDBImages.
 	ImageBase string
+	// Proxy selects the outbound proxy for adult provider requests. It mirrors
+	// scrape.ProxyConfig: zero value follows the system proxy; Mode "none"
+	// connects directly and ignores environment proxies. Ignored when
+	// HTTPClient is set by the caller.
+	Proxy ProxyConfig
 }
 
 // NewAdultScraper builds the scraper selected by opts.Provider.
@@ -168,7 +178,7 @@ func MatchAdultItem(ctx context.Context, scraper AdultScraper, it *Item) (*Adult
 		if it.Private {
 			label = it.DisplayTitle()
 		}
-		return nil, fmt.Errorf("scrape: adult match: no candidates for %q", label)
+		return nil, fmt.Errorf("%w for %q", ErrAdultNoCandidates, label)
 	}
 	chosen := cands[0]
 	if q.Number != "" {
@@ -222,16 +232,21 @@ func adultNumberEqual(a, b string) bool {
 }
 
 // adultClientAndTimeout returns the HTTP client to use and the effective
-// per-request timeout.
-func adultClientAndTimeout(o AdultOptions) (*http.Client, time.Duration) {
+// per-request timeout. Without an injected client the configured proxy is
+// applied, including Mode "none" which ignores environment proxies.
+func adultClientAndTimeout(o AdultOptions) (*http.Client, time.Duration, error) {
 	timeout := o.Timeout
 	if timeout <= 0 {
 		timeout = adultDefaultTimeout
 	}
 	if o.HTTPClient != nil {
-		return o.HTTPClient, timeout
+		return o.HTTPClient, timeout, nil
 	}
-	return newHTTPClient(timeout, nil), timeout
+	proxyFn, err := NewProxyFunc(o.Proxy)
+	if err != nil {
+		return nil, timeout, err
+	}
+	return newHTTPClient(timeout, proxyFn), timeout, nil
 }
 
 // adultHTTPRequest describes one GET/POST request against a metadata service.
@@ -275,18 +290,18 @@ func adultDoJSON(ctx context.Context, hc *http.Client, timeout time.Duration, re
 	resp, err := hc.Do(hreq)
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, adultSanitizeErr(context.DeadlineExceeded, secret)
+			return nil, &adultTransportError{err: adultSanitizeErr(context.DeadlineExceeded, secret)}
 		}
-		return nil, adultSanitizeErr(err, secret)
+		return nil, &adultTransportError{err: adultSanitizeErr(err, secret)}
 	}
 	defer resp.Body.Close()
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, adultMaxResponseBytes+1))
 	if err != nil {
-		return nil, adultSanitizeErr(err, secret)
+		return nil, &adultTransportError{err: adultSanitizeErr(err, secret)}
 	}
 	if len(data) > adultMaxResponseBytes {
-		return nil, fmt.Errorf("response body exceeds %d bytes", adultMaxResponseBytes)
+		return nil, &adultTransportError{err: fmt.Errorf("response body exceeds %d bytes", adultMaxResponseBytes)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		snippet := strings.TrimSpace(string(data))
@@ -294,12 +309,60 @@ func adultDoJSON(ctx context.Context, hc *http.Client, timeout time.Duration, re
 			snippet = snippet[:200]
 		}
 		snippet = adultSanitizeText(snippet, secret)
-		if snippet == "" {
-			return nil, fmt.Errorf("%s", resp.Status)
+		msg := resp.Status
+		if snippet != "" {
+			msg += ": " + snippet
 		}
-		return nil, fmt.Errorf("%s: %s", resp.Status, snippet)
+		return nil, &adultStatusError{code: resp.StatusCode, msg: msg}
 	}
 	return data, nil
+}
+
+// adultStatusError is a non-200 response from an adult metadata service.
+type adultStatusError struct {
+	code int
+	msg  string
+}
+
+func (e *adultStatusError) Error() string { return e.msg }
+
+// adultTransportError marks a transport, timeout, body-read or response-size
+// failure, as opposed to a protocol/schema error.
+type adultTransportError struct {
+	err error
+}
+
+func (e *adultTransportError) Error() string { return e.err.Error() }
+func (e *adultTransportError) Unwrap() error { return e.err }
+
+// isAdultServiceFailure reports whether err is a transport/timeout/5xx failure
+// that should count toward the engine's consecutive-error breaker. Empty
+// search results, local schema mistakes and 4xx responses fail fast and do not
+// count.
+func isAdultServiceFailure(err error) bool {
+	if err == nil || errors.Is(err, ErrAdultNoCandidates) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var te *adultTransportError
+	if errors.As(err, &te) {
+		return true
+	}
+	var se *adultStatusError
+	if errors.As(err, &se) {
+		return se.code >= 500 || se.code == http.StatusTooManyRequests
+	}
+	var tse *tmdbStatusError
+	if errors.As(err, &tse) {
+		return tse.code >= 500 || tse.code == http.StatusTooManyRequests
+	}
+	var tte *tmdbTransportError
+	if errors.As(err, &tte) {
+		return true
+	}
+	return false
 }
 
 // adultSanitizeText replaces the secret with "***".

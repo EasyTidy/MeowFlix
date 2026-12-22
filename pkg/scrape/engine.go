@@ -733,7 +733,8 @@ func matchAll(ctx context.Context, m Matcher, adultScraper AdultScraper, adultCo
 	defer cancel()
 	var mu sync.Mutex
 	var aborted int32
-	done, errStreak := 0, 0
+	var adultAborted int32
+	done, errStreak, adultErrStreak := 0, 0, 0
 	jobs := make(chan *Item)
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
@@ -761,14 +762,38 @@ func matchAll(ctx context.Context, m Matcher, adultScraper AdultScraper, adultCo
 				// never see them.
 				if it.Adult || m == nil {
 					if it.Adult && adultScraper != nil {
+						// After repeated adult service failures, skip remaining
+						// adult items without sending more requests; they keep
+						// their previous state for a later retry. Ordinary
+						// items keep matching through the regular matcher.
+						skipAdult := func() {
+							mu.Lock()
+							done++
+							d, ma, fa := done, matched, failed
+							mu.Unlock()
+							progress(d, ma, fa, it.DisplayTitle(), it)
+						}
+						if atomic.LoadInt32(&adultAborted) != 0 {
+							skipAdult()
+							continue
+						}
 						select {
 						case adultSem <- struct{}{}:
 						case <-matchCtx.Done():
 							return
 						}
+						if matchCtx.Err() != nil {
+							<-adultSem
+							return
+						}
+						if atomic.LoadInt32(&adultAborted) != 0 {
+							<-adultSem
+							skipAdult()
+							continue
+						}
 						detail, aerr := MatchAdultItem(matchCtx, adultScraper, it)
-						<-adultSem
 						if matchCtx.Err() != nil || atomic.LoadInt32(&aborted) != 0 {
+							<-adultSem
 							return
 						}
 						mu.Lock()
@@ -782,7 +807,19 @@ func matchAll(ctx context.Context, m Matcher, adultScraper AdultScraper, adultCo
 							if len(messages) < 5 {
 								messages = append(messages, fmt.Sprintf("%s: %v", it.DisplayTitle(), aerr))
 							}
+							if isAdultServiceFailure(aerr) {
+								adultErrStreak++
+								if adultErrStreak >= maxConsecutiveErrors && warning == "" {
+									warning = fmt.Sprintf("成人刮削连续请求失败，已跳过后续成人匹配并保留未处理条目（请检查网络或代理设置）：%v", aerr)
+									atomic.StoreInt32(&adultAborted, 1)
+								}
+							} else if errors.Is(aerr, ErrAdultNoCandidates) {
+								// A successful search with no hits is not a
+								// network failure; keep processing the rest.
+								adultErrStreak = 0
+							}
 						} else {
+							adultErrStreak = 0
 							applyAdultDetail(it, detail)
 							if payload, perr := adultDetailJSON(detail); perr == nil {
 								it.AdultMeta = payload
@@ -792,6 +829,7 @@ func matchAll(ctx context.Context, m Matcher, adultScraper AdultScraper, adultCo
 						}
 						d, ma, fa := done, matched, failed
 						mu.Unlock()
+						<-adultSem
 						progress(d, ma, fa, it.DisplayTitle(), it)
 						continue
 					}

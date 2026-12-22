@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -133,5 +134,42 @@ func TestLocalImageProxyAbsoluteURL(t *testing.T) {
 		if code != http.StatusBadRequest {
 			t.Fatalf("invalid image URL %q status = %d, want 400", bad, code)
 		}
+	}
+}
+
+func TestLocalItemDetailReportsAdultFlag(t *testing.T) {
+	fx := privateTestStore(t)
+	s, b := startTest(t)
+	b.local = fx.st
+
+	code, body := do(t, "GET", s.URL()+"api/local/item/"+strconv.FormatInt(fx.adult, 10), "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("adult detail status = %d body=%s, want 200", code, body)
+	}
+	if !strings.Contains(body, `"adult":true`) {
+		t.Fatalf("adult detail body = %s, want adult:true", body)
+	}
+
+	code, body = do(t, "GET", s.URL()+"api/local/item/"+strconv.FormatInt(fx.pub, 10), "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("public detail status = %d body=%s, want 200", code, body)
+	}
+	if strings.Contains(body, `"adult":true`) {
+		t.Fatalf("public detail body = %s, must not be adult", body)
+	}
+}
+
+func TestScrapeStatusReportsAdultUnscraped(t *testing.T) {
+	s, b := startTest(t)
+	b.adultUnscraped = 7
+	code, body := do(t, "GET", s.URL()+"api/scrape/status", "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d body=%s, want 200", code, body)
+	}
+	var res struct {
+		AdultUnscraped int `json:"adult_unscraped"`
+	}
+	if err := json.Unmarshal([]byte(body), &res); err != nil || res.AdultUnscraped != 7 {
+		t.Fatalf("status body = %s, want adult_unscraped=7 (err=%v)", body, err)
 	}
 }

@@ -31,7 +31,10 @@ func newMetatubeScraper(opts AdultOptions) (*metatubeScraper, error) {
 	if err != nil {
 		return nil, err
 	}
-	hc, timeout := adultClientAndTimeout(opts)
+	hc, timeout, err := adultClientAndTimeout(opts)
+	if err != nil {
+		return nil, err
+	}
 	m := &metatubeScraper{
 		base:     base,
 		key:      strings.TrimSpace(opts.APIKey),

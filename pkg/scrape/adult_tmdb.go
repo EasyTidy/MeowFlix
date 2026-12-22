@@ -25,7 +25,11 @@ func newTMDBAdultScraper(opts AdultOptions) (*tmdbAdultScraper, error) {
 	}
 	hc := opts.HTTPClient
 	if hc == nil {
-		hc = newHTTPClient(timeout, nil)
+		proxyFn, err := NewProxyFunc(opts.Proxy)
+		if err != nil {
+			return nil, err
+		}
+		hc = newHTTPClient(timeout, proxyFn)
 	}
 	t, err := NewTMDB(TMDBOptions{
 		APIKey:    opts.APIKey,

@@ -65,6 +65,7 @@ func adultOptionsFromConfig(c config.ScrapeConfig) *scrape.AdultOptions {
 		Concurrency: a.Concurrency,
 		Template:    a.Template,
 		ImageBase:   c.TMDB.ImageBase,
+		Proxy:       scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = 15 * time.Second
@@ -103,12 +104,14 @@ func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 		roots = append(roots, r.Path)
 	}
 	counts := map[string]int{}
+	adultUnscraped := 0
 	if st := d.local.Load(); st != nil {
 		if m, err := st.Counts(0, d.uiVisibility()); err == nil {
 			for k, v := range m {
 				counts[string(k)] = v
 			}
 		}
+		adultUnscraped, _ = st.UnscrapedAdultCount()
 	}
 	d.scrapeMu.Lock()
 	st := ui.ScrapeStatus{
@@ -116,7 +119,7 @@ func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 		Total: d.scrapeTotal, Done: d.scrapeDone, Matched: d.scrapeMatched,
 		Failed: d.scrapeFailed, Current: d.scrapeCurrent, Error: d.scrapeErr,
 		Dirs: d.scrapeDirs, EmptyDirs: d.scrapeEmpty,
-		TMDB: c.TMDB.APIKey != "", DB: c.DB,
+		TMDB: c.TMDB.APIKey != "", DB: c.DB, AdultUnscraped: adultUnscraped,
 	}
 	d.scrapeMu.Unlock()
 	d.identifyMu.Lock()
@@ -1025,6 +1028,7 @@ send:
 	close(jobs)
 	wg.Wait()
 	d.publishLibrary()
+	d.publishScrape()
 	if ctx.Err() != nil {
 		return processed, failed, ctx.Err()
 	}
@@ -1062,6 +1066,9 @@ func (d *Daemon) SetLocalItemFlags(ids []int64, private, adult *bool) error {
 		}
 	}
 	d.publishLibrary()
+	if adult != nil {
+		d.publishScrape()
+	}
 	return nil
 }
 

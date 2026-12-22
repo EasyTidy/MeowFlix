@@ -76,6 +76,7 @@ type fakeBackend struct {
 	clearProgErr          error
 	adultScrapeProcessed  int
 	adultScrapeFailed     int
+	adultUnscraped        int
 	adultScrapeErr        error
 	adultScrapeIDs        [][]int64
 	flagIDs               []int64
@@ -475,7 +476,9 @@ func (f *fakeBackend) InstallAgentSkill(id string) (agentskills.Status, error) {
 	}
 	return agentskills.Status{ID: id, Name: id, Detected: true, Installed: true}, nil
 }
-func (f *fakeBackend) ScrapeStatus() ScrapeStatus { return ScrapeStatus{} }
+func (f *fakeBackend) ScrapeStatus() ScrapeStatus {
+	return ScrapeStatus{AdultUnscraped: f.adultUnscraped}
+}
 func (f *fakeBackend) ScrapeStart(string) error   { return nil }
 func (f *fakeBackend) ScrapeCancel()              {}
 func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit, error) {
