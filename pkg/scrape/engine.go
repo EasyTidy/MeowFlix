@@ -149,9 +149,10 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 
 	// Adult roots/sources mark newly inserted items as adult. The flag is
 	// resolved from the run option, the library row (SetLibraryAdult) and,
-	// for source libraries, the media source row. Upserts update metadata
-	// only, so an existing row's flag (including a manual SetAdult(id,false))
-	// is never overwritten by a rescan.
+	// for source libraries, the media source row. Only items with no row in
+	// the previous index inherit it; matched rows keep their stored flag
+	// (including a manual SetAdult(id,false)), so rescans and key renames
+	// never overwrite the user's mark.
 	adultRoot := opts.Adult || lib.Adult
 	if opts.SourceID > 0 {
 		srcRow, serr := e.Store.MediaSource(opts.SourceID)
@@ -160,11 +161,6 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		}
 		if srcRow != nil && srcRow.Adult {
 			adultRoot = true
-		}
-	}
-	if adultRoot {
-		for _, it := range all {
-			it.Adult = true
 		}
 	}
 
@@ -186,7 +182,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	for _, it := range all {
 		it.searchTitle, it.searchYear, it.searchSet = it.Title, it.Year, true
 	}
-	renames := applyPreviousMatches(all, prev)
+	renames := applyPreviousMatchesAdult(all, prev, adultRoot)
 	// Reuse metadata from local NFO files unless disabled. Manual matches in
 	// the database are the user's explicit decision and are left untouched.
 	if !opts.NoNFOReuse && opts.Source == nil {
@@ -428,6 +424,14 @@ func (e *Engine) publishFinal(libraryID int64, items []*Item, complete bool) err
 // changed the key, by a shared file path. It returns the old→new key renames
 // so playback history and favorites can follow the row.
 func applyPreviousMatches(items []*Item, prev map[string]*Item) map[string]string {
+	return applyPreviousMatchesAdult(items, prev, false)
+}
+
+// applyPreviousMatchesAdult is applyPreviousMatches with the root's adult
+// flag. Matched previous rows keep their stored adult mark (so a manual
+// SetAdult(id,false) survives rescans, renames and dedupe merges); rows with
+// no previous match are new and inherit adultRoot.
+func applyPreviousMatchesAdult(items []*Item, prev map[string]*Item, adultRoot bool) map[string]string {
 	renames := map[string]string{}
 	byPath := map[string]*Item{}
 	for _, old := range prev {
@@ -449,6 +453,9 @@ func applyPreviousMatches(items []*Item, prev map[string]*Item) map[string]strin
 			}
 		}
 		if old == nil {
+			if adultRoot {
+				it.Adult = true
+			}
 			continue
 		}
 		if renamed {
@@ -456,9 +463,11 @@ func applyPreviousMatches(items []*Item, prev map[string]*Item) map[string]strin
 		}
 		it.Favorite = it.Favorite || old.Favorite
 		// Private/adult flags are user marks on the old row; a key change must
-		// not silently drop them when the fresh scan carries no flags.
+		// not silently drop them when the fresh scan carries no flags. Adult
+		// takes the stored value verbatim: a fresh adult root must not turn a
+		// cleared mark back on.
 		it.Private = it.Private || old.Private
-		it.Adult = it.Adult || old.Adult
+		it.Adult = old.Adult
 		it.CreatedAt = old.CreatedAt
 		switch old.State {
 		case MatchManual:

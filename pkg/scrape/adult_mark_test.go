@@ -149,6 +149,117 @@ func TestScanSourceInheritsAdultFlag(t *testing.T) {
 	}
 }
 
+// scanItemByPath returns the in-memory scan item whose paths contain suffix.
+func scanItemByPath(t *testing.T, res *Result, suffix string) *Item {
+	t.Helper()
+	if res == nil || res.Scan == nil {
+		t.Fatal("scan result missing")
+	}
+	for _, it := range res.Scan.All() {
+		for _, p := range it.Paths {
+			if strings.HasSuffix(filepath.ToSlash(p), suffix) {
+				return it
+			}
+		}
+	}
+	t.Fatalf("no scan item with path suffix %q", suffix)
+	return nil
+}
+
+func TestScanAdultManualClearSurvivesRenameAndDedupe(t *testing.T) {
+	t.Run("rename", func(t *testing.T) {
+		root := t.TempDir()
+		touch(t, filepath.Join(root, "Film.Renamed.2020.mkv"))
+		st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		eng := &Engine{Store: st}
+
+		res, err := eng.Run(context.Background(), RunOptions{Root: root, Kind: "movies", Adult: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldID := itemIDByPath(t, st, res.Library.ID, "Film.Renamed.2020.mkv")
+		if err := st.SetAdult([]int64{oldID}, false); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate a parser fix that changes the computed key while the file
+		// path stays the same, forcing the path-based rename match.
+		if _, err := st.DB().Exec(`UPDATE items SET key = 'legacy:' || key WHERE id = ?`, oldID); err != nil {
+			t.Fatal(err)
+		}
+		touch(t, filepath.Join(root, "Fresh.One.2021.mkv"))
+
+		res2, err := eng.Run(context.Background(), RunOptions{Root: root, Kind: "movies", Adult: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		renamedID := itemIDByPath(t, st, res.Library.ID, "Film.Renamed.2020.mkv")
+		if _, adult, err := st.ItemFlags(renamedID); err != nil || adult {
+			t.Fatalf("renamed item DB adult=%v err=%v, want false", adult, err)
+		}
+		if mem := scanItemByPath(t, res2, "Film.Renamed.2020.mkv"); mem.Adult {
+			t.Fatalf("renamed item in memory adult=true, want false (DB/memory mismatch)")
+		}
+		newID := itemIDByPath(t, st, res.Library.ID, "Fresh.One.2021.mkv")
+		if _, adult, err := st.ItemFlags(newID); err != nil || !adult {
+			t.Fatalf("new item DB adult=%v err=%v, want true", adult, err)
+		}
+		if mem := scanItemByPath(t, res2, "Fresh.One.2021.mkv"); !mem.Adult {
+			t.Fatal("new item in memory adult=false, want true")
+		}
+	})
+
+	t.Run("dedupe", func(t *testing.T) {
+		root := t.TempDir()
+		// Different parsed titles give different keys, but the TMDB hint makes
+		// both resolve to the same TMDB id so dedupeByTMDB merges them.
+		touch(t, filepath.Join(root, "Alpha.One.{tmdb-42}.2020.mkv"))
+		touch(t, filepath.Join(root, "Beta.Two.{tmdb-42}.2020.mkv"))
+		st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		eng := &Engine{Store: st}
+		m := &fakeMatcher{}
+
+		res, err := eng.Run(context.Background(), RunOptions{Root: root, Kind: "movies", Adult: true, Matcher: m})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mergedID := itemIDByPath(t, st, res.Library.ID, "Alpha.One.{tmdb-42}.2020.mkv")
+		if _, adult, err := st.ItemFlags(mergedID); err != nil || !adult {
+			t.Fatalf("merged item initial DB adult=%v err=%v, want true", adult, err)
+		}
+		if err := st.SetAdult([]int64{mergedID}, false); err != nil {
+			t.Fatal(err)
+		}
+		touch(t, filepath.Join(root, "Fresh.Film.{tmdb-43}.2020.mkv"))
+
+		res2, err := eng.Run(context.Background(), RunOptions{Root: root, Kind: "movies", Adult: true, Matcher: m})
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldID := itemIDByPath(t, st, res.Library.ID, "Alpha.One.{tmdb-42}.2020.mkv")
+		if _, adult, err := st.ItemFlags(oldID); err != nil || adult {
+			t.Fatalf("deduped item DB adult=%v err=%v, want false", adult, err)
+		}
+		if mem := scanItemByPath(t, res2, "Alpha.One.{tmdb-42}.2020.mkv"); mem.Adult {
+			t.Fatal("deduped item in memory adult=true, want false (DB/memory mismatch)")
+		}
+		freshID := itemIDByPath(t, st, res.Library.ID, "Fresh.Film.{tmdb-43}.2020.mkv")
+		if _, adult, err := st.ItemFlags(freshID); err != nil || !adult {
+			t.Fatalf("fresh item DB adult=%v err=%v, want true", adult, err)
+		}
+		if mem := scanItemByPath(t, res2, "Fresh.Film.{tmdb-43}.2020.mkv"); !mem.Adult {
+			t.Fatal("fresh item in memory adult=false, want true")
+		}
+	})
+}
+
 func TestLibraryAndSourceAdultStore(t *testing.T) {
 	st := newTestStore(t)
 	libs, err := st.Libraries()

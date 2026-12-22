@@ -34,11 +34,11 @@ func TestAdultConfigDefaultsAndValidate(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	c.Scrape.Adult.Sites = map[string]string{"javbus": "ftp://bad"}
+	c.Scrape.Adult.Sites = map[string]string{"site1": "ftp://bad"}
 	if err := c.Validate(); err == nil {
 		t.Fatal("ftp sites value must fail validation")
 	}
-	c.Scrape.Adult.Sites = map[string]string{"javbus": "https://127.0.0.1:8080", "other": ""}
+	c.Scrape.Adult.Sites = map[string]string{"site1": "https://127.0.0.1:8080", "site2": ""}
 	if err := c.Validate(); err != nil {
 		t.Fatalf("https/blank sites should pass: %v", err)
 	}
