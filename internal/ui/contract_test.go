@@ -32,12 +32,22 @@ func (fixtureLib) ListItems(scrape.Query) ([]scrape.Item, int, error) { return n
 func (fixtureLib) GetItem(int64) (*scrape.Item, error)                { return nil, nil }
 func (fixtureLib) SplitItem(int64, string) (*scrape.Item, error)      { return nil, nil }
 func (fixtureLib) CombineItems([]int64) (*scrape.Item, error)         { return nil, nil }
-func (fixtureLib) Genres(int64) ([]string, error)                     { return nil, nil }
-func (fixtureLib) GenreCounts(int64) ([]scrape.GenreCount, error)     { return nil, nil }
-func (fixtureLib) Collections(int64) ([]scrape.Collection, error)     { return nil, nil }
-func (fixtureLib) Collection(int64) (*scrape.Collection, error)       { return nil, nil }
-func (fixtureLib) Continue(int64, int) ([]scrape.ContinueItem, error) { return nil, nil }
-func (fixtureLib) ContinuePage(int64, int, int) ([]scrape.ContinueItem, int, error) {
+func (fixtureLib) Genres(int64, ...scrape.Visibility) ([]string, error) {
+	return nil, nil
+}
+func (fixtureLib) GenreCounts(int64, ...scrape.Visibility) ([]scrape.GenreCount, error) {
+	return nil, nil
+}
+func (fixtureLib) Collections(int64, ...scrape.Visibility) ([]scrape.Collection, error) {
+	return nil, nil
+}
+func (fixtureLib) Collection(int64, ...scrape.Visibility) (*scrape.Collection, error) {
+	return nil, nil
+}
+func (fixtureLib) Continue(int64, int, ...scrape.Visibility) ([]scrape.ContinueItem, error) {
+	return nil, nil
+}
+func (fixtureLib) ContinuePage(int64, int, int, ...scrape.Visibility) ([]scrape.ContinueItem, int, error) {
 	return nil, 0, nil
 }
 func (fixtureLib) RandomFeatured(int) ([]scrape.Item, error) { return nil, nil }
@@ -51,17 +61,21 @@ func (fixtureLib) ResumeEpisode(int64, string) (scrape.Item, float64, float64, b
 	return scrape.Item{}, 0, 0, false, nil
 }
 func (fixtureLib) ItemByKey(scrape.Kind, string) (*scrape.Item, error) { return nil, nil }
-func (fixtureLib) Counts(int64) (map[scrape.Kind]int, error)           { return nil, nil }
-func (fixtureLib) SetItemFavorite(int64, bool) error                   { return nil }
-func (fixtureLib) SetItemWatched(int64, bool) error                    { return nil }
-func (fixtureLib) SetSeriesWatched(int64, string, bool) error          { return nil }
-func (fixtureLib) SetItemMetadata(int64, scrape.ItemMetadata) error    { return nil }
-func (l fixtureLib) UserRating(id int64) (int, error)                  { return l.ratings[id], nil }
-func (fixtureLib) SetItemImages(int64, string, string) error           { return nil }
-func (fixtureLib) RandomItem(scrape.Query) (*scrape.Item, error)       { return nil, nil }
-func (fixtureLib) Certifications(int64, scrape.Kind) ([]string, error) { return nil, nil }
-func (fixtureLib) Settings() (map[string]string, error)                { return nil, nil }
-func (fixtureLib) SetSettings(map[string]string) error                 { return nil }
+func (fixtureLib) Counts(int64, ...scrape.Visibility) (map[scrape.Kind]int, error) {
+	return nil, nil
+}
+func (fixtureLib) SetItemFavorite(int64, bool) error                { return nil }
+func (fixtureLib) SetItemWatched(int64, bool) error                 { return nil }
+func (fixtureLib) SetSeriesWatched(int64, string, bool) error       { return nil }
+func (fixtureLib) SetItemMetadata(int64, scrape.ItemMetadata) error { return nil }
+func (l fixtureLib) UserRating(id int64) (int, error)               { return l.ratings[id], nil }
+func (fixtureLib) SetItemImages(int64, string, string) error        { return nil }
+func (fixtureLib) RandomItem(scrape.Query) (*scrape.Item, error)    { return nil, nil }
+func (fixtureLib) Certifications(int64, scrape.Kind, ...scrape.Visibility) ([]string, error) {
+	return nil, nil
+}
+func (fixtureLib) Settings() (map[string]string, error) { return nil, nil }
+func (fixtureLib) SetSettings(map[string]string) error  { return nil }
 
 // contractCases are the responses the shell depends on. They run against a
 // backend with a known state and are compared with testdata/api/<name>.json,

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
 
@@ -84,6 +85,11 @@ func (h *handler) localMedia(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusNotFound, err)
 		return
 	}
+	if h.privateLocked(it) {
+		writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryNotFound))
+		return
+	}
+	vis := h.vis(r)
 	target := it
 	if it.Kind == scrape.KindSeries {
 		// The hero / play button resolves a series to its resume episode (or
@@ -93,10 +99,10 @@ func (h *handler) localMedia(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, r, http.StatusInternalServerError, err)
 			return
 		}
-		if ok {
+		if ok && !h.privateLocked(&ep) {
 			target = &ep
 		} else {
-			eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 1})
+			eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 1, Visibility: vis})
 			if err != nil {
 				writeErr(w, r, http.StatusInternalServerError, err)
 				return

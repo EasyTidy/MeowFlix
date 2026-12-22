@@ -121,6 +121,10 @@ func (h *handler) playbackSessionCreate(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, r, http.StatusBadRequest, errInvalidID)
 		return
 	}
+	if h.localItemLocked(req.ItemID) {
+		writePrivateLocked(w, r)
+		return
+	}
 	sess, err := h.b.CreatePlaybackSession(req)
 	if err != nil {
 		writePlaybackErr(w, r, err)

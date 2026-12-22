@@ -1,8 +1,32 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-20 · Claude Code（内置播放器 P2a 实现）
-- 当前分支：`feat/builtin-player`（worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/builtin-player`，基于已合入 PR #39/#40 的 `main` `b411e29`）。Trakt 双向同步与隐私政策已合入 `upstream/main`（PR #39 `a83f8d8`、PR #40 `b411e29`）。
-- 这一棒想达成：按已评审的内置播放器设计完成 P0（会话 API + media_kit 内置播放 + 基础 OSD + 进度保存），P1（队列/下一集/章节/音轨/片头片尾完整回归）与 P2（字幕全链路）后续继续。
+- 最后更新：2026-12-21 · Claude Code（私密媒体库 Task 8 验收收尾）
+- 当前分支：`feat/private-library`（worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/private-library`）。Task 1–7 已提交（`25fd34b..d448f58`），Task 8 完成验收与文档收尾。
+- 这一棒想达成：按已评审的 `docs/superpowers/specs/2026-12-21-private-library-adult-mcp-stream-design.md` 完成私密媒体库（锁状态机、锁定隐藏入口、锁定不打断播放、本机解锁/Windows Hello、设置页面板）；成人刮削、MCP 串流链接、外部观影记录、影院模式（规格 §5–§8）在其余未跟踪计划中，尚未实现。
+
+## 2026-12-21 私密媒体库（分支 `feat/private-library`，提交 `25fd34b..d448f58` + 文档收尾）
+
+- 计划：`docs/superpowers/plans/2026-12-21-private-library.md`（本机未跟踪文件，保留不变）；规格：`docs/superpowers/specs/2026-12-21-private-library-adult-mcp-stream-design.md`（本分支已提交，§4.5 已按 Task 3 裁定修订）。
+- 已完成（Task 1–7）：
+  - schema v20：`items.is_private` / `is_adult`（`idx_items_flags`）等；`scrape.Visibility{IncludePrivate, IncludeAdult}`（零值两条都隐藏）经 `applyVisibility` 贯穿 `ListItems/Counts/GenreCounts/Continue/ContinuePage/Collections/ManualCollections/Certifications/搜索/随机`；`SetPrivate/SetAdult`（剧集级联分集）；`sync_store.go` 的 Trakt 映射查询显式 `is_private=0`。
+  - 本机 UI：`/api/local/*` 统一 `h.vis(r) = {IncludePrivate: PrivateUnlocked(), IncludeAdult: true}`；锁定态私密详情/图片/媒体 404，播放/创建会话/删除/编辑/收藏/进度等写操作 403 `private_locked`；首页货架、类型、计数、续播、合集、播放列表均按 vis 过滤。
+  - Agent/MCP：恒用 `Visibility{}` 且二次过滤，私密/成人条目详情 404 `not_found`、播放 `not_playable`，`now_playing` 对私密/成人只返回 `{playing:true, private:true}`，overview/history/taste/计数均排除；Trakt 同步/outbox/presence 跳过私密条目；NFO/海报导出跳过私密条目（不请求偏远图片、不写文件）；日志/进度标题经 `Item.DisplayTitle()` 显示 `[私密]`。
+  - 配置与状态机：`private.{enabled=false, auto_lock_minutes=10 (0..1440), hide_when_locked=true（固定）}`；`internal/private` Argon2id（time=1, memory=64MB, threads=4, keyLen=32，16 字节盐）与 `private.auth`（Windows `CryptProtectData` DPAPI(CurrentUser) 加密，原子写 0600）；进程启动必为 locked；连续 5 次失败 30s 起指数退避上限 5 分钟；`Reset()` 仅解锁态允许。
+  - 路由与 Hello：`/api/private/{status,unlock,lock,password,hello,reset}` 仅注册在本机回环 mux，不在 `agentRoutes`（LAN 监听器 404）；`unlock method=hello` 与 `hello enabled=true` 前必须经 `internal/winhello`（通过 SystemRoot 下 PowerShell 5.1 调 WinRT `UserConsentVerifier`）完成真实本机验证；解锁/上锁/改密通过 SSE `private` 事件广播。
+  - 上锁触发：手动上锁、空闲超过 `auto_lock_minutes`（`Touch()` 只由本机已鉴权且非被动的 UI 请求续期，1s 播放进度心跳不续期）、锁屏/切用户（30s 轮询 `WTSQueryInformation(WTSInfoEx)` 的 `SessionState/SessionFlags`）、休眠唤醒（墙钟跳变）、配置关闭开关、修改密码；`auto_lock_minutes=0` 不自动锁。
+  - 锁定不打断播放：已开始的会话、已开始的队列（含私密分集）、已签发 stream token 在 TTL 内继续服务；新的私密会话/流签发被拒为 `private_locked`；停止后需重新解锁。
+  - Flutter：设置页「私密媒体库」面板（状态、启用、自动锁定分钟数校验、密码解锁/Windows Hello 按钮、立即上锁、仅解锁态重置、设置/修改密码）；`privateStatusProvider` 订阅 SSE `private` 事件与 403 `private_locked`，锁变化使首页/列表缓存失效；私密详情页在锁定或 404 时回到 `/home`；中英文文案与错误码本地化。
+- 验证（2026-12-21 Task 8 实测，完整记录见 `.superpowers/sdd/2026-12-21-private-library/task-8-report.md`）：
+  - `go build ./...` 通过；`go test ./...` 通过；`go test -count=1 ./...` 全量 31 个测试包 ok、0 FAIL（首次并行运行 `pkg/player/vlc` 测试链接因 Windows 系统资源不足临时失败，隔离后单独重跑全量通过）。
+  - `cd app && flutter test --no-pub`：286 项全部通过（含 `test/private_settings_test.dart` 13 项）；`flutter analyze --no-pub`：No issues found。
+  - 结构检查：`grep -rn "is_private" pkg/scrape internal` 共 15 处非测试命中，均为 schema/写入/`applyVisibility`/`sync_store.go` 显式过滤/`sourcePathPrivate` 流拒绝查询；`IncludePrivate: true` 仅 4 处：`ui/local.go:880`、`ui/local.go:982`（合集存在性/并发回退查询，响应仍按请求 vis 过滤）与 `pkg/scrape/visibility_test.go`、`internal/ui/private_visibility_test.go`（测试）；`daemon/private.go:235` 的 `localVisibility()` 以 `PrivateUnlocked()` 作为唯一放行依据。Agent 恒 `Visibility{}` 且二次过滤。
+- 未实测 / 未覆盖（如实记录）：
+  - **Windows Hello 真实交互弹窗未实测**：`CheckAvailabilityAsync` 本机返回 Available（Task 4 已验证）；`RequestVerificationAsync` 会弹系统 PIN/生物识别对话框，无人值守环境未人工点按；密码解锁路径由 Go 单测覆盖，真实 UI 手动点按未做。
+  - **Windows 锁屏真实事件未实测**：采用 30s 轮询 `WTSInfoEx`（daemon 无窗口消息循环，非 `WM_WTSSESSION_CHANGE`/`WTSRegisterSessionNotification`），解析逻辑有表驱动单测与注入时钟测试；真实锁屏/切用户/休眠唤醒需人工复核，锁屏检测最多延迟一个轮询周期。
+  - **无独立「私密媒体库」浏览入口与「设为私密」按钮/HTTP 标记接口**：`Store.SetPrivate/SetAdult` 已实现并有测试，但 `/api/local/*` 尚无标记写入口、前端无设为私密按钮（后续条目标记 UI）；当前私密标记需直接操作 DB/测试工具。
+  - 成人刮削（§5）、MCP 串流链接（§6）、外部观影记录（§7）、影院模式（§8）不在本分支实现范围，其余四份计划文件与规格均未跟踪保留在原处。
+  - 设置页截图/人工 GUI 交互检查未做（Task 7 仅 widget 测试 + 静态分析）；`hide_when_locked` 固定 true。
+  - Task 1–7 审查遗留的 deferred minor 见 `.superpowers/sdd/2026-12-21-private-library/progress.md`（如播放列表改名/删除不隐藏仅私密播放列表、字幕偏好/跳过标记端点未加 `private_locked`、`Genres` 无 vis 参数等）。
 
 ## 2026-12-20 内置播放器 P2a（分支 `feat/builtin-player-p2`，基于 P1）
 

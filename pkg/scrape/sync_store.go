@@ -472,7 +472,8 @@ func (s *Store) itemIDs(q string, args ...any) ([]int64, error) {
 
 // LocalItemsForEntity maps a sync entity ("movie:<tmdb>" or
 // "episode:<show_tmdb>:<season>:<episode>") to every matching local item,
-// across all libraries and copies, in ascending id order.
+// across all libraries and copies, in ascending id order. Private and adult
+// items are never mapped: they are not read from or written to Trakt.
 func (s *Store) LocalItemsForEntity(entity string) ([]int64, error) {
 	parts := strings.Split(entity, ":")
 	switch {
@@ -481,7 +482,8 @@ func (s *Store) LocalItemsForEntity(entity string) ([]int64, error) {
 		if err != nil || tmdb <= 0 {
 			return nil, nil
 		}
-		return s.itemIDs(`SELECT id FROM items WHERE kind = 'movie' AND tmdb_id = ? ORDER BY id`, tmdb)
+		return s.itemIDs(`SELECT id FROM items WHERE kind = 'movie' AND tmdb_id = ?
+			AND is_private = 0 AND is_adult = 0 ORDER BY id`, tmdb)
 	case len(parts) == 4 && parts[0] == "episode":
 		show, errShow := strconv.ParseInt(parts[1], 10, 64)
 		season, errSeason := strconv.Atoi(parts[2])
@@ -491,24 +493,29 @@ func (s *Store) LocalItemsForEntity(entity string) ([]int64, error) {
 		}
 		return s.itemIDs(`SELECT e.id FROM items e
 			WHERE e.kind = 'episode' AND e.season = ? AND e.episode = ?
+			AND e.is_private = 0 AND e.is_adult = 0
 			AND EXISTS (SELECT 1 FROM items s
-				WHERE s.kind = 'series' AND s.key = e.series_key AND s.tmdb_id = ?)
+				WHERE s.kind = 'series' AND s.key = e.series_key AND s.tmdb_id = ?
+				AND s.is_private = 0 AND s.is_adult = 0)
 			ORDER BY e.id`, season, episode, show)
 	default:
 		return nil, nil
 	}
 }
 
-// EpisodesForShowTMDB returns every locally known regular episode of the
-// series with the given TMDB id, ordered by season and episode. Season 0
-// specials are excluded. It expands show-level Trakt history events.
+// EpisodesForShowTMDB returns every locally known regular, visible episode of
+// the series with the given TMDB id, ordered by season and episode. Season 0
+// specials are excluded. It expands show-level Trakt history events; private
+// and adult episodes (or episodes of a hidden series) are never returned.
 func (s *Store) EpisodesForShowTMDB(tmdb int64) ([]Item, error) {
 	if tmdb <= 0 {
 		return nil, nil
 	}
 	rows, err := s.db.Query(itemColumns+` e WHERE e.kind = 'episode' AND e.season > 0 AND e.episode > 0
+		AND e.is_private = 0 AND e.is_adult = 0
 		AND EXISTS (SELECT 1 FROM items s
-			WHERE s.kind = 'series' AND s.key = e.series_key AND s.tmdb_id = ?)
+			WHERE s.kind = 'series' AND s.key = e.series_key AND s.tmdb_id = ?
+			AND s.is_private = 0 AND s.is_adult = 0)
 		ORDER BY e.season, e.episode, e.id`, tmdb)
 	if err != nil {
 		return nil, err

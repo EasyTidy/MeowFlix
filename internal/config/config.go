@@ -43,6 +43,35 @@ type Config struct {
 	Scrape   ScrapeConfig   `yaml:"scrape" json:"scrape"`
 	Library  LibraryConfig  `yaml:"library" json:"library"`
 	Agent    AgentConfig    `yaml:"agent" json:"agent"`
+	Private  PrivateConfig  `yaml:"private" json:"private"`
+}
+
+// PrivateConfig controls the private media library and its lock. Credentials
+// live in private.auth next to the config, never in this file.
+type PrivateConfig struct {
+	// Enabled turns the private library on. Off by default; disabling locks it.
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// AutoLockMinutes locks the unlocked session after this many idle minutes.
+	// 0 disables the idle timeout; the maximum is 1440 (one day).
+	AutoLockMinutes int `yaml:"auto_lock_minutes" json:"auto_lock_minutes"`
+	// HideWhenLocked hides every private entry from the UI while locked. It is
+	// fixed at true: Validate rejects false, and a missing key keeps the
+	// default. Private entries are never shown while the lock is engaged.
+	HideWhenLocked bool `yaml:"hide_when_locked" json:"hide_when_locked"`
+}
+
+// MaxPrivateAutoLockMinutes caps private.auto_lock_minutes at one day.
+const MaxPrivateAutoLockMinutes = 1440
+
+// Validate checks the private section on its own.
+func (p PrivateConfig) Validate() error {
+	if !p.HideWhenLocked {
+		return fmt.Errorf("private.hide_when_locked must be true: private entries are always hidden while locked")
+	}
+	if p.AutoLockMinutes < 0 || p.AutoLockMinutes > MaxPrivateAutoLockMinutes {
+		return fmt.Errorf("private.auto_lock_minutes must be between 0 and %d, got %d", MaxPrivateAutoLockMinutes, p.AutoLockMinutes)
+	}
+	return nil
 }
 
 // AgentConfig is the AI agent surface. Read-only endpoints are always on;
@@ -674,6 +703,7 @@ func Default() *Config {
 		Tray:    TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
 		Library: LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}, TopFade: true},
 		Agent:   AgentConfig{},
+		Private: PrivateConfig{Enabled: false, AutoLockMinutes: 10, HideWhenLocked: true},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true,
 			ReuseNFO: true, Proxy: ProxyConfig{Mode: "system"}, TMDB: TMDBConfig{
 				APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
@@ -793,6 +823,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Agent.Validate(); err != nil {
+		return err
+	}
+	if err := c.Private.Validate(); err != nil {
 		return err
 	}
 	if err := c.Playback.Skip.Validate(); err != nil {

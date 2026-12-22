@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -108,5 +109,101 @@ func TestExportImages(t *testing.T) {
 	st = ex.Export(context.Background(), items, nil)
 	if st.Skipped != 2 || st.Images != 0 {
 		t.Fatalf("second run stats = %+v", st)
+	}
+}
+
+func TestExportSkipsPrivateItems(t *testing.T) {
+	var mu sync.Mutex
+	var requests []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("JPEG"))
+	}))
+	defer srv.Close()
+
+	root := t.TempDir()
+	publicFile := filepath.Join(root, "Public.2020.mkv")
+	if err := os.WriteFile(publicFile, []byte("public"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secretFile := filepath.Join(root, "Secret.2020.mkv")
+	if err := os.WriteFile(secretFile, []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	showDir := filepath.Join(root, "PrivateShow")
+	if err := os.MkdirAll(showDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	epFile := filepath.Join(showDir, "PrivateShow.S01E01.mkv")
+	if err := os.WriteFile(epFile, []byte("ep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	items := []*Item{
+		{Kind: KindMovie, Title: "Public Movie", State: MatchAuto,
+			Poster: "/public-poster.jpg", Backdrop: "/public-backdrop.jpg", Paths: []string{publicFile}},
+		{Kind: KindMovie, Title: "Secret Movie", State: MatchAuto, Private: true,
+			Poster: "/secret-poster.jpg", Backdrop: "/secret-backdrop.jpg", Paths: []string{secretFile}},
+		{Kind: KindSeries, Title: "Private Show", State: MatchAuto, Private: true,
+			Poster: "/secret-series-poster.jpg", Backdrop: "/secret-series-backdrop.jpg", Paths: []string{showDir}},
+		{Kind: KindEpisode, Title: "Private Episode", Season: 1, Episode: 1, State: MatchAuto, Private: true,
+			Poster: "/secret-episode-thumb.jpg", Paths: []string{epFile}},
+	}
+
+	var currents []string
+	ex := NewExporter(ExportOptions{NFO: true, Images: true, ImageBase: srv.URL})
+	st := ex.Export(context.Background(), items, func(done, total int, current string) {
+		currents = append(currents, current)
+	})
+	if st.NFO != 1 || st.Images != 2 || st.Failed != 0 {
+		t.Fatalf("stats = %+v, want NFO=1 Images=2 Failed=0", st)
+	}
+
+	// Only the public item produced a sidecar and downloaded artwork.
+	if _, err := os.Stat(filepath.Join(root, "Public.2020.nfo")); err != nil {
+		t.Fatalf("public NFO missing: %v", err)
+	}
+	for _, name := range []string{"Public.2020-poster.jpg", "Public.2020-fanart.jpg"} {
+		if data, err := os.ReadFile(filepath.Join(root, name)); err != nil || string(data) != "JPEG" {
+			t.Fatalf("public image %s = %q %v", name, data, err)
+		}
+	}
+	for _, p := range []string{
+		filepath.Join(root, "Secret.2020.nfo"),
+		filepath.Join(root, "Secret.2020-poster.jpg"),
+		filepath.Join(root, "Secret.2020-fanart.jpg"),
+		filepath.Join(showDir, "tvshow.nfo"),
+		filepath.Join(showDir, "poster.jpg"),
+		filepath.Join(showDir, "fanart.jpg"),
+		filepath.Join(showDir, "PrivateShow.S01E01.nfo"),
+		filepath.Join(showDir, "PrivateShow.S01E01-thumb.jpg"),
+	} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("private export wrote %s (err=%v)", p, err)
+		}
+	}
+	// No artwork download may reference a private item's images.
+	mu.Lock()
+	gotRequests := append([]string(nil), requests...)
+	mu.Unlock()
+	if len(gotRequests) != 2 {
+		t.Fatalf("image requests = %v, want exactly the 2 public images", gotRequests)
+	}
+	for _, req := range gotRequests {
+		if strings.Contains(strings.ToLower(req), "secret") {
+			t.Fatalf("private image request leaked: %s", req)
+		}
+	}
+	if len(currents) != len(items) {
+		t.Fatalf("progress callbacks = %d, want %d", len(currents), len(items))
+	}
+	for _, cur := range currents {
+		lower := strings.ToLower(cur)
+		if strings.Contains(lower, "secret") || strings.Contains(lower, "private") {
+			t.Fatalf("progress leaked a private title: %q", cur)
+		}
 	}
 }

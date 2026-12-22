@@ -167,7 +167,7 @@ func (h *handler) scrapeItems(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]localItem, 0)
 	for _, kind := range []scrape.Kind{scrape.KindMovie, scrape.KindSeries} {
-		items, _, err := st.ListItems(scrape.Query{Kind: kind, State: state, Limit: limit, Sort: scrape.SortTitle})
+		items, _, err := st.ListItems(scrape.Query{Kind: kind, State: state, Limit: limit, Sort: scrape.SortTitle, Visibility: h.vis(r)})
 		if err != nil {
 			writeErr(w, r, http.StatusInternalServerError, err)
 			return

@@ -111,7 +111,9 @@ func embyToAgent(it mediaserver.LibraryItem, fields string) agent.Item {
 
 func localQuery(p agent.Params) scrape.Query {
 	q := scrape.Query{
-		Genre: p.Genre, Person: p.Person, Search: p.Search,
+		// v1: the agent never sees private or adult items, unlocked or not.
+		Visibility: scrape.Visibility{},
+		Genre:      p.Genre, Person: p.Person, Search: p.Search,
 		YearFrom: p.YearFrom, YearTo: p.YearTo, RatingMin: p.RatingMin,
 		RuntimeMax: p.RuntimeMax, Start: p.Offset, Limit: p.Limit, Dir: p.Dir,
 	}
@@ -157,8 +159,18 @@ func (h *handler) agentLocal(p agent.Params) ([]agent.Item, int, *agent.SourceSt
 	}
 	progress, _ := st.ProgressBatch(idsOf(items))
 	out := make([]agent.Item, 0, len(items))
+	skipped := 0
 	for _, it := range items {
+		// Defence in depth: even a library that ignores Query.Visibility must
+		// not leak private or adult items to the agent.
+		if it.Private || it.Adult {
+			skipped++
+			continue
+		}
 		out = append(out, localToAgent(it, progress[it.ID], p.Fields))
+	}
+	if skipped > 0 && total >= skipped {
+		total -= skipped
 	}
 	return out, total, nil
 }
@@ -335,7 +347,7 @@ func (h *handler) agentItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		it, err := st.GetItem(n)
-		if err != nil || it == nil {
+		if err != nil || it == nil || it.Private || it.Adult {
 			writeAgentErr(w, http.StatusNotFound, "not_found", "no such item")
 			return
 		}
@@ -375,10 +387,36 @@ func (h *handler) agentNowPlayingSnapshot() agent.NowPlaying {
 	if np == nil {
 		return agent.NowPlaying{}
 	}
+	if source == "local" && h.agentNowPlayingPrivate(np) {
+		// v1: private items are never described to the agent. Keep only the
+		// fact that something is playing.
+		return agent.NowPlaying{Playing: true, Private: true}
+	}
 	return agent.NowPlaying{
 		Playing: true, Source: source, ID: np.ItemID, Title: np.Title,
 		Position: np.Position, Duration: np.Duration, Paused: np.Paused, Player: np.Player,
 	}
+}
+
+// agentNowPlayingPrivate reports whether a local now-playing snapshot must be
+// masked. Private and adult items are masked whether or not the UI is
+// unlocked. A local session whose item cannot be resolved (malformed id, no
+// store, deleted row) is masked too: fail closed so an unresolvable session
+// can never leak a title or id to the agent.
+func (h *handler) agentNowPlayingPrivate(np *playback.NowPlaying) bool {
+	id, err := strconv.ParseInt(np.ItemID, 10, 64)
+	if err != nil {
+		return true
+	}
+	st := h.b.LocalLibrary()
+	if st == nil {
+		return true
+	}
+	it, err := st.GetItem(id)
+	if err != nil || it == nil {
+		return true
+	}
+	return it.Private || it.Adult
 }
 
 func (h *handler) agentNowPlaying(w http.ResponseWriter, r *http.Request) {
@@ -620,13 +658,13 @@ func (h *handler) agentOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	if st := h.b.LocalLibrary(); st != nil {
 		out.Local.OK = true
-		if counts, err := st.Counts(0); err == nil {
+		if counts, err := st.Counts(0, scrape.Visibility{}); err == nil {
 			out.Local.Counts = map[string]int{}
 			for k, v := range counts {
 				out.Local.Counts[string(k)] = v
 			}
 		}
-		if genres, err := st.GenreCounts(0); err == nil {
+		if genres, err := st.GenreCounts(0, scrape.Visibility{}); err == nil {
 			out.Local.Genres = genres
 		}
 	} else {
@@ -727,9 +765,17 @@ func (h *handler) agentPlay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		it, err := st.GetItem(id)
-		if err != nil || it == nil || len(it.Paths) == 0 {
-			h.log.Warn("agent local play: item has no file",
+		if err != nil || it == nil || it.Private || it.Adult {
+			// v1 treats private and adult items as nonexistent for the agent;
+			// do not reveal that they exist or why they were refused.
+			h.log.Warn("agent local play: item is not available to the agent",
 				slog.Int64("id", id), slog.Any("err", err))
+			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
+			return
+		}
+		if len(it.Paths) == 0 {
+			h.log.Warn("agent local play: item has no file",
+				slog.Int64("id", id), slog.String("title", displayTitle(*it)), slog.Any("err", err))
 			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
 			return
 		}
@@ -737,7 +783,7 @@ func (h *handler) agentPlay(w http.ResponseWriter, r *http.Request) {
 			// The player is started synchronously here, so the error is the
 			// real reason (mpv refused the file, the player is missing, ...).
 			h.log.Error("agent local play failed",
-				slog.Int64("id", id), slog.String("title", it.Title), slog.String("err", err.Error()))
+				slog.Int64("id", id), slog.String("title", displayTitle(*it)), slog.String("err", err.Error()))
 			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
 			return
 		}

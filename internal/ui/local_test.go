@@ -165,7 +165,9 @@ func (l *queryLib) RandomItem(q scrape.Query) (*scrape.Item, error) {
 	return l.random, nil
 }
 
-func (l *queryLib) Certifications(int64, scrape.Kind) ([]string, error) { return l.certs, nil }
+func (l *queryLib) Certifications(int64, scrape.Kind, ...scrape.Visibility) ([]string, error) {
+	return l.certs, nil
+}
 
 func (l *queryLib) ProgressBatch([]int64) (map[int64]scrape.WatchInfo, error) {
 	return l.progress, nil
@@ -475,7 +477,35 @@ type genreFixtureLib struct {
 	genres []string
 }
 
-func (l genreFixtureLib) Genres(int64) ([]string, error) { return l.genres, nil }
+func (l genreFixtureLib) Genres(int64, ...scrape.Visibility) ([]string, error) {
+	return l.genres, nil
+}
+
+type visCaptureLib struct {
+	fixtureLib
+	vis *[]scrape.Visibility
+}
+
+func (l visCaptureLib) Genres(_ int64, vis ...scrape.Visibility) ([]string, error) {
+	*l.vis = vis
+	return nil, nil
+}
+
+func TestConfigDocUsesUIVisibilityForGenres(t *testing.T) {
+	for _, unlocked := range []bool{false, true} {
+		var got []scrape.Visibility
+		b := &fakeBackend{
+			path:            filepath.Join(t.TempDir(), "meowflix.yaml"),
+			local:           visCaptureLib{vis: &got},
+			privateUnlocked: unlocked,
+		}
+		h := &handler{b: b}
+		_ = h.configDoc()
+		if len(got) != 1 || got[0].IncludePrivate != unlocked || !got[0].IncludeAdult {
+			t.Fatalf("unlocked=%v configDoc genres visibility = %+v, want private=%v adult=true", unlocked, got, unlocked)
+		}
+	}
+}
 
 func TestConfigDocIncludesResolvedLegacyShelves(t *testing.T) {
 	dir := t.TempDir()

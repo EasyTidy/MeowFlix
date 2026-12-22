@@ -11,6 +11,7 @@ import 'general_page.dart';
 import 'library_page.dart';
 import 'nav_page.dart';
 import 'playback_page.dart';
+import 'private_page.dart';
 import 'scrape_page.dart';
 import 'server_page.dart';
 import 'sources_page.dart';
@@ -100,6 +101,13 @@ class SettingsPage extends ConsumerWidget {
       labelKey: 'settings.library',
       descriptionKey: 'settings.libraryDesc',
       builder: LibrarySettingsPage.new,
+    ),
+    SettingsCategory(
+      id: 'private',
+      icon: Icons.lock_outline,
+      labelKey: 'settings.private',
+      descriptionKey: 'settings.privateDesc',
+      builder: PrivateSettingsPage.new,
     ),
     SettingsCategory(
       id: 'update',

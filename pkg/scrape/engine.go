@@ -431,6 +431,10 @@ func applyPreviousMatches(items []*Item, prev map[string]*Item) map[string]strin
 			renames[old.Key] = it.Key
 		}
 		it.Favorite = it.Favorite || old.Favorite
+		// Private/adult flags are user marks on the old row; a key change must
+		// not silently drop them when the fresh scan carries no flags.
+		it.Private = it.Private || old.Private
+		it.Adult = it.Adult || old.Adult
 		it.CreatedAt = old.CreatedAt
 		switch old.State {
 		case MatchManual:
@@ -520,7 +524,7 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, genreLang string, p
 					}
 					d, ma, fa := done, matched, failed
 					mu.Unlock()
-					progress(d, ma, fa, it.Title, it)
+					progress(d, ma, fa, it.DisplayTitle(), it)
 					continue
 				}
 				err := MatchItem(matchCtx, m, it)
@@ -532,7 +536,7 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, genreLang string, p
 				if err != nil {
 					failed++
 					if len(messages) < 5 {
-						messages = append(messages, fmt.Sprintf("%s: %v", it.Title, err))
+						messages = append(messages, fmt.Sprintf("%s: %v", it.DisplayTitle(), err))
 					}
 					errStreak++
 					if errStreak >= maxConsecutiveErrors && warning == "" {
@@ -549,7 +553,7 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, genreLang string, p
 				}
 				d, ma, fa := done, matched, failed
 				mu.Unlock()
-				progress(d, ma, fa, it.Title, it)
+				progress(d, ma, fa, it.DisplayTitle(), it)
 				if atomic.LoadInt32(&aborted) != 0 {
 					return
 				}

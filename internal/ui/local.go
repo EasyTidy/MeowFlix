@@ -30,13 +30,13 @@ type LocalLibrary interface {
 	GetItem(int64) (*scrape.Item, error)
 	SplitItem(id int64, path string) (*scrape.Item, error)
 	CombineItems(ids []int64) (*scrape.Item, error)
-	Counts(int64) (map[scrape.Kind]int, error)
-	Genres(libraryID int64) ([]string, error)
-	GenreCounts(libraryID int64) ([]scrape.GenreCount, error)
-	Collections(libraryID int64) ([]scrape.Collection, error)
-	Collection(id int64) (*scrape.Collection, error)
-	Continue(libraryID int64, limit int) ([]scrape.ContinueItem, error)
-	ContinuePage(libraryID int64, start, limit int) ([]scrape.ContinueItem, int, error)
+	Counts(libraryID int64, vis ...scrape.Visibility) (map[scrape.Kind]int, error)
+	Genres(libraryID int64, vis ...scrape.Visibility) ([]string, error)
+	GenreCounts(libraryID int64, vis ...scrape.Visibility) ([]scrape.GenreCount, error)
+	Collections(libraryID int64, vis ...scrape.Visibility) ([]scrape.Collection, error)
+	Collection(id int64, vis ...scrape.Visibility) (*scrape.Collection, error)
+	Continue(libraryID int64, limit int, vis ...scrape.Visibility) ([]scrape.ContinueItem, error)
+	ContinuePage(libraryID int64, start, limit int, vis ...scrape.Visibility) ([]scrape.ContinueItem, int, error)
 	RandomFeatured(limit int) ([]scrape.Item, error)
 	IndexSignature() (count int, updated int64, err error)
 	Progress(itemID int64) (position, duration float64, ok bool)
@@ -48,7 +48,7 @@ type LocalLibrary interface {
 	SetItemWatched(id int64, watched bool) error
 	SetSeriesWatched(libraryID int64, seriesKey string, watched bool) error
 	RandomItem(scrape.Query) (*scrape.Item, error)
-	Certifications(libraryID int64, kind scrape.Kind) ([]string, error)
+	Certifications(libraryID int64, kind scrape.Kind, vis ...scrape.Visibility) ([]string, error)
 	SetItemMetadata(id int64, meta scrape.ItemMetadata) error
 	SetItemImages(id int64, poster, backdrop string) error
 	// UserRating returns the personal rating (1..10) of an item, 0 when unrated.
@@ -58,8 +58,8 @@ type LocalLibrary interface {
 
 	// Manual collections: the box sets a user builds by hand. Their ids live
 	// above scrape.CollectionManualBase so they share the TMDB id space.
-	ManualCollections() ([]scrape.Collection, error)
-	ManualCollection(id int64) (*scrape.Collection, error)
+	ManualCollections(vis ...scrape.Visibility) ([]scrape.Collection, error)
+	ManualCollection(id int64, vis ...scrape.Visibility) (*scrape.Collection, error)
 	ManualCollectionItems(id int64) ([]scrape.Item, error)
 	CreateCollection(name string) (scrape.Collection, error)
 	RenameCollection(id int64, name string) error
@@ -119,6 +119,9 @@ type localItem struct {
 	CollectionName string `json:"collection_name,omitempty"`
 	ItemCount      int    `json:"item_count,omitempty"`
 	Favorite       bool   `json:"favorite,omitempty"`
+	// Private marks a private-library item in unlocked local-UI responses so
+	// the shell can leave its detail page when the library locks.
+	Private bool `json:"private,omitempty"`
 	// Paths is only set by the detail endpoint (not list/home responses): the
 	// files of a movie (best version first), an episode file, or a series dir.
 	Paths []string `json:"paths,omitempty"`
@@ -196,7 +199,64 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 var (
 	errLocalDisabled = i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	errInvalidID     = i18n.Errorf(i18n.KeyLibraryInvalidItemID)
+	errPrivateLocked = errors.New("private library is locked")
 )
+
+// vis is the visibility of local-library queries made by the local UI. Private
+// items are visible only while the private library is unlocked; adult items
+// belong to the local library UI and are always visible there.
+func (h *handler) vis(*http.Request) scrape.Visibility {
+	return scrape.Visibility{IncludePrivate: h.b.PrivateUnlocked(), IncludeAdult: true}
+}
+
+// privateLocked reports whether it must be hidden from the local UI because
+// the private library is locked.
+func (h *handler) privateLocked(it *scrape.Item) bool {
+	return it != nil && it.Private && !h.b.PrivateUnlocked()
+}
+
+// localItemLocked reports whether id names a private item while locked.
+func (h *handler) localItemLocked(id int64) bool {
+	if h.b.PrivateUnlocked() {
+		return false
+	}
+	st := h.b.LocalLibrary()
+	if st == nil {
+		return false
+	}
+	it, err := st.GetItem(id)
+	return err == nil && it != nil && it.Private
+}
+
+// writePrivateLocked answers a write operation on a locked private item.
+func writePrivateLocked(w http.ResponseWriter, r *http.Request) {
+	writeErrCode(w, r, http.StatusForbidden, "private_locked", errPrivateLocked)
+}
+
+// filterVisible drops items hidden by vis. It backs the store methods that do
+// not take a Visibility option (playlists, manual collections).
+func filterVisible(items []scrape.Item, vis scrape.Visibility) []scrape.Item {
+	out := make([]scrape.Item, 0, len(items))
+	for _, it := range items {
+		if !vis.IncludePrivate && it.Private {
+			continue
+		}
+		if !vis.IncludeAdult && it.Adult {
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+// displayTitle is the log/notification-safe title of a local item: private
+// items never write their real title to logs.
+func displayTitle(it scrape.Item) string {
+	if it.Private {
+		return "[私密]"
+	}
+	return it.Title
+}
 
 // Release tags that leak from file names into episode titles.
 var releaseSuffix = regexp.MustCompile(`(?i)\s+(?:AC3|EAC3|DTS(?:-HD)?|DDP?(?:\s*[0-9.]+)?|AAC|FLAC|TRUEHD|x264|x265|H\.?264|H\.?265|HEVC|AVC|AV1|10bit|8bit|WEB[-.]?DL|BluRay|BDRip|BRRip|HDTV|4K|UHD|2160p|1080p|720p|480p)(?:[^A-Za-z0-9].*)?$`)
@@ -216,6 +276,7 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		Season: it.Season, Episode: it.Episode,
 		SeriesKey: it.SeriesKey, TMDBID: it.TMDBID, MatchState: string(it.State),
 		Favorite:       it.Favorite,
+		Private:        it.Private,
 		Paths:          it.Paths,
 		Genres:         it.Genres,
 		CollectionID:   it.CollectionID,
@@ -282,11 +343,29 @@ func (h *handler) localImageURL(path, size string) string {
 		"&v=" + localImageCacheVersion
 }
 
+// visibleGenreNames lists the genres of items visible under vis, most common
+// first. It backs the home page and the shelf resolver so a private-only genre
+// never leaks while the private library is locked (adult genres stay visible
+// to the local UI, matching h.vis).
+func visibleGenreNames(st LocalLibrary, vis scrape.Visibility) []string {
+	counts, err := st.GenreCounts(0, vis)
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(counts))
+	for _, c := range counts {
+		if c.Name != "" {
+			names = append(names, c.Name)
+		}
+	}
+	return names
+}
+
 // featuredItems returns up to ten random movies/series with artwork and an
 // overview. The draw is cached for the life of the daemon, so navigating back
 // to the home keeps the same billboard; restarting picks a new set. Playback
 // progress is read fresh on every call so "继续播放" reflects the latest watch.
-func (h *handler) featuredItems(st LocalLibrary) []localItem {
+func (h *handler) featuredItems(st LocalLibrary, vis scrape.Visibility) []localItem {
 	// Re-draw when the index changed (scan finished, item matched, library
 	// deleted, favorite toggled) and never cache an empty result: a fresh
 	// install used to show no billboard until the daemon restarted.
@@ -304,6 +383,9 @@ func (h *handler) featuredItems(st LocalLibrary) []localItem {
 
 	out := make([]localItem, 0, len(raw))
 	for _, it := range raw {
+		if (!vis.IncludePrivate && it.Private) || (!vis.IncludeAdult && it.Adult) {
+			continue
+		}
 		d := h.toLocalItem(it)
 		switch it.Kind {
 		case scrape.KindMovie:
@@ -311,7 +393,7 @@ func (h *handler) featuredItems(st LocalLibrary) []localItem {
 				d.Position, d.Duration = pos, dur
 			}
 		case scrape.KindSeries:
-			if _, pos, dur, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
+			if ep, pos, dur, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok && (!ep.Private || vis.IncludePrivate) {
 				d.Position, d.Duration = pos, dur
 			}
 		}
@@ -322,8 +404,8 @@ func (h *handler) featuredItems(st LocalLibrary) []localItem {
 
 // continueItems shapes the continue-watching shelf (episode stills, progress,
 // series fallback art) and returns the page plus the total unfinished count.
-func (h *handler) continueItems(st LocalLibrary, start, limit int) ([]localItem, int) {
-	cont, total, err := st.ContinuePage(0, start, limit)
+func (h *handler) continueItems(st LocalLibrary, start, limit int, vis scrape.Visibility) ([]localItem, int) {
+	cont, total, err := st.ContinuePage(0, start, limit, vis)
 	if err != nil {
 		return nil, 0
 	}
@@ -384,8 +466,8 @@ type builtShelf struct {
 // buildLocalShelves constructs the home shelves once for both the home page
 // and the settings shelf list, so the configured order, auto-picked genre
 // rows, de-duplication and counts stay identical between the two.
-func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConfig, lang string) []builtShelf {
-	genres, _ := st.Genres(0)
+func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConfig, lang string, vis scrape.Visibility) []builtShelf {
+	genres := visibleGenreNames(st, vis)
 	specs := homeShelves(settings, genres)
 
 	// Cross-shelf dedupe: a poster shows only in the first shelf that claims
@@ -413,6 +495,7 @@ func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConf
 	countItems := func(q scrape.Query) int {
 		q.Kind = scrape.KindAny
 		q.Limit = 1
+		q.Visibility = vis
 		_, total, err := st.ListItems(q)
 		if err != nil {
 			return 0
@@ -422,14 +505,14 @@ func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConf
 	rawTotal := func(s shelfSpec) int {
 		switch s.kind {
 		case "continue":
-			_, total := h.continueItems(st, 0, 1)
+			_, total := h.continueItems(st, 0, 1, vis)
 			return total
 		case "recent":
 			return countItems(scrape.Query{Sort: scrape.SortUpdated})
 		case "favorites":
 			return countItems(scrape.Query{Favorite: true})
 		case "collections":
-			if cols, err := st.Collections(0); err == nil {
+			if cols, err := st.Collections(0, vis); err == nil {
 				return len(cols)
 			}
 		case "genre":
@@ -450,6 +533,7 @@ func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConf
 		q.Kind = scrape.KindAny
 		q.Exclude = excluded
 		q.Limit = limitOr(s.limit, 12)
+		q.Visibility = vis
 		list, total, err := st.ListItems(q)
 		if err != nil || len(list) < 6 {
 			return nil
@@ -471,7 +555,7 @@ func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConf
 		var row *localRow
 		switch s.kind {
 		case "continue":
-			if cont, total := h.continueItems(st, 0, limitOr(s.limit, 12)); len(cont) > 0 {
+			if cont, total := h.continueItems(st, 0, limitOr(s.limit, 12), vis); len(cont) > 0 {
 				row = &localRow{Kind: "continue", Title: i18n.T(lang, i18n.KeyLibraryContinueWatching), Total: total, Items: cont}
 				claim(cont)
 			}
@@ -480,7 +564,7 @@ func (h *handler) buildLocalShelves(st LocalLibrary, settings config.LibraryConf
 		case "favorites":
 			row = itemShelf(s, "favorites", i18n.T(lang, i18n.KeyLibraryFavorites), "", "", scrape.Query{Sort: scrape.SortUpdated, Favorite: true})
 		case "collections":
-			if cols, err := st.Collections(0); err == nil && len(cols) > 0 {
+			if cols, err := st.Collections(0, vis); err == nil && len(cols) > 0 {
 				row = &localRow{Kind: "collections", Title: i18n.T(lang, i18n.KeyLibraryCollections), Total: len(cols)}
 				for _, c := range cols {
 					row.Items = append(row.Items, h.toLocalCollection(c))
@@ -513,12 +597,13 @@ func (h *handler) localHome(w http.ResponseWriter, r *http.Request) {
 	}
 	lang := reqLang(r)
 	settings := h.b.LocalSettings()
+	vis := h.vis(r)
 
-	featured := h.featuredItems(st)
-	genres, _ := st.Genres(0)
+	featured := h.featuredItems(st, vis)
+	genres := visibleGenreNames(st, vis)
 
 	rows := make([]localRow, 0)
-	for _, built := range h.buildLocalShelves(st, settings, lang) {
+	for _, built := range h.buildLocalShelves(st, settings, lang, vis) {
 		if built.spec.enabled && built.row != nil {
 			rows = append(rows, *built.row)
 		}
@@ -553,7 +638,7 @@ func (h *handler) localContinue(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = 60
 	}
-	items, total := h.continueItems(st, start, limit)
+	items, total := h.continueItems(st, start, limit, h.vis(r))
 	items = h.decorateUserRatings(st, h.decorateWatch(st, items))
 	writeJSON(w, http.StatusOK, map[string]any{"items": nonNil(items), "total": total})
 }
@@ -576,7 +661,7 @@ func (h *handler) localShelves(w http.ResponseWriter, r *http.Request) {
 		Total   int    `json:"total"`
 	}
 	out := []shelfCount{}
-	for _, built := range h.buildLocalShelves(st, settings, "zh") {
+	for _, built := range h.buildLocalShelves(st, settings, "zh", h.vis(r)) {
 		if built.spec.kind == "genre" && built.spec.genre == "" {
 			continue
 		}
@@ -597,7 +682,7 @@ func (h *handler) localGenres(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
 		return
 	}
-	counts, err := st.GenreCounts(0)
+	counts, err := st.GenreCounts(0, h.vis(r))
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
@@ -616,13 +701,14 @@ func (h *handler) localCollections(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
 		return
 	}
-	cols, err := st.Collections(0)
+	vis := h.vis(r)
+	cols, err := st.Collections(0, vis)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
 	}
 	// Hand-built box sets sit in their own table but share the grid.
-	manual, err := st.ManualCollections()
+	manual, err := st.ManualCollections(vis)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
@@ -651,18 +737,20 @@ func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
 	// Manual collections keep the order the user added things in; TMDB ones are
 	// a franchise, so they read in release order.
 	editable := scrape.IsManualCollection(id)
+	vis := h.vis(r)
 	var c *scrape.Collection
 	var items []scrape.Item
 	if editable {
-		c, err = st.ManualCollection(id)
+		c, err = st.ManualCollection(id, vis)
 		if err == nil && c != nil {
 			items, err = st.ManualCollectionItems(id)
 		}
 	} else {
-		c, err = st.Collection(id)
+		c, err = st.Collection(id, vis)
 		if err == nil && c != nil {
 			items, _, err = st.ListItems(scrape.Query{
 				Kind: scrape.KindMovie, CollectionID: id, Sort: scrape.SortYear, Limit: 200,
+				Visibility: vis,
 			})
 		}
 	}
@@ -682,6 +770,7 @@ func (h *handler) localCollection(w http.ResponseWriter, r *http.Request) {
 			return items[i].Title < items[j].Title
 		})
 	}
+	items = filterVisible(items, vis)
 	out := make([]localItem, 0, len(items))
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
@@ -742,6 +831,22 @@ func (h *handler) localCollectionCreate(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusCreated, map[string]any{"collection": h.toLocalCollection(c)})
 }
 
+// visibleManualCollection loads a manual collection that is visible under the
+// request's visibility (unlocked private / adult). Hidden collections answer
+// 404 so their name, artwork and counts never leak.
+func (h *handler) visibleManualCollection(w http.ResponseWriter, r *http.Request, st LocalLibrary, id int64) (*scrape.Collection, bool) {
+	c, err := st.ManualCollection(id, h.vis(r))
+	if err != nil {
+		writeCollectionErr(w, r, err)
+		return nil, false
+	}
+	if c == nil {
+		writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryCollectionNotFound))
+		return nil, false
+	}
+	return c, true
+}
+
 // localCollectionRename retitles a manual collection.
 func (h *handler) localCollectionRename(w http.ResponseWriter, r *http.Request) {
 	st := h.b.LocalLibrary()
@@ -751,6 +856,9 @@ func (h *handler) localCollectionRename(w http.ResponseWriter, r *http.Request) 
 	}
 	id, ok := manualCollectionID(w, r, "id")
 	if !ok {
+		return
+	}
+	if _, ok := h.visibleManualCollection(w, r, st, id); !ok {
 		return
 	}
 	var req struct {
@@ -764,10 +872,20 @@ func (h *handler) localCollectionRename(w http.ResponseWriter, r *http.Request) 
 		writeCollectionErr(w, r, err)
 		return
 	}
-	c, err := st.ManualCollection(id)
+	vis := h.vis(r)
+	c, err := st.ManualCollection(id, vis)
 	if err != nil || c == nil {
-		writeCollectionErr(w, r, orNotFound(err))
-		return
+		// The collection was visible a moment ago; fall back to an unfiltered
+		// existence lookup if the visibility changed concurrently.
+		if unfiltered, uerr := st.ManualCollection(id, scrape.Visibility{IncludePrivate: true, IncludeAdult: true}); uerr == nil && unfiltered != nil {
+			unfiltered.Count = 0
+			unfiltered.Poster, unfiltered.Backdrop = "", ""
+			unfiltered.Year, unfiltered.EndYear = 0, 0
+			c = unfiltered
+		} else {
+			writeCollectionErr(w, r, orNotFound(err))
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"collection": h.toLocalCollection(*c)})
 }
@@ -781,6 +899,9 @@ func (h *handler) localCollectionDelete(w http.ResponseWriter, r *http.Request) 
 	}
 	id, ok := manualCollectionID(w, r, "id")
 	if !ok {
+		return
+	}
+	if _, ok := h.visibleManualCollection(w, r, st, id); !ok {
 		return
 	}
 	if err := st.DeleteCollection(id); err != nil {
@@ -801,11 +922,18 @@ func (h *handler) localCollectionAdd(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok := h.visibleManualCollection(w, r, st, id); !ok {
+		return
+	}
 	var req struct {
 		ItemID int64 `json:"item_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ItemID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, errors.New("item_id is required"))
+		return
+	}
+	if h.localItemLocked(req.ItemID) {
+		writePrivateLocked(w, r)
 		return
 	}
 	if err := st.AddToCollection(id, req.ItemID); err != nil {
@@ -826,9 +954,16 @@ func (h *handler) localCollectionRemove(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if _, ok := h.visibleManualCollection(w, r, st, id); !ok {
+		return
+	}
 	itemID, err := strconv.ParseInt(r.PathValue("item"), 10, 64)
 	if err != nil || itemID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
+		return
+	}
+	if h.localItemLocked(itemID) {
+		writePrivateLocked(w, r)
 		return
 	}
 	if err := st.RemoveFromCollection(id, itemID); err != nil {
@@ -839,26 +974,42 @@ func (h *handler) localCollectionRemove(w http.ResponseWriter, r *http.Request) 
 }
 
 // writeCollectionWithItems answers with the collection and its current members,
-// which is what the page renders after an edit.
+// which is what the page renders after an edit. Existence is checked without
+// visibility (the edit already succeeded), while the returned metadata, count
+// and items only describe members visible under the request's visibility.
 func (h *handler) writeCollectionWithItems(w http.ResponseWriter, r *http.Request, st LocalLibrary, id int64, status int) {
-	c, err := st.ManualCollection(id)
+	vis := h.vis(r)
+	exists, err := st.ManualCollection(id, scrape.Visibility{IncludePrivate: true, IncludeAdult: true})
+	if err != nil {
+		writeCollectionErr(w, r, err)
+		return
+	}
+	if exists == nil {
+		writeCollectionErr(w, r, scrape.ErrCollectionNotFound)
+		return
+	}
+	c, err := st.ManualCollection(id, vis)
 	if err != nil {
 		writeCollectionErr(w, r, err)
 		return
 	}
 	if c == nil {
-		writeCollectionErr(w, r, scrape.ErrCollectionNotFound)
-		return
+		// Removing the last visible member from a mixed collection leaves a
+		// collection that is hidden but still exists: report the edit success
+		// with an empty visible summary instead of a misleading 404.
+		c = &scrape.Collection{ID: exists.ID, Name: exists.Name}
 	}
 	items, err := st.ManualCollectionItems(id)
 	if err != nil {
 		writeCollectionErr(w, r, err)
 		return
 	}
+	items = filterVisible(items, vis)
 	out := make([]localItem, 0, len(items))
 	for _, it := range items {
 		out = append(out, h.toLocalItem(it))
 	}
+	c.Count = len(items)
 	out = h.decorateUserRatings(st, out)
 	writeJSON(w, status, map[string]any{
 		"collection": h.toLocalCollection(*c),
@@ -974,6 +1125,10 @@ func (h *handler) localWatched(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
 		return
 	}
+	if h.localItemLocked(req.ID) {
+		writePrivateLocked(w, r)
+		return
+	}
 	if err := h.b.LocalWatched(req.ID, req.Watched); err != nil {
 		writeErr(w, r, http.StatusBadGateway, err)
 		return
@@ -989,6 +1144,10 @@ func (h *handler) localClearProgress(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
+		return
+	}
+	if h.localItemLocked(req.ID) {
+		writePrivateLocked(w, r)
 		return
 	}
 	if err := h.b.LocalClearProgress(req.ID); err != nil {
@@ -1008,6 +1167,10 @@ func (h *handler) localFavorite(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
+		return
+	}
+	if h.localItemLocked(req.ID) {
+		writePrivateLocked(w, r)
 		return
 	}
 	if err := h.b.LocalFavorite(req.ID, req.Favorite); err != nil {
@@ -1129,6 +1292,7 @@ func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := localItemQuery(r)
+	q.Visibility = h.vis(r)
 	if libs, ok := h.sourceFilter(r); ok {
 		q.LibraryIDs = libs
 	}
@@ -1165,6 +1329,10 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusNotFound, err)
 		return
 	}
+	if h.privateLocked(it) {
+		writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryNotFound))
+		return
+	}
 	// The detail hero mirrors the home billboard: a movie uses its own
 	// progress, a series uses the most recently watched unfinished episode.
 	d := h.toLocalItem(*it)
@@ -1192,7 +1360,7 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	// nothing but that same movie. The stored fields stay intact, so the
 	// collection appears as soon as a second film is added.
 	if d.CollectionID > 0 {
-		if c, err := st.Collection(d.CollectionID); err != nil || c == nil {
+		if c, err := st.Collection(d.CollectionID, h.vis(r)); err != nil || c == nil {
 			d.CollectionID, d.CollectionName = 0, ""
 		}
 	}
@@ -1210,7 +1378,7 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 		if m, err := st.SeriesPlayed(it.LibraryID, []string{it.Key}); err == nil {
 			d.Played = m[it.Key]
 		}
-		if _, pos, dur, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok {
+		if ep, pos, dur, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok && (!ep.Private || h.vis(r).IncludePrivate) {
 			d.Position, d.Duration = pos, dur
 		}
 	}
@@ -1268,7 +1436,7 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	if it.Kind == scrape.KindSeries {
 		// Episodes are read by series key across libraries: a show's seasons
 		// may live in different roots and are merged into one series row.
-		eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, SeriesKey: it.SeriesKey, Sort: scrape.SortSeasonEp, Limit: 5000})
+		eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, SeriesKey: it.SeriesKey, Sort: scrape.SortSeasonEp, Limit: 5000, Visibility: h.vis(r)})
 		if err != nil {
 			writeErr(w, r, http.StatusInternalServerError, err)
 			return
@@ -1330,8 +1498,9 @@ func (h *handler) localSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	filterLibs, hasFilter := h.sourceFilter(r)
 	out := make([]localItem, 0)
+	vis := h.vis(r)
 	for _, kind := range kinds {
-		q := scrape.Query{Kind: kind, Limit: 30, Sort: scrape.SortTitle}
+		q := scrape.Query{Kind: kind, Limit: 30, Sort: scrape.SortTitle, Visibility: vis}
 		if hasFilter {
 			q.LibraryIDs = filterLibs
 		}
@@ -1371,6 +1540,10 @@ func (h *handler) localSplit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("split needs id and path"))
 		return
 	}
+	if h.localItemLocked(req.ID) {
+		writePrivateLocked(w, r)
+		return
+	}
 	it, err := st.SplitItem(req.ID, req.Path)
 	if err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
@@ -1393,6 +1566,12 @@ func (h *handler) localCombine(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.IDs) < 2 {
 		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("combine needs at least two ids"))
 		return
+	}
+	for _, id := range req.IDs {
+		if h.localItemLocked(id) {
+			writePrivateLocked(w, r)
+			return
+		}
 	}
 	it, err := st.CombineItems(req.IDs)
 	if err != nil {
@@ -1431,6 +1610,10 @@ func (h *handler) localItemImages(w http.ResponseWriter, r *http.Request) {
 	it, err := st.GetItem(id)
 	if err != nil {
 		writeErr(w, r, http.StatusNotFound, err)
+		return
+	}
+	if h.privateLocked(it) {
+		writeErr(w, r, http.StatusNotFound, i18n.Errorf(i18n.KeyLibraryNotFound))
 		return
 	}
 	if it.Kind == scrape.KindEpisode {
@@ -1484,6 +1667,10 @@ func (h *handler) localItemDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, errInvalidID)
 		return
 	}
+	if h.localItemLocked(id) {
+		writePrivateLocked(w, r)
+		return
+	}
 	if err := h.b.DeleteLocalItem(id); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)
 		return
@@ -1512,6 +1699,10 @@ func (h *handler) localItemMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	if h.localItemLocked(req.ID) {
+		writePrivateLocked(w, r)
 		return
 	}
 	title := strings.TrimSpace(req.Title)
@@ -1577,6 +1768,10 @@ func (h *handler) localItemImagesSave(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	if h.localItemLocked(req.ID) {
+		writePrivateLocked(w, r)
 		return
 	}
 	for _, path := range []string{req.Poster, req.Backdrop} {
@@ -1654,7 +1849,9 @@ func (h *handler) localRandom(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusServiceUnavailable, errLocalDisabled)
 		return
 	}
-	it, err := st.RandomItem(localItemQuery(r))
+	q := localItemQuery(r)
+	q.Visibility = h.vis(r)
+	it, err := st.RandomItem(q)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
@@ -1680,7 +1877,7 @@ func (h *handler) localCertifications(w http.ResponseWriter, r *http.Request) {
 	if q := r.URL.Query().Get("kind"); q == "series" || q == "tv" {
 		kind = scrape.KindSeries
 	}
-	certs, err := st.Certifications(0, kind)
+	certs, err := st.Certifications(0, kind, h.vis(r))
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
@@ -1699,6 +1896,10 @@ func (h *handler) localPlay(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID <= 0 {
 		writeErr(w, r, http.StatusBadRequest, errInvalidID)
+		return
+	}
+	if h.localItemLocked(req.ID) {
+		writePrivateLocked(w, r)
 		return
 	}
 	if err := h.b.LocalPlay(req.ID, LocalPlayOptions{

@@ -653,7 +653,7 @@ func (e *Engine) localSyncState() (map[string]*localEntityState, int, error) {
 		}
 		seriesTMDB := map[string]int64{}
 		for _, it := range items {
-			if it != nil && it.Kind == scrape.KindSeries && it.TMDBID > 0 {
+			if it != nil && it.Kind == scrape.KindSeries && it.TMDBID > 0 && !it.Private && !it.Adult {
 				seriesTMDB[it.Key] = it.TMDBID
 			}
 		}
@@ -667,6 +667,10 @@ func (e *Engine) localSyncState() (map[string]*localEntityState, int, error) {
 		for _, k := range keys {
 			it := items[k]
 			if it == nil || (it.Kind != scrape.KindMovie && it.Kind != scrape.KindEpisode) {
+				continue
+			}
+			// Private and adult items are never read or synced with Trakt.
+			if it.Private || it.Adult {
 				continue
 			}
 			media = append(media, it)
@@ -700,7 +704,7 @@ func (e *Engine) localSyncState() (map[string]*localEntityState, int, error) {
 					if serr != nil {
 						return nil, 0, serr
 					}
-					if ser != nil {
+					if ser != nil && !ser.Private && !ser.Adult {
 						tmdb = ser.TMDBID
 					}
 				}
@@ -1396,14 +1400,18 @@ func (e *Engine) ResolveConflict(ctx context.Context, id int64, choice string) e
 	if err != nil {
 		return err
 	}
-	winner := "remote"
-	if localWins {
-		winner = "local"
-	}
-
 	ids, err := e.store.LocalItemsForEntity(rec.Entity)
 	if err != nil {
 		return err
+	}
+	if len(ids) == 0 {
+		// No visible local item remains (deleted, or hidden private/adult):
+		// never push state for it; resolve as the remote-side no-op.
+		localWins = false
+	}
+	winner := "remote"
+	if localWins {
+		winner = "local"
 	}
 	it, err := e.store.GetSyncItem(rec.Entity)
 	if err != nil {
@@ -1630,7 +1638,21 @@ func (e *Engine) round(ctx context.Context, s Settings, histCh, pbCh, ratCh bool
 	}
 	outboxEntities := make(map[string]bool)
 	outboxByEntity := make(map[string][]scrape.OutboxEntry)
+	hiddenLocal := map[int64]bool{}
 	for _, ob := range outbox {
+		// A pending row whose local item is now private/adult must never be
+		// pushed (SetPrivate normally deletes it; this is the race safety net).
+		if ob.LocalItemID > 0 {
+			hidden, seen := hiddenLocal[ob.LocalItemID]
+			if !seen {
+				it, ierr := e.store.GetItem(ob.LocalItemID)
+				hidden = ierr != nil || it == nil || it.Private || it.Adult
+				hiddenLocal[ob.LocalItemID] = hidden
+			}
+			if hidden {
+				continue
+			}
+		}
 		outboxEntities[ob.Entity] = true
 		outboxByEntity[ob.Entity] = append(outboxByEntity[ob.Entity], ob)
 	}
@@ -2357,9 +2379,19 @@ func newSyncItem(entity string, ids []int64) (*scrape.SyncItem, bool) {
 // ---- local apply -----------------------------------------------------------
 
 func (e *Engine) applyLocal(it *scrape.SyncItem, ids []int64, l LocalApply, deferProgress bool) (bool, error) {
+	// Defence in depth: never write remote Trakt state into private or adult
+	// items, even if a caller passed ids that escaped the store filters.
+	safe := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		item, err := e.store.GetItem(id)
+		if err != nil || item == nil || item.Private || item.Adult {
+			continue
+		}
+		safe = append(safe, id)
+	}
 	applied := false
-	if l.Watched != nil {
-		for _, id := range ids {
+	if l.Watched != nil && len(safe) > 0 {
+		for _, id := range safe {
 			if err := e.store.SetItemWatched(id, *l.Watched); err != nil {
 				return applied, err
 			}
@@ -2367,8 +2399,8 @@ func (e *Engine) applyLocal(it *scrape.SyncItem, ids []int64, l LocalApply, defe
 		applied = true
 	}
 	if !deferProgress {
-		if l.ClearProgress {
-			for _, id := range ids {
+		if l.ClearProgress && len(safe) > 0 {
+			for _, id := range safe {
 				if err := e.store.ClearProgress(id); err != nil {
 					return applied, err
 				}
@@ -2376,7 +2408,7 @@ func (e *Engine) applyLocal(it *scrape.SyncItem, ids []int64, l LocalApply, defe
 			applied = true
 		} else if l.ProgressPercent != nil {
 			pct := clampPercent(*l.ProgressPercent)
-			for _, id := range ids {
+			for _, id := range safe {
 				_, dur, ok := e.store.Progress(id)
 				if !ok || dur <= 0 {
 					if item, err := e.store.GetItem(id); err == nil && item.Runtime > 0 {
@@ -2393,8 +2425,8 @@ func (e *Engine) applyLocal(it *scrape.SyncItem, ids []int64, l LocalApply, defe
 			}
 		}
 	}
-	if l.Rating != nil {
-		for _, id := range ids {
+	if l.Rating != nil && len(safe) > 0 {
+		for _, id := range safe {
 			if err := e.store.SetUserRating(id, clampRating(*l.Rating)); err != nil {
 				return applied, err
 			}

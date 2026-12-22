@@ -156,6 +156,17 @@ type EmbyServersStatus struct {
 	ConfigType string `json:"config_type,omitempty"`
 }
 
+// PrivateStatus reports the private-library lock state. It never carries
+// credentials or unlock material.
+type PrivateStatus struct {
+	Enabled         bool  `json:"enabled"`
+	Locked          bool  `json:"locked"`
+	HelloAvailable  bool  `json:"hello_available"`
+	HelloEnabled    bool  `json:"hello_enabled"`
+	AutoLockMinutes int   `json:"auto_lock_minutes"`
+	LastActivity    int64 `json:"last_activity"`
+}
+
 // LocalPlayOptions selects where and how local playback starts.
 type LocalPlayOptions struct {
 	FromStart  bool   // ignore saved progress
@@ -201,6 +212,15 @@ type Backend interface {
 	// LocalPlay plays a local-library item; LocalStop stops it.
 	LocalPlay(itemID int64, opts LocalPlayOptions) error
 	LocalStop() error
+	// Private-library lock. Unlock happens only through the local UI; the
+	// unlocked state lives in daemon memory and is never persisted.
+	PrivateUnlocked() bool
+	PrivateStatus() PrivateStatus
+	PrivateUnlock(method, password string) error
+	PrivateLock() error
+	PrivateSetPassword(oldPassword, newPassword string) error
+	PrivateSetHello(enabled bool) error
+	PrivateReset() error
 	// LocalPlaystate applies a transport command to local playback:
 	// PlayPause | Pause | Resume | Stop | Seek (position in seconds).
 	LocalPlaystate(command string, position float64) error
@@ -472,6 +492,9 @@ func (h *handler) routes() http.Handler {
 	h.skipRoutes(mux)
 	h.traktRoutes(mux)
 	h.agentRoutes(mux)
+	// The private-library API unlocks the private library, so it is served on
+	// the loopback settings page only and never on the LAN listener.
+	h.privateRoutes(mux)
 	// The agent-skills installer writes into the user's home directories, so
 	// it is served here (loopback settings page only), not on the LAN mux.
 	mux.HandleFunc("GET /api/agent/skills", h.agentSkills)
@@ -508,11 +531,38 @@ func public(p string) bool {
 		strings.HasPrefix(p, "/open-settings/") || strings.HasPrefix(p, "/api/stream/")
 }
 
+// touchPrivate feeds authenticated local UI activity into the private lock's
+// idle timer. Passive polls (status/events/scrape progress) and agent routes
+// do not count as user activity, so leaving a window open still auto-locks.
+// Only the loopback settings server runs this middleware; the LAN listener
+// never touches the local unlocked session.
+func (h *handler) touchPrivate(r *http.Request) {
+	p := r.URL.Path
+	if p == "/api/status" || p == "/api/events" || p == "/api/private/status" ||
+		p == "/api/scrape/status" || strings.HasPrefix(p, "/api/agent/") {
+		return
+	}
+	// The built-in player reports a progress heartbeat every second — even
+	// while paused — so these ticks are playback keepalive, not user activity.
+	// Explicit controls (playstate, session create/next/previous/skip/stop)
+	// still count as activity.
+	if r.Method == http.MethodPost && strings.HasPrefix(p, "/api/playback/sessions/") &&
+		strings.HasSuffix(p, "/progress") {
+		return
+	}
+	// Optional backend capability: minimal test backends that only embed the
+	// interface keep working without implementing the touch hook.
+	if t, ok := h.b.(interface{ PrivateTouch() }); ok {
+		t.PrivateTouch()
+	}
+}
+
 // requireSession lets requests through with a session cookie (browser page)
 // or a Bearer token (desktop shell).
 func (h *handler) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if tok, ok := bearerToken(r); ok && h.auth.validSession(tok) {
+			h.touchPrivate(r)
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -522,6 +572,7 @@ func (h *handler) requireSession(next http.Handler) http.Handler {
 			if strings.HasPrefix(r.URL.Path, "/api/") {
 				h.setSessionCookie(w, c.Value)
 			}
+			h.touchPrivate(r)
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -834,7 +885,7 @@ func (h *handler) configDoc() configDoc {
 		copied := *cfg
 		var genres []string
 		if st := h.b.LocalLibrary(); st != nil {
-			genres, _ = st.Genres(0)
+			genres, _ = st.Genres(0, h.vis(nil))
 		}
 		copied.Library.Shelves = cfg.Library.ResolvedShelves(genres)
 		h.normalizeConfigGenres(&copied)
@@ -843,7 +894,7 @@ func (h *handler) configDoc() configDoc {
 		copied := *doc.Config
 		var genres []string
 		if st := h.b.LocalLibrary(); st != nil {
-			genres, _ = st.Genres(0)
+			genres, _ = st.Genres(0, h.vis(nil))
 		}
 		copied.Library.Shelves = copied.Library.ResolvedShelves(genres)
 		h.normalizeConfigGenres(&copied)
@@ -947,6 +998,8 @@ func (h *handler) putConfig(w http.ResponseWriter, r *http.Request) {
 			derr = json.Unmarshal(val, &base.Library)
 		case "agent":
 			derr = json.Unmarshal(val, &base.Agent)
+		case "private":
+			derr = json.Unmarshal(val, &base.Private)
 		default:
 			writeErr(w, r, http.StatusBadRequest, fmt.Errorf("unknown config section %q", key))
 			return

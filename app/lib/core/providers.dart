@@ -13,8 +13,10 @@ import 'i18n/i18n.dart';
 import 'models/agent_skill.dart';
 import 'models/config_doc.dart';
 import 'models/emby_server.dart';
+import 'models/api_error.dart';
 import 'models/media.dart';
 import 'models/media_source.dart';
+import 'models/private.dart';
 import 'models/scrape.dart';
 import 'models/trakt.dart';
 import 'models/status.dart';
@@ -179,7 +181,7 @@ final eventStreamProvider = Provider.family<EventStreamController, Session>((
   // provider is still being built, which Riverpod forbids.
   Future.microtask(controller.start);
   return controller;
-});
+}, dependencies: [privateStatusProvider]);
 
 class EventStreamController {
   EventStreamController(this._ref, this._session);
@@ -249,8 +251,15 @@ class EventStreamController {
       await _sub?.cancel();
       if (_disposed || generation != _generation) return;
       _client = client;
+      // Learn the lock state as soon as the session is live; later changes
+      // arrive as `private` events.
+      try {
+        _ref.read(privateStatusProvider.notifier).refresh();
+      } on Object {
+        // A shell without the override (tests) still renders fine.
+      }
       _sub = client.connect().listen(
-        _dispatch,
+        dispatch,
         onError: (_) => _scheduleReconnect(),
         onDone: _scheduleReconnect,
         cancelOnError: true,
@@ -260,7 +269,9 @@ class EventStreamController {
     }
   }
 
-  void _dispatch(DaemonEvent ev) {
+  /// Applies one event to the shell state. Public so the SSE stream and tests
+  /// exercise the exact same dispatch path.
+  void dispatch(DaemonEvent ev) {
     _ref.read(connectionProvider.notifier).set(StreamState.live);
     switch (ev.name) {
       case 'status':
@@ -328,6 +339,15 @@ class EventStreamController {
         // The daemon is about to resend the snapshot; its library event
         // carries the authoritative revision, so only cached config is stale.
         _ref.invalidate(configProvider);
+      case 'private':
+        // Lock-state change: update the flag immediately so open pages leave
+        // private content, drop the cached lists so locked entries disappear
+        // (and unlocked ones reappear), then refresh the full status (hello
+        // availability and auto-lock value can change alongside).
+        final locked = ev.data['locked'] as bool? ?? true;
+        final notifier = _ref.read(privateStatusProvider.notifier);
+        notifier.applyLockEvent(locked);
+        notifier.refresh();
     }
   }
 
@@ -360,6 +380,84 @@ class NowPlayingNotifier extends Notifier<NowPlaying?> {
   NowPlaying? build() => null;
 
   void apply(NowPlaying? value) => state = value;
+}
+
+/// The private-library lock state. Null until the first status read (or the
+/// first `private` event) arrives; pages treat null as "unknown", while the
+/// daemon itself never serves private content before it is unlocked.
+final privateStatusProvider =
+    NotifierProvider<PrivateStatusNotifier, PrivateStatus?>(
+      PrivateStatusNotifier.new,
+      dependencies: [
+        apiClientProvider,
+        sessionProvider,
+        homeFeedProvider,
+        libraryRevisionProvider,
+      ],
+    );
+
+class PrivateStatusNotifier extends Notifier<PrivateStatus?> {
+  @override
+  PrivateStatus? build() => null;
+
+  /// Reads the lock state from the daemon. Failures leave the last known state
+  /// (the settings page shows a retry notice when nothing was loaded yet).
+  Future<PrivateStatus?> refresh() async {
+    try {
+      final json = await ref
+          .read(apiClientProvider)
+          .get<Map<String, dynamic>>('api/private/status');
+      final status = PrivateStatus.fromJson(json);
+      // Route through apply so a lock change observed here (disabling the
+      // private library, SSE reconnect after an idle lock) also invalidates
+      // cached lists instead of waiting for a `private` event.
+      if (ref.mounted) apply(status);
+      return status;
+    } on Object {
+      return null;
+    }
+  }
+
+  void apply(PrivateStatus? value) {
+    if (value == null) return;
+    final previous = state;
+    state = value;
+    // The daemon only publishes a `private` event for lock changes; a status
+    // returned by unlock/lock/password/reset has to refresh the lists itself.
+    if (previous == null || previous.locked != value.locked) {
+      _invalidateLists();
+    }
+  }
+
+  /// Applies a `private` event's lock flag while keeping the fields we already
+  /// know; the follow-up [refresh] fills the rest.
+  void applyLockEvent(bool locked) {
+    final current = state;
+    state = current == null
+        ? PrivateStatus(locked: locked, enabled: true)
+        : current.copyWith(locked: locked);
+    // Locking hides private entries and unlocking makes them visible again,
+    // while the daemon sends no `library` event for either transition.
+    _invalidateLists();
+  }
+
+  /// Drops cached list/home data so the next read follows the new lock state.
+  void _invalidateLists() {
+    ref.invalidate(homeFeedProvider);
+    final next = ref.read(libraryRevisionProvider) + 1;
+    ref.read(libraryRevisionProvider.notifier).set(next);
+  }
+
+  /// Handles an API error: a 403 `private_locked` marks the library locked so
+  /// listening pages return to a safe page and lists refresh. Reports whether
+  /// it was one.
+  bool handleLockedError(Object error) {
+    if (error is ApiException && error.code == 'private_locked') {
+      applyLockEvent(true);
+      return true;
+    }
+    return false;
+  }
 }
 
 final scrapeStatusProvider =

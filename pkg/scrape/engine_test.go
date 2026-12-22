@@ -444,6 +444,27 @@ func TestRescanFailedLookupKeepsMetadata(t *testing.T) {
 	}
 }
 
+func TestApplyPreviousMatchesCarriesFlags(t *testing.T) {
+	prev := map[string]*Item{
+		"m:old":  {Key: "m:old", Kind: KindMovie, Paths: []string{"/m/x.mkv"}, Private: true, Adult: true, State: MatchAuto, TMDBID: 1},
+		"m:same": {Key: "m:same", Kind: KindMovie, Paths: []string{"/m/y.mkv"}, Private: true},
+	}
+	items := []*Item{
+		{Key: "m:new", Kind: KindMovie, Paths: []string{"/m/x.mkv"}},
+		{Key: "m:same", Kind: KindMovie, Paths: []string{"/m/y.mkv"}},
+	}
+	renames := applyPreviousMatches(items, prev)
+	if renames["m:old"] != "m:new" {
+		t.Fatalf("renames = %v, want m:old -> m:new", renames)
+	}
+	if !items[0].Private || !items[0].Adult {
+		t.Fatalf("renamed item flags = private %v adult %v, want both", items[0].Private, items[0].Adult)
+	}
+	if !items[1].Private || items[1].Adult {
+		t.Fatalf("same-key item flags = private %v adult %v, want private only", items[1].Private, items[1].Adult)
+	}
+}
+
 // TestMigrateRenamedItems: a parse fix that changes an item's key must move
 // the favorite flag and playback position instead of losing them with the old
 // row.

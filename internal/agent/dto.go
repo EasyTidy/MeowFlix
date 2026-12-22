@@ -49,9 +49,11 @@ type List struct {
 	Sources   map[string]SourceState `json:"sources,omitempty"`
 }
 
-// NowPlaying is the playback snapshot.
+// NowPlaying is the playback snapshot. Private marks a masked private item:
+// ID and Title are then empty and must not be inferred.
 type NowPlaying struct {
 	Playing  bool    `json:"playing"`
+	Private  bool    `json:"private,omitempty"`
 	Source   string  `json:"source,omitempty"`
 	ID       string  `json:"id,omitempty"`
 	Title    string  `json:"title,omitempty"`
