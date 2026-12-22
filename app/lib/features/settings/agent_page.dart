@@ -418,6 +418,19 @@ LAN client: POST the endpoint above with
         ],
       ),
       SettingsSection(
+        title: i18n.t('settings.agentVisibilitySection'),
+        children: [
+          SettingsToggle(
+            key: const Key('agent-include-adult'),
+            label: i18n.t('settings.agentIncludeAdult'),
+            helper: i18n.t('settings.agentIncludeAdultHint'),
+            value: draft.get('agent', 'include_adult', false),
+            onChanged: (v) =>
+                setState(() => draft.set('agent', 'include_adult', v)),
+          ),
+        ],
+      ),
+      SettingsSection(
         title: i18n.t('settings.agentLanSection'),
         children: [
           SettingsToggle(

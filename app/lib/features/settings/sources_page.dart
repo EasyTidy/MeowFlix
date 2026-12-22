@@ -462,6 +462,7 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
   String _preset = '';
   late bool _skipTls = widget.source?.skipTlsVerify ?? false;
   late bool _enabled = widget.source?.enabled ?? true;
+  late bool _adult = widget.source?.adult ?? false;
   bool _saving = false;
   bool _testing = false;
   String? _error;
@@ -521,6 +522,7 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
       'config_json': _configJson(),
       if (secret.isNotEmpty) 'secret_json': secret,
       'enabled': _enabled,
+      'adult': _adult,
     };
   }
 
@@ -794,6 +796,18 @@ class _SourceDialogState extends ConsumerState<_SourceDialog> {
                   ),
                 ),
               ),
+              _Field(
+                label: i18n.t('settings.sourceAdult'),
+                helper: i18n.t('settings.sourceAdultHint'),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: LumenSwitch(
+                    key: const Key('source-adult'),
+                    value: _adult,
+                    onChanged: (v) => setState(() => _adult = v),
+                  ),
+                ),
+              ),
               if (_testMessage case final message?)
                 Padding(
                   padding: const EdgeInsets.only(top: LumenSpace.xs),
@@ -954,6 +968,7 @@ class _SourceBrowserDialogState extends ConsumerState<_SourceBrowserDialog> {
           'name': widget.source.name,
           'config_json': jsonEncode(cfg),
           'enabled': widget.source.enabled,
+          'adult': widget.source.adult,
         },
       );
       ref.invalidate(mediaSourcesProvider);

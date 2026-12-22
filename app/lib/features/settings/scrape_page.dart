@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/i18n/i18n.dart';
 import '../../core/image/image_cache.dart';
+import '../../core/models/api_error.dart';
 import '../../core/models/media.dart';
 import '../../core/models/media_source.dart';
 import '../../core/models/scrape.dart';
@@ -12,6 +15,7 @@ import '../../core/widgets/lumen.dart';
 import '../../core/widgets/message_view.dart';
 import '../../core/window/window_dialogs.dart';
 import 'scrape_match_dialog.dart';
+import 'settings_draft.dart';
 import 'settings_widgets.dart';
 
 /// TMDB settings, library folders and scan progress. Scraper settings live in
@@ -292,6 +296,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
             return _tmdbSection(i18n, settings);
           },
         ),
+        const _AdultSection(),
         librariesAsync.when(
           loading: () => const SizedBox.shrink(),
           error: (error, _) => SettingsNotice(text: '$error', error: true),
@@ -717,6 +722,637 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
             ),
           ],
         ),
+      ],
+    );
+  }
+}
+
+
+/// Adult scraping (`scrape.adult`). Off by default; turning it on goes through
+/// an 18+ confirmation with the disclaimer. It belongs to the YAML config next
+/// to the rest of the scrape section, so it carries its own draft and save
+/// path instead of the SQLite library settings above.
+class _AdultSection extends ConsumerStatefulWidget {
+  const _AdultSection();
+
+  @override
+  ConsumerState<_AdultSection> createState() => _AdultSectionState();
+}
+
+class _AdultSectionState extends ConsumerState<_AdultSection> {
+  static const _providers = ['tmdb', 'metatube', 'custom'];
+
+  SettingsDraft? _draft;
+  bool _saving = false;
+  String? _saveError;
+
+  final _providersController = TextEditingController();
+  final _sitesController = TextEditingController();
+  bool _controllersReady = false;
+  String? _providersError;
+  String? _sitesError;
+  bool _providersValid = true;
+  bool _sitesValid = true;
+  bool _timeoutValid = true;
+  bool _concurrencyValid = true;
+
+  @override
+  void dispose() {
+    _providersController.dispose();
+    _sitesController.dispose();
+    super.dispose();
+  }
+
+  /// The nested `scrape.adult` map. Writing one key merges into the map,
+  /// like the agent page's `_group`, so the other keys are kept.
+  Map<String, dynamic> _adultGroup(SettingsDraft draft) {
+    final raw = draft.section('scrape')['adult'];
+    return raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+  }
+
+  T _read<T>(SettingsDraft draft, String key, T fallback) {
+    final value = _adultGroup(draft)[key];
+    return value is T ? value : fallback;
+  }
+
+  int _readInt(SettingsDraft draft, String key, int fallback) {
+    final value = _adultGroup(draft)[key];
+    if (value is num) return value.toInt();
+    return int.tryParse('$value') ?? fallback;
+  }
+
+  List<String> _readProviders(SettingsDraft draft) {
+    final value = _adultGroup(draft)['providers'];
+    return value is List ? value.whereType<String>().toList() : const [];
+  }
+
+  Map<String, String> _readSites(SettingsDraft draft) {
+    final value = _adultGroup(draft)['sites'];
+    if (value is! Map) return const {};
+    return {
+      for (final entry in value.entries) '${entry.key}': '${entry.value}',
+    };
+  }
+
+  void _put(SettingsDraft draft, String key, Object? value) {
+    draft.set('scrape', 'adult', {..._adultGroup(draft), key: value});
+  }
+
+  void _adoptDraft(SettingsDraft draft, {required bool first}) {
+    _draft = draft;
+    _saveError = null;
+    _providersError = null;
+    _sitesError = null;
+    _providersValid = true;
+    _sitesValid = true;
+    _timeoutValid = true;
+    _concurrencyValid = true;
+    final providers = _readProviders(draft).join(', ');
+    final sites = jsonEncode(_readSites(draft));
+    if (first && !_controllersReady) {
+      _providersController.text = providers;
+      _sitesController.text = sites;
+      _controllersReady = true;
+      return;
+    }
+    // The controllers already feed live text fields; sync them after the
+    // build that adopted the new draft instead of mutating mid-build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _providersController.text = providers;
+      _sitesController.text = sites;
+      setState(() {});
+    });
+  }
+
+  Future<void> _toggleEnabled(SettingsDraft draft, bool next) async {
+    if (!next) {
+      setState(() {
+        _saveError = null;
+        _put(draft, 'enabled', false);
+      });
+      return;
+    }
+    final i18n = ref.read(i18nProvider);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: LumenPalette.of(context).overlay,
+        title: Text(
+          i18n.t('settings.adultConfirmTitle'),
+          style: SettingsText.label(context),
+        ),
+        content: SizedBox(
+          width: 400,
+          child: Text(
+            i18n.t('settings.adultConfirmBody'),
+            style: SettingsText.secondary(context),
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('adult-confirm-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(i18n.t('common.cancel')),
+          ),
+          TextButton(
+            key: const Key('adult-confirm-ok'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(i18n.t('settings.adultConfirmOk')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _saveError = null;
+      _put(draft, 'enabled', true);
+    });
+  }
+
+  void _onProvidersChanged(String raw, SettingsDraft draft) {
+    final i18n = ref.read(i18nProvider);
+    final text = raw.trim();
+    if (text.isEmpty) {
+      setState(() {
+        _saveError = null;
+        _providersError = null;
+        _providersValid = true;
+        _put(draft, 'providers', <String>[]);
+      });
+      return;
+    }
+    if (text.startsWith('[')) {
+      Object? decoded;
+      try {
+        decoded = jsonDecode(text);
+      } on FormatException {
+        setState(() {
+          _saveError = null;
+          _providersError = i18n.t('settings.adultJsonInvalid');
+          _providersValid = false;
+        });
+        return;
+      }
+      if (decoded is! List) {
+        setState(() {
+          _saveError = null;
+          _providersError = i18n.t('settings.adultJsonInvalid');
+          _providersValid = false;
+        });
+        return;
+      }
+      final out = <String>[];
+      for (final item in decoded) {
+        if (item is! String || item.trim().isEmpty) {
+          setState(() {
+            _saveError = null;
+            _providersError = i18n.t('settings.adultProvidersInvalid');
+            _providersValid = false;
+          });
+          return;
+        }
+        out.add(item.trim());
+      }
+      setState(() {
+        _saveError = null;
+        _providersError = null;
+        _providersValid = true;
+        _put(draft, 'providers', out);
+      });
+      return;
+    }
+    final out = text
+        .split(RegExp(r'[,\n]'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    setState(() {
+      _saveError = null;
+      _providersError = null;
+      _providersValid = true;
+      _put(draft, 'providers', out);
+    });
+  }
+
+  void _onSitesChanged(String raw, SettingsDraft draft) {
+    final i18n = ref.read(i18nProvider);
+    final text = raw.trim();
+    if (text.isEmpty) {
+      setState(() {
+        _saveError = null;
+        _sitesError = null;
+        _sitesValid = true;
+        _put(draft, 'sites', <String, String>{});
+      });
+      return;
+    }
+    Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } on FormatException {
+      setState(() {
+        _saveError = null;
+        _sitesError = i18n.t('settings.adultJsonInvalid');
+        _sitesValid = false;
+      });
+      return;
+    }
+    if (decoded is! Map) {
+      setState(() {
+        _saveError = null;
+        _sitesError = i18n.t('settings.adultJsonInvalid');
+        _sitesValid = false;
+      });
+      return;
+    }
+    final out = <String, String>{};
+    for (final entry in decoded.entries) {
+      final key = '${entry.key}'.trim();
+      final value = entry.value;
+      if (key.isEmpty || value is! String) {
+        setState(() {
+          _saveError = null;
+          _sitesError = i18n.t('settings.adultJsonInvalid');
+          _sitesValid = false;
+        });
+        return;
+      }
+      final url = value.trim();
+      if (url.isNotEmpty &&
+          !url.startsWith('http://') &&
+          !url.startsWith('https://')) {
+        setState(() {
+          _saveError = null;
+          _sitesError = i18n.t('settings.adultSitesInvalid');
+          _sitesValid = false;
+        });
+        return;
+      }
+      out[key] = url;
+    }
+    setState(() {
+      _saveError = null;
+      _sitesError = null;
+      _sitesValid = true;
+      _put(draft, 'sites', out);
+    });
+  }
+
+  String? _validate(SettingsDraft draft, I18n i18n) {
+    if (!_read<bool>(draft, 'enabled', false)) return null;
+    final provider = _read<String>(draft, 'provider', '');
+    if (!_providers.contains(provider)) {
+      return i18n.t('settings.adultProviderRequired');
+    }
+    final apiBase = _read<String>(draft, 'api_base', '').trim();
+    if ((provider == 'metatube' || provider == 'custom') && apiBase.isEmpty) {
+      return i18n.t('settings.adultApiBaseRequired');
+    }
+    if (apiBase.isNotEmpty &&
+        !apiBase.startsWith('http://') &&
+        !apiBase.startsWith('https://')) {
+      return i18n.t('settings.adultApiBaseInvalid');
+    }
+    if (!_timeoutValid) return i18n.t('settings.adultTimeoutInvalid');
+    if (!_concurrencyValid) return i18n.t('settings.adultConcurrencyInvalid');
+    if (!_providersValid) {
+      return _providersError ?? i18n.t('settings.adultProvidersInvalid');
+    }
+    if (!_sitesValid) {
+      return _sitesError ?? i18n.t('settings.adultJsonInvalid');
+    }
+    final timeout = _readInt(draft, 'timeout_seconds', 15);
+    if (timeout < 1 || timeout > 60) {
+      return i18n.t('settings.adultTimeoutInvalid');
+    }
+    final concurrency = _readInt(draft, 'concurrency', 1);
+    if (concurrency < 1 || concurrency > 4) {
+      return i18n.t('settings.adultConcurrencyInvalid');
+    }
+    for (final base in _readSites(draft).values) {
+      if (base.isNotEmpty &&
+          !base.startsWith('http://') &&
+          !base.startsWith('https://')) {
+        return i18n.t('settings.adultSitesInvalid');
+      }
+    }
+    return null;
+  }
+
+  Future<void> _save(SettingsDraft draft) async {
+    final i18n = ref.read(i18nProvider);
+    final invalid = _validate(draft, i18n);
+    if (invalid != null) {
+      setState(() => _saveError = invalid);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    try {
+      await ref
+          .read(apiClientProvider)
+          .put<void>(
+            'api/config',
+            body: {...draft.changedSections(), 'revision': draft.revision},
+          );
+      draft.markSaved();
+      if (mounted) setState(() {});
+      ref.read(configDocProvider.notifier).apply(null);
+      ref.invalidate(configProvider);
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text(i18n.t('common.saved'))));
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saveError = e.statusCode == 409
+            ? i18n.t('settings.configChanged')
+            : e.message;
+      });
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _saveError = '$e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final i18n = ref.watch(i18nProvider);
+    final configAsync = ref.watch(configProvider);
+    return configAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (error, _) => const SizedBox.shrink(),
+      data: (doc) {
+        final current = _draft;
+        if (current == null ||
+            (!current.dirty && current.revision != doc.revision)) {
+          _adoptDraft(
+            SettingsDraft(doc, const ['scrape']),
+            first: current == null,
+          );
+        }
+        return _section(i18n, _draft!);
+      },
+    );
+  }
+
+  Widget _section(I18n i18n, SettingsDraft draft) {
+    final p = LumenPalette.of(context);
+    final enabled = _read<bool>(draft, 'enabled', false);
+    final provider = _read<String>(draft, 'provider', '');
+    final apiBase = _read<String>(draft, 'api_base', '');
+    final providerHint =
+        enabled && !_providers.contains(provider)
+            ? i18n.t('settings.adultProviderRequired')
+            : null;
+    String? apiBaseHint;
+    if (apiBase.trim().isEmpty) {
+      if (provider == 'metatube' || provider == 'custom') {
+        apiBaseHint = i18n.t('settings.adultApiBaseRequired');
+      }
+    } else if (!apiBase.trim().startsWith('http://') &&
+        !apiBase.trim().startsWith('https://')) {
+      apiBaseHint = i18n.t('settings.adultApiBaseInvalid');
+    }
+    return SettingsSection(
+      title: i18n.t('settings.adultScrapeSection'),
+      children: [
+        SettingsToggle(
+          key: const Key('adult-scrape-enabled'),
+          label: i18n.t('settings.adultScrape'),
+          helper: i18n.t('settings.adultScrapeHint'),
+          value: enabled,
+          onChanged: (v) => _toggleEnabled(draft, v),
+        ),
+        if (enabled) ...[
+          SettingsField(
+            label: i18n.t('settings.adultProvider'),
+            helper: providerHint,
+            helperColor: providerHint != null ? p.warning : null,
+            child: SettingsSelect<String>(
+              key: const Key('adult-provider'),
+              value: provider,
+              options: [
+                ('', i18n.t('settings.adultProviderNone')),
+                ('tmdb', 'TMDB'),
+                ('metatube', 'Metatube'),
+                ('custom', i18n.t('settings.adultProviderCustom')),
+              ],
+              onChanged: (v) => setState(() {
+                _saveError = null;
+                _put(draft, 'provider', v);
+              }),
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.adultApiBase'),
+            helper: apiBaseHint,
+            helperColor: apiBaseHint != null ? p.warning : null,
+            child: SettingsTextField(
+              key: const Key('adult-api-base'),
+              value: apiBase,
+              hint: 'https://metadata.example',
+              onChanged: (v) => setState(() {
+                _saveError = null;
+                _put(draft, 'api_base', v);
+              }),
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.adultApiKey'),
+            helper: i18n.t('settings.adultApiKeyHint'),
+            child: SettingsTextField(
+              key: const Key('adult-api-key'),
+              value: _read<String>(draft, 'api_key', ''),
+              obscure: true,
+              onChanged: (v) => setState(() {
+                _saveError = null;
+                _put(draft, 'api_key', v);
+              }),
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.adultProviders'),
+            helper: _providersError ?? i18n.t('settings.adultProvidersHint'),
+            helperColor: _providersError != null ? p.danger : null,
+            child: LumenTextField(
+              key: const Key('adult-providers'),
+              controller: _providersController,
+              hint: 'FANZA, MGS',
+              onChanged: (v) => _onProvidersChanged(v, draft),
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.adultLanguage'),
+            helper: i18n.t('settings.adultLanguageHint'),
+            child: SettingsTextField(
+              key: const Key('adult-language'),
+              value: _read<String>(draft, 'language', 'zh-CN'),
+              hint: 'zh-CN',
+              onChanged: (v) => setState(() {
+                _saveError = null;
+                _put(draft, 'language', v);
+              }),
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.adultSites'),
+            helper: _sitesError ?? i18n.t('settings.adultSitesHint'),
+            helperColor: _sitesError != null ? p.danger : null,
+            child: LumenTextField(
+              key: const Key('adult-sites'),
+              controller: _sitesController,
+              hint: '{"site": "https://metadata.example"}',
+              onChanged: (v) => _onSitesChanged(v, draft),
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.adultTemplate'),
+            helper: i18n.t('settings.adultTemplateHint'),
+            child: SettingsTextField(
+              key: const Key('adult-template'),
+              value: _read<String>(draft, 'template', ''),
+              hint: '{...}',
+              onChanged: (v) => setState(() {
+                _saveError = null;
+                _put(draft, 'template', v);
+              }),
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.adultTimeout'),
+            helper: i18n.t('settings.adultTimeoutHint'),
+            child: _AdultIntField(
+              key: const Key('adult-timeout'),
+              value: _readInt(draft, 'timeout_seconds', 15),
+              min: 1,
+              max: 60,
+              invalidText: i18n.t('settings.adultTimeoutInvalid'),
+              onChanged: (v) => setState(() {
+                _saveError = null;
+                _put(draft, 'timeout_seconds', v);
+              }),
+              onValidityChanged: (v) => _timeoutValid = v,
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.adultConcurrency'),
+            helper: i18n.t('settings.adultConcurrencyHint'),
+            child: _AdultIntField(
+              key: const Key('adult-concurrency'),
+              value: _readInt(draft, 'concurrency', 1),
+              min: 1,
+              max: 4,
+              invalidText: i18n.t('settings.adultConcurrencyInvalid'),
+              onChanged: (v) => setState(() {
+                _saveError = null;
+                _put(draft, 'concurrency', v);
+              }),
+              onValidityChanged: (v) => _concurrencyValid = v,
+            ),
+          ),
+        ],
+        if (_saveError != null)
+          SettingsBlock(
+            children: [SettingsNotice(text: _saveError!, error: true)],
+          ),
+        // Always offered: turning adult scraping back off is itself a draft
+        // change that has to reach the config to take effect.
+        SettingsActions(
+          children: [
+            LumenButton(
+              key: const Key('adult-scrape-save'),
+              label: i18n.t('common.save'),
+              size: LumenButtonSize.medium,
+              loading: _saving,
+              onPressed: draft.dirty && !_saving ? () => _save(draft) : null,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Whole-number input for the adult settings (timeout, concurrency). Only
+/// in-range values reach the draft; the range error shows under the field.
+class _AdultIntField extends StatefulWidget {
+  const _AdultIntField({
+    super.key,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.invalidText,
+    required this.onChanged,
+    required this.onValidityChanged,
+  });
+
+  final int value;
+  final int min;
+  final int max;
+  final String invalidText;
+  final ValueChanged<int> onChanged;
+  final ValueChanged<bool> onValidityChanged;
+
+  @override
+  State<_AdultIntField> createState() => _AdultIntFieldState();
+}
+
+class _AdultIntFieldState extends State<_AdultIntField> {
+  late final TextEditingController _controller = TextEditingController(
+    text: '${widget.value}',
+  );
+  bool _invalid = false;
+
+  @override
+  void didUpdateWidget(_AdultIntField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // An invalid edit keeps the raw text on screen (and stays invalid) while
+    // the draft still holds the previous valid number.
+    if (!_invalid && widget.value.toString() != _controller.text) {
+      _controller.value = TextEditingValue(
+        text: '${widget.value}',
+        selection: TextSelection.collapsed(offset: '${widget.value}'.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String raw) {
+    final value = int.tryParse(raw.trim());
+    final valid = value != null && value >= widget.min && value <= widget.max;
+    setState(() => _invalid = !valid);
+    widget.onValidityChanged(valid);
+    if (valid) widget.onChanged(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        LumenTextField(controller: _controller, onChanged: _onChanged),
+        if (_invalid)
+          Padding(
+            padding: const EdgeInsets.only(top: LumenSpace.xs),
+            child: Text(
+              widget.invalidText,
+              style: SettingsText.secondary(context).copyWith(color: p.danger),
+            ),
+          ),
       ],
     );
   }
