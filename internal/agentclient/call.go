@@ -13,15 +13,16 @@ var toolRoutes = map[string]struct {
 	method   string
 	endpoint string
 }{
-	"library_overview": {"GET", "api/agent/overview"},
-	"search_titles":    {"GET", "api/agent/search"},
-	"list_candidates":  {"GET", "api/agent/candidates"},
-	"taste_profile":    {"GET", "api/agent/taste"},
-	"watch_history":    {"GET", "api/agent/history"},
-	"item_detail":      {"GET", "api/agent/item"},
-	"now_playing":      {"GET", "api/agent/now_playing"},
-	"play_item":        {"POST", "api/agent/play"},
-	"playback_control": {"POST", "api/agent/playback"},
+	"library_overview":  {"GET", "api/agent/overview"},
+	"search_titles":     {"GET", "api/agent/search"},
+	"list_candidates":   {"GET", "api/agent/candidates"},
+	"taste_profile":     {"GET", "api/agent/taste"},
+	"watch_history":     {"GET", "api/agent/history"},
+	"item_detail":       {"GET", "api/agent/item"},
+	"now_playing":       {"GET", "api/agent/now_playing"},
+	"list_play_targets": {"GET", "api/agent/targets"},
+	"play_item":         {"POST", "api/agent/play"},
+	"playback_control":  {"POST", "api/agent/playback"},
 }
 
 // Call implements mcp.ToolCaller: it dispatches a tool name + arguments to the

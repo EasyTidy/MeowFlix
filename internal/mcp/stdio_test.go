@@ -81,7 +81,7 @@ func TestStdioToolsList(t *testing.T) {
 		} `json:"result"`
 	}
 	json.Unmarshal([]byte(lines[0]), &resp)
-	want := []string{"library_overview", "search_titles", "list_candidates", "taste_profile", "watch_history", "item_detail", "now_playing", "play_item", "playback_control"}
+	want := []string{"library_overview", "search_titles", "list_candidates", "taste_profile", "watch_history", "item_detail", "now_playing", "list_play_targets", "play_item", "playback_control"}
 	if len(resp.Result.Tools) != len(want) {
 		t.Fatalf("tools = %d, want %d", len(resp.Result.Tools), len(want))
 	}

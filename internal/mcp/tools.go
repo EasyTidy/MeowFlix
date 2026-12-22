@@ -11,7 +11,7 @@ type Tool struct {
 
 func schema(s string) json.RawMessage { return json.RawMessage(s) }
 
-// Tools returns the nine agent tools, shared by stdio and HTTP transports.
+// Tools returns the ten agent tools, shared by stdio and HTTP transports.
 // Descriptions are in English, aimed at models, and encode the semantics that
 // prevent misuse (read-only, watched default, write side effects).
 func Tools() []Tool {
@@ -52,9 +52,14 @@ func Tools() []Tool {
 			InputSchema: schema(`{"type":"object","properties":{},"additionalProperties":false}`),
 		},
 		{
+			Name:        "list_play_targets",
+			Description: "Read-only. Report which playback targets are available to the caller: server (agent.playback.enabled), device (agent.stream.enabled), whether agent.stream.public_base_url is configured, and hints. target=device in play_item returns a direct-play URL for the target device to open; playback starts on that device, not on the MeowFlix host. If the target device cannot reach MeowFlix on the same network, configure agent.stream.public_base_url.",
+			InputSchema: schema(`{"type":"object","properties":{},"additionalProperties":false}`),
+		},
+		{
 			Name:        "play_item",
-			Description: "Write operation. Starts local playback of a library item by source and id; it launches the local player. replace defaults to false: if something is already playing the call is refused with playback_busy unless replace=true. Never accepts a file path.",
-			InputSchema: schema(`{"type":"object","properties":{"source":{"type":"string","enum":["local","emby"]},"id":{"type":"string"},"from_start":{"type":"boolean","description":"ignore saved resume position"},"replace":{"type":"boolean","default":false}},"required":["source","id"],"additionalProperties":false}`),
+			Description: "Write operation. Plays a library item by source and id on the selected target. target defaults to server: it starts server-side playback (local player or cast) and from_start/replace apply; if something is already playing the call is refused with playback_busy unless replace=true. target=device does not start server playback and does not change now_playing: it returns a signed direct-play URL (stream_url plus subtitle URLs) for the target device to open, supports source=local only, and requires agent.stream.enabled. Never accepts a file path.",
+			InputSchema: schema(`{"type":"object","properties":{"source":{"type":"string","enum":["local","emby"]},"id":{"type":"string"},"target":{"type":"string","enum":["server","device"],"default":"server","description":"server starts playback here; device returns a direct-play URL for the target device to open without starting server playback"},"from_start":{"type":"boolean","description":"ignore saved resume position (target=server only)"},"replace":{"type":"boolean","default":false,"description":"replace active playback (target=server only)"}},"required":["source","id"],"additionalProperties":false}`),
 		},
 		{
 			Name:        "playback_control",

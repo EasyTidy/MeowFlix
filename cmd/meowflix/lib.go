@@ -112,6 +112,7 @@ type libOptions struct {
 	fresh, fromStart, replace bool
 	person                    bool
 	id                        string
+	target                    string
 	position                  float64
 }
 
@@ -142,6 +143,7 @@ func newLibOptions() *libOptions {
 	fs.BoolVar(&o.fromStart, "from-start", false, "start playback from the beginning")
 	fs.BoolVar(&o.replace, "replace", false, "replace the current playback")
 	fs.StringVar(&o.id, "id", "", "library item id")
+	fs.StringVar(&o.target, "target", "server", "playback target: server | device")
 	fs.Float64Var(&o.position, "position", 0, "seek target in seconds")
 	return o
 }
@@ -256,11 +258,14 @@ func runLib(args []string) int {
 	case "now-playing":
 		endpoint = "api/agent/now_playing"
 	case "play":
+		if o.target != "server" && o.target != "device" {
+			return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: `--target must be "server" or "device"`})
+		}
 		if o.id == "" || (o.source != "local" && o.source != "emby") {
 			return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: "play requires --id and --source local|emby"})
 		}
 		endpoint = "api/agent/play"
-		body = map[string]any{"source": o.source, "id": o.id, "from_start": o.fromStart, "replace": o.replace}
+		body = map[string]any{"source": o.source, "id": o.id, "target": o.target, "from_start": o.fromStart, "replace": o.replace}
 	case "control":
 		if len(tail) == 0 {
 			return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: "control requires pause|resume|play-pause|stop|seek"})
