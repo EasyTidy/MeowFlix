@@ -178,18 +178,19 @@ type ContentRatings struct {
 
 // MovieDetail is the subset of /movie/{id} we store.
 type MovieDetail struct {
-	ID         int64   `json:"id"`
-	Title      string  `json:"title"`
-	Overview   string  `json:"overview"`
-	PosterPath string  `json:"poster_path"`
-	Backdrop   string  `json:"backdrop_path"`
-	Logo       string  `json:"-"`
-	Runtime    int     `json:"runtime"`
-	Rating     float64 `json:"vote_average"`
-	Release    string  `json:"release_date"`
-	Genres     []Genre `json:"genres"`
-	Images     Images  `json:"images"`
-	Credits    Credits `json:"credits"`
+	ID            int64   `json:"id"`
+	Title         string  `json:"title"`
+	OriginalTitle string  `json:"original_title"`
+	Overview      string  `json:"overview"`
+	PosterPath    string  `json:"poster_path"`
+	Backdrop      string  `json:"backdrop_path"`
+	Logo          string  `json:"-"`
+	Runtime       int     `json:"runtime"`
+	Rating        float64 `json:"vote_average"`
+	Release       string  `json:"release_date"`
+	Genres        []Genre `json:"genres"`
+	Images        Images  `json:"images"`
+	Credits       Credits `json:"credits"`
 	// ReleaseDates carries the regional certifications; Certification is the
 	// picked US value.
 	ReleaseDates  ReleaseDates `json:"release_dates"`
@@ -241,17 +242,28 @@ type EpisodeInfo struct {
 
 // SearchMovie queries movies by title and optional year.
 func (t *TMDB) SearchMovie(ctx context.Context, query string, year int) ([]SearchResult, error) {
-	return t.searchMovie(ctx, query, year, t.language)
+	return t.searchMovie(ctx, query, year, t.language, false)
 }
 
 // SearchMovieEnglish is SearchMovie with en-US titles, used as a fallback for
 // release names that only carry the English title.
 func (t *TMDB) SearchMovieEnglish(ctx context.Context, query string, year int) ([]SearchResult, error) {
-	return t.searchMovie(ctx, query, year, "en-US")
+	return t.searchMovie(ctx, query, year, "en-US", false)
 }
 
-func (t *TMDB) searchMovie(ctx context.Context, query string, year int, lang string) ([]SearchResult, error) {
-	q := url.Values{"query": {query}, "include_adult": {"false"}, "language": {lang}}
+// SearchMovieAdult searches movies with an explicit include_adult flag. It is
+// used by the adult scraper (includeAdult=true); ordinary matching keeps using
+// SearchMovie, which always excludes adult titles.
+func (t *TMDB) SearchMovieAdult(ctx context.Context, query string, year int, includeAdult bool) ([]SearchResult, error) {
+	return t.searchMovie(ctx, query, year, t.language, includeAdult)
+}
+
+func (t *TMDB) searchMovie(ctx context.Context, query string, year int, lang string, includeAdult bool) ([]SearchResult, error) {
+	q := url.Values{
+		"query":         {query},
+		"include_adult": {strconv.FormatBool(includeAdult)},
+		"language":      {lang},
+	}
 	if year > 0 {
 		// primary_release_year is what TMDB actually filters on; the older
 		// "year" parameter was ignored by the mirror this project uses, so
