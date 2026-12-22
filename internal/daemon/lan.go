@@ -36,6 +36,7 @@ func (d *Daemon) configureLAN(cfg config.AgentLANConfig) {
 	opts := ui.LANOptions{
 		Token:          cfg.Token,
 		AllowPlayback:  cfg.AllowPlayback,
+		AllowStream:    cfg.AllowStream,
 		AllowedOrigins: cfg.AllowedOrigins,
 	}
 	handler := ui.NewLANHandler(d, d.log, opts, mcpHandler)

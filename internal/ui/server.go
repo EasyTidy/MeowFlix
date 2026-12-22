@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/agent"
 	"github.com/EasyTidy/MeowFlix/internal/agentskills"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
@@ -301,6 +302,12 @@ type Backend interface {
 	// AgentStreamConfig returns the live agent.stream section (public base URL,
 	// link TTL, client-IP binding) so a config reload takes effect immediately.
 	AgentStreamConfig() config.AgentStreamConfig
+	// IssueAgentStreamLink mints a signed direct-play link for one local item.
+	IssueAgentStreamLink(itemID int64, base, ip string) (*agent.StreamLink, error)
+	// ServeAgentStream serves GET/HEAD requests for a signed agent stream token.
+	ServeAgentStream(w http.ResponseWriter, r *http.Request, token string)
+	// RevokeAgentStreams invalidates every previously issued agent stream link.
+	RevokeAgentStreams() error
 	LocalNowPlaying() *playback.NowPlaying
 	// Agent skills installer (see internal/agentskills).
 	AgentSkillsEnabled() bool
@@ -398,7 +405,8 @@ func Start(listen string, b Backend, auth *Auth, log *slog.Logger) (*Server, err
 		return nil, fmt.Errorf("ui: refusing non-loopback address %s", addr)
 	}
 	h := &handler{b: b, log: log, auth: auth, hosts: allowedHosts(listen, addr.Port),
-		cookie: fmt.Sprintf("%s_%d", sessionCookie, addr.Port), eventsHub: NewEventHub()}
+		cookie: fmt.Sprintf("%s_%d", sessionCookie, addr.Port), eventsHub: NewEventHub(),
+		uiPort: fmt.Sprint(addr.Port)}
 	if pub, ok := b.(EventPublisher); ok {
 		h.unsubscribe = pub.SubscribeEvents(func(ev Event) { h.eventsHub.Publish(ev.Name, ev.Data) })
 	}
@@ -458,6 +466,7 @@ type handler struct {
 	hosts  map[string]bool
 	cookie string // per-port name; changing ui.listen requires a fresh login
 	server *Server
+	uiPort string // loopback settings port, used to build local stream URLs
 
 	eventsHub   *EventHub
 	unsubscribe func() // detaches the backend's event source; may be nil
@@ -508,6 +517,9 @@ func (h *handler) routes() http.Handler {
 	h.skipRoutes(mux)
 	h.traktRoutes(mux)
 	h.agentRoutes(mux)
+	// Revoking stream links is a local settings action, so like the private
+	// API and the skills installer it stays off the LAN listener.
+	mux.HandleFunc("POST /api/agent/stream-revoke", h.agentStreamRevoke)
 	// The private-library API unlocks the private library, so it is served on
 	// the loopback settings page only and never on the LAN listener.
 	h.privateRoutes(mux)
@@ -544,7 +556,8 @@ func (h *handler) recoverer(next http.Handler) http.Handler {
 func public(p string) bool {
 	p = cleanPath(p)
 	return p == "/login" || p == "/api/launch" || p == "/api/session" || p == "/oauth/trakt/callback" || p == "/style.css" || p == "/theme.js" || p == "/i18n.js" || p == "/manifest.webmanifest" || strings.HasPrefix(p, "/icons/") ||
-		strings.HasPrefix(p, "/open-settings/") || strings.HasPrefix(p, "/api/stream/")
+		strings.HasPrefix(p, "/open-settings/") || strings.HasPrefix(p, "/api/stream/") ||
+		strings.HasPrefix(p, "/api/agent/stream/")
 }
 
 // touchPrivate feeds authenticated local UI activity into the private lock's

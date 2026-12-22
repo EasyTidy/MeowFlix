@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 type LANOptions struct {
 	Token          string
 	AllowPlayback  bool
+	AllowStream    bool
+	AllowWatchlog  bool // reserved for the watchlog agent endpoints
 	AllowedOrigins []string
 	MCP            http.Handler // streamable HTTP handler for /mcp
 }
@@ -45,9 +48,11 @@ func (h *handler) LANHandler(cfg LANOptions, mcpHandler http.Handler) http.Handl
 	}
 
 	var next http.Handler = mux
-	// Mark LAN playback permission for the agent playback handlers. The
-	// handler combines this with the global agent.playback.enabled switch.
+	// Mark LAN playback/stream permissions and the LAN request origin for the
+	// agent handlers; the handlers combine these with the global switches.
 	next = lanPlaybackMarker(cfg.AllowPlayback, next)
+	next = lanStreamMarker(cfg.AllowStream, next)
+	next = lanRequestMarker(next)
 	next = lanLogger(h.log, next)
 	next = lanNoCORS(next)
 	next = lanOrigin(allowed, next)
@@ -119,9 +124,25 @@ func lanRateLimit(l *lanLimiter, next http.Handler) http.Handler {
 	})
 }
 
+// isAgentStreamServe reports whether r fetches a signed agent stream URL. Such
+// URLs are short-lived HMAC capabilities verified by ServeAgentStream (and
+// optionally bound to the client IP), so device players fetch them without the
+// LAN API token. Only GET/HEAD under /api/agent/stream/ qualify.
+func isAgentStreamServe(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	p := cleanPath(r.URL.Path)
+	return strings.HasPrefix(p, "/api/agent/stream/") && len(p) > len("/api/agent/stream/")
+}
+
 func lanToken(token string, l *lanLimiter, next http.Handler) http.Handler {
 	want := []byte(token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isAgentStreamServe(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		supplied, present := bearerToken(r)
 		got := []byte(supplied)
 		// constant-time compare; bearerToken already validated the prefix
@@ -181,18 +202,42 @@ func (w *lanStatusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
+// lanPathForLog keeps signed stream tokens out of the request log.
+func lanPathForLog(p string) string {
+	if strings.HasPrefix(p, "/api/agent/stream/") {
+		return "/api/agent/stream/<redacted>"
+	}
+	return p
+}
+
 func lanLogger(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := &lanStatusWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r)
 		// Never log the token or request body; only IP/method/path/status.
-		log.Info("lan request", "ip", clientIP(r), "method", r.Method, "path", r.URL.Path, "status", sw.status)
+		log.Info("lan request", "ip", clientIP(r), "method", r.Method, "path", lanPathForLog(r.URL.Path), "status", sw.status)
 	})
 }
 
 func lanPlaybackMarker(allowed bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), lanPlaybackAllowedKey, allowed)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func lanStreamMarker(allowed bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), lanStreamAllowedKey, allowed)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// lanRequestMarker marks a request as arriving through the LAN listener so
+// stream links are built from the request's scheme and Host.
+func lanRequestMarker(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), lanRequestKey, true)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

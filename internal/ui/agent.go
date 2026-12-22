@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/EasyTidy/MeowFlix/internal/agent"
 	"github.com/EasyTidy/MeowFlix/internal/agentskills"
+	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver/emby"
@@ -39,8 +41,13 @@ func (h *handler) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/agent/taste", h.agentTaste)
 	mux.HandleFunc("GET /api/agent/item", h.agentItem)
 	mux.HandleFunc("GET /api/agent/now_playing", h.agentNowPlaying)
+	mux.HandleFunc("GET /api/agent/targets", h.agentTargets)
 	mux.HandleFunc("POST /api/agent/play", h.agentPlay)
 	mux.HandleFunc("POST /api/agent/playback", h.agentPlayback)
+	// Device direct-play links. The serve route is a signed-token capability
+	// and needs no session; revoke lives on the loopback routes() only.
+	mux.HandleFunc("POST /api/agent/stream", h.agentStream)
+	mux.HandleFunc("GET /api/agent/stream/{token}", h.agentStreamServe)
 }
 
 func writeAgentErr(w http.ResponseWriter, status int, code, msg string) {
@@ -706,7 +713,11 @@ func (h *handler) agentOverview(w http.ResponseWriter, r *http.Request) {
 // can set/read the marker that grants playback to a LAN request.
 type agentContextKey string
 
-const lanPlaybackAllowedKey agentContextKey = "lanPlaybackAllowed"
+const (
+	lanPlaybackAllowedKey agentContextKey = "lanPlaybackAllowed"
+	lanStreamAllowedKey   agentContextKey = "lanStreamAllowed"
+	lanRequestKey         agentContextKey = "lanRequest"
+)
 
 // agentPlaybackAllowed is the double switch: the global agent.playback.enabled
 // plus, when present, the LAN-scoped allow_playback marker set by the LAN
@@ -721,6 +732,178 @@ func (h *handler) agentPlaybackAllowed(r *http.Request) bool {
 	return true
 }
 
+// agentStreamAllowed is the stream-link equivalent of agentPlaybackAllowed:
+// global agent.stream.enabled plus, on the LAN listener, allow_stream.
+func (h *handler) agentStreamAllowed(r *http.Request) bool {
+	if !h.b.AgentStreamEnabled() {
+		return false
+	}
+	if v, ok := r.Context().Value(lanStreamAllowedKey).(bool); ok {
+		return v
+	}
+	return true
+}
+
+// isLANRequest reports whether r arrived through the LAN listener.
+func isLANRequest(r *http.Request) bool {
+	v, _ := r.Context().Value(lanRequestKey).(bool)
+	return v
+}
+
+// agentStreamBase resolves the URL base clients use to reach the daemon:
+// public_base_url when configured, then the LAN request's scheme + Host, then
+// the loopback settings port.
+func (h *handler) agentStreamBase(r *http.Request) string {
+	cfg := h.b.AgentStreamConfig()
+	if pub := strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/"); pub != "" {
+		return pub
+	}
+	if isLANRequest(r) {
+		if host := strings.TrimRight(strings.TrimSpace(r.Host), "/"); host != "" {
+			scheme := "http"
+			if r.TLS != nil {
+				scheme = "https"
+			}
+			return scheme + "://" + host
+		}
+	}
+	port := h.uiPort
+	if port == "" {
+		if _, p, err := net.SplitHostPort(r.Host); err == nil {
+			port = p
+		}
+	}
+	if port == "" {
+		if _, p, err := net.SplitHostPort(config.DefaultUIListen); err == nil {
+			port = p
+		}
+	}
+	if port == "" {
+		port = "18096"
+	}
+	return "http://127.0.0.1:" + port
+}
+
+// agentIssueStream validates the local item for the agent (private items and
+// hidden adult items look nonexistent) and returns a signed StreamLink. It
+// never touches server playback state.
+func (h *handler) agentIssueStream(w http.ResponseWriter, r *http.Request, source, id string) {
+	if !h.agentStreamAllowed(r) {
+		writeAgentErr(w, http.StatusForbidden, "stream_disabled", "stream links are disabled")
+		return
+	}
+	source = strings.TrimSpace(source)
+	if source != "local" {
+		if source == "emby" {
+			writeAgentErr(w, http.StatusBadRequest, "bad_request", `device target only supports source "local"`)
+			return
+		}
+		writeAgentErr(w, http.StatusBadRequest, "bad_request", `source must be "local"`)
+		return
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		writeAgentErr(w, http.StatusBadRequest, "bad_request", "id is required")
+		return
+	}
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		writeAgentErr(w, http.StatusBadRequest, "bad_request", "id must be a number for source=local")
+		return
+	}
+	st := h.b.LocalLibrary()
+	if st == nil {
+		writeAgentErr(w, http.StatusServiceUnavailable, "local_disabled", "local library is disabled")
+		return
+	}
+	// Defence in depth: hidden items look nonexistent, exactly like a missing
+	// id, so the response never reveals that they exist.
+	it, err := st.GetItem(n)
+	if err != nil || it == nil || it.Private || (it.Adult && !h.b.AgentIncludeAdult()) {
+		writeAgentErr(w, http.StatusNotFound, "not_found", "no such item")
+		return
+	}
+	base := h.agentStreamBase(r)
+	link, err := h.b.IssueAgentStreamLink(n, base, clientIP(r))
+	if err != nil {
+		switch {
+		case errors.Is(err, agent.ErrNotFound):
+			writeAgentErr(w, http.StatusNotFound, "not_found", "no such item")
+		case errors.Is(err, agent.ErrStreamNotPlayable):
+			writeAgentErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
+		case errors.Is(err, agent.ErrStreamClientIPRequired):
+			writeAgentErr(w, http.StatusBadRequest, "bad_request", "client IP is required to bind stream links")
+		default:
+			h.log.Error("agent stream issue failed", slog.Int64("id", n), slog.String("err", err.Error()))
+			writeAgentErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, link)
+}
+
+func (h *handler) agentStream(w http.ResponseWriter, r *http.Request) {
+	if !h.agentStreamAllowed(r) {
+		writeAgentErr(w, http.StatusForbidden, "stream_disabled", "stream links are disabled")
+		return
+	}
+	var req struct {
+		Source string `json:"source"`
+		ID     string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeAgentErr(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	h.agentIssueStream(w, r, req.Source, req.ID)
+}
+
+func (h *handler) agentStreamServe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	h.b.ServeAgentStream(w, r, r.PathValue("token"))
+}
+
+func (h *handler) agentStreamRevoke(w http.ResponseWriter, r *http.Request) {
+	if err := h.b.RevokeAgentStreams(); err != nil {
+		h.log.Error("revoke agent streams", slog.String("err", err.Error()))
+		writeAgentErr(w, http.StatusInternalServerError, "revoke_failed", "could not revoke stream links")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+type agentPlayTargets struct {
+	Server struct {
+		Enabled bool `json:"enabled"`
+	} `json:"server"`
+	Device struct {
+		Enabled          bool `json:"enabled"`
+		PublicBaseURLSet bool `json:"public_base_url_set"`
+	} `json:"device"`
+	Hints []string `json:"hints"`
+}
+
+// agentTargets reports the effective playback targets for the caller: server
+// playback and device stream links are gated separately (and on LAN, also by
+// allow_playback / allow_stream).
+func (h *handler) agentTargets(w http.ResponseWriter, r *http.Request) {
+	var out agentPlayTargets
+	out.Server.Enabled = h.agentPlaybackAllowed(r)
+	out.Device.Enabled = h.agentStreamAllowed(r)
+	out.Device.PublicBaseURLSet = strings.TrimSpace(h.b.AgentStreamConfig().PublicBaseURL) != ""
+	out.Hints = []string{
+		"device returns a direct-play URL for the target device to open; playback starts on that device, not on the MeowFlix host.",
+	}
+	if !out.Device.PublicBaseURLSet {
+		out.Hints = append(out.Hints, "If the target device cannot reach MeowFlix on the same network, configure agent.stream.public_base_url.")
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func writeAgentPlayErr(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, map[string]any{"error": msg, "code": code})
 }
@@ -733,24 +916,43 @@ func agentPlayError(code, msg string) map[string]any {
 	}
 }
 
-// agentPlay starts local or Emby playback. It never accepts a path or audio
-// track: callers can only pick an id already in a library.
+// agentPlay starts local or Emby playback, or with target=device returns a
+// signed direct-play StreamLink without touching server playback. It never
+// accepts a path or audio track: callers can only pick an id already in a
+// library.
 func (h *handler) agentPlay(w http.ResponseWriter, r *http.Request) {
-	if !h.agentPlaybackAllowed(r) {
-		writeAgentPlayErr(w, http.StatusForbidden, "playback_disabled", "playback is disabled")
-		return
-	}
 	var req struct {
 		Source    string `json:"source"`
 		ID        string `json:"id"`
+		Target    string `json:"target"`
 		FromStart bool   `json:"from_start"`
 		Replace   bool   `json:"replace"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if !h.agentPlaybackAllowed(r) {
+			writeAgentPlayErr(w, http.StatusForbidden, "playback_disabled", "playback is disabled")
+			return
+		}
 		writeAgentPlayErr(w, http.StatusBadRequest, "bad_request", "invalid request body")
 		return
 	}
 	req.ID = strings.TrimSpace(req.ID)
+	req.Target = strings.TrimSpace(req.Target)
+	switch req.Target {
+	case "device":
+		// Device links have their own switch and never start server playback,
+		// touch now_playing or report playback_busy.
+		h.agentIssueStream(w, r, req.Source, req.ID)
+		return
+	case "", "server":
+	default:
+		writeAgentPlayErr(w, http.StatusBadRequest, "bad_request", `target must be "server" or "device"`)
+		return
+	}
+	if !h.agentPlaybackAllowed(r) {
+		writeAgentPlayErr(w, http.StatusForbidden, "playback_disabled", "playback is disabled")
+		return
+	}
 	if (req.Source != "local" && req.Source != "emby") || req.ID == "" {
 		writeAgentPlayErr(w, http.StatusBadRequest, "bad_request", `source must be "local" or "emby" and id is required`)
 		return
