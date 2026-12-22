@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meowflix_ui/core/api/api_client.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
+import 'package:meowflix_ui/core/models/api_error.dart';
 import 'package:meowflix_ui/core/models/config_doc.dart';
 import 'package:meowflix_ui/core/models/media_source.dart';
 import 'package:meowflix_ui/core/models/scrape.dart';
@@ -22,6 +25,9 @@ class _FakeClient extends ApiClient {
   List<Map<String, dynamic>> sources = const [];
   final List<(String, Object?)> puts = [];
   final List<(String, Object?)> posts = [];
+
+  /// When set, the next PUT records the attempt and throws this error.
+  ApiException? putFailure;
 
   @override
   Future<T> get<T>(String path, {Map<String, dynamic>? query}) async {
@@ -49,6 +55,11 @@ class _FakeClient extends ApiClient {
   @override
   Future<T> put<T>(String path, {Object? body}) async {
     puts.add((path, body));
+    final failure = putFailure;
+    if (failure != null) {
+      putFailure = null;
+      throw failure;
+    }
     return {'status': 'ok'} as T;
   }
 }
@@ -96,6 +107,10 @@ Widget _shell(Widget page) {
 Future<_FakeClient> _pumpScrapePage(
   WidgetTester tester, {
   Map<String, dynamic> scrape = const {},
+  ConfigDocument Function()? document,
+  Future<ConfigDocument> Function()? configFuture,
+  Object? configError,
+  bool settle = true,
 }) async {
   _size(tester, const Size(1400, 3800));
   final client = _FakeClient();
@@ -109,7 +124,11 @@ Future<_FakeClient> _pumpScrapePage(
       overrides: [
         i18nProvider.overrideWithValue(I18n('zh')),
         apiClientProvider.overrideWithValue(client),
-        configProvider.overrideWith((ref) async => doc),
+        configProvider.overrideWith((ref) async {
+          if (configError != null) throw configError;
+          if (configFuture != null) return configFuture();
+          return document?.call() ?? doc;
+        }),
         scrapeSettingsProvider.overrideWith(
           (ref) async => const ScrapeSettings(keySet: true),
         ),
@@ -122,7 +141,7 @@ Future<_FakeClient> _pumpScrapePage(
       child: _shell(const ScrapeSettingsPage()),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
   return client;
 }
 
@@ -136,6 +155,29 @@ SettingsToggle _toggle(WidgetTester tester, String key) =>
 
 LumenButton _button(WidgetTester tester, String key) =>
     tester.widget<LumenButton>(find.byKey(Key(key)));
+
+/// The last `scrape.adult` body sent to `PUT api/config`.
+Map<String, dynamic> _lastAdult(_FakeClient client) {
+  final (path, body) = client.puts.last;
+  expect(path, 'api/config');
+  return ((body! as Map<String, dynamic>)['scrape']
+          as Map<String, dynamic>)['adult']
+      as Map<String, dynamic>;
+}
+
+Future<void> _confirmEnable(WidgetTester tester) async {
+  await tester.tap(_switchIn('adult-scrape-enabled'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('adult-confirm-ok')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _pickProvider(WidgetTester tester, String label) async {
+  await tester.tap(find.byKey(const Key('adult-provider')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   group('scrape settings — adult scraping', () {
@@ -181,15 +223,23 @@ void main() {
       expect(client.puts, isEmpty);
     });
 
-    testWidgets('confirming reveals the controls and saves scrape.adult', (
+    testWidgets('confirming enables and saves at once, then edits save again', (
       tester,
     ) async {
       final client = await _pumpScrapePage(tester);
 
-      await tester.tap(_switchIn('adult-scrape-enabled'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('adult-confirm-ok')));
-      await tester.pumpAndSettle();
+      await _confirmEnable(tester);
+
+      // Confirming 18+ writes the config immediately, no extra save tap.
+      expect(client.puts, hasLength(1));
+      expect(
+        (client.puts.single.$2! as Map<String, dynamic>)['revision'],
+        'r1',
+      );
+      var adult = _lastAdult(client);
+      expect(adult['enabled'], isTrue);
+      // A basic valid provider is seeded so enabling can pass validation.
+      expect(adult['provider'], 'tmdb');
 
       expect(_toggle(tester, 'adult-scrape-enabled').value, isTrue);
       for (final key in const [
@@ -199,24 +249,23 @@ void main() {
         'adult-providers',
         'adult-language',
         'adult-sites',
-        'adult-template',
         'adult-timeout',
         'adult-concurrency',
       ]) {
         expect(find.byKey(Key(key)), findsOneWidget, reason: key);
       }
-      // Confirming wrote enabled=true into the draft.
-      expect(_button(tester, 'adult-scrape-save').onPressed, isNotNull);
+      // The custom template only applies to the Custom provider.
+      expect(find.byKey(const Key('adult-template')), findsNothing);
+      // The immediate save left the draft clean.
+      expect(_button(tester, 'adult-scrape-save').onPressed, isNull);
 
       // Metatube needs an API base; the hint shows and save is refused.
-      await tester.tap(find.byKey(const Key('adult-provider')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Metatube'));
-      await tester.pumpAndSettle();
+      await _pickProvider(tester, 'Metatube');
       expect(find.text('Metatube / Custom 需要填写服务地址'), findsWidgets);
+      expect(find.byKey(const Key('adult-template')), findsNothing);
       await tester.tap(find.byKey(const Key('adult-scrape-save')));
       await tester.pumpAndSettle();
-      expect(client.puts, isEmpty);
+      expect(client.puts, hasLength(1));
 
       await tester.enterText(
         find.byKey(const Key('adult-api-base')),
@@ -234,10 +283,6 @@ void main() {
         find.byKey(const Key('adult-sites')),
         '{"site1": "https://site1.example"}',
       );
-      await tester.enterText(
-        find.byKey(const Key('adult-template')),
-        '{"path": "/v1/movies"}',
-      );
       await tester.enterText(find.byKey(const Key('adult-timeout')), '20');
       await tester.enterText(find.byKey(const Key('adult-concurrency')), '2');
       await tester.enterText(find.byKey(const Key('adult-language')), 'ja-JP');
@@ -246,13 +291,10 @@ void main() {
       await tester.tap(find.byKey(const Key('adult-scrape-save')));
       await tester.pumpAndSettle();
 
-      expect(client.puts, hasLength(1));
-      expect(client.puts.single.$1, 'api/config');
-      final body = client.puts.single.$2! as Map<String, dynamic>;
+      expect(client.puts, hasLength(2));
+      final body = client.puts.last.$2! as Map<String, dynamic>;
       expect(body['revision'], 'r1');
-      final adult =
-          (body['scrape'] as Map<String, dynamic>)['adult']
-              as Map<String, dynamic>;
+      adult = _lastAdult(client);
       expect(adult['enabled'], isTrue);
       expect(adult['provider'], 'metatube');
       expect(adult['api_base'], 'https://metadata.example');
@@ -260,9 +302,9 @@ void main() {
       expect(adult['providers'], ['FANZA', 'MGS']);
       expect(adult['language'], 'ja-JP');
       expect(adult['sites'], {'site1': 'https://site1.example'});
-      expect(adult['template'], '{"path": "/v1/movies"}');
       expect(adult['timeout_seconds'], 20);
       expect(adult['concurrency'], 2);
+      expect(adult.containsKey('template'), isFalse);
 
       // Clean after the save landed.
       expect(_button(tester, 'adult-scrape-save').onPressed, isNull);
@@ -272,23 +314,15 @@ void main() {
       tester,
     ) async {
       final client = await _pumpScrapePage(tester);
-      await tester.tap(_switchIn('adult-scrape-enabled'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('adult-confirm-ok')));
-      await tester.pumpAndSettle();
-
-      // TMDB needs no API base.
-      await tester.tap(find.byKey(const Key('adult-provider')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('TMDB'));
-      await tester.pumpAndSettle();
+      await _confirmEnable(tester);
+      expect(client.puts, hasLength(1));
 
       await tester.enterText(find.byKey(const Key('adult-sites')), '{oops');
       await tester.pump();
       expect(find.text('JSON 格式错误'), findsOneWidget);
       await tester.tap(find.byKey(const Key('adult-scrape-save')));
       await tester.pumpAndSettle();
-      expect(client.puts, isEmpty);
+      expect(client.puts, hasLength(1));
 
       await tester.enterText(
         find.byKey(const Key('adult-sites')),
@@ -309,7 +343,7 @@ void main() {
       expect(find.text('请输入 1–60 之间的整数'), findsOneWidget);
       await tester.tap(find.byKey(const Key('adult-scrape-save')));
       await tester.pumpAndSettle();
-      expect(client.puts, isEmpty);
+      expect(client.puts, hasLength(1));
       await tester.enterText(find.byKey(const Key('adult-timeout')), '15');
 
       await tester.enterText(find.byKey(const Key('adult-concurrency')), '9');
@@ -317,19 +351,19 @@ void main() {
       expect(find.text('请输入 1–4 之间的整数'), findsOneWidget);
       await tester.tap(find.byKey(const Key('adult-scrape-save')));
       await tester.pumpAndSettle();
-      expect(client.puts, isEmpty);
+      expect(client.puts, hasLength(1));
       await tester.enterText(find.byKey(const Key('adult-concurrency')), '1');
       await tester.pump();
 
-      // Valid again: the save goes through.
+      // Valid again: a real edit makes the draft dirty and the save goes
+      // through.
+      await tester.enterText(find.byKey(const Key('adult-api-key')), 'key');
+      await tester.pump();
       expect(find.text('JSON 格式错误'), findsNothing);
       await tester.tap(find.byKey(const Key('adult-scrape-save')));
       await tester.pumpAndSettle();
-      expect(client.puts, hasLength(1));
-      final body = client.puts.single.$2! as Map<String, dynamic>;
-      final adult =
-          (body['scrape'] as Map<String, dynamic>)['adult']
-              as Map<String, dynamic>;
+      expect(client.puts, hasLength(2));
+      final adult = _lastAdult(client);
       expect(adult['provider'], 'tmdb');
       expect(adult['timeout_seconds'], 15);
       expect(adult['concurrency'], 1);
@@ -355,35 +389,235 @@ void main() {
       await tester.tap(_switchIn('adult-scrape-enabled'));
       await tester.pumpAndSettle();
 
+      // Turning off takes effect at once: no dialog, no extra save tap.
       expect(find.byType(AlertDialog), findsNothing);
-      expect(_toggle(tester, 'adult-scrape-enabled').value, isFalse);
-      expect(find.byKey(const Key('adult-provider')), findsNothing);
-      expect(_button(tester, 'adult-scrape-save').onPressed, isNotNull);
-
-      await tester.tap(find.byKey(const Key('adult-scrape-save')));
-      await tester.pumpAndSettle();
       expect(client.puts, hasLength(1));
-      final body = client.puts.single.$2! as Map<String, dynamic>;
-      final adult =
-          (body['scrape'] as Map<String, dynamic>)['adult']
-              as Map<String, dynamic>;
+      final adult = _lastAdult(client);
       expect(adult['enabled'], isFalse);
       // The rest of the adult config is kept when switching off.
       expect(adult['provider'], 'tmdb');
       expect(adult['timeout_seconds'], 15);
       expect(adult['concurrency'], 1);
+      expect(_toggle(tester, 'adult-scrape-enabled').value, isFalse);
+      expect(find.byKey(const Key('adult-provider')), findsNothing);
+      expect(_button(tester, 'adult-scrape-save').onPressed, isNull);
     });
 
-    testWidgets('api_base must be an http(s) URL', (tester) async {
-      final client = await _pumpScrapePage(tester);
+    testWidgets('turn-off save failure rolls the switch back and keeps the error', (
+      tester,
+    ) async {
+      final client = await _pumpScrapePage(
+        tester,
+        scrape: {
+          'adult': {
+            'enabled': true,
+            'provider': 'tmdb',
+            'timeout_seconds': 15,
+            'concurrency': 1,
+          },
+        },
+      );
+      client.putFailure = ApiException(
+        statusCode: 500,
+        code: 'internal',
+        message: 'daemon exploded',
+      );
+
+      await tester.tap(_switchIn('adult-scrape-enabled'));
+      await tester.pumpAndSettle();
+
+      expect(client.puts, hasLength(1));
+      expect(_toggle(tester, 'adult-scrape-enabled').value, isTrue);
+      expect(find.byKey(const Key('adult-provider')), findsOneWidget);
+      expect(find.textContaining('daemon exploded'), findsWidgets);
+
+      // A retry succeeds and really turns it off.
+      await tester.tap(_switchIn('adult-scrape-enabled'));
+      await tester.pumpAndSettle();
+      expect(client.puts, hasLength(2));
+      expect(_lastAdult(client)['enabled'], isFalse);
+      expect(_toggle(tester, 'adult-scrape-enabled').value, isFalse);
+    });
+
+    testWidgets('disabled invalid config stays editable and is blocked until fixed', (
+      tester,
+    ) async {
+      final client = await _pumpScrapePage(
+        tester,
+        scrape: {
+          'adult': {
+            'enabled': false,
+            'provider': 'metatube',
+            'api_base': '',
+            'timeout_seconds': 15,
+            'concurrency': 1,
+          },
+        },
+      );
+      expect(_toggle(tester, 'adult-scrape-enabled').value, isFalse);
+      // The backend validates api_base even while disabled, so the fields
+      // stay visible so the invalid value can be fixed.
+      expect(find.byKey(const Key('adult-api-base')), findsOneWidget);
+      expect(find.text('Metatube / Custom 需要填写服务地址'), findsWidgets);
+
+      await tester.enterText(find.byKey(const Key('adult-api-key')), 'k');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('adult-scrape-save')));
+      await tester.pumpAndSettle();
+      expect(client.puts, isEmpty);
+
+      await tester.enterText(
+        find.byKey(const Key('adult-api-base')),
+        'ftp://bad.example',
+      );
+      await tester.pump();
+      expect(find.text('服务地址必须以 http:// 或 https:// 开头'), findsWidgets);
+      await tester.tap(find.byKey(const Key('adult-scrape-save')));
+      await tester.pumpAndSettle();
+      expect(client.puts, isEmpty);
+
+      // Fixing api_base lets the disabled config save.
+      await tester.enterText(
+        find.byKey(const Key('adult-api-base')),
+        'https://metadata.example',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('adult-scrape-save')));
+      await tester.pumpAndSettle();
+      expect(client.puts, hasLength(1));
+      final adult = _lastAdult(client);
+      expect(adult['enabled'], isFalse);
+      expect(adult['provider'], 'metatube');
+      expect(adult['api_base'], 'https://metadata.example');
+      expect(adult['api_key'], 'k');
+    });
+
+    testWidgets('turning off a still-invalid metatube config rolls back and shows why', (
+      tester,
+    ) async {
+      final client = await _pumpScrapePage(
+        tester,
+        scrape: {
+          'adult': {
+            'enabled': true,
+            'provider': 'metatube',
+            'api_base': '',
+            'timeout_seconds': 15,
+            'concurrency': 1,
+          },
+        },
+      );
+      expect(find.text('Metatube / Custom 需要填写服务地址'), findsWidgets);
+
+      await tester.tap(_switchIn('adult-scrape-enabled'));
+      await tester.pumpAndSettle();
+
+      // Validation mirrors the backend: the save is refused before the PUT,
+      // the switch stays on and the field that needs fixing is still shown.
+      expect(client.puts, isEmpty);
+      expect(_toggle(tester, 'adult-scrape-enabled').value, isTrue);
+      expect(find.byKey(const Key('adult-api-base')), findsOneWidget);
+      expect(find.text('Metatube / Custom 需要填写服务地址'), findsWidgets);
+    });
+
+    testWidgets('confirming enable on an invalid stored config rolls back', (
+      tester,
+    ) async {
+      final client = await _pumpScrapePage(
+        tester,
+        scrape: {
+          'adult': {
+            'enabled': false,
+            'provider': 'custom',
+            'api_base': 'ftp://bad.example',
+            'timeout_seconds': 15,
+            'concurrency': 1,
+          },
+        },
+      );
+      expect(_toggle(tester, 'adult-scrape-enabled').value, isFalse);
+      expect(find.byKey(const Key('adult-api-base')), findsOneWidget);
+
       await tester.tap(_switchIn('adult-scrape-enabled'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('adult-confirm-ok')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('adult-provider')));
+
+      expect(client.puts, isEmpty);
+      expect(_toggle(tester, 'adult-scrape-enabled').value, isFalse);
+      expect(find.text('服务地址必须以 http:// 或 https:// 开头'), findsWidgets);
+    });
+
+    testWidgets('timeout/concurrency errors clear when the fields are hidden and shown again', (
+      tester,
+    ) async {
+      final client = await _pumpScrapePage(tester);
+      await _confirmEnable(tester);
+      expect(client.puts, hasLength(1));
+
+      await tester.enterText(find.byKey(const Key('adult-timeout')), '99');
+      await tester.enterText(find.byKey(const Key('adult-concurrency')), '9');
+      await tester.pump();
+      expect(find.text('请输入 1–60 之间的整数'), findsOneWidget);
+      expect(find.text('请输入 1–4 之间的整数'), findsOneWidget);
+
+      // Turning off discards the invalid raw input and saves the last valid
+      // draft numbers.
+      await tester.tap(_switchIn('adult-scrape-enabled'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Custom'));
+      expect(client.puts, hasLength(2));
+      var adult = _lastAdult(client);
+      expect(adult['enabled'], isFalse);
+      expect(adult['timeout_seconds'], 15);
+      expect(adult['concurrency'], 1);
+      expect(find.byKey(const Key('adult-timeout')), findsNothing);
+
+      // Re-enabling rebuilds the fields from the valid draft: no stale error
+      // may block the next save.
+      await _confirmEnable(tester);
+      expect(client.puts, hasLength(3));
+      adult = _lastAdult(client);
+      expect(adult['enabled'], isTrue);
+      expect(adult['timeout_seconds'], 15);
+      expect(adult['concurrency'], 1);
+      expect(find.text('请输入 1–60 之间的整数'), findsNothing);
+      expect(find.text('请输入 1–4 之间的整数'), findsNothing);
+      expect(
+        tester
+            .widget<LumenTextField>(find.byKey(const Key('adult-timeout')))
+            .controller
+            ?.text,
+        '15',
+      );
+      expect(
+        tester
+            .widget<LumenTextField>(find.byKey(const Key('adult-concurrency')))
+            .controller
+            ?.text,
+        '1',
+      );
+
+      await tester.enterText(find.byKey(const Key('adult-api-key')), 'abc');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('adult-scrape-save')));
       await tester.pumpAndSettle();
+      expect(client.puts, hasLength(4));
+      adult = _lastAdult(client);
+      expect(adult['api_key'], 'abc');
+      expect(adult['timeout_seconds'], 15);
+      expect(adult['concurrency'], 1);
+    });
+
+    testWidgets('template only shows for custom and api_base must be http(s)', (
+      tester,
+    ) async {
+      final client = await _pumpScrapePage(tester);
+      await _confirmEnable(tester);
+      expect(client.puts, hasLength(1));
+      expect(find.byKey(const Key('adult-template')), findsNothing);
+
+      await _pickProvider(tester, 'Custom');
+      expect(find.byKey(const Key('adult-template')), findsOneWidget);
 
       await tester.enterText(
         find.byKey(const Key('adult-api-base')),
@@ -393,7 +627,178 @@ void main() {
       expect(find.text('服务地址必须以 http:// 或 https:// 开头'), findsWidgets);
       await tester.tap(find.byKey(const Key('adult-scrape-save')));
       await tester.pumpAndSettle();
-      expect(client.puts, isEmpty);
+      expect(client.puts, hasLength(1));
+
+      await tester.enterText(
+        find.byKey(const Key('adult-api-base')),
+        'https://metadata.example',
+      );
+      await tester.enterText(
+        find.byKey(const Key('adult-template')),
+        '{"path": "/v1/movies"}',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('adult-scrape-save')));
+      await tester.pumpAndSettle();
+      expect(client.puts, hasLength(2));
+      final adult = _lastAdult(client);
+      expect(adult['provider'], 'custom');
+      expect(adult['api_base'], 'https://metadata.example');
+      expect(adult['template'], '{"path": "/v1/movies"}');
+    });
+
+    testWidgets('a 409 conflict offers a reload that restores the saved config', (
+      tester,
+    ) async {
+      _size(tester, const Size(1400, 3800));
+      var doc = const ConfigDocument(
+        config: {
+          'scrape': {
+            'adult': {
+              'enabled': true,
+              'provider': 'tmdb',
+              'api_key': 'old',
+              'timeout_seconds': 15,
+              'concurrency': 1,
+            },
+          },
+        },
+        exists: true,
+        revision: 'r1',
+      );
+      final client = _FakeClient();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            i18nProvider.overrideWithValue(I18n('zh')),
+            apiClientProvider.overrideWithValue(client),
+            configProvider.overrideWith((ref) async => doc),
+            scrapeSettingsProvider.overrideWith(
+              (ref) async => const ScrapeSettings(keySet: true),
+            ),
+            librariesProvider.overrideWith((ref) async => const []),
+            scrapeItemsProvider(
+              'unmatched',
+            ).overrideWith((ref) async => const []),
+            scrapeStatusProvider.overrideWith(
+              () => _FixedScrapeStatus(const ScrapeStatus(tmdb: true)),
+            ),
+          ],
+          child: _shell(const ScrapeSettingsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('adult-api-key')), 'mine');
+      await tester.pump();
+      client.putFailure = ApiException(
+        statusCode: 409,
+        code: 'config_conflict',
+        message: 'config changed',
+      );
+      await tester.tap(find.byKey(const Key('adult-scrape-save')));
+      await tester.pumpAndSettle();
+      expect(client.puts, hasLength(1));
+      expect(
+        find.text('配置文件已被其他窗口修改；重新加载后再保存。'),
+        findsWidgets,
+      );
+      expect(find.byKey(const Key('adult-scrape-reload')), findsOneWidget);
+
+      doc = const ConfigDocument(
+        config: {
+          'scrape': {
+            'adult': {
+              'enabled': true,
+              'provider': 'tmdb',
+              'api_key': 'from-doc',
+              'timeout_seconds': 15,
+              'concurrency': 1,
+            },
+          },
+        },
+        exists: true,
+        revision: 'r2',
+      );
+      await tester.tap(find.byKey(const Key('adult-scrape-reload')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('adult-scrape-reload')), findsNothing);
+      expect(
+        find.text('配置文件已被其他窗口修改；重新加载后再保存。'),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<SettingsTextField>(find.byKey(const Key('adult-api-key')))
+            .value,
+        'from-doc',
+      );
+    });
+
+    testWidgets('config loading keeps the section once loaded, then survives a refresh', (
+      tester,
+    ) async {
+      final first = Completer<ConfigDocument>();
+      final second = Completer<ConfigDocument>();
+      var calls = 0;
+      final client = await _pumpScrapePage(
+        tester,
+        settle: false,
+        configFuture: () {
+          calls++;
+          return calls == 1 ? first.future : second.future;
+        },
+      );
+      await tester.pump();
+
+      // Still loading: nothing to show yet.
+      expect(find.byKey(const Key('adult-scrape-enabled')), findsNothing);
+
+      first.complete(
+        const ConfigDocument(
+          config: {'scrape': <String, dynamic>{}},
+          exists: true,
+          revision: 'r1',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('adult-scrape-enabled')), findsOneWidget);
+
+      // Confirming triggers a save and a config refresh whose future is still
+      // pending; the old section stays on screen instead of flashing away.
+      await _confirmEnable(tester);
+      expect(client.puts, hasLength(1));
+      expect(find.byKey(const Key('adult-scrape-enabled')), findsOneWidget);
+      expect(_toggle(tester, 'adult-scrape-enabled').value, isTrue);
+
+      second.complete(
+        const ConfigDocument(
+          config: {
+            'scrape': {
+              'adult': {
+                'enabled': true,
+                'provider': 'tmdb',
+                'timeout_seconds': 15,
+                'concurrency': 1,
+              },
+            },
+          },
+          exists: true,
+          revision: 'r2',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(_toggle(tester, 'adult-scrape-enabled').value, isTrue);
+    });
+
+    testWidgets('a config load error hides the adult section without breaking the page', (
+      tester,
+    ) async {
+      await _pumpScrapePage(tester, configError: StateError('boom'));
+
+      expect(find.byKey(const Key('adult-scrape-enabled')), findsNothing);
+      expect(find.text('TMDB 设置'), findsOneWidget);
     });
   });
 
@@ -460,11 +865,17 @@ void main() {
       await tester.tap(find.text('编辑'));
       await tester.pumpAndSettle();
       expect(find.text('成人内容库'), findsOneWidget);
-      expect(tester.widget<LumenSwitch>(find.byKey(const Key('source-adult'))).value, isFalse);
+      expect(
+        tester.widget<LumenSwitch>(find.byKey(const Key('source-adult'))).value,
+        isFalse,
+      );
 
       await tester.tap(find.byKey(const Key('source-adult')));
       await tester.pumpAndSettle();
-      expect(tester.widget<LumenSwitch>(find.byKey(const Key('source-adult'))).value, isTrue);
+      expect(
+        tester.widget<LumenSwitch>(find.byKey(const Key('source-adult'))).value,
+        isTrue,
+      );
 
       await tester.tap(find.widgetWithText(LumenButton, '保存'));
       await tester.pumpAndSettle();
@@ -484,7 +895,10 @@ void main() {
 
       await tester.tap(find.text('编辑'));
       await tester.pumpAndSettle();
-      expect(tester.widget<LumenSwitch>(find.byKey(const Key('source-adult'))).value, isTrue);
+      expect(
+        tester.widget<LumenSwitch>(find.byKey(const Key('source-adult'))).value,
+        isTrue,
+      );
 
       // Only change the name; the adult boolean must still be sent explicitly
       // or the daemon's whole-row save would reset it to 0.
