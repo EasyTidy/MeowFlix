@@ -1957,6 +1957,24 @@ var (
 	localImageClients = map[string]*http.Client{}
 )
 
+// maxLocalImageBytes caps one proxied image body.
+const maxLocalImageBytes = 20 << 20
+
+// isHTTPImageURL reports whether raw is an absolute http(s) URL safe to proxy
+// directly. Adult metadata providers return absolute cover/fanart URLs, while
+// TMDB paths stay relative and are resolved against LocalImageBase.
+func isHTTPImageURL(raw string) bool {
+	if raw == "" || len(raw) > 4096 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return scheme == "http" || scheme == "https"
+}
+
 // localImageClient returns an HTTP client following the scraper proxy
 // settings, cached per mode/address so image thumbnails work without direct
 // access to TMDB's image host.
@@ -1974,21 +1992,45 @@ func (h *handler) localImageClient() *http.Client {
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = fn
-	c := &http.Client{Timeout: 20 * time.Second, Transport: tr}
+	c := &http.Client{
+		Timeout:   20 * time.Second,
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("too many redirects")
+			}
+			if scheme := strings.ToLower(req.URL.Scheme); scheme != "http" && scheme != "https" {
+				return errors.New("unsupported redirect scheme")
+			}
+			return nil
+		},
+	}
 	localImageClients[key] = c
 	return c
 }
 
 // localImage proxies a TMDB image through the configured image base (works
-// with the same mirror/proxy as the scraper).
+// with the same mirror/proxy as the scraper). An absolute http(s) URL (adult
+// provider artwork) is proxied as-is; any other scheme is rejected and no
+// local file path is ever read.
 func (h *handler) localImage(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
 	size := r.URL.Query().Get("size")
-	if !localImagePath.MatchString(path) || strings.Contains(path, "..") || !localImageSize.MatchString(size) {
+	if !localImageSize.MatchString(size) {
 		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidImage))
 		return
 	}
-	target := strings.TrimRight(h.b.LocalImageBase(), "/") + "/" + size + path
+	var target string
+	if isHTTPImageURL(path) {
+		target = path
+	} else {
+		if !localImagePath.MatchString(path) || strings.Contains(path, "..") ||
+			strings.HasPrefix(path, "//") || strings.Contains(path, "://") {
+			writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidImage))
+			return
+		}
+		target = strings.TrimRight(h.b.LocalImageBase(), "/") + "/" + size + path
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
@@ -2010,13 +2052,18 @@ func (h *handler) localImage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadGateway, i18n.Errorf(i18n.KeyLibraryImageFailed))
 		return
 	}
+	if resp.ContentLength > maxLocalImageBytes {
+		writeErr(w, r, http.StatusBadGateway, i18n.Errorf(i18n.KeyLibraryImageFailed))
+		return
+	}
 	// Read the whole image first. Streaming straight to the response would
 	// let an upstream hiccup (or the page closing) end a 200 response
 	// mid-image, and browsers happily cache that truncated JPEG and paint
 	// only the rows that decoded. With the body buffered we can reject a
 	// short read instead of publishing a broken image.
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
-	if err != nil || resp.ContentLength >= 0 && int64(len(body)) != resp.ContentLength {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLocalImageBytes+1))
+	if err != nil || int64(len(body)) > maxLocalImageBytes ||
+		resp.ContentLength >= 0 && int64(len(body)) != resp.ContentLength {
 		writeErr(w, r, http.StatusBadGateway, i18n.Errorf(i18n.KeyLibraryImageFailed))
 		return
 	}

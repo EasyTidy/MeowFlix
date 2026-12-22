@@ -207,3 +207,79 @@ func TestExportSkipsPrivateItems(t *testing.T) {
 		}
 	}
 }
+
+func TestExportAbsoluteImageURLs(t *testing.T) {
+	imgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cover.jpg", "/fanart.jpg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("IMG" + r.URL.Path))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer imgSrv.Close()
+
+	root := t.TempDir()
+	movieFile := filepath.Join(root, "movie.mkv")
+	if err := os.WriteFile(movieFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	items := []*Item{{
+		Kind: KindMovie, Title: "Adult Film", Adult: true, State: MatchAuto,
+		Poster: imgSrv.URL + "/cover.jpg", Backdrop: imgSrv.URL + "/fanart.jpg",
+		Paths: []string{movieFile},
+	}}
+	// ImageBase points at an unreachable host: absolute URLs must be fetched
+	// directly instead of being appended to the TMDB image base.
+	ex := NewExporter(ExportOptions{Images: true, ImageBase: "http://127.0.0.1:1"})
+	st := ex.Export(context.Background(), items, nil)
+	if st.Images != 2 || st.Failed != 0 {
+		t.Fatalf("absolute URL export stats = %+v, want Images=2 Failed=0", st)
+	}
+	for name, want := range map[string]string{
+		"poster.jpg": "IMG/cover.jpg", "fanart.jpg": "IMG/fanart.jpg",
+	} {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil || string(data) != want {
+			t.Fatalf("%s = %q err=%v, want %q", name, data, err, want)
+		}
+	}
+
+	// Non-http(s) schemes are rejected without creating files.
+	badRoot := t.TempDir()
+	badFile := filepath.Join(badRoot, "bad.mkv")
+	if err := os.WriteFile(badFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bad := []*Item{{
+		Kind: KindMovie, Title: "Bad", Adult: true, State: MatchAuto,
+		Poster: "file:///etc/passwd", Backdrop: "ftp://example.com/fan.jpg",
+		Paths: []string{badFile},
+	}}
+	st = NewExporter(ExportOptions{Images: true, ImageBase: imgSrv.URL}).Export(context.Background(), bad, nil)
+	if st.Images != 0 || st.Failed != 2 {
+		t.Fatalf("invalid scheme stats = %+v, want Images=0 Failed=2", st)
+	}
+	for _, name := range []string{"poster.jpg", "fanart.jpg"} {
+		if _, err := os.Stat(filepath.Join(badRoot, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s must not be written for an invalid URL scheme", name)
+		}
+	}
+}
+
+func TestResolveImageURL(t *testing.T) {
+	got, err := resolveImageURL("/p.jpg", "w500", "https://img.example/t/p")
+	if err != nil || got != "https://img.example/t/p/w500/p.jpg" {
+		t.Fatalf("relative = %q err=%v", got, err)
+	}
+	abs := "https://cdn.example/cover.jpg?sig=1"
+	if got, err := resolveImageURL(abs, "w500", "https://img.example/t/p"); err != nil || got != abs {
+		t.Fatalf("absolute = %q err=%v", got, err)
+	}
+	for _, bad := range []string{"file:///etc/passwd", "ftp://example.com/a.jpg", "javascript:alert(1)", "http://", "https://user:pass@example.com/a.jpg"} {
+		if got, err := resolveImageURL(bad, "w500", "https://img.example/t/p"); err == nil {
+			t.Fatalf("resolveImageURL(%q) = %q, want error", bad, got)
+		}
+	}
+}

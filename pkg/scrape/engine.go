@@ -479,8 +479,9 @@ func (e *Engine) publishFinal(libraryID int64, items []*Item, complete bool) err
 }
 
 // applyAdultDetail copies the generic item fields an adult provider supplies
-// onto the item. Fields the provider left blank do not erase the parsed name
-// or year; the platform-specific fields live in the adult_meta payload.
+// onto the item. Fields the provider left blank do not erase earlier values
+// (a sparse provider response must not wipe existing artwork/overview); the
+// platform-specific fields live in the adult_meta payload.
 func applyAdultDetail(it *Item, d *AdultDetail) {
 	if it == nil || d == nil {
 		return
@@ -488,13 +489,21 @@ func applyAdultDetail(it *Item, d *AdultDetail) {
 	if title := strings.TrimSpace(d.Title); title != "" {
 		it.Title = title
 	}
-	it.Overview = d.Outline
-	it.Poster = d.Cover
-	it.Backdrop = d.Fanart
+	if strings.TrimSpace(d.Outline) != "" {
+		it.Overview = d.Outline
+	}
+	if strings.TrimSpace(d.Cover) != "" {
+		it.Poster = d.Cover
+	}
+	if strings.TrimSpace(d.Fanart) != "" {
+		it.Backdrop = d.Fanart
+	}
 	if y := yearFromDate(d.ReleaseDate); y > 0 {
 		it.Year = y
 	}
-	it.Rating = d.Rating
+	if d.Rating > 0 {
+		it.Rating = d.Rating
+	}
 }
 
 // adultDetailJSON renders an AdultDetail as the adult_meta payload.
@@ -1153,11 +1162,17 @@ func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
 	var jobs []job
 	for key, eps := range bySeries {
 		s := seriesByKey[key]
-		if s == nil || (s.State != MatchAuto && s.State != MatchManual) || s.TMDBID == 0 {
+		// Adult series must never be sent to the regular TMDB matcher, not even
+		// when a previously-matched show was later marked adult (it keeps its
+		// old MatchAuto state + TMDBID across rescans).
+		if s == nil || s.Adult || (s.State != MatchAuto && s.State != MatchManual) || s.TMDBID == 0 {
 			continue
 		}
 		bySeason := map[int][]*Item{}
 		for _, ep := range eps {
+			if ep.Adult {
+				continue
+			}
 			bySeason[ep.Season] = append(bySeason[ep.Season], ep)
 		}
 		for season, list := range bySeason {

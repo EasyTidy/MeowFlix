@@ -934,6 +934,10 @@ func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
 		if err := del.Close(); err != nil {
 			return err
 		}
+		// adult_meta has no ON DELETE CASCADE; drop rows whose item is gone.
+		if _, err := tx.Exec(`DELETE FROM adult_meta WHERE item_id NOT IN (SELECT id FROM items)`); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

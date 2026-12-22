@@ -18,9 +18,11 @@ import (
 // tests can assert that adult items never reach the regular TMDB matcher.
 type recordingMatcher struct {
 	fakeMatcher
-	mu       sync.Mutex
-	searches []string
-	movies   []int64
+	mu         sync.Mutex
+	searches   []string
+	movies     []int64
+	tvSearches []string
+	seasons    []string
 }
 
 func (m *recordingMatcher) SearchMovie(ctx context.Context, q string, year int) ([]SearchResult, error) {
@@ -30,6 +32,13 @@ func (m *recordingMatcher) SearchMovie(ctx context.Context, q string, year int) 
 	return m.fakeMatcher.SearchMovie(ctx, q, year)
 }
 
+func (m *recordingMatcher) SearchTV(ctx context.Context, q string, year int) ([]SearchResult, error) {
+	m.mu.Lock()
+	m.tvSearches = append(m.tvSearches, q)
+	m.mu.Unlock()
+	return m.fakeMatcher.SearchTV(ctx, q, year)
+}
+
 func (m *recordingMatcher) Movie(ctx context.Context, id int64) (*MovieDetail, error) {
 	m.mu.Lock()
 	m.movies = append(m.movies, id)
@@ -37,10 +46,23 @@ func (m *recordingMatcher) Movie(ctx context.Context, id int64) (*MovieDetail, e
 	return m.fakeMatcher.Movie(ctx, id)
 }
 
+func (m *recordingMatcher) Season(ctx context.Context, tvID int64, season int) ([]EpisodeInfo, error) {
+	m.mu.Lock()
+	m.seasons = append(m.seasons, fmt.Sprintf("%d:%d", tvID, season))
+	m.mu.Unlock()
+	return m.fakeMatcher.Season(ctx, tvID, season)
+}
+
 func (m *recordingMatcher) calls() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return len(m.searches) + len(m.movies)
+	return len(m.searches) + len(m.movies) + len(m.tvSearches) + len(m.seasons)
+}
+
+func (m *recordingMatcher) seasonCalls() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.seasons)
 }
 
 func (m *recordingMatcher) searchQueries() []string {
@@ -374,5 +396,78 @@ func TestEngineAdultDisabledSkips(t *testing.T) {
 	again, _, err := st.ListItems(Query{Kind: KindMovie, Visibility: Visibility{IncludeAdult: true}})
 	if err != nil || len(again) != 1 || !again[0].Adult {
 		t.Fatalf("item disappeared or lost adult flag when disabled: %+v err=%v", again, err)
+	}
+}
+
+// An already TMDB-matched series that the user marks adult must not be sent to
+// the regular Matcher (including Season enrichment) on a later scan.
+func TestEngineAdultSeriesSkipsEpisodeEnrich(t *testing.T) {
+	root := t.TempDir()
+	touch(t, filepath.Join(root, "TV", "Show (2020)", "Season 1", "Show.S01E01.mkv"))
+
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng := &Engine{Store: st}
+	newMatcher := func() *recordingMatcher {
+		return &recordingMatcher{fakeMatcher: fakeMatcher{
+			tvHits:   []SearchResult{{ID: 999, Name: "Show", FirstAirDate: "2020-01-01"}},
+			episodes: map[int][]EpisodeInfo{1: {{Number: 1, Name: "第一集"}}},
+		}}
+	}
+
+	m1 := newMatcher()
+	res, err := eng.Run(context.Background(), RunOptions{Root: root, Kind: "tv", Matcher: m1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m1.seasonCalls(); got != 1 {
+		t.Fatalf("setup: Season calls = %d, want 1", got)
+	}
+	var seriesID int64
+	items, err := st.ItemsByLibrary(res.Library.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if it.Kind == KindSeries {
+			seriesID = it.ID
+		}
+	}
+	if seriesID == 0 {
+		t.Fatal("setup: no series item")
+	}
+	if err := st.SetAdult([]int64{seriesID}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	m2 := newMatcher()
+	if _, err := eng.Run(context.Background(), RunOptions{Root: root, Kind: "tv", Matcher: m2}); err != nil {
+		t.Fatal(err)
+	}
+	if got := m2.seasonCalls(); got != 0 {
+		t.Fatalf("adult series triggered Matcher.Season %d times, want 0", got)
+	}
+	if got := m2.calls(); got != 0 {
+		t.Fatalf("regular matcher called %d times for an adult series/episode, want 0", got)
+	}
+}
+
+func TestApplyAdultDetailPreservesExistingOnEmpty(t *testing.T) {
+	it := &Item{Title: "Old Title", Overview: "old plot", Poster: "old.jpg", Backdrop: "old-b.jpg", Year: 2020, Rating: 7.5}
+	applyAdultDetail(it, &AdultDetail{})
+	if it.Title != "Old Title" || it.Overview != "old plot" || it.Poster != "old.jpg" ||
+		it.Backdrop != "old-b.jpg" || it.Year != 2020 || it.Rating != 7.5 {
+		t.Fatalf("empty detail wiped existing fields: %+v", it)
+	}
+	applyAdultDetail(it, &AdultDetail{
+		Title: "New Title", Outline: "new plot", Cover: "new.jpg", Fanart: "new-b.jpg",
+		ReleaseDate: "2021-05-01", Rating: 8.5,
+	})
+	if it.Title != "New Title" || it.Overview != "new plot" || it.Poster != "new.jpg" ||
+		it.Backdrop != "new-b.jpg" || it.Year != 2021 || it.Rating != 8.5 {
+		t.Fatalf("non-empty detail not applied: %+v", it)
 	}
 }

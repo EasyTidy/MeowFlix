@@ -934,7 +934,8 @@ func (d *Daemon) ManualAdultScrape(ctx context.Context, ids []int64) (processed,
 	if st == nil {
 		return 0, 0, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
-	opts := d.adultScrapeOptions()
+	c := d.scrapeConfig()
+	opts := adultOptionsFromConfig(c)
 	if opts == nil {
 		return 0, 0, ui.ErrAdultScraperDisabled
 	}
@@ -990,6 +991,7 @@ func (d *Daemon) ManualAdultScrape(ctx context.Context, ids []int64) (processed,
 		workers = len(items)
 	}
 	var mu sync.Mutex
+	var succeeded []*scrape.Item
 	jobs := make(chan *scrape.Item)
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
@@ -1006,6 +1008,7 @@ func (d *Daemon) ManualAdultScrape(ctx context.Context, ids []int64) (processed,
 					failed++
 				} else {
 					processed++
+					succeeded = append(succeeded, it)
 				}
 				mu.Unlock()
 			}
@@ -1024,6 +1027,16 @@ send:
 	d.publishLibrary()
 	if ctx.Err() != nil {
 		return processed, failed, ctx.Err()
+	}
+	// Like a manual match, write sidecars for the scraped items when the user
+	// enabled NFO/artwork export.
+	if len(succeeded) > 0 && (c.WriteNFO || c.DownloadImages) {
+		exporter := scrape.NewExporter(scrape.ExportOptions{
+			NFO: c.WriteNFO, Images: c.DownloadImages, ImageBase: c.TMDB.ImageBase,
+			Overwrite: true,
+			Proxy:     scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
+		})
+		exporter.Export(ctx, succeeded, nil)
 	}
 	return processed, failed, nil
 }

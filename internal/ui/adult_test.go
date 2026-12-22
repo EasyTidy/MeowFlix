@@ -3,6 +3,8 @@ package ui
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -88,5 +90,48 @@ func TestLocalItemFlags(t *testing.T) {
 	// Empty ids are a bad request.
 	if code, _ := do(t, "POST", s.URL()+"api/local/item/flags", `{"ids":[]}`, hdr); code != http.StatusBadRequest {
 		t.Fatalf("empty ids status = %d, want 400", code)
+	}
+}
+
+func TestLocalImageProxyAbsoluteURL(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cover.jpg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("ABSOLUTEJPEG"))
+		case "/cover.txt":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("not an image"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	s, b := startTest(t)
+	// The configured TMDB image base is unreachable: an absolute provider URL
+	// must be proxied directly instead of being appended to it.
+	b.imageBase = "http://127.0.0.1:1"
+	abs := upstream.URL + "/cover.jpg"
+	code, body := do(t, "GET", s.URL()+"api/local/image?size=w342&path="+url.QueryEscape(abs)+"&v=2", "", nil)
+	if code != http.StatusOK || body != "ABSOLUTEJPEG" {
+		t.Fatalf("absolute image proxy: %d %q, want 200 ABSOLUTEJPEG", code, body)
+	}
+
+	// A non-image response is still rejected.
+	code, _ = do(t, "GET", s.URL()+"api/local/image?size=w342&path="+url.QueryEscape(upstream.URL+"/cover.txt")+"&v=2", "", nil)
+	if code != http.StatusBadGateway {
+		t.Fatalf("non-image response status = %d, want 502", code)
+	}
+
+	// Non-http(s) and malformed URLs are rejected; no local file is read.
+	for _, bad := range []string{
+		"file:///etc/passwd", "ftp://example.com/a.jpg", "javascript:alert(1)",
+		"http://", "https://user:pass@example.com/a.jpg", "//evil.example/a.jpg",
+	} {
+		code, _ := do(t, "GET", s.URL()+"api/local/image?size=w342&path="+url.QueryEscape(bad)+"&v=2", "", nil)
+		if code != http.StatusBadRequest {
+			t.Fatalf("invalid image URL %q status = %d, want 400", bad, code)
+		}
 	}
 }

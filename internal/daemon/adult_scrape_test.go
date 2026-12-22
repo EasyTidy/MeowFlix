@@ -38,13 +38,20 @@ func newAdultTestServer(t *testing.T) *adultTestServer {
 			}
 			fmt.Fprint(w, `{"data":[{"provider":"PROV","id":"one","number":"ABC-123","title":"Example Release"}]}`)
 		case "/v1/movies/PROV/one":
-			fmt.Fprint(w, `{
+			fmt.Fprintf(w, `{
 				"provider":"PROV","id":"one","number":"ABC-123",
 				"title":"Scraped Adult Title","outline":"Scraped outline",
 				"release_date":"2021-05-01","rating":8.5,
-				"cover":"https://img.example/cover.jpg",
-				"backdrop":"https://img.example/fanart.jpg"
-			}`)
+				"studio":"Maker Studio",
+				"cover":%q,
+				"backdrop":%q
+			}`, s.srv.URL+"/cover.jpg", s.srv.URL+"/fanart.jpg")
+		case "/cover.jpg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("COVER"))
+		case "/fanart.jpg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("FANART"))
 		default:
 			http.NotFound(w, r)
 		}
@@ -135,6 +142,22 @@ func TestMergeScrapeSettingsSeedsAdultRoot(t *testing.T) {
 			t.Fatalf("merged root %q adult = %v, want %v", r.Path, r.Adult, want)
 		}
 	}
+
+	// A library that already existed (adult flag false in SQLite) still gets
+	// the config root's adult flag in the merged root list.
+	st2, err := scrape.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	if _, err := st2.AddLibraryFull("adult", adultRoot, "movies"); err != nil {
+		t.Fatal(err)
+	}
+	d2 := &Daemon{log: discardLogger()}
+	merged2 := d2.mergeScrapeSettings(st2, c)
+	if len(merged2.Roots) != 1 || !merged2.Roots[0].Adult {
+		t.Fatalf("existing library merged roots = %+v, want adult=true from config", merged2.Roots)
+	}
 }
 
 func TestScrapeStartWiresAdultRoot(t *testing.T) {
@@ -207,7 +230,8 @@ func TestManualAdultScrape(t *testing.T) {
 		Enabled: true,
 		TMDB:    config.TMDBConfig{ImageBase: config.DefaultTMDBImages},
 		Adult:   config.ScrapeAdultConfig{Enabled: false, Provider: "metatube", APIBase: srv.srv.URL, TimeoutSeconds: 2, Concurrency: 1},
-		Proxy:   config.ProxyConfig{Mode: "none"},
+		WriteNFO: true, DownloadImages: true,
+		Proxy: config.ProxyConfig{Mode: "none"},
 	})
 	if _, _, err := d.ManualAdultScrape(context.Background(), []int64{it.ID}); !errors.Is(err, ui.ErrAdultScraperDisabled) {
 		t.Fatalf("disabled ManualAdultScrape err = %v, want ErrAdultScraperDisabled", err)
@@ -224,14 +248,28 @@ func TestManualAdultScrape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	coverURL, fanURL := srv.srv.URL+"/cover.jpg", srv.srv.URL+"/fanart.jpg"
 	if after.State != scrape.MatchAuto || after.Title != "Scraped Adult Title" ||
-		after.Overview != "Scraped outline" || after.Poster != "https://img.example/cover.jpg" ||
-		after.Backdrop != "https://img.example/fanart.jpg" || after.Year != 2021 || after.Rating != 8.5 {
+		after.Overview != "Scraped outline" || after.Poster != coverURL ||
+		after.Backdrop != fanURL || after.Year != 2021 || after.Rating != 8.5 {
 		t.Fatalf("scraped item = %+v", after)
 	}
 	provider, payload, err := st.AdultMeta(it.ID)
 	if err != nil || provider != "PROV" || !strings.Contains(payload, "Scraped Adult Title") {
 		t.Fatalf("adult_meta = provider %q payload %q err=%v", provider, payload, err)
+	}
+	// Manual adult scrapes write sidecars when export is enabled, including
+	// absolute-URL artwork and the adult NFO fields.
+	nfoData, err := os.ReadFile(filepath.Join(root, "ABC-123.nfo"))
+	if err != nil || !strings.Contains(string(nfoData), "<num>ABC-123</num>") ||
+		!strings.Contains(string(nfoData), "<maker>Maker Studio</maker>") {
+		t.Fatalf("manual adult scrape NFO = %q err=%v", nfoData, err)
+	}
+	for name, want := range map[string]string{"ABC-123-poster.jpg": "COVER", "ABC-123-fanart.jpg": "FANART"} {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil || string(data) != want {
+			t.Fatalf("%s = %q err=%v, want %q", name, data, err, want)
+		}
 	}
 
 	// Scraping every adult item (empty ids) works too.

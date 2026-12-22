@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -231,7 +232,49 @@ func (e *Exporter) writeNFO(dir, name string, data []byte, st *ExportStats) {
 	st.NFO++
 }
 
-// image downloads path (TMDB image path) at size and stores it at dst.
+// exportImageTimeout bounds one artwork download when the caller's context has
+// no deadline of its own.
+const exportImageTimeout = 30 * time.Second
+
+// maxExportImageBytes caps one downloaded artwork file.
+const maxExportImageBytes = 20 << 20
+
+// resolveImageURL resolves the URL for one artwork download. Relative TMDB
+// paths go through imageBase as before; absolute http(s) URLs (returned by
+// adult providers such as metatube/custom) are fetched directly. Other
+// schemes are rejected so a metadata payload can never point the exporter at
+// local files or non-HTTP protocols.
+func resolveImageURL(path, size, imageBase string) (string, error) {
+	raw := strings.TrimSpace(path)
+	if raw == "" {
+		return "", fmt.Errorf("scrape: empty image path")
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		u, err := url.Parse(raw)
+		if err != nil || u.Host == "" || u.User != nil {
+			return "", fmt.Errorf("scrape: invalid image URL")
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return "", fmt.Errorf("scrape: unsupported image URL scheme %q", u.Scheme)
+		}
+		return raw, nil
+	}
+	if strings.Contains(raw, "://") {
+		return "", fmt.Errorf("scrape: unsupported image URL scheme")
+	}
+	if u, err := url.Parse(raw); err == nil && u.Scheme != "" {
+		return "", fmt.Errorf("scrape: unsupported image URL scheme %q", u.Scheme)
+	}
+	base := strings.TrimRight(imageBase, "/")
+	if base == "" {
+		base = DefaultTMDBImages
+	}
+	return base + "/" + size + raw, nil
+}
+
+// image downloads path (a TMDB image path or an absolute http(s) URL) at size
+// and stores it at dst.
 func (e *Exporter) image(ctx context.Context, path, size, dst string, st *ExportStats) {
 	if !e.opts.Images || path == "" {
 		return
@@ -242,12 +285,18 @@ func (e *Exporter) image(ctx context.Context, path, size, dst string, st *Export
 			return
 		}
 	}
-	base := strings.TrimRight(e.opts.ImageBase, "/")
-	if base == "" {
-		base = DefaultTMDBImages
+	u, err := resolveImageURL(path, size, e.opts.ImageBase)
+	if err != nil {
+		st.Failed++
+		return
 	}
-	u := base + "/" + size + path
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	reqCtx := ctx
+	if _, ok := reqCtx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		reqCtx, cancel = context.WithTimeout(reqCtx, exportImageTimeout)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u, nil)
 	if err != nil {
 		st.Failed++
 		return
@@ -266,15 +315,22 @@ func (e *Exporter) image(ctx context.Context, path, size, dst string, st *Export
 		st.Failed++
 		return
 	}
+	if resp.ContentLength > maxExportImageBytes {
+		st.Failed++
+		return
+	}
 	tmp := dst + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {
 		st.Failed++
 		return
 	}
-	_, err = io.Copy(f, io.LimitReader(resp.Body, 20<<20))
+	n, err := io.Copy(f, io.LimitReader(resp.Body, maxExportImageBytes+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
+	}
+	if err == nil && n > maxExportImageBytes {
+		err = fmt.Errorf("image exceeds %d bytes", maxExportImageBytes)
 	}
 	if err == nil {
 		err = os.Rename(tmp, dst)

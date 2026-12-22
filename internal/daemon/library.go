@@ -157,10 +157,21 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 	// Build a new slice: reusing c.Roots' backing array mutated the caller's
 	// config when the lengths differed (M8), so every settings save looked
 	// like a change and reopened SQLite / restarted the cast session.
+	// scrape.roots[].adult from the config is OR-ed with the stored library
+	// flag so an existing library imported before the flag existed still scans
+	// its new items as adult.
+	configAdult := map[string]bool{}
+	for _, r := range c.Roots {
+		if r.Adult {
+			configAdult[r.Path] = true
+			configAdult[filepath.Clean(r.Path)] = true
+		}
+	}
 	roots := make([]config.ScrapeRoot, 0, len(libs))
 	for _, l := range libs {
 		if l.Enabled {
-			roots = append(roots, config.ScrapeRoot{Path: l.Root, Kind: l.Kind, Adult: l.Adult})
+			adult := l.Adult || configAdult[l.Root] || configAdult[filepath.Clean(l.Root)]
+			roots = append(roots, config.ScrapeRoot{Path: l.Root, Kind: l.Kind, Adult: adult})
 		}
 	}
 	c.Roots = roots
