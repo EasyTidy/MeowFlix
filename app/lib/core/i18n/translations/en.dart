@@ -385,7 +385,7 @@ const Map<String, String> enMessages = {
       'Comma separated; empty rejects every browser request carrying an Origin',
   'settings.agentAllowStream': 'Allow LAN streaming',
   'settings.agentAllowStreamHint':
-      'When on, LAN clients can create stream links for other devices; requires "Enable stream links" and "Allow LAN playback"',
+      'When on, LAN clients can create stream links for other devices; requires "Enable stream links" and "Enable LAN listener", and is independent of "Allow LAN playback" (off returns stream_disabled)',
   'settings.agentStreamSection': 'Playback stream links',
   'settings.agentStreamEnabled': 'Enable stream links',
   'settings.agentStreamEnabledHint':

@@ -369,7 +369,7 @@ const Map<String, String> zhMessages = {
   'settings.agentOriginsHint': '用逗号分隔；留空则拒绝一切带 Origin 的浏览器请求',
   'settings.agentAllowStream': '允许局域网串流',
   'settings.agentAllowStreamHint':
-      '开启后局域网客户端可为其他设备生成串流链接；需同时启用「播放串流链接」与「允许局域网播放」',
+      '开启后局域网客户端可为其他设备生成串流链接；需同时开启「启用串流链接」与「启用局域网监听」，与「允许局域网播放」相互独立（关闭时返回 stream_disabled）',
   'settings.agentStreamSection': '播放串流链接',
   'settings.agentStreamEnabled': '启用串流链接',
   'settings.agentStreamEnabledHint':

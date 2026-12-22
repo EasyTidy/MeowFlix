@@ -185,6 +185,24 @@ void main() {
     expect(find.text(_localOnly), findsNothing);
   });
 
+  testWidgets('allow_stream hint reflects independence from allow_playback',
+      (tester) async {
+    await _pump(tester, agent: _agent());
+
+    expect(
+      find.textContaining('需同时开启「启用串流链接」与「启用局域网监听」'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('与「允许局域网播放」相互独立'), findsOneWidget);
+    expect(find.textContaining('需同时启用「播放串流链接」'), findsNothing);
+
+    final en = I18n('en').t('settings.agentAllowStreamHint');
+    expect(en, contains('"Enable stream links"'));
+    expect(en, contains('"Enable LAN listener"'));
+    expect(en, contains('independent of "Allow LAN playback"'));
+    expect(en, contains('stream_disabled'));
+  });
+
   testWidgets('saved body carries every agent.stream field and keeps the LAN group',
       (tester) async {
     // A config whose stream group is still partial: saving must fill in the
