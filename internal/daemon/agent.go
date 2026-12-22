@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/agentskills"
+	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
@@ -75,6 +76,22 @@ func (d *Daemon) AgentPlaybackEnabled() bool {
 func (d *Daemon) AgentIncludeAdult() bool {
 	cfg := d.config()
 	return cfg != nil && cfg.Agent.IncludeAdult
+}
+
+// AgentStreamEnabled implements ui.Backend. Read from the live config so a
+// reload switches stream links without a restart.
+func (d *Daemon) AgentStreamEnabled() bool {
+	cfg := d.config()
+	return cfg != nil && cfg.Agent.Stream.Enabled
+}
+
+// AgentStreamConfig implements ui.Backend.
+func (d *Daemon) AgentStreamConfig() config.AgentStreamConfig {
+	cfg := d.config()
+	if cfg == nil {
+		return config.AgentStreamConfig{}
+	}
+	return cfg.Agent.Stream
 }
 
 // LocalNowPlaying implements ui.Backend.

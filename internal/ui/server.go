@@ -295,6 +295,12 @@ type Backend interface {
 	// AgentIncludeAdult mirrors agent.include_adult: adult library items are
 	// visible to the AI agent only when true. Private items stay hidden.
 	AgentIncludeAdult() bool
+	// AgentStreamEnabled mirrors agent.stream.enabled: temporary stream links
+	// are only handed out while it is true.
+	AgentStreamEnabled() bool
+	// AgentStreamConfig returns the live agent.stream section (public base URL,
+	// link TTL, client-IP binding) so a config reload takes effect immediately.
+	AgentStreamConfig() config.AgentStreamConfig
 	LocalNowPlaying() *playback.NowPlaying
 	// Agent skills installer (see internal/agentskills).
 	AgentSkillsEnabled() bool

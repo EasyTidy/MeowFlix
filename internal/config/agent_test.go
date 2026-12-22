@@ -3,10 +3,13 @@ package config
 import "testing"
 
 func TestAgentValidate(t *testing.T) {
-	if err := (AgentConfig{}).Validate(); err != nil {
+	// A parsed config starts from Default(), so stream.ttl_minutes is 15 when
+	// the YAML omits the section.
+	stream := AgentStreamConfig{TTLMinutes: DefaultStreamTTLMinutes}
+	if err := (AgentConfig{Stream: stream}).Validate(); err != nil {
 		t.Fatalf("empty agent section: %v", err)
 	}
-	if err := (AgentConfig{Playback: AgentPlaybackConfig{Enabled: true}}).Validate(); err != nil {
+	if err := (AgentConfig{Playback: AgentPlaybackConfig{Enabled: true}, Stream: stream}).Validate(); err != nil {
 		t.Fatalf("playback enabled: %v", err)
 	}
 }

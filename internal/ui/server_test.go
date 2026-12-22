@@ -38,6 +38,8 @@ type fakeBackend struct {
 	traktErr          error
 	playbackOn        bool
 	includeAdult      bool
+	streamOn          bool
+	streamCfg         config.AgentStreamConfig
 	localNow          *playback.NowPlaying
 	localCmd          string
 	localPos          float64
@@ -460,8 +462,12 @@ func (f *fakeBackend) TraktHistory(context.Context, int, int, bool) ([]trakt.His
 func (f *fakeBackend) TraktRatings(context.Context, int, int, bool) ([]trakt.RatingItem, error) {
 	return f.traktRates, f.traktErr
 }
-func (f *fakeBackend) AgentPlaybackEnabled() bool            { return f.playbackOn }
-func (f *fakeBackend) AgentIncludeAdult() bool               { return f.includeAdult }
+func (f *fakeBackend) AgentPlaybackEnabled() bool { return f.playbackOn }
+func (f *fakeBackend) AgentIncludeAdult() bool    { return f.includeAdult }
+func (f *fakeBackend) AgentStreamEnabled() bool   { return f.streamOn }
+func (f *fakeBackend) AgentStreamConfig() config.AgentStreamConfig {
+	return f.streamCfg
+}
 func (f *fakeBackend) LocalNowPlaying() *playback.NowPlaying { return f.localNow }
 func (f *fakeBackend) AgentSkillsEnabled() bool              { return f.skillsOn }
 func (f *fakeBackend) OpenSettingsRoute(route string) error {
@@ -479,8 +485,8 @@ func (f *fakeBackend) InstallAgentSkill(id string) (agentskills.Status, error) {
 func (f *fakeBackend) ScrapeStatus() ScrapeStatus {
 	return ScrapeStatus{AdultUnscraped: f.adultUnscraped}
 }
-func (f *fakeBackend) ScrapeStart(string) error   { return nil }
-func (f *fakeBackend) ScrapeCancel()              {}
+func (f *fakeBackend) ScrapeStart(string) error { return nil }
+func (f *fakeBackend) ScrapeCancel()            {}
 func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit, error) {
 	return nil, nil
 }
@@ -499,7 +505,7 @@ func (f *fakeBackend) SetLocalItemFlags(ids []int64, private, adult *bool) error
 	f.flagPrivate, f.flagAdult = private, adult
 	return f.flagErr
 }
-func (f *fakeBackend) Libraries() ([]scrape.Library, error)            { return nil, nil }
+func (f *fakeBackend) Libraries() ([]scrape.Library, error) { return nil, nil }
 func (f *fakeBackend) AddLibrary(string, string, string) (*scrape.Library, error) {
 	return &scrape.Library{}, nil
 }

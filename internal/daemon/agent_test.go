@@ -63,3 +63,34 @@ func TestAgentIncludeAdultReadsLiveConfig(t *testing.T) {
 		t.Fatal("AgentIncludeAdult must follow agent.include_adult back to false")
 	}
 }
+
+func TestAgentStreamReadsLiveConfig(t *testing.T) {
+	var d Daemon
+	if d.AgentStreamEnabled() {
+		t.Fatal("AgentStreamEnabled must be false when no config is loaded")
+	}
+	if got := d.AgentStreamConfig(); got != (config.AgentStreamConfig{}) {
+		t.Fatalf("AgentStreamConfig with no config = %+v, want zero value", got)
+	}
+	want := config.AgentStreamConfig{
+		Enabled: true, PublicBaseURL: "http://192.168.1.2:18096", TTLMinutes: 30, BindClientIP: true,
+	}
+	cfg := config.Default()
+	cfg.Agent.Stream = want
+	d.cfgAtomic.Store(cfg)
+	if !d.AgentStreamEnabled() {
+		t.Fatal("AgentStreamEnabled must follow agent.stream.enabled=true")
+	}
+	if got := d.AgentStreamConfig(); got != want {
+		t.Fatalf("AgentStreamConfig = %+v, want %+v", got, want)
+	}
+	cfg = config.Default()
+	cfg.Agent.Stream.Enabled = false
+	d.cfgAtomic.Store(cfg)
+	if d.AgentStreamEnabled() {
+		t.Fatal("AgentStreamEnabled must follow agent.stream.enabled=false after reload")
+	}
+	if got := d.AgentStreamConfig(); got.TTLMinutes != config.DefaultStreamTTLMinutes {
+		t.Fatalf("AgentStreamConfig TTL after reload = %d, want default %d", got.TTLMinutes, config.DefaultStreamTTLMinutes)
+	}
+}
