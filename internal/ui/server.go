@@ -406,7 +406,7 @@ func Start(listen string, b Backend, auth *Auth, log *slog.Logger) (*Server, err
 	}
 	h := &handler{b: b, log: log, auth: auth, hosts: allowedHosts(listen, addr.Port),
 		cookie: fmt.Sprintf("%s_%d", sessionCookie, addr.Port), eventsHub: NewEventHub(),
-		uiPort: fmt.Sprint(addr.Port)}
+		uiHost: addr.IP.String(), uiPort: fmt.Sprint(addr.Port)}
 	if pub, ok := b.(EventPublisher); ok {
 		h.unsubscribe = pub.SubscribeEvents(func(ev Event) { h.eventsHub.Publish(ev.Name, ev.Data) })
 	}
@@ -466,7 +466,8 @@ type handler struct {
 	hosts  map[string]bool
 	cookie string // per-port name; changing ui.listen requires a fresh login
 	server *Server
-	uiPort string // loopback settings port, used to build local stream URLs
+	uiHost string // loopback settings host actually bound, used to build local stream URLs
+	uiPort string // loopback settings port actually bound, used to build local stream URLs
 
 	eventsHub   *EventHub
 	unsubscribe func() // detaches the backend's event source; may be nil

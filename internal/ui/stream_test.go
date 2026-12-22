@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -174,14 +177,85 @@ func TestStreamHandlerReachability(t *testing.T) {
 		{"not_found", agent.ErrNotFound, 404, "not_found"},
 		{"not_playable", agent.ErrStreamNotPlayable, 400, "not_playable"},
 		{"client_ip", agent.ErrStreamClientIPRequired, 400, "bad_request"},
+		{"internal", errors.New("boom"), 500, "internal_error"},
 	} {
 		b.issueErr = tc.err
 		code, body = do(t, "POST", s.URL()+"api/agent/stream", `{"source":"local","id":"1"}`, jsonHdr)
 		if code != tc.status || !strings.Contains(body, `"code":"`+tc.code+`"`) {
 			t.Fatalf("%s: %d %s, want %d %s", tc.name, code, body, tc.status, tc.code)
 		}
+		if strings.Contains(body, "boom") {
+			t.Fatalf("%s leaked internal error detail: %s", tc.name, body)
+		}
 	}
 	b.issueErr = nil
+}
+
+// TestStreamBaseUsesBoundLoopbackHost: when ui.listen binds [::1] the local
+// stream base must point at [::1], not at the unlistened 127.0.0.1.
+func TestStreamBaseUsesBoundLoopbackHost(t *testing.T) {
+	b := &fakeBackend{path: filepath.Join(t.TempDir(), "meowflix.yaml")}
+	agentFixture(b)
+	b.streamOn = true
+	s, err := Start("[::1]:0", b, NewAuth(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	t.Cleanup(s.Close)
+	jar, _ := cookiejar.New(nil)
+	prevClient := client
+	client = &http.Client{Jar: jar}
+	t.Cleanup(func() { client = prevClient })
+	if code, _ := do(t, "GET", s.LoginURL(), "", nil); code != 200 {
+		t.Fatalf("login: %d", code)
+	}
+
+	code, body := do(t, "POST", s.URL()+"api/agent/stream", `{"source":"local","id":"1"}`, jsonHdr)
+	if code != 200 {
+		t.Fatalf("stream on [::1]: %d %s", code, body)
+	}
+	var link agent.StreamLink
+	if err := json.Unmarshal([]byte(body), &link); err != nil {
+		t.Fatalf("stream link JSON: %v (%s)", err, body)
+	}
+	base := strings.TrimRight(s.URL(), "/")
+	if !strings.HasPrefix(base, "http://[::1]:") {
+		t.Fatalf("test server URL = %q, want IPv6 loopback", base)
+	}
+	if !strings.HasPrefix(link.StreamURL, base+"/api/agent/stream/") {
+		t.Fatalf("stream_url = %q, want base %q", link.StreamURL, base)
+	}
+	if strings.Contains(link.StreamURL, "127.0.0.1") {
+		t.Fatalf("stream_url = %q, must not point at 127.0.0.1 when listening on [::1]", link.StreamURL)
+	}
+	if len(b.issueCalls) != 1 || b.issueCalls[0].Base != base {
+		t.Fatalf("issue calls = %+v, want base %q", b.issueCalls, base)
+	}
+}
+
+// TestLANStreamLogRedactsToken: non-canonical paths that bypass the LAN token
+// gate for stream serving must still have their token redacted in the log.
+func TestLANStreamLogRedactsToken(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	b := &fakeBackend{path: filepath.Join(t.TempDir(), "meowflix.yaml")}
+	agentFixture(b)
+	h := &handler{b: b, log: log}
+	lan := h.LANHandler(LANOptions{Token: "secret"}, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "http://192.168.31.10:18097/api/agent/./stream/super-secret-token", nil)
+	rec := httptest.NewRecorder()
+	lan.ServeHTTP(rec, req)
+	if rec.Code == http.StatusUnauthorized {
+		t.Fatalf("non-canonical stream path was rejected by LAN bearer gate: %d", rec.Code)
+	}
+	logged := buf.String()
+	if strings.Contains(logged, "super-secret-token") {
+		t.Fatalf("LAN log leaked stream token: %s", logged)
+	}
+	if !strings.Contains(logged, "/api/agent/stream/<redacted>") {
+		t.Fatalf("LAN log did not redact stream path: %s", logged)
+	}
 }
 
 func TestStreamServeNoSession(t *testing.T) {

@@ -202,9 +202,11 @@ func (w *lanStatusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// lanPathForLog keeps signed stream tokens out of the request log.
+// lanPathForLog keeps signed stream tokens out of the request log. It uses the
+// same cleanPath normalisation as isAgentStreamServe so non-canonical spellings
+// such as "/api/agent/./stream/<token>" are redacted too.
 func lanPathForLog(p string) string {
-	if strings.HasPrefix(p, "/api/agent/stream/") {
+	if strings.HasPrefix(cleanPath(p), "/api/agent/stream/") {
 		return "/api/agent/stream/<redacted>"
 	}
 	return p

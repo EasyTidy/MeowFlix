@@ -778,10 +778,14 @@ func (h *handler) agentStreamBase(r *http.Request) string {
 			port = p
 		}
 	}
+	host := h.uiHost
+	if host == "" {
+		host = "127.0.0.1"
+	}
 	if port == "" {
 		port = "18096"
 	}
-	return "http://127.0.0.1:" + port
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 // agentIssueStream validates the local item for the agent (private items and
@@ -835,7 +839,7 @@ func (h *handler) agentIssueStream(w http.ResponseWriter, r *http.Request, sourc
 			writeAgentErr(w, http.StatusBadRequest, "bad_request", "client IP is required to bind stream links")
 		default:
 			h.log.Error("agent stream issue failed", slog.Int64("id", n), slog.String("err", err.Error()))
-			writeAgentErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
+			writeAgentErr(w, http.StatusInternalServerError, "internal_error", "internal error")
 		}
 		return
 	}
