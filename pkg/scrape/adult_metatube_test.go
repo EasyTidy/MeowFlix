@@ -209,10 +209,17 @@ func TestMetatubeTokenNotLeaked(t *testing.T) {
 }
 
 func TestMetatubeTimeout(t *testing.T) {
+	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
 	}))
-	defer srv.Close()
+	defer func() {
+		close(release)
+		srv.Close()
+	}()
 	sc, err := NewAdultScraper(AdultOptions{
 		Provider: "metatube", APIBase: srv.URL, APIKey: "secret-token",
 		Timeout: 40 * time.Millisecond,
