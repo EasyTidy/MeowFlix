@@ -126,6 +126,24 @@ func TestLibPlayTargetDevice(t *testing.T) {
 	}
 }
 
+func TestLibStreamDisabledExitCode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"error":"stream links are disabled","code":"stream_disabled"}`))
+	}))
+	defer srv.Close()
+
+	code, out, errOut := captureRunLib(t, []string{"--remote", srv.URL, "--token", "tok",
+		"play", "--source", "local", "--id", "7", "--target", "device"})
+	if code != 3 {
+		t.Fatalf("exit = %d, want 3 (stderr = %s)", code, errOut)
+	}
+	if out != "" || !strings.Contains(errOut, `"code":"stream_disabled"`) {
+		t.Fatalf("stdout = %q stderr = %q", out, errOut)
+	}
+}
+
 func TestLibPlayRejectsBadTarget(t *testing.T) {
 	requests := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

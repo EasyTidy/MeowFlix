@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/agent"
 	"github.com/EasyTidy/MeowFlix/internal/instance"
 )
 
@@ -35,9 +36,10 @@ func (e *Error) Error() string {
 
 // Client calls one daemon (local via instance record, or remote via token).
 type Client struct {
-	base  string
-	token string
-	hc    *http.Client
+	base      string
+	token     string
+	hc        *http.Client
+	inProcess bool // daemon-hosted caller (LAN listener); may forward LAN context
 }
 
 // New connects to the daemon for configPath.
@@ -57,7 +59,12 @@ func NewInProcess(configPath string) (*Client, error) {
 	if rec == nil {
 		return nil, &Error{Code: "daemon_not_running", Message: "daemon is not running"}
 	}
-	return newWithRecord(rec, configPath)
+	c, err := newWithRecord(rec, configPath)
+	if err != nil {
+		return nil, err
+	}
+	c.inProcess = true
+	return c, nil
 }
 
 func newWithRecord(rec *instance.Record, configPath string) (*Client, error) {
@@ -130,6 +137,18 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// The LAN listener runs the MCP server in-process, so tool calls arrive at
+	// the loopback agent API from 127.0.0.1. Forward the original LAN request
+	// facts (permissions, Host, TLS, source IP) for this call only.
+	if c.inProcess {
+		if lc, ok := agent.LANContextFrom(ctx); ok {
+			raw, err := json.Marshal(lc)
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set(agent.LANContextHeader, string(raw))
+		}
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return nil, &Error{Code: "daemon_not_running", Message: err.Error()}
@@ -181,7 +200,7 @@ func CodeExit(code string) int {
 		return 2
 	case "bad_request", "not_playable", "unsupported_protocol_version":
 		return 1
-	case "unauthorized", "forbidden_origin", "rate_limited", "playback_disabled", "playback_busy", "nothing_playing", "skills_disabled":
+	case "unauthorized", "forbidden_origin", "rate_limited", "playback_disabled", "stream_disabled", "playback_busy", "nothing_playing", "skills_disabled":
 		return 3
 	case "local_disabled", "emby_not_connected", "emby_no_user", "trakt_not_connected", "upstream_failed":
 		return 4

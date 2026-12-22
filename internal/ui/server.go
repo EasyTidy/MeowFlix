@@ -533,7 +533,7 @@ func (h *handler) routes() http.Handler {
 	mux.HandleFunc("GET /open-settings/{tab}", h.openSettingsLink)
 	mux.HandleFunc("POST /api/launch", h.launch)
 	mux.HandleFunc("POST /api/session", h.session)
-	return h.recoverer(h.guard(h.requireSession(mux)))
+	return h.recoverer(h.guard(h.requireSession(h.forwardedLAN(mux))))
 }
 
 // recoverer turns a handler panic into a 500 instead of dropping the

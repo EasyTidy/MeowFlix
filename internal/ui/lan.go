@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"net"
 	"net/http"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"log/slog"
+
+	"github.com/EasyTidy/MeowFlix/internal/agent"
 )
 
 // LANOptions is the runtime configuration for the independent LAN listener.
@@ -53,11 +56,15 @@ func (h *handler) LANHandler(cfg LANOptions, mcpHandler http.Handler) http.Handl
 	next = lanPlaybackMarker(cfg.AllowPlayback, next)
 	next = lanStreamMarker(cfg.AllowStream, next)
 	next = lanRequestMarker(next)
+	next = lanForwardMarker(cfg, next)
 	next = lanLogger(h.log, next)
 	next = lanNoCORS(next)
 	next = lanOrigin(allowed, next)
 	next = lanToken(cfg.Token, limiter, next)
 	next = lanRateLimit(limiter, next)
+	// Outermost: strip any client-supplied copy of the internal loopback header
+	// before anything can read it, so LAN clients cannot forge LAN context.
+	next = lanStripInternal(next)
 	return next
 }
 
@@ -66,6 +73,9 @@ func lanWriteErr(w http.ResponseWriter, status int, code, msg string) {
 }
 
 func clientIP(r *http.Request) string {
+	if ip, ok := r.Context().Value(lanClientIPKey).(string); ok && ip != "" {
+		return ip
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
@@ -242,4 +252,71 @@ func lanRequestMarker(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), lanRequestKey, true)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// lanForwardMarker attaches the LAN request facts to the context for the
+// in-process MCP tool caller, which forwards them to the loopback agent API.
+func lanForwardMarker(cfg LANOptions, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lc := agent.LANContext{
+			ClientIP:      clientIP(r),
+			Host:          r.Host,
+			TLS:           r.TLS != nil,
+			AllowPlayback: cfg.AllowPlayback,
+			AllowStream:   cfg.AllowStream,
+		}
+		next.ServeHTTP(w, r.WithContext(agent.WithLANContext(r.Context(), lc)))
+	})
+}
+
+// lanStripInternal removes the internal loopback LAN context header from
+// incoming LAN requests; only the in-process caller may set it.
+func lanStripInternal(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Del(agent.LANContextHeader)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// forwardedLAN applies the LAN context carried by an in-process MCP tool call
+// to a loopback settings-server request. Only loopback connections may carry
+// the header; anything else (or a malformed header) is rejected.
+func (h *handler) forwardedLAN(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw := r.Header.Get(agent.LANContextHeader)
+		if raw == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !isLoopbackRemote(r.RemoteAddr) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		var lc agent.LANContext
+		if err := json.Unmarshal([]byte(raw), &lc); err != nil {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		r.Header.Del(agent.LANContextHeader)
+		ctx := r.Context()
+		ctx = context.WithValue(ctx, lanRequestKey, true)
+		ctx = context.WithValue(ctx, lanPlaybackAllowedKey, lc.AllowPlayback)
+		ctx = context.WithValue(ctx, lanStreamAllowedKey, lc.AllowStream)
+		ctx = context.WithValue(ctx, lanClientIPKey, lc.ClientIP)
+		ctx = context.WithValue(ctx, lanForwardHostKey, lc.Host)
+		ctx = context.WithValue(ctx, lanForwardTLSKey, lc.TLS)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// isLoopbackRemote reports whether remoteAddr (host:port or host) is a
+// loopback peer.
+func isLoopbackRemote(remoteAddr string) bool {
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

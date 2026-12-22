@@ -669,7 +669,7 @@ type agentOverview struct {
 
 func (h *handler) agentOverview(w http.ResponseWriter, r *http.Request) {
 	out := agentOverview{PlaybackControl: "disabled"}
-	if h.b.AgentPlaybackEnabled() {
+	if h.agentPlaybackAllowed(r) {
 		out.PlaybackControl = "enabled"
 	}
 	if st := h.b.LocalLibrary(); st != nil {
@@ -717,6 +717,9 @@ const (
 	lanPlaybackAllowedKey agentContextKey = "lanPlaybackAllowed"
 	lanStreamAllowedKey   agentContextKey = "lanStreamAllowed"
 	lanRequestKey         agentContextKey = "lanRequest"
+	lanClientIPKey        agentContextKey = "lanClientIP"
+	lanForwardHostKey     agentContextKey = "lanForwardHost"
+	lanForwardTLSKey      agentContextKey = "lanForwardTLS"
 )
 
 // agentPlaybackAllowed is the double switch: the global agent.playback.enabled
@@ -759,9 +762,16 @@ func (h *handler) agentStreamBase(r *http.Request) string {
 		return pub
 	}
 	if isLANRequest(r) {
-		if host := strings.TrimRight(strings.TrimSpace(r.Host), "/"); host != "" {
+		host := r.Host
+		if forwarded, ok := r.Context().Value(lanForwardHostKey).(string); ok && forwarded != "" {
+			host = forwarded
+		}
+		if host = strings.TrimRight(strings.TrimSpace(host), "/"); host != "" {
 			scheme := "http"
 			if r.TLS != nil {
+				scheme = "https"
+			}
+			if forwardedTLS, ok := r.Context().Value(lanForwardTLSKey).(bool); ok && forwardedTLS {
 				scheme = "https"
 			}
 			return scheme + "://" + host
@@ -843,6 +853,17 @@ func (h *handler) agentIssueStream(w http.ResponseWriter, r *http.Request, sourc
 		}
 		return
 	}
+	origin := "local"
+	if isLANRequest(r) {
+		origin = "lan"
+	}
+	h.log.Info("agent stream link issued",
+		slog.Int64("item_id", n),
+		slog.String("origin", origin),
+		slog.Time("expires_at", link.ExpiresAt),
+		slog.Bool("adult", it.Adult),
+		slog.Bool("private", it.Private),
+	)
 	writeJSON(w, http.StatusOK, link)
 }
 
