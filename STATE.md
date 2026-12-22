@@ -1,8 +1,35 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-21 · Claude Code（私密媒体库 Task 8 验收收尾）
-- 当前分支：`feat/private-library`（worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/private-library`）。Task 1–7 已提交（`25fd34b..d448f58`），Task 8 完成验收与文档收尾。
-- 这一棒想达成：按已评审的 `docs/superpowers/specs/2026-12-21-private-library-adult-mcp-stream-design.md` 完成私密媒体库（锁状态机、锁定隐藏入口、锁定不打断播放、本机解锁/Windows Hello、设置页面板）；成人刮削、MCP 串流链接、外部观影记录、影院模式（规格 §5–§8）在其余未跟踪计划中，尚未实现。
+- 最后更新：2026-12-22 · Claude Code（成人内容刮削 Task 7 验收收尾）
+- 当前分支：`feat/adult-scraping`（worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/adult-scraping`，基于 `feat/private-library` 的 `43f96f6`）。Task 1–7 已提交（`d67aaa2..77c0862`）+ 文档收尾。
+- 这一棒想达成：按 `docs/superpowers/plans/2026-12-21-adult-scraping.md` 完成规格 §11 第 7、8 条对应的成人内容刮削（配置与来源/条目标记、番号解析与成人 NFO、三 provider、引擎接入与手动触发、AI 可见性开关、设置页区块）。MCP 串流链接、外部观影记录、影院模式（规格 §6–§8）仍未实现，见其余计划。
+
+## 2026-12-22 成人内容刮削（分支 `feat/adult-scraping`，提交 `d67aaa2..77c0862` + 文档收尾）
+
+- 计划：`docs/superpowers/plans/2026-12-21-adult-scraping.md`；规格：`docs/superpowers/specs/2026-12-21-private-library-adult-mcp-stream-design.md`（§5、§11 第 7/8 条）。验收记录见 `.superpowers/sdd/2026-12-21-adult-scraping/task-7-report.md`（本机未跟踪）。
+- 已完成（Task 1–7）：
+  - 配置与标记：`scrape.adult.{enabled=false, provider="", api_base, api_key, language="zh-CN", providers, sites, template, timeout_seconds=15 (1..60), concurrency=1 (1..4)}`；`agent.include_adult=false`；`scrape.roots[].adult` 与 `media_sources.adult` 新条目/扫描继承 `is_adult=1`，重命名/去重/手动清除规则保留人工标记；`POST /api/local/item/flags` 批量设置私密/成人。schema 沿用 v20 `items.is_adult` 与 `adult_meta` 表。
+  - 番号与 NFO：`ParseAdultNumber` 覆盖标准番号/FC2-PPV/分隔符与常见发布装饰、避免普通标题误报；NFO 写入/读取成人字段（num/title/original_title/outline/actors/tags/studio/label/publisher/series/cover/fanart/trailer/source_url 等），普通条目不写成人字段。
+  - 刮削器：`AdultScraper` 三种 provider——`metatube`（`/v1/movies/search?q=`、`/v1/movies/{provider}/{id}?lazy=false`、Bearer、providers 大小写不敏感过滤、5 分钟 TTL 详情缓存、超时、错误脱敏不泄露 api_key）；`tmdb`（`include_adult=true` 搜索/详情，空值回退 `scrape.tmdb.*`，非 tmdb provider 不继承 TMDB key）；`custom`（JSON 模板：请求方法/路径/查询参数/body/响应字段映射，含路径转义、文件模板回退、公开占位模板）。`api_key` 不进日志/错误详情。
+  - 引擎与接口：成人条目只走成人分支（`scrape.adult.enabled=false` 时既不调用成人刮削器也不回退普通 TMDB；失败保留旧值/标记 failed；成人剧集不回退 TMDB 补集）；`daemon` 接线 `scrape.adult.*`、`roots[].adult`、来源 `adult`；`POST /api/local/adult-scrape`（`item_ids` 省略 = 全部成人条目）仅注册在回环会话路由，LAN 监听器 404；绝对图片 URL 支持本地代理与导出。
+  - AI 可见性：`agent.include_adult=false` 时 `/api/agent/*`（search/candidates/overview counts+genres/history/taste/item/now_playing/play 等）全部排除成人条目，详情 404 `not_found`、播放 `not_playable`、now_playing 仅占位；打开后成人条目可见并带 `"adult":true`；私密锁始终优先（私密成人条目永不可见）；MCP 经 agentclient 调同一套 `/api/agent/*`，自动继承过滤。
+  - Flutter 设置页：scrape 页「成人刮削」区块（默认隐藏，开启弹 18+ 确认，provider/api_base/api_key 密码输入/providers/language/sites/template/timeout/concurrency，关闭即时 PUT `enabled=false` 并保留其余配置）；agent 页 `include_adult` 开关；sources 页「成人内容库」勾选与 round-trip；中英文文案。
+- 验证（2026-12-22 Task 7 实测）：
+  - `go build ./...` 通过；`go test -count=1 ./...` 全量 30 个测试包 ok、0 FAIL（含 `pkg/scrape` 成人各 provider/NFO/番号/引擎、`internal/config`、`internal/daemon`、`internal/ui`、`internal/mcp`、`internal/agent` 等）。
+  - `cd app && flutter analyze --no-pub`：No issues found；`flutter test --no-pub`：311 项全部通过（含 `test/adult_settings_test.dart`）。
+  - 结构检查：`grep -rniE "javbus|javdb|jav321|fanza|mgstage|pornhub|xvideos|missav|dmm\.co|sehuatang" --include='*.go' --include='*.dart' --include='*.json' pkg internal app api cmd` 仅命中设置页输入占位提示 `FANZA, MGS` 与对应 widget 测试断言（为 provider 标识示例，非域名）；生产 Go/JSON 无任何真实站点域名或默认地址。计划文档示例已改为中性 `example-site`；规格文档保留的站点名仅作插件标识说明。
+  - 默认值核对：`scrape.adult.enabled=false`、`agent.include_adult=false` 均由测试断言；手动刮削路由本机限定且有 LAN 404 测试。
+- 未实测 / 未覆盖（如实记录）：
+  - 真实 Metatube 服务联调（用户自建服务）、真实 TMDB key 拉取成人条目、真实 custom 元数据服务联调均未执行，全部以 httptest 模拟服务验证协议/字段/超时/缓存/脱敏。
+  - Flutter 人工 GUI 截图与真实窗口交互未做（仅 widget 测试 + 静态分析）；设置页 18+ 确认与表单交互在测试中覆盖，未在真实 Windows 窗口人工点按。
+  - 真实媒体库大批量扫描/成人 NFO 被第三方媒体服务器读取的兼容性未实测。
+- 交接说明：
+  - **成人条目暂不同步 Trakt**：v1 既定取舍，`hiddenFromTrakt` 同时排除私密与成人条目，保持不变；后续如需同步再单独立项。
+  - `GET /api/config`（仅本机已鉴权设置页）返回配置中的 `scrape.adult.api_key` 供表单回显，与现有 `scrape.tmdb.api_key`/`server.password` 规则一致；刮削器错误文本、超时与日志均将 api_key 替换为 `***`，手动刮削响应只返回 `{processed, failed}`，不包含密钥。
+  - Task 1–6 评审遗留 deferred minor 见 `.superpowers/sdd/2026-12-21-adult-scraping/progress.md`（如 `roots[].adult` OR 合并无法通过库标记取消、`adult_meta` 孤立行到下次全量重扫清理、dedupeByTMDB 同 TMDB 新成人文件与手动清除边界、custom 模板文件读取错误丢弃、agent 可见性谓词重复等）。
+  - 分支尚未合并到 `main`；`feat/adult-scraping` 基于 `feat/private-library`（后者亦未合并），合并顺序需先 private-library 再 adult-scraping 或一并 PR。
+
+## 2026-12-21 私密媒体库（分支 `feat/private-library`，提交 `25fd34b..d448f58` + 文档收尾）
 
 ## 2026-12-21 私密媒体库（分支 `feat/private-library`，提交 `25fd34b..d448f58` + 文档收尾）
 
