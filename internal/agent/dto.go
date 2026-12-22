@@ -26,9 +26,12 @@ type Item struct {
 	Watched       bool     `json:"watched"`
 	Progress      float64  `json:"progress,omitempty"`
 	Favorite      bool     `json:"favorite,omitempty"`
-	TMDBID        int64    `json:"tmdb_id,omitempty"`
-	Overview      string   `json:"overview,omitempty"`
-	People        []Person `json:"people,omitempty"`
+	// Adult marks an adult-library item. It is only present when
+	// agent.include_adult is enabled; adult items are hidden otherwise.
+	Adult    bool     `json:"adult,omitempty"`
+	TMDBID   int64    `json:"tmdb_id,omitempty"`
+	Overview string   `json:"overview,omitempty"`
+	People   []Person `json:"people,omitempty"`
 }
 
 // SourceState tells the caller whether one source answered.

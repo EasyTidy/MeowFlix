@@ -70,6 +70,13 @@ func (d *Daemon) AgentPlaybackEnabled() bool {
 	return cfg != nil && cfg.Agent.Playback.Enabled
 }
 
+// AgentIncludeAdult implements ui.Backend. Read from the live config so a
+// reload switches visibility without a restart.
+func (d *Daemon) AgentIncludeAdult() bool {
+	cfg := d.config()
+	return cfg != nil && cfg.Agent.IncludeAdult
+}
+
 // LocalNowPlaying implements ui.Backend.
 func (d *Daemon) LocalNowPlaying() *playback.NowPlaying {
 	if np := d.builtinNowPlaying(); np != nil {

@@ -292,6 +292,9 @@ type Backend interface {
 	TraktHistory(ctx context.Context, page, limit int, fresh bool) ([]trakt.HistoryItem, error)
 	TraktRatings(ctx context.Context, page, limit int, fresh bool) ([]trakt.RatingItem, error)
 	AgentPlaybackEnabled() bool
+	// AgentIncludeAdult mirrors agent.include_adult: adult library items are
+	// visible to the AI agent only when true. Private items stay hidden.
+	AgentIncludeAdult() bool
 	LocalNowPlaying() *playback.NowPlaying
 	// Agent skills installer (see internal/agentskills).
 	AgentSkillsEnabled() bool

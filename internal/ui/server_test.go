@@ -37,6 +37,7 @@ type fakeBackend struct {
 	traktRates        []trakt.RatingItem
 	traktErr          error
 	playbackOn        bool
+	includeAdult      bool
 	localNow          *playback.NowPlaying
 	localCmd          string
 	localPos          float64
@@ -459,6 +460,7 @@ func (f *fakeBackend) TraktRatings(context.Context, int, int, bool) ([]trakt.Rat
 	return f.traktRates, f.traktErr
 }
 func (f *fakeBackend) AgentPlaybackEnabled() bool            { return f.playbackOn }
+func (f *fakeBackend) AgentIncludeAdult() bool               { return f.includeAdult }
 func (f *fakeBackend) LocalNowPlaying() *playback.NowPlaying { return f.localNow }
 func (f *fakeBackend) AgentSkillsEnabled() bool              { return f.skillsOn }
 func (f *fakeBackend) OpenSettingsRoute(route string) error {

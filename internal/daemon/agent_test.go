@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/trakt"
 )
 
@@ -36,5 +37,29 @@ func TestAgentTraktCacheTTL(t *testing.T) {
 		return nil, nil, boom
 	}); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAgentIncludeAdultReadsLiveConfig(t *testing.T) {
+	var d Daemon
+	if d.AgentIncludeAdult() {
+		t.Fatal("AgentIncludeAdult must be false when no config is loaded")
+	}
+	store := func(includeAdult bool) {
+		cfg := config.Default()
+		cfg.Agent.IncludeAdult = includeAdult
+		d.cfgAtomic.Store(cfg)
+	}
+	store(false)
+	if d.AgentIncludeAdult() {
+		t.Fatal("AgentIncludeAdult must follow agent.include_adult=false")
+	}
+	store(true)
+	if !d.AgentIncludeAdult() {
+		t.Fatal("AgentIncludeAdult must follow agent.include_adult=true after reload")
+	}
+	store(false)
+	if d.AgentIncludeAdult() {
+		t.Fatal("AgentIncludeAdult must follow agent.include_adult back to false")
 	}
 }
