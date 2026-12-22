@@ -183,6 +183,8 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/split", h.localSplit)
 	mux.HandleFunc("POST /api/local/combine", h.localCombine)
+	mux.HandleFunc("POST /api/local/adult-scrape", h.localAdultScrape)
+	mux.HandleFunc("POST /api/local/item/flags", h.localItemFlags)
 	mux.HandleFunc("GET /api/local/playlists", h.localPlaylists)
 	mux.HandleFunc("POST /api/local/playlists", h.localPlaylistCreate)
 	mux.HandleFunc("GET /api/local/playlists/{id}", h.localPlaylist)

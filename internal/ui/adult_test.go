@@ -1,0 +1,92 @@
+package ui
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestManualAdultScrapeDisabled(t *testing.T) {
+	s, b := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+
+	// Disabled: 403 with the stable adult_scraper_disabled code.
+	b.adultScrapeErr = ErrAdultScraperDisabled
+	code, body := do(t, "POST", s.URL()+"api/local/adult-scrape", `{}`, hdr)
+	if code != http.StatusForbidden {
+		t.Fatalf("disabled status = %d body=%s, want 403", code, body)
+	}
+	var errResp struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal([]byte(body), &errResp); err != nil || errResp.Code != "adult_scraper_disabled" {
+		t.Fatalf("disabled body = %s, want code adult_scraper_disabled", body)
+	}
+
+	// The route is a local route: it requires a session.
+	req, _ := http.NewRequest(http.MethodPost, s.URL()+"api/local/adult-scrape", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status = %d, want 401", resp.StatusCode)
+	}
+
+	// Enabled: 200 with the processed/failed counts and the requested ids.
+	b.adultScrapeErr = nil
+	b.adultScrapeProcessed, b.adultScrapeFailed = 2, 1
+	code, body = do(t, "POST", s.URL()+"api/local/adult-scrape", `{"item_ids":[5,6]}`, hdr)
+	if code != http.StatusOK {
+		t.Fatalf("enabled status = %d body=%s, want 200", code, body)
+	}
+	var res struct {
+		Processed int `json:"processed"`
+		Failed    int `json:"failed"`
+	}
+	if err := json.Unmarshal([]byte(body), &res); err != nil || res.Processed != 2 || res.Failed != 1 {
+		t.Fatalf("enabled body = %s, want processed=2 failed=1", body)
+	}
+	if len(b.adultScrapeIDs) == 0 {
+		t.Fatal("backend adult scrape was not called")
+	}
+	last := b.adultScrapeIDs[len(b.adultScrapeIDs)-1]
+	if len(last) != 2 || last[0] != 5 || last[1] != 6 {
+		t.Fatalf("backend item_ids = %v, want last call [5 6]", b.adultScrapeIDs)
+	}
+
+	// The LAN listener must not serve the local route.
+	lan := lanTestServer(t, LANOptions{Token: "tok"})
+	defer lan.Close()
+	code, lanBody, _ := lanDo(t, lan.URL+"/api/local/adult-scrape", "POST", "tok", "", nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("LAN status = %d body=%s, want 404", code, lanBody)
+	}
+}
+
+func TestLocalItemFlags(t *testing.T) {
+	s, b := startTest(t)
+	hdr := map[string]string{"Content-Type": "application/json"}
+
+	code, body := do(t, "POST", s.URL()+"api/local/item/flags", `{"ids":[3,4],"adult":true}`, hdr)
+	if code != http.StatusOK {
+		t.Fatalf("flags status = %d body=%s, want 200", code, body)
+	}
+	if len(b.flagIDs) != 2 || b.flagIDs[0] != 3 || b.flagIDs[1] != 4 {
+		t.Fatalf("flag ids = %v, want [3 4]", b.flagIDs)
+	}
+	if b.flagAdult == nil || !*b.flagAdult {
+		t.Fatalf("flag adult = %v, want true", b.flagAdult)
+	}
+	if b.flagPrivate != nil {
+		t.Fatalf("flag private = %v, want nil (untouched)", *b.flagPrivate)
+	}
+
+	// Empty ids are a bad request.
+	if code, _ := do(t, "POST", s.URL()+"api/local/item/flags", `{"ids":[]}`, hdr); code != http.StatusBadRequest {
+		t.Fatalf("empty ids status = %d, want 400", code)
+	}
+}

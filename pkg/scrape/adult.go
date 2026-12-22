@@ -93,6 +93,10 @@ type AdultDetail struct {
 // config.ScrapeAdultConfig into this struct so pkg/scrape stays free of
 // internal imports.
 type AdultOptions struct {
+	// Enabled gates adult scraping during an Engine scan: false (the zero
+	// value) means adult items are only indexed and never sent to a scraper.
+	// NewAdultScraper ignores it.
+	Enabled    bool
 	Provider   string            // "metatube" | "tmdb" | "custom"
 	APIBase    string            // service base URL; optional for tmdb
 	APIKey     string            // Bearer token (metatube/custom) or TMDB key
@@ -100,7 +104,9 @@ type AdultOptions struct {
 	Language   string            // e.g. zh-CN
 	Sites      map[string]string // reserved per-site overrides
 	Timeout    time.Duration     // per-request timeout; zero = 15s
-	HTTPClient *http.Client      // optional; when nil a client with Timeout is built
+	// Concurrency caps parallel adult requests during a scan; zero = 1.
+	Concurrency int
+	HTTPClient  *http.Client // optional; when nil a client with Timeout is built
 	// Template is the custom provider's JSON mapping template: either inline
 	// JSON or a path to a JSON file (see CustomConfig). Required when Provider
 	// is "custom"; a Sites["template"] entry is accepted as a fallback.

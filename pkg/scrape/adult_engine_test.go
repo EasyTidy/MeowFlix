@@ -1,0 +1,378 @@
+package scrape
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// recordingMatcher wraps fakeMatcher and records every search/detail request so
+// tests can assert that adult items never reach the regular TMDB matcher.
+type recordingMatcher struct {
+	fakeMatcher
+	mu       sync.Mutex
+	searches []string
+	movies   []int64
+}
+
+func (m *recordingMatcher) SearchMovie(ctx context.Context, q string, year int) ([]SearchResult, error) {
+	m.mu.Lock()
+	m.searches = append(m.searches, q)
+	m.mu.Unlock()
+	return m.fakeMatcher.SearchMovie(ctx, q, year)
+}
+
+func (m *recordingMatcher) Movie(ctx context.Context, id int64) (*MovieDetail, error) {
+	m.mu.Lock()
+	m.movies = append(m.movies, id)
+	m.mu.Unlock()
+	return m.fakeMatcher.Movie(ctx, id)
+}
+
+func (m *recordingMatcher) calls() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.searches) + len(m.movies)
+}
+
+func (m *recordingMatcher) searchQueries() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.searches...)
+}
+
+func (m *recordingMatcher) movieIDs() []int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]int64(nil), m.movies...)
+}
+
+// adultEngineServer is a minimal Metatube-compatible metadata service used by
+// the engine tests.
+type adultEngineServer struct {
+	srv      *httptest.Server
+	fail     atomic.Bool
+	searches atomic.Int64
+	mu       sync.Mutex
+	queries  []string
+}
+
+func newAdultEngineServer(t *testing.T) *adultEngineServer {
+	t.Helper()
+	s := &adultEngineServer{}
+	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.fail.Load() {
+			http.Error(w, `{"error":"upstream down"}`, http.StatusInternalServerError)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/movies/search":
+			s.searches.Add(1)
+			q := r.URL.Query().Get("q")
+			s.mu.Lock()
+			s.queries = append(s.queries, q)
+			s.mu.Unlock()
+			fmt.Fprint(w, `{"data":[{"provider":"PROV","id":"one","number":"ABC-123","title":"Example Release"}]}`)
+		case "/v1/movies/PROV/one":
+			fmt.Fprint(w, `{
+				"provider":"PROV","id":"one","number":"ABC-123",
+				"title":"Scraped Adult Title","outline":"Scraped outline",
+				"release_date":"2021-05-01","rating":8.5,
+				"cover":"https://img.example/cover.jpg",
+				"backdrop":"https://img.example/fanart.jpg"
+			}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+func (s *adultEngineServer) searchQueries() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.queries...)
+}
+
+func (s *adultEngineServer) options() *AdultOptions {
+	return &AdultOptions{
+		Enabled:     true,
+		Provider:    "metatube",
+		APIBase:     s.srv.URL,
+		Timeout:     2 * time.Second,
+		HTTPClient:  s.srv.Client(),
+		Concurrency: 1,
+	}
+}
+
+func TestEngineAdultOnlyFlagged(t *testing.T) {
+	srv := newAdultEngineServer(t)
+	root := t.TempDir()
+	touch(t, filepath.Join(root, "ABC-123.mkv"))
+	touch(t, filepath.Join(root, "Normal.Film.{tmdb-11}.2020.mkv"))
+
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng := &Engine{Store: st}
+
+	// First scan flags one of the two items as adult.
+	first, err := eng.Run(context.Background(), RunOptions{Root: root, Kind: "movies"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adultID := itemIDByPath(t, st, first.Library.ID, "ABC-123.mkv")
+	normalID := itemIDByPath(t, st, first.Library.ID, "Normal.Film.{tmdb-11}.2020.mkv")
+	if err := st.SetAdult([]int64{adultID}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &recordingMatcher{fakeMatcher: fakeMatcher{
+		movieHits: []SearchResult{{ID: 99, Title: "Something", ReleaseDate: "2020-01-01"}},
+	}}
+	if _, err := eng.Run(context.Background(), RunOptions{
+		Root: root, Kind: "movies", Matcher: m, AdultOptions: srv.options(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The adult item is scraped by the adult scraper only.
+	adult, err := st.GetItem(adultID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !adult.Adult || adult.State != MatchAuto {
+		t.Fatalf("adult item flags/state = adult:%v state:%s, want true/auto", adult.Adult, adult.State)
+	}
+	if adult.Title != "Scraped Adult Title" || adult.Overview != "Scraped outline" ||
+		adult.Poster != "https://img.example/cover.jpg" || adult.Backdrop != "https://img.example/fanart.jpg" ||
+		adult.Year != 2021 || adult.Rating != 8.5 {
+		t.Fatalf("adult item fields = %+v", adult)
+	}
+	provider, payload, err := st.AdultMeta(adultID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider != "PROV" || !strings.Contains(payload, "Scraped Adult Title") {
+		t.Fatalf("adult_meta = provider %q payload %q", provider, payload)
+	}
+	var detail AdultDetail
+	if err := json.Unmarshal([]byte(payload), &detail); err != nil || detail.Num != "ABC-123" || detail.Title != "Scraped Adult Title" {
+		t.Fatalf("adult_meta payload = %q err=%v", payload, err)
+	}
+	if got := srv.searchQueries(); len(got) != 1 || got[0] != "ABC-123" {
+		t.Fatalf("adult scraper queries = %v, want only ABC-123", got)
+	}
+
+	// The ordinary item goes to the regular matcher and gets no adult_meta.
+	normal, err := st.GetItem(normalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normal.Adult || normal.State != MatchAuto || normal.Title != "Inception" || normal.TMDBID != 11 {
+		t.Fatalf("normal item = %+v", normal)
+	}
+	if _, p, _ := st.AdultMeta(normalID); p != "" {
+		t.Fatalf("normal item must not get adult_meta: %q", p)
+	}
+	if ids := m.movieIDs(); len(ids) != 1 || ids[0] != 11 {
+		t.Fatalf("matcher Movie ids = %v, want [11]", ids)
+	}
+	if len(m.searchQueries()) != 0 {
+		t.Fatalf("regular matcher searches = %v, want none (adult item must not use it)", m.searchQueries())
+	}
+}
+
+func TestEngineAdultScrapesWithoutMatcher(t *testing.T) {
+	srv := newAdultEngineServer(t)
+	root := t.TempDir()
+	touch(t, filepath.Join(root, "ABC-123.mkv"))
+
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng := &Engine{Store: st}
+
+	// An adult root with adult scraping enabled and no TMDB matcher: new items
+	// inherit is_adult=1 and are still scraped by the adult provider.
+	if _, err := eng.Run(context.Background(), RunOptions{
+		Root: root, Kind: "movies", Adult: true, AdultOptions: srv.options(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items, _, err := st.ListItems(Query{Kind: KindMovie, Visibility: Visibility{IncludeAdult: true}})
+	if err != nil || len(items) != 1 {
+		t.Fatalf("items = %+v err=%v", items, err)
+	}
+	it := items[0]
+	if !it.Adult || it.State != MatchAuto || it.Title != "Scraped Adult Title" || it.Year != 2021 {
+		t.Fatalf("item = %+v", it)
+	}
+	if _, payload, err := st.AdultMeta(it.ID); err != nil || !strings.Contains(payload, "Scraped Adult Title") {
+		t.Fatalf("adult_meta payload = %q err=%v", payload, err)
+	}
+}
+
+func TestEngineAdultNoFallback(t *testing.T) {
+	t.Run("fresh failure", func(t *testing.T) {
+		srv := newAdultEngineServer(t)
+		srv.fail.Store(true)
+		root := t.TempDir()
+		touch(t, filepath.Join(root, "ABC-123.mkv"))
+
+		st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		eng := &Engine{Store: st}
+		m := &recordingMatcher{fakeMatcher: fakeMatcher{
+			movieHits: []SearchResult{{ID: 27205, Title: "Inception", ReleaseDate: "2010-07-15"}},
+		}}
+		if _, err := eng.Run(context.Background(), RunOptions{
+			Root: root, Kind: "movies", Adult: true, Matcher: m, AdultOptions: srv.options(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.calls(); got != 0 {
+			t.Fatalf("regular matcher called %d times for an adult item, want 0", got)
+		}
+		items, _, err := st.ListItems(Query{Kind: KindMovie, Visibility: Visibility{IncludeAdult: true}})
+		if err != nil || len(items) != 1 {
+			t.Fatalf("items = %+v err=%v", items, err)
+		}
+		it := items[0]
+		if !it.Adult || it.State != MatchFailed {
+			t.Fatalf("item state = %s adult=%v, want failed/true", it.State, it.Adult)
+		}
+		if it.Title == "Inception" || it.TMDBID != 0 {
+			t.Fatalf("failed adult item fell back to the regular matcher: %+v", it)
+		}
+		if _, payload, err := st.AdultMeta(it.ID); err != nil || payload != "" {
+			t.Fatalf("failed adult item adult_meta = %q err=%v, want empty", payload, err)
+		}
+	})
+
+	t.Run("previous value kept", func(t *testing.T) {
+		good := newAdultEngineServer(t)
+		root := t.TempDir()
+		touch(t, filepath.Join(root, "ABC-123.mkv"))
+
+		st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		eng := &Engine{Store: st}
+		if _, err := eng.Run(context.Background(), RunOptions{
+			Root: root, Kind: "movies", Adult: true, AdultOptions: good.options(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		items, _, err := st.ListItems(Query{Kind: KindMovie, Visibility: Visibility{IncludeAdult: true}})
+		if err != nil || len(items) != 1 {
+			t.Fatalf("items = %+v err=%v", items, err)
+		}
+		id := items[0].ID
+		if items[0].Title != "Scraped Adult Title" || items[0].State != MatchAuto {
+			t.Fatalf("setup item = %+v", items[0])
+		}
+
+		bad := newAdultEngineServer(t)
+		bad.fail.Store(true)
+		m := &recordingMatcher{fakeMatcher: fakeMatcher{
+			movieHits: []SearchResult{{ID: 27205, Title: "Inception", ReleaseDate: "2010-07-15"}},
+		}}
+		if _, err := eng.Run(context.Background(), RunOptions{
+			Root: root, Kind: "movies", Adult: true, Matcher: m, AdultOptions: bad.options(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.calls(); got != 0 {
+			t.Fatalf("regular matcher called %d times for an adult item, want 0", got)
+		}
+		after, err := st.GetItem(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.State != MatchAuto || after.Title != "Scraped Adult Title" ||
+			after.Overview != "Scraped outline" || after.Poster != "https://img.example/cover.jpg" ||
+			after.Year != 2021 || after.Rating != 8.5 {
+			t.Fatalf("previous adult metadata was not kept: %+v", after)
+		}
+		if _, payload, err := st.AdultMeta(id); err != nil || !strings.Contains(payload, "Scraped Adult Title") {
+			t.Fatalf("stored adult_meta lost after failed rescrape: %q err=%v", payload, err)
+		}
+	})
+}
+
+func TestEngineAdultDisabledSkips(t *testing.T) {
+	root := t.TempDir()
+	touch(t, filepath.Join(root, "ABC-123.mkv"))
+	writeNFO(t, filepath.Join(root, "ABC-123.nfo"), `<movie><title>Local NFO Title</title></movie>`)
+
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng := &Engine{Store: st}
+
+	// Adult root, adult scraping off: only indexing + local NFO reuse.
+	if _, err := eng.Run(context.Background(), RunOptions{Root: root, Kind: "movies", Adult: true}); err != nil {
+		t.Fatal(err)
+	}
+	m := &recordingMatcher{fakeMatcher: fakeMatcher{
+		movieHits: []SearchResult{{ID: 27205, Title: "Inception", ReleaseDate: "2010-07-15"}},
+	}}
+	if _, err := eng.Run(context.Background(), RunOptions{Root: root, Kind: "movies", Adult: true, Matcher: m}); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.calls(); got != 0 {
+		t.Fatalf("regular matcher called %d times for an adult item with adult scraping off, want 0", got)
+	}
+	items, _, err := st.ListItems(Query{Kind: KindMovie, Visibility: Visibility{IncludeAdult: true}})
+	if err != nil || len(items) != 1 {
+		t.Fatalf("items = %+v err=%v", items, err)
+	}
+	it := items[0]
+	if !it.Adult || it.State != MatchNFO || it.Title != "Local NFO Title" {
+		t.Fatalf("adult item with local NFO = %+v, want nfo/adult/Local NFO Title", it)
+	}
+
+	// Explicitly disabled options never call the adult provider either.
+	srv := newAdultEngineServer(t)
+	disabled := srv.options()
+	disabled.Enabled = false
+	m2 := &recordingMatcher{fakeMatcher: fakeMatcher{
+		movieHits: []SearchResult{{ID: 27205, Title: "Inception", ReleaseDate: "2010-07-15"}},
+	}}
+	if _, err := eng.Run(context.Background(), RunOptions{
+		Root: root, Kind: "movies", Matcher: m2, AdultOptions: disabled, NoNFOReuse: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.searches.Load(); got != 0 {
+		t.Fatalf("disabled adult scraper was called %d times", got)
+	}
+	if got := m2.calls(); got != 0 {
+		t.Fatalf("regular matcher called %d times with adult scraping disabled, want 0", got)
+	}
+	again, _, err := st.ListItems(Query{Kind: KindMovie, Visibility: Visibility{IncludeAdult: true}})
+	if err != nil || len(again) != 1 || !again[0].Adult {
+		t.Fatalf("item disappeared or lost adult flag when disabled: %+v err=%v", again, err)
+	}
+}

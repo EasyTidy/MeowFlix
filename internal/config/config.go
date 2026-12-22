@@ -262,9 +262,12 @@ type ScrapeAdultConfig struct {
 	Providers []string `yaml:"providers" json:"providers"`
 	// Sites optionally overrides per-site base URLs. Keys are plugin
 	// identifiers; values must be http(s) URLs when set.
-	Sites          map[string]string `yaml:"sites" json:"sites"`
-	TimeoutSeconds int               `yaml:"timeout_seconds" json:"timeout_seconds"`
-	Concurrency    int               `yaml:"concurrency" json:"concurrency"`
+	Sites map[string]string `yaml:"sites" json:"sites"`
+	// Template is the custom provider's JSON mapping template: either inline
+	// JSON or a path to a JSON file. Empty keeps sites["template"] as fallback.
+	Template       string `yaml:"template" json:"template"`
+	TimeoutSeconds int    `yaml:"timeout_seconds" json:"timeout_seconds"`
+	Concurrency    int    `yaml:"concurrency" json:"concurrency"`
 }
 
 // Adult scraping limits.

@@ -174,16 +174,19 @@ func scrapeStart(cfgArg string, ov tmdbOverride) C.int {
 	downloadImages := kvBool(kv, "scrape.download_images", cfg.Scrape.DownloadImages)
 	reuseNFO := kvBool(kv, "scrape.reuse_nfo", cfg.Scrape.ReuseNFO)
 
-	type target struct{ path, kind string }
+	type target struct {
+		path, kind string
+		adult      bool
+	}
 	var targets []target
 	for _, l := range libs {
 		if l.Enabled {
-			targets = append(targets, target{l.Root, l.Kind})
+			targets = append(targets, target{l.Root, l.Kind, l.Adult})
 		}
 	}
 	if len(targets) == 0 {
 		for _, r := range cfg.Scrape.Roots {
-			targets = append(targets, target{r.Path, r.Kind})
+			targets = append(targets, target{r.Path, r.Kind, r.Adult})
 		}
 	}
 	if len(targets) == 0 {
@@ -231,6 +234,7 @@ func scrapeStart(cfgArg string, ov tmdbOverride) C.int {
 			}
 			res, err := engine.Run(ctx, scrape.RunOptions{
 				Root: t.path, Kind: kind, Matcher: matcher, Exporter: exporter, NoNFOReuse: !reuseNFO,
+				Adult: t.adult,
 				Progress: func(p scrape.Progress) {
 					scrapeMu.Lock()
 					scrapeState.Phase = p.Phase
@@ -481,6 +485,13 @@ func MeowflixScrapeMatch(cfgPath *C.char, itemID C.longlong, tmdbID C.longlong) 
 	if err != nil {
 		setErr(err)
 		return 1
+	}
+	// Keep the adult NFO fields when a manual re-match rewrites the sidecar:
+	// GetItem does not load adult_meta, so attach the stored payload first.
+	if it.Adult {
+		if _, payload, aerr := store.AdultMeta(it.ID); aerr == nil && payload != "" {
+			it.AdultMeta = payload
+		}
 	}
 	exporter := scrape.NewExporter(scrape.ExportOptions{
 		NFO:       kvBool(kv, "scrape.write_nfo", cfg.Scrape.WriteNFO),

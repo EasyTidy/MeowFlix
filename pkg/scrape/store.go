@@ -1018,6 +1018,16 @@ func (s *Store) MigrateRenamedItems(libraryID int64, renames map[string]string) 
 			AND COALESCE((SELECT is_adult FROM items WHERE id = ?), 0) != 0`, newID, oldID); err != nil {
 			return err
 		}
+		// The adult metadata follows the row across a key rename; the old row
+		// is deleted by the publish step, which would otherwise drop the
+		// adult_meta row (the table has no ON DELETE CASCADE).
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO adult_meta (item_id, provider, payload, updated_at)
+			SELECT ?, provider, payload, updated_at FROM adult_meta WHERE item_id = ?`, newID, oldID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM adult_meta WHERE item_id = ?`, oldID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -1325,6 +1335,21 @@ func (s *Store) GetItem(id int64) (*Item, error) {
 	return &it, nil
 }
 
+// ItemIDByLibraryKey resolves the row id of one item by its library and key.
+// Fresh scan results have Item.ID == 0 until the next reload, so callers that
+// must write side tables (adult_meta) look the id up here after publishing.
+func (s *Store) ItemIDByLibraryKey(libraryID int64, key string) (int64, error) {
+	var id int64
+	err := s.q().QueryRow(`SELECT id FROM items WHERE library_id = ? AND key = ?`, libraryID, key).Scan(&id)
+	if err == sql.ErrNoRows {
+		return 0, fmt.Errorf("%w: %s", ErrItemNotFound, key)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
 // SplitItem detaches one file from a multi-version movie or episode and stores
 // it as its own unmatched item. The path override keeps the scanner from
 // merging it back on the next scan, so the user can identify it separately in
@@ -1490,6 +1515,10 @@ func (s *Store) CombineItems(ids []int64) (*Item, error) {
 	for _, it := range items {
 		if it.ID == target.ID {
 			continue
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO adult_meta (item_id, provider, payload, updated_at)
+			SELECT ?, provider, payload, updated_at FROM adult_meta WHERE item_id = ?`, target.ID, it.ID); err != nil {
+			return nil, err
 		}
 		if _, err := tx.Exec(`DELETE FROM items WHERE id = ?`, it.ID); err != nil {
 			return nil, err
@@ -1713,6 +1742,10 @@ func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
 			if err := s.rekeyEpisode(tx, ep, target); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO adult_meta (item_id, provider, payload, updated_at)
+			SELECT ?, provider, payload, updated_at FROM adult_meta WHERE item_id = ?`, target.id, dup.id); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM items WHERE id=?`, dup.id); err != nil {
 			return err

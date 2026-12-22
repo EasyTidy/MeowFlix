@@ -138,3 +138,27 @@ func TestAdultConfigYAMLRoundTrip(t *testing.T) {
 		t.Fatal("bare agent.include_adult must default to false")
 	}
 }
+
+func TestAdultConfigTemplateRoundTrip(t *testing.T) {
+	c := Default()
+	const tpl = `{"search":{"path":"/search"},"detail":{"path":"/item/{{.ID}}","fields":{}}}`
+	c.Scrape.Adult.Template = tpl
+	raw, err := yaml.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "template:") {
+		t.Fatalf("serialized config missing template:\n%s", raw)
+	}
+	parsed, err := ParseBytes(raw, "template.yaml", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Scrape.Adult.Template != tpl {
+		t.Fatalf("template = %q, want %q", parsed.Scrape.Adult.Template, tpl)
+	}
+	if cp := c.Clone(); cp.Scrape.Adult.Template != tpl {
+		t.Fatalf("clone lost template: %q", cp.Scrape.Adult.Template)
+	}
+}
+

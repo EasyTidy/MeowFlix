@@ -141,16 +141,33 @@ func runScrape(args []string) {
 		}
 		return *kind
 	}
-	type target struct{ path, kind string }
+	adultFor := func(path string) bool {
+		clean := filepath.Clean(path)
+		for _, l := range libs {
+			if filepath.Clean(l.Root) == clean {
+				return l.Adult
+			}
+		}
+		for _, r := range cfg.Scrape.Roots {
+			if filepath.Clean(r.Path) == clean {
+				return r.Adult
+			}
+		}
+		return false
+	}
+	type target struct {
+		path, kind string
+		adult      bool
+	}
 	var targets []target
 	for _, dir := range append(append([]string{}, roots...), dirArgs...) {
-		targets = append(targets, target{dir, kindFor(dir)})
+		targets = append(targets, target{dir, kindFor(dir), adultFor(dir)})
 	}
 	if *libraryID > 0 {
 		found := false
 		for _, l := range libs {
 			if l.ID == *libraryID {
-				targets = append(targets, target{l.Root, l.Kind})
+				targets = append(targets, target{l.Root, l.Kind, l.Adult})
 				found = true
 				break
 			}
@@ -162,13 +179,13 @@ func runScrape(args []string) {
 	if len(targets) == 0 {
 		for _, l := range libs {
 			if l.Enabled {
-				targets = append(targets, target{l.Root, l.Kind})
+				targets = append(targets, target{l.Root, l.Kind, l.Adult})
 			}
 		}
 	}
 	if len(targets) == 0 {
 		for _, r := range cfg.Scrape.Roots {
-			targets = append(targets, target{r.Path, r.Kind})
+			targets = append(targets, target{r.Path, r.Kind, r.Adult})
 		}
 	}
 	if len(targets) == 0 {
@@ -216,6 +233,7 @@ func runScrape(args []string) {
 		var last time.Time
 		res, err := engine.Run(context.Background(), scrape.RunOptions{
 			Root: t.path, Kind: t.kind, Matcher: matcher, Exporter: exporter, NoNFOReuse: !reuseNFO,
+			Adult: t.adult,
 			Progress: func(p scrape.Progress) {
 				if *jsonOut || !last.IsZero() && time.Since(last) < 300*time.Millisecond {
 					return

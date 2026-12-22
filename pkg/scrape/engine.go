@@ -2,6 +2,8 @@ package scrape
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -55,6 +57,11 @@ type RunOptions struct {
 	// Adult marks the root as an adult library. Newly inserted items inherit
 	// it (is_adult=1); existing rows keep their stored flag.
 	Adult bool
+	// AdultOptions configures metadata scraping for items marked is_adult=1.
+	// Nil (or Enabled=false) skips adult scraping: the items are still indexed
+	// and their local NFO files are reused, but they are never sent to the
+	// regular Matcher.
+	AdultOptions *AdultOptions
 }
 
 // Result is what a pass produced.
@@ -164,6 +171,21 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		}
 	}
 
+	// Adult items are only ever matched by the adult scraper. When adult
+	// scraping is disabled (nil options or Enabled=false) they are skipped by
+	// matching altogether and never fall back to the regular TMDB matcher.
+	var adultScraper AdultScraper
+	var adultConcurrency int
+	var adultNotice string
+	if opts.AdultOptions != nil && opts.AdultOptions.Enabled {
+		if sc, aerr := NewAdultScraper(*opts.AdultOptions); aerr != nil {
+			adultNotice = fmt.Sprintf("adult scraper unavailable: %v", aerr)
+		} else {
+			adultScraper = sc
+			adultConcurrency = opts.AdultOptions.Concurrency
+		}
+	}
+
 	// A scan that could not read everything (cancelled, offline disk, an
 	// unreadable subtree) must never delete rows: the missing items are
 	// unknown, not gone.
@@ -205,7 +227,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	if err := e.Store.UpsertItems(lib.ID, all); err != nil {
 		return failRun(err)
 	}
-	if opts.Matcher == nil || ctx.Err() != nil {
+	if (opts.Matcher == nil && adultScraper == nil) || ctx.Err() != nil {
 		// Without matching there is no dedupe step; move user data from the
 		// old keys to the new ones now.
 		if err := e.Store.MigrateRenamedItems(lib.ID, renames); err != nil {
@@ -216,7 +238,10 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	matched, failed := 0, 0
 	var messages []string
 	var warning string
-	if opts.Matcher != nil && ctx.Err() == nil {
+	if adultNotice != "" {
+		messages = append(messages, adultNotice)
+	}
+	if (opts.Matcher != nil || adultScraper != nil) && ctx.Err() == nil {
 		// Publish matches in small batches while they happen. The final write
 		// below is authoritative; these upserts are best effort so a transient
 		// error does not abort the scan.
@@ -256,7 +281,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 				}
 			}
 		}()
-		matched, failed, messages, warning = matchAll(ctx, opts.Matcher, all, opts.GenreLanguage, func(done, matched, failed int, current string, it *Item) {
+		matched, failed, messages, warning = matchAll(ctx, opts.Matcher, adultScraper, adultConcurrency, all, opts.GenreLanguage, func(done, matched, failed int, current string, it *Item) {
 			progress(Progress{LibraryID: lib.ID, Phase: "match", Total: total, Done: done,
 				Matched: matched, Failed: failed, Current: current})
 			if ctx.Err() == nil {
@@ -303,7 +328,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			return failRun(err)
 		}
 
-		if warning == "" && ctx.Err() == nil {
+		if warning == "" && ctx.Err() == nil && opts.Matcher != nil {
 			enrichEpisodes(ctx, opts.Matcher, scanRes)
 		}
 		all = scanRes.All()
@@ -323,6 +348,11 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			return failRun(err)
 		}
 	} else if err := e.publishFinal(lib.ID, all, complete); err != nil {
+		return failRun(err)
+	}
+	// adult_meta is keyed by item id, which the freshly scanned Item values only
+	// learn once the publish above assigned/kept the row. Save after publishing.
+	if err := e.saveAdultMeta(lib.ID, all); err != nil {
 		return failRun(err)
 	}
 
@@ -448,6 +478,117 @@ func (e *Engine) publishFinal(libraryID int64, items []*Item, complete bool) err
 	return e.Store.UpsertItems(libraryID, items)
 }
 
+// applyAdultDetail copies the generic item fields an adult provider supplies
+// onto the item. Fields the provider left blank do not erase the parsed name
+// or year; the platform-specific fields live in the adult_meta payload.
+func applyAdultDetail(it *Item, d *AdultDetail) {
+	if it == nil || d == nil {
+		return
+	}
+	if title := strings.TrimSpace(d.Title); title != "" {
+		it.Title = title
+	}
+	it.Overview = d.Outline
+	it.Poster = d.Cover
+	it.Backdrop = d.Fanart
+	if y := yearFromDate(d.ReleaseDate); y > 0 {
+		it.Year = y
+	}
+	it.Rating = d.Rating
+}
+
+// adultDetailJSON renders an AdultDetail as the adult_meta payload.
+func adultDetailJSON(d *AdultDetail) (string, error) {
+	if d == nil {
+		return "{}", nil
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// adultMatchUpdate builds the Store.MatchUpdate for an adult-scraped item so
+// the generic fields and match state can be written with UpdateMatch.
+func adultMatchUpdate(it *Item) MatchUpdate {
+	return MatchUpdate{
+		Title: it.Title, Year: it.Year, EndYear: it.EndYear, Status: it.Status,
+		Overview: it.Overview, Poster: it.Poster, Backdrop: it.Backdrop, Logo: it.Logo,
+		Certification: it.Certification,
+		CollectionID:  it.CollectionID, CollectionName: it.CollectionName,
+		CollectionPoster: it.CollectionPoster, CollectionBackdrop: it.CollectionBackdrop,
+		Rating: it.Rating, Runtime: it.Runtime, Genres: it.Genres, People: it.People,
+		TMDBID: it.TMDBID, State: it.State, Score: it.Score,
+	}
+}
+
+// ScrapeAdultItem runs the adult scraper for one stored item, fills its generic
+// metadata fields and persists the row plus its adult_meta payload. On failure
+// an item that had no earlier match is recorded as failed; an earlier match is
+// left untouched so a temporary provider outage does not erase good metadata.
+// It is used by the manual "scrape now" action; scans use the batched path in
+// Engine.Run.
+func ScrapeAdultItem(ctx context.Context, st *Store, scraper AdultScraper, it *Item) (*AdultDetail, error) {
+	if it == nil {
+		return nil, fmt.Errorf("scrape: adult match: nil item")
+	}
+	detail, err := MatchAdultItem(ctx, scraper, it)
+	if err != nil {
+		if st != nil && it.ID > 0 && it.State != MatchAuto && it.State != MatchManual && it.State != MatchNFO {
+			it.State = MatchFailed
+			_ = st.UpdateMatch(it.ID, adultMatchUpdate(it))
+		}
+		return nil, err
+	}
+	payload, err := adultDetailJSON(detail)
+	if err != nil {
+		return nil, err
+	}
+	applyAdultDetail(it, detail)
+	it.AdultMeta = payload
+	it.State, it.Score = MatchAuto, 1
+	if st != nil && it.ID > 0 {
+		if err := st.UpdateMatch(it.ID, adultMatchUpdate(it)); err != nil {
+			return nil, err
+		}
+		if err := st.SaveAdultMeta(it.ID, detail.Provider, payload); err != nil {
+			return nil, err
+		}
+	}
+	return detail, nil
+}
+
+// saveAdultMeta persists the adult_meta payloads gathered during this pass.
+// The payload lives on an adult item in memory until the publish step has
+// created or kept its row; the row id is then resolved by (library, key).
+func (e *Engine) saveAdultMeta(libraryID int64, items []*Item) error {
+	if e.Store == nil {
+		return nil
+	}
+	for _, it := range items {
+		if it == nil || !it.Adult || strings.TrimSpace(it.AdultMeta) == "" {
+			continue
+		}
+		provider := ""
+		var detail AdultDetail
+		if err := json.Unmarshal([]byte(it.AdultMeta), &detail); err == nil {
+			provider = detail.Provider
+		}
+		id, err := e.Store.ItemIDByLibraryKey(libraryID, it.Key)
+		if err != nil {
+			if errors.Is(err, ErrItemNotFound) {
+				continue
+			}
+			return err
+		}
+		if err := e.Store.SaveAdultMeta(id, provider, it.AdultMeta); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // applyPreviousMatches copies match state and metadata from the previous index
 // onto the freshly scanned items. Manual matches are carried over verbatim and
 // are later skipped by the matcher; automatic matches keep their metadata until
@@ -505,7 +646,9 @@ func applyPreviousMatchesAdult(items []*Item, prev map[string]*Item, adultRoot b
 			copyMatchFields(it, old)
 			it.State, it.Score = MatchManual, old.Score
 		case MatchAuto:
-			if old.TMDBID == 0 {
+			// Adult matches come from the adult provider and carry no TMDB id;
+			// their metadata must still survive a rescan.
+			if old.TMDBID == 0 && !old.Adult {
 				continue
 			}
 			copyMatchFields(it, old)
@@ -526,7 +669,7 @@ func restorePreviousMatches(items []*Item, prev map[string]*Item) {
 		if old == nil || (old.State != MatchAuto && old.State != MatchManual) {
 			continue
 		}
-		if old.State == MatchAuto && old.TMDBID == 0 {
+		if old.State == MatchAuto && old.TMDBID == 0 && !old.Adult {
 			continue
 		}
 		copyMatchFields(it, old)
@@ -555,7 +698,12 @@ const matchWorkers = 4
 // matchAll matches movies and series concurrently and returns the counts.
 // progress is called after each item with the item itself so callers can
 // publish it before the whole pass finishes.
-func matchAll(ctx context.Context, m Matcher, items []*Item, genreLang string, progress func(done, matched, failed int, current string, it *Item)) (matched, failed int, messages []string, warning string) {
+//
+// Items marked Adult are routed only to adultScraper. When adultScraper is nil
+// they are skipped (left for a later manual scrape) and never sent to m; a
+// failed adult lookup is recorded as such and never falls back to m either.
+// Non-adult items are skipped when m is nil (adult-only pass).
+func matchAll(ctx context.Context, m Matcher, adultScraper AdultScraper, adultConcurrency int, items []*Item, genreLang string, progress func(done, matched, failed int, current string, it *Item)) (matched, failed int, messages []string, warning string) {
 	if len(items) == 0 {
 		return 0, 0, nil, ""
 	}
@@ -563,6 +711,14 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, genreLang string, p
 	workers := matchWorkers
 	if len(items) < workers {
 		workers = len(items)
+	}
+	var adultSem chan struct{}
+	if adultScraper != nil {
+		n := adultConcurrency
+		if n <= 0 {
+			n = 1
+		}
+		adultSem = make(chan struct{}, n)
 	}
 	matchCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -586,6 +742,52 @@ func matchAll(ctx context.Context, m Matcher, items []*Item, genreLang string, p
 					if it.State == MatchNFO {
 						matched++
 					}
+					d, ma, fa := done, matched, failed
+					mu.Unlock()
+					progress(d, ma, fa, it.DisplayTitle(), it)
+					continue
+				}
+				// Adult items only ever go to the adult scraper. With adult
+				// scraping off they are skipped here; the regular Matcher must
+				// never see them.
+				if it.Adult || m == nil {
+					if it.Adult && adultScraper != nil {
+						select {
+						case adultSem <- struct{}{}:
+						case <-matchCtx.Done():
+							return
+						}
+						detail, aerr := MatchAdultItem(matchCtx, adultScraper, it)
+						<-adultSem
+						if matchCtx.Err() != nil || atomic.LoadInt32(&aborted) != 0 {
+							return
+						}
+						mu.Lock()
+						done++
+						if aerr != nil {
+							// Record the failure and continue: no retry loop and
+							// no fallback to the regular TMDB matcher. A previous
+							// match is restored later by restorePreviousMatches.
+							it.State = MatchFailed
+							failed++
+							if len(messages) < 5 {
+								messages = append(messages, fmt.Sprintf("%s: %v", it.DisplayTitle(), aerr))
+							}
+						} else {
+							applyAdultDetail(it, detail)
+							if payload, perr := adultDetailJSON(detail); perr == nil {
+								it.AdultMeta = payload
+							}
+							it.State, it.Score = MatchAuto, 1
+							matched++
+						}
+						d, ma, fa := done, matched, failed
+						mu.Unlock()
+						progress(d, ma, fa, it.DisplayTitle(), it)
+						continue
+					}
+					mu.Lock()
+					done++
 					d, ma, fa := done, matched, failed
 					mu.Unlock()
 					progress(d, ma, fa, it.DisplayTitle(), it)

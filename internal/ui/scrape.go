@@ -6,6 +6,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,11 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
+
+// ErrAdultScraperDisabled is returned when adult scraping is off
+// (scrape.adult.enabled=false or no provider). The local UI maps it to the
+// adult_scraper_disabled error code.
+var ErrAdultScraperDisabled = errors.New("adult scraping is not enabled")
 
 // ScrapeStatus is the scraper state shown on the settings page.
 type ScrapeStatus struct {
@@ -231,6 +237,60 @@ func (h *handler) scrapeMatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// localAdultScrape is the loopback-only manual trigger for adult scraping.
+// It is registered on the local routes only, so the LAN listener answers 404.
+func (h *handler) localAdultScrape(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ItemIDs []int64 `json:"item_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	processed, failed, err := h.b.ManualAdultScrape(r.Context(), req.ItemIDs)
+	if err != nil {
+		if errors.Is(err, ErrAdultScraperDisabled) {
+			writeErrCode(w, r, http.StatusForbidden, "adult_scraper_disabled", err)
+			return
+		}
+		writeErr(w, r, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"processed": processed, "failed": failed})
+}
+
+// localItemFlags marks local items private and/or adult in bulk.
+func (h *handler) localItemFlags(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs     []int64 `json:"ids"`
+		Private *bool   `json:"private"`
+		Adult   *bool   `json:"adult"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.IDs) == 0 {
+		writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
+		return
+	}
+	for _, id := range req.IDs {
+		if id <= 0 {
+			writeErr(w, r, http.StatusBadRequest, i18n.Errorf(i18n.KeyLibraryInvalidItemID))
+			return
+		}
+		if h.localItemLocked(id) {
+			writePrivateLocked(w, r)
+			return
+		}
+	}
+	if req.Private == nil && req.Adult == nil {
+		writeErr(w, r, http.StatusBadRequest, errors.New("private or adult flag is required"))
+		return
+	}
+	if err := h.b.SetLocalItemFlags(req.IDs, req.Private, req.Adult); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "ids": req.IDs})
 }
 
 func (h *handler) listLibraries(w http.ResponseWriter, r *http.Request) {
