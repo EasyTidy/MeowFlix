@@ -704,6 +704,20 @@ func (s *Store) UpdateLibrary(id int64, name, root, kind string, enabled bool) e
 	return nil
 }
 
+// SetLibraryAdult marks the library (root or media source) as adult, so newly
+// discovered items inherit is_adult=1 on the next scan. Existing items keep
+// their own flags and are never changed here.
+func (s *Store) SetLibraryAdult(id int64, adult bool) error {
+	res, err := s.db.Exec(`UPDATE libraries SET adult=? WHERE id=?`, boolInt(adult), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("scrape: library %d not found", id)
+	}
+	return nil
+}
+
 // LibraryByRoot loads one library by its root path.
 func (s *Store) LibraryByRoot(root string) (*Library, error) {
 	var l Library

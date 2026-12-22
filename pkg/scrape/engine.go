@@ -52,6 +52,9 @@ type RunOptions struct {
 	Source   source.Source
 	ScanRoot string
 	SourceID int64
+	// Adult marks the root as an adult library. Newly inserted items inherit
+	// it (is_adult=1); existing rows keep their stored flag.
+	Adult bool
 }
 
 // Result is what a pass produced.
@@ -142,6 +145,27 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		run.Status, run.Message = "failed", err.Error()
 		_ = e.Store.FinishRun(run)
 		return nil, err
+	}
+
+	// Adult roots/sources mark newly inserted items as adult. The flag is
+	// resolved from the run option, the library row (SetLibraryAdult) and,
+	// for source libraries, the media source row. Upserts update metadata
+	// only, so an existing row's flag (including a manual SetAdult(id,false))
+	// is never overwritten by a rescan.
+	adultRoot := opts.Adult || lib.Adult
+	if opts.SourceID > 0 {
+		srcRow, serr := e.Store.MediaSource(opts.SourceID)
+		if serr != nil {
+			return failRun(serr)
+		}
+		if srcRow != nil && srcRow.Adult {
+			adultRoot = true
+		}
+	}
+	if adultRoot {
+		for _, it := range all {
+			it.Adult = true
+		}
 	}
 
 	// A scan that could not read everything (cancelled, offline disk, an

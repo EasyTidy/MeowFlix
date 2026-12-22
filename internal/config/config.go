@@ -80,6 +80,9 @@ type AgentConfig struct {
 	Playback AgentPlaybackConfig `yaml:"playback" json:"playback"`
 	LAN      AgentLANConfig      `yaml:"lan" json:"lan"`
 	Skills   AgentSkillsConfig   `yaml:"skills" json:"skills"`
+	// IncludeAdult lets the AI surfaces see adult items. Off by default, so
+	// adult items are invisible to AI until the user opts in explicitly.
+	IncludeAdult bool `yaml:"include_adult" json:"include_adult"`
 }
 
 // AgentSkillsConfig gates the Agent Skills installer. It is off by default:
@@ -241,6 +244,68 @@ type ScrapeConfig struct {
 	// Proxy controls how scraper requests reach TMDB. Mode is system | none |
 	// http | socks5. For http/socks5, URL holds host:port or a full URL.
 	Proxy ProxyConfig `yaml:"proxy" json:"proxy"`
+	// Adult configures scraping of items marked adult. It is off by default.
+	Adult ScrapeAdultConfig `yaml:"adult" json:"adult"`
+}
+
+// ScrapeAdultConfig configures the adult metadata providers. Only items with
+// is_adult=1 are sent to them; non-adult items always use TMDB.
+type ScrapeAdultConfig struct {
+	// Enabled turns adult scraping on. Off by default; it must be turned on
+	// explicitly after the 18+ confirmation.
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// Provider selects the adult metadata backend: "" (off) | tmdb | metatube | custom.
+	Provider  string   `yaml:"provider" json:"provider"`
+	APIBase   string   `yaml:"api_base" json:"api_base"`
+	APIKey    string   `yaml:"api_key" json:"api_key"`
+	Language  string   `yaml:"language" json:"language"`
+	Providers []string `yaml:"providers" json:"providers"`
+	// Sites optionally overrides per-site base URLs. Keys are plugin
+	// identifiers; values must be http(s) URLs when set.
+	Sites          map[string]string `yaml:"sites" json:"sites"`
+	TimeoutSeconds int               `yaml:"timeout_seconds" json:"timeout_seconds"`
+	Concurrency    int               `yaml:"concurrency" json:"concurrency"`
+}
+
+// Adult scraping limits.
+const (
+	MaxAdultTimeoutSeconds = 60
+	MaxAdultConcurrency    = 4
+)
+
+// Validate checks the adult scraping section on its own.
+func (a ScrapeAdultConfig) Validate() error {
+	switch a.Provider {
+	case "", "tmdb", "metatube", "custom":
+	default:
+		return fmt.Errorf("scrape.adult.provider must be tmdb|metatube|custom, got %q", a.Provider)
+	}
+	if a.Enabled && a.Provider == "" {
+		return fmt.Errorf("scrape.adult.provider is required when scrape.adult.enabled is true")
+	}
+	if a.Provider == "metatube" || a.Provider == "custom" {
+		if strings.TrimSpace(a.APIBase) == "" {
+			return fmt.Errorf("scrape.adult.api_base is required when scrape.adult.provider is %s", a.Provider)
+		}
+	}
+	if a.APIBase != "" && !strings.HasPrefix(a.APIBase, "http://") && !strings.HasPrefix(a.APIBase, "https://") {
+		return fmt.Errorf("scrape.adult.api_base must start with http:// or https://")
+	}
+	if a.TimeoutSeconds < 1 || a.TimeoutSeconds > MaxAdultTimeoutSeconds {
+		return fmt.Errorf("scrape.adult.timeout_seconds must be between 1 and %d, got %d", MaxAdultTimeoutSeconds, a.TimeoutSeconds)
+	}
+	if a.Concurrency < 1 || a.Concurrency > MaxAdultConcurrency {
+		return fmt.Errorf("scrape.adult.concurrency must be between 1 and %d, got %d", MaxAdultConcurrency, a.Concurrency)
+	}
+	for site, base := range a.Sites {
+		if base == "" {
+			continue
+		}
+		if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
+			return fmt.Errorf("scrape.adult.sites[%q] must start with http:// or https://", site)
+		}
+	}
+	return nil
 }
 
 // ProxyConfig selects the outbound proxy for scraper requests.
@@ -259,8 +324,9 @@ type TMDBConfig struct {
 
 // ScrapeRoot is one folder to index.
 type ScrapeRoot struct {
-	Path string `yaml:"path" json:"path"`
-	Kind string `yaml:"kind" json:"kind"` // auto | movies | tv
+	Path  string `yaml:"path" json:"path"`
+	Kind  string `yaml:"kind" json:"kind"`   // auto | movies | tv
+	Adult bool   `yaml:"adult" json:"adult"` // new items in this root inherit is_adult=1
 }
 
 // DefaultScrapeDB is the index file next to the config by default.
@@ -296,6 +362,9 @@ func (c ScrapeConfig) Validate() error {
 	}
 	if m := strings.ToLower(strings.TrimSpace(c.Proxy.Mode)); (m == "http" || m == "socks5") && strings.TrimSpace(c.Proxy.URL) == "" {
 		return fmt.Errorf("scrape.proxy.url is required when scrape.proxy.mode is %s", m)
+	}
+	if err := c.Adult.Validate(); err != nil {
+		return err
 	}
 	return nil
 }
@@ -707,7 +776,7 @@ func Default() *Config {
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true,
 			ReuseNFO: true, Proxy: ProxyConfig{Mode: "system"}, TMDB: TMDBConfig{
 				APIBase: DefaultTMDBAPI, ImageBase: DefaultTMDBImages, Language: "zh-CN",
-			}},
+			}, Adult: ScrapeAdultConfig{Language: "zh-CN", TimeoutSeconds: 15, Concurrency: 1}},
 		Update: UpdateConfig{
 			Enabled:       true,
 			IntervalHours: 24,
