@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -17,6 +18,12 @@ import (
 	"time"
 )
 
+// AgentStreamPurpose is the purpose claim carried by v2 agent stream tokens.
+const AgentStreamPurpose = "agent-stream"
+
+// DefaultAgentTokenTTL is used by SignAgent when ttl <= 0.
+const DefaultAgentTokenTTL = 15 * time.Minute
+
 type Bridge struct{ key []byte }
 
 func NewBridge(key []byte) *Bridge {
@@ -30,6 +37,20 @@ func NewBridge(key []byte) *Bridge {
 type bridgePayload struct {
 	SourceID int64  `json:"s"`
 	Path     string `json:"p"`
+	Exp      int64  `json:"e"`
+}
+
+// AgentStreamSpec is the payload of a v2 agent stream token. The signature and
+// token encoding match v1 ("<base64url payload>.<signature>"), but the payload
+// carries Purpose so v1 and v2 tokens cannot be confused.
+type AgentStreamSpec struct {
+	Purpose  string `json:"purpose"` // "agent-stream"
+	SourceID int64  `json:"s"`
+	Path     string `json:"p"`
+	ItemID   int64  `json:"i"`
+	Gen      int64  `json:"g"`
+	IP       string `json:"ip,omitempty"`
+	Subtitle bool   `json:"sub,omitempty"`
 	Exp      int64  `json:"e"`
 }
 
@@ -65,14 +86,74 @@ func (b *Bridge) Verify(token string) (int64, string, int64, error) {
 	if err != nil {
 		return 0, "", 0, err
 	}
-	var p bridgePayload
+	var p struct {
+		bridgePayload
+		Purpose string `json:"purpose"`
+	}
 	if err := json.Unmarshal(body, &p); err != nil {
 		return 0, "", 0, err
+	}
+	if p.Purpose != "" {
+		return 0, "", 0, errors.New("invalid token")
 	}
 	if time.Now().Unix() > p.Exp {
 		return 0, "", 0, errors.New("token expired")
 	}
 	return p.SourceID, p.Path, p.Exp, nil
+}
+
+// SignAgent returns a v2 agent stream token for spec valid for ttl. An empty
+// Purpose defaults to AgentStreamPurpose, other values are rejected. Path is
+// normalized with CleanPath. ttl <= 0 uses DefaultAgentTokenTTL; callers are
+// responsible for enforcing any upper bound on ttl.
+func (b *Bridge) SignAgent(spec AgentStreamSpec, ttl time.Duration) (string, time.Time, error) {
+	if spec.Purpose == "" {
+		spec.Purpose = AgentStreamPurpose
+	}
+	if spec.Purpose != AgentStreamPurpose {
+		return "", time.Time{}, errors.New("invalid purpose")
+	}
+	clean, err := CleanPath(spec.Path)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	spec.Path = clean
+	if ttl <= 0 {
+		ttl = DefaultAgentTokenTTL
+	}
+	spec.Exp = time.Now().Add(ttl).Unix()
+	body, err := json.Marshal(spec)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	enc := base64.RawURLEncoding.EncodeToString(body)
+	return enc + "." + b.sign([]byte(enc)), time.Unix(spec.Exp, 0), nil
+}
+
+// VerifyAgent validates a v2 agent stream token and returns its spec.
+func (b *Bridge) VerifyAgent(token string) (AgentStreamSpec, error) {
+	var spec AgentStreamSpec
+	parts := strings.SplitN(token, ".", 2)
+	if len(parts) != 2 {
+		return spec, errors.New("invalid token")
+	}
+	if !hmac.Equal([]byte(parts[1]), []byte(b.sign([]byte(parts[0])))) {
+		return spec, errors.New("invalid signature")
+	}
+	body, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return spec, err
+	}
+	if err := json.Unmarshal(body, &spec); err != nil {
+		return spec, err
+	}
+	if spec.Purpose != AgentStreamPurpose {
+		return AgentStreamSpec{}, errors.New("invalid token")
+	}
+	if time.Now().Unix() > spec.Exp {
+		return AgentStreamSpec{}, errors.New("token expired")
+	}
+	return spec, nil
 }
 
 // Serve handles GET/HEAD for a signed token, supporting single HTTP Range.
@@ -96,7 +177,21 @@ func (b *Bridge) Serve(w http.ResponseWriter, r *http.Request, token string, res
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	size := entry.Size
+	serveRange(w, r, p, entry.Size, http.StatusBadGateway, func(ctx context.Context, offset, length int64) (io.ReadCloser, error) {
+		rc, _, err := src.OpenRange(ctx, p, offset, length)
+		return rc, err
+	})
+}
+
+// serveRange writes a GET/HEAD response for content of the given size using a
+// single HTTP Range (when present). name is used to pick Content-Type.
+// openRange is invoked only for GET bodies; failures are reported with
+// openErrStatus. It is shared by Serve and daemon agent streaming.
+func serveRange(w http.ResponseWriter, r *http.Request, name string, size int64, openErrStatus int, openRange func(ctx context.Context, offset, length int64) (io.ReadCloser, error)) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	offset, length := int64(0), int64(0)
 	status := http.StatusOK
 	if rng := r.Header.Get("Range"); rng != "" {
@@ -113,7 +208,7 @@ func (b *Bridge) Serve(w http.ResponseWriter, r *http.Request, token string, res
 	} else {
 		length = size
 	}
-	ct := mime.TypeByExtension(path.Ext(p))
+	ct := mime.TypeByExtension(path.Ext(name))
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
@@ -124,9 +219,9 @@ func (b *Bridge) Serve(w http.ResponseWriter, r *http.Request, token string, res
 		w.WriteHeader(status)
 		return
 	}
-	rc, _, err := src.OpenRange(r.Context(), p, offset, length)
+	rc, err := openRange(r.Context(), offset, length)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		http.Error(w, err.Error(), openErrStatus)
 		return
 	}
 	defer rc.Close()
