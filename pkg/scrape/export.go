@@ -328,6 +328,7 @@ func movieNFO(it *Item) []byte {
 		fmt.Fprintf(&b, "  <uniqueid type=\"tmdb\" default=\"true\">%d</uniqueid>\n", it.TMDBID)
 		fmt.Fprintf(&b, "  <tmdbid>%d</tmdbid>\n", it.TMDBID)
 	}
+	writeAdultMovieNFO(&b, it)
 	line(&b, "thumb", "poster.jpg")
 	b.WriteString("  <fanart><thumb>fanart.jpg</thumb></fanart>\n")
 	b.WriteString("</movie>\n")

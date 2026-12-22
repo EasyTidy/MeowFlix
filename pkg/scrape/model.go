@@ -80,6 +80,11 @@ type Item struct {
 	Favorite  bool      `json:"favorite,omitempty"`
 	Private   bool      `json:"private,omitempty"`
 	Adult     bool      `json:"adult,omitempty"`
+	// AdultMeta is the adult_meta JSON payload used to write Kodi NFO fields
+	// (num, maker, label, publisher, set, premiered, trailer, ...). It is not
+	// persisted on the items row; only Adult, non-private items write it, and
+	// internal fields (source_url, provider ids) are never emitted.
+	AdultMeta string `json:"-"`
 	// TMDB movie collection (franchise) this movie belongs to.
 	CollectionID       int64  `json:"collection_id,omitempty"`
 	CollectionName     string `json:"collection_name,omitempty"`

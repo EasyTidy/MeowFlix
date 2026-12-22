@@ -2851,3 +2851,58 @@ func (s *Store) UpdateSeriesEpisodes(seriesKey string, genres []string, state Ma
 		WHERE kind='episode' AND series_key=?`, g, string(state), score, time.Now().Unix(), seriesKey)
 	return err
 }
+
+// ---- adult metadata -----------------------------------------------------------
+
+// SaveAdultMeta stores the adult metadata payload for one item (insert or
+// replace). provider identifies the metadata source; payload is the normalised
+// adult detail JSON written by the adult scraper.
+func (s *Store) SaveAdultMeta(itemID int64, provider, payload string) error {
+	if payload == "" {
+		payload = "{}"
+	}
+	_, err := s.db.Exec(`INSERT INTO adult_meta (item_id, provider, payload, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(item_id) DO UPDATE SET provider=excluded.provider,
+			payload=excluded.payload, updated_at=excluded.updated_at`,
+		itemID, provider, payload, time.Now().Unix())
+	return err
+}
+
+// AdultMeta returns the stored adult metadata for an item. A missing row is
+// not an error: provider and payload are empty.
+func (s *Store) AdultMeta(itemID int64) (provider, payload string, err error) {
+	err = s.q().QueryRow(`SELECT provider, payload FROM adult_meta WHERE item_id = ?`, itemID).Scan(&provider, &payload)
+	if err == sql.ErrNoRows {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return provider, payload, nil
+}
+
+// AdultMetaPayloads returns the stored adult_meta payload of every adult item
+// in a library keyed by item key. Scan results carry their key (and their row
+// id only after a reload), so this is how the engine attaches stored adult
+// metadata to fresh scan results before writing NFO files.
+func (s *Store) AdultMetaPayloads(libraryID int64) (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT i.key, m.payload FROM items i
+		JOIN adult_meta m ON m.item_id = i.id
+		WHERE i.library_id = ? AND i.is_adult = 1`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var key, payload string
+		if err := rows.Scan(&key, &payload); err != nil {
+			return nil, err
+		}
+		if payload != "" {
+			out[key] = payload
+		}
+	}
+	return out, rows.Err()
+}

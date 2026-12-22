@@ -328,6 +328,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 
 	var exportStats ExportStats
 	if opts.Exporter != nil && ctx.Err() == nil && warning == "" {
+		e.attachAdultMeta(lib.ID, all)
 		progress(Progress{LibraryID: lib.ID, Phase: "write", Total: len(all), Matched: matched, Failed: failed})
 		exportStats = opts.Exporter.Export(ctx, all, func(done, total int, current string) {
 			progress(Progress{LibraryID: lib.ID, Phase: "write", Total: total, Done: done,
@@ -406,6 +407,36 @@ func stripHiddenItems(res *ScanResult, hidden map[string]struct{}) {
 	res.Movies = filter(res.Movies)
 	res.Series = filter(res.Series)
 	res.Episodes = filter(res.Episodes)
+}
+
+// attachAdultMeta fills Item.AdultMeta from the stored adult_meta rows before
+// NFO export, so later scans keep the adult fields of previously scraped
+// items. A payload set during the current pass (fresh scrape) wins.
+func (e *Engine) attachAdultMeta(libraryID int64, items []*Item) {
+	if e.Store == nil || len(items) == 0 {
+		return
+	}
+	needed := false
+	for _, it := range items {
+		if it != nil && it.Adult && it.AdultMeta == "" {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return
+	}
+	metas, err := e.Store.AdultMetaPayloads(libraryID)
+	if err != nil || len(metas) == 0 {
+		return
+	}
+	for _, it := range items {
+		if it != nil && it.Adult && it.AdultMeta == "" {
+			if payload := metas[it.Key]; payload != "" {
+				it.AdultMeta = payload
+			}
+		}
+	}
 }
 
 // publishFinal writes the authoritative result of a pass. Only a complete scan
