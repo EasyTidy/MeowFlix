@@ -367,6 +367,34 @@ const Map<String, String> zhMessages = {
       '还需同时开启「允许 AI 控制播放」，否则局域网写操作返回 playback_disabled',
   'settings.agentOrigins': '允许的 Origin',
   'settings.agentOriginsHint': '用逗号分隔；留空则拒绝一切带 Origin 的浏览器请求',
+  'settings.agentAllowStream': '允许局域网串流',
+  'settings.agentAllowStreamHint':
+      '开启后局域网客户端可为其他设备生成串流链接；需同时启用「播放串流链接」与「允许局域网播放」',
+  'settings.agentStreamSection': '播放串流链接',
+  'settings.agentStreamEnabled': '启用串流链接',
+  'settings.agentStreamEnabledHint':
+      '开启后 AI 可为电视、手机等设备生成临时直链，让设备直接播放；默认关闭',
+  'settings.agentStreamTtl': '链接有效期（分钟）',
+  'settings.agentStreamTtlHint': '1–120 分钟；过期后链接自动失效',
+  'settings.agentStreamTtlInvalid': '请输入 1–120 之间的整数',
+  'settings.agentStreamPublicUrl': '对外地址',
+  'settings.agentStreamPublicUrlHint':
+      '设备访问本机串流时使用的 http(s) 地址，如 https://media.example.com；留空则按请求地址生成',
+  'settings.agentStreamPublicUrlInvalid': '请输入以 http:// 或 https:// 开头的地址',
+  'settings.agentStreamBindIp': '绑定来源 IP',
+  'settings.agentStreamBindIpHint':
+      '开启后链接只能由请求它的设备打开；设备地址变化后需重新获取链接',
+  'settings.agentStreamLocalOnly':
+      '此链接只能在本机打开；要给电视/手机等设备播放，请填写对外地址',
+  'settings.agentStreamRevoke': '吊销串流链接',
+  'settings.agentStreamRevokeHint': '让已签发的串流链接立即失效',
+  'settings.agentStreamRevokeAction': '吊销全部链接',
+  'settings.agentStreamRevokeConfirmTitle': '吊销全部串流链接',
+  'settings.agentStreamRevokeConfirmBody':
+      '已签发的串流链接会立即失效，正在播放的设备需要重新获取链接。',
+  'settings.agentStreamRevokeConfirmOk': '确认吊销',
+  'settings.agentStreamRevokeDone': '已吊销全部串流链接',
+  'settings.agentStreamRevokeFailed': '吊销串流链接失败，请稍后重试',
   'settings.agentUsage': 'CLI 与 MCP 用法',
   'settings.agentSkillsSection': '连接 AI 助手（Agent Skills）',
   'settings.agentSkills': '开启 AI 功能',

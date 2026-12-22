@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/agent_export.dart';
+import '../../core/i18n/i18n.dart';
 import '../../core/models/agent_skill.dart';
 import '../../core/models/api_error.dart';
 import '../../core/providers.dart';
@@ -21,6 +22,31 @@ class AgentSettingsPage extends SettingsTab {
 
   @override
   ConsumerState<AgentSettingsPage> createState() => _AgentState();
+}
+
+/// Maps the stream API's error codes to localized copy; unknown errors keep
+/// the daemon's message via [friendlyError].
+String _streamErrorText(I18n i18n, Object error) {
+  if (error is ApiException && error.code == 'revoke_failed') {
+    return i18n.t('settings.agentStreamRevokeFailed');
+  }
+  return friendlyError(error);
+}
+
+/// The stream-link lifetime the daemon accepts (agent.stream.ttl_minutes).
+const _minStreamTtl = 1;
+const _maxStreamTtl = 120;
+const _defaultStreamTtl = 15;
+
+/// Whether [raw] is empty or an http(s) URL with a host — the only shape the
+/// daemon accepts for agent.stream.public_base_url.
+bool _validPublicBaseUrl(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return true;
+  final uri = Uri.tryParse(value);
+  return uri != null &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
+      uri.host.isNotEmpty;
 }
 
 class _AgentState extends SettingsTabState<AgentSettingsPage> {
@@ -47,6 +73,14 @@ LAN client: POST the endpoint above with
 
   /// Where the LAN listener binds when it is turned on without an address.
   static const _defaultListen = '0.0.0.0:18097';
+
+  /// Whether the stream fields currently hold valid values. An invalid edit
+  /// keeps the previous draft value, so saving is blocked until it is fixed.
+  bool _ttlValid = true;
+  bool _urlValid = true;
+
+  /// True while the revoke request is in flight, so the button spins.
+  bool _revoking = false;
 
   @override
   void initState() {
@@ -166,8 +200,101 @@ LAN client: POST the endpoint above with
     });
   }
 
+  /// The daemon unmarshals the whole `agent` section, so an omitted
+  /// `stream` field would deserialize to zero — and `ttl_minutes: 0` fails
+  /// validation. Fill every field with its default before sending, keeping
+  /// whatever the user did set.
+  void _ensureStreamDefaults(SettingsDraft draft) {
+    final stream = Map<String, dynamic>.from(_group(draft, 'stream'));
+    final rawTtl = stream['ttl_minutes'];
+    final ttl = rawTtl is num ? rawTtl.toInt() : int.tryParse('$rawTtl');
+    stream['enabled'] = stream['enabled'] == true;
+    stream['public_base_url'] = switch (stream['public_base_url']) {
+      final String s => s.trim(),
+      _ => '',
+    };
+    stream['ttl_minutes'] =
+        ttl != null && ttl >= _minStreamTtl && ttl <= _maxStreamTtl
+            ? ttl
+            : _defaultStreamTtl;
+    stream['bind_client_ip'] = stream['bind_client_ip'] == true;
+    draft.set('agent', 'stream', stream);
+  }
+
   @override
-  void beforeSave(SettingsDraft draft) => _ensureLanDefaults(draft);
+  void beforeSave(SettingsDraft draft) {
+    _ensureLanDefaults(draft);
+    _ensureStreamDefaults(draft);
+  }
+
+  @override
+  Future<bool> saveNow() async {
+    final i18n = ref.read(i18nProvider);
+    if (!_ttlValid) {
+      _snack(i18n.t('settings.agentStreamTtlInvalid'));
+      return false;
+    }
+    if (!_urlValid) {
+      _snack(i18n.t('settings.agentStreamPublicUrlInvalid'));
+      return false;
+    }
+    return super.saveNow();
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Revokes every issued stream link. Asks first: devices that are playing
+  /// from a link stop being able to open it again.
+  Future<void> _revokeStreams() async {
+    final i18n = ref.read(i18nProvider);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: LumenPalette.of(context).overlay,
+        title: Text(
+          i18n.t('settings.agentStreamRevokeConfirmTitle'),
+          style: SettingsText.label(context),
+        ),
+        content: SizedBox(
+          width: 360,
+          child: Text(
+            i18n.t('settings.agentStreamRevokeConfirmBody'),
+            style: SettingsText.secondary(context),
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('agent-stream-revoke-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(i18n.t('common.cancel')),
+          ),
+          TextButton(
+            key: const Key('agent-stream-revoke-ok'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(i18n.t('settings.agentStreamRevokeConfirmOk')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _revoking = true);
+    try {
+      await ref
+          .read(apiClientProvider)
+          .post<Map<String, dynamic>>('api/agent/stream-revoke');
+      if (!mounted) return;
+      _snack(i18n.t('settings.agentStreamRevokeDone'));
+    } on Object catch (error) {
+      if (!mounted) return;
+      _snack(_streamErrorText(i18n, error));
+    } finally {
+      if (mounted) setState(() => _revoking = false);
+    }
+  }
 
   /// The stdio MCP config for this install, ready to paste into a client's
   /// `mcpServers`. Both paths come from the daemon, so a client started
@@ -481,6 +608,14 @@ LAN client: POST the endpoint above with
             onChanged: (v) =>
                 setState(() => _put(draft, 'lan', 'allow_playback', v)),
           ),
+          SettingsToggle(
+            key: const Key('agent-allow-stream'),
+            label: i18n.t('settings.agentAllowStream'),
+            helper: i18n.t('settings.agentAllowStreamHint'),
+            value: _read(draft, 'lan', 'allow_stream', false),
+            onChanged: (v) =>
+                setState(() => _put(draft, 'lan', 'allow_stream', v)),
+          ),
           SettingsField(
             label: i18n.t('settings.agentOrigins'),
             helper: i18n.t('settings.agentOriginsHint'),
@@ -503,6 +638,15 @@ LAN client: POST the endpoint above with
           ),
         ],
       ),
+      if (_read(draft, 'stream', 'enabled', false) &&
+          _read(draft, 'stream', 'public_base_url', '').trim().isEmpty)
+        SettingsColumn(
+          child: SettingsNotice(
+            key: const Key('agent-stream-local-only'),
+            text: i18n.t('settings.agentStreamLocalOnly'),
+          ),
+        ),
+      _streamSection(draft, i18n),
       SettingsSection(
         title: i18n.t('settings.agentUsage'),
         children: [
@@ -519,8 +663,234 @@ LAN client: POST the endpoint above with
     ];
   }
 
+  /// Temporary direct-play links handed to AI clients (agent.stream), plus
+  /// the button that revokes every link already issued.
+  Widget _streamSection(SettingsDraft draft, I18n i18n) {
+    final enabled = _read(draft, 'stream', 'enabled', false);
+    final baseUrl = _read(draft, 'stream', 'public_base_url', '');
+    return SettingsSection(
+      title: i18n.t('settings.agentStreamSection'),
+      children: [
+        SettingsToggle(
+          key: const Key('agent-stream-enabled'),
+          label: i18n.t('settings.agentStreamEnabled'),
+          helper: i18n.t('settings.agentStreamEnabledHint'),
+          value: enabled,
+          onChanged: (v) =>
+              setState(() => _put(draft, 'stream', 'enabled', v)),
+        ),
+        SettingsField(
+          label: i18n.t('settings.agentStreamTtl'),
+          helper: i18n.t('settings.agentStreamTtlHint'),
+          child: _StreamTtlField(
+            key: const Key('agent-stream-ttl'),
+            value: _read(draft, 'stream', 'ttl_minutes', _defaultStreamTtl),
+            invalidText: i18n.t('settings.agentStreamTtlInvalid'),
+            onChanged: (v) =>
+                setState(() => _put(draft, 'stream', 'ttl_minutes', v)),
+            onValidityChanged: (v) => _ttlValid = v,
+          ),
+        ),
+        SettingsField(
+          label: i18n.t('settings.agentStreamPublicUrl'),
+          helper: i18n.t('settings.agentStreamPublicUrlHint'),
+          child: _StreamUrlField(
+            key: const Key('agent-stream-public-url'),
+            value: baseUrl,
+            invalidText: i18n.t('settings.agentStreamPublicUrlInvalid'),
+            onChanged: (v) => setState(
+              () => _put(draft, 'stream', 'public_base_url', v),
+            ),
+            onValidityChanged: (v) => _urlValid = v,
+          ),
+        ),
+        SettingsToggle(
+          key: const Key('agent-stream-bind-ip'),
+          label: i18n.t('settings.agentStreamBindIp'),
+          helper: i18n.t('settings.agentStreamBindIpHint'),
+          value: _read(draft, 'stream', 'bind_client_ip', false),
+          onChanged: (v) =>
+              setState(() => _put(draft, 'stream', 'bind_client_ip', v)),
+        ),
+        SettingsRow(
+          label: i18n.t('settings.agentStreamRevoke'),
+          helper: i18n.t('settings.agentStreamRevokeHint'),
+          child: LumenButton(
+            key: const Key('agent-stream-revoke'),
+            label: i18n.t('settings.agentStreamRevokeAction'),
+            variant: LumenButtonVariant.danger,
+            size: LumenButtonSize.compact,
+            loading: _revoking,
+            onPressed: _revoking ? null : _revokeStreams,
+          ),
+        ),
+      ],
+    );
+  }
+
   List<String> _readList(SettingsDraft draft) {
     final value = _group(draft, 'lan')['allowed_origins'];
     return value is List ? value.whereType<String>().toList() : const [];
+  }
+}
+
+/// Whole-minute stream-link lifetime. Only in-range integers reach the draft
+/// so an invalid edit never turns into a rejected config save; the range
+/// error shows under the field while typing.
+class _StreamTtlField extends StatefulWidget {
+  const _StreamTtlField({
+    super.key,
+    required this.value,
+    required this.invalidText,
+    required this.onChanged,
+    required this.onValidityChanged,
+  });
+
+  final int value;
+  final String invalidText;
+  final ValueChanged<int> onChanged;
+
+  /// Reports whether the field holds a valid value so the page can block a
+  /// save that would otherwise silently write the previous number back.
+  final ValueChanged<bool> onValidityChanged;
+
+  @override
+  State<_StreamTtlField> createState() => _StreamTtlFieldState();
+}
+
+class _StreamTtlFieldState extends State<_StreamTtlField> {
+  late final TextEditingController _controller = TextEditingController(
+    text: '${widget.value}',
+  );
+  bool _invalid = false;
+
+  @override
+  void didUpdateWidget(_StreamTtlField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value.toString() != _controller.text) {
+      final wasInvalid = _invalid;
+      _invalid = false;
+      if (wasInvalid) widget.onValidityChanged(true);
+      _controller.value = TextEditingValue(
+        text: '${widget.value}',
+        selection: TextSelection.collapsed(offset: '${widget.value}'.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String raw) {
+    final value = int.tryParse(raw.trim());
+    final valid = value != null && value >= _minStreamTtl && value <= _maxStreamTtl;
+    setState(() => _invalid = !valid);
+    widget.onValidityChanged(valid);
+    if (valid) widget.onChanged(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LumenTextField(
+          controller: _controller,
+          hint: '$_minStreamTtl–$_maxStreamTtl',
+          onChanged: _onChanged,
+        ),
+        if (_invalid)
+          Padding(
+            padding: const EdgeInsets.only(top: LumenSpace.xs),
+            child: Text(
+              widget.invalidText,
+              style: SettingsText.secondary(context).copyWith(color: p.danger),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Public base URL input. Empty is allowed (the daemon derives the address per
+/// request); otherwise the value must be an http(s) URL. Invalid edits stay
+/// out of the draft and block the save.
+class _StreamUrlField extends StatefulWidget {
+  const _StreamUrlField({
+    super.key,
+    required this.value,
+    required this.invalidText,
+    required this.onChanged,
+    required this.onValidityChanged,
+  });
+
+  final String value;
+  final String invalidText;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<bool> onValidityChanged;
+
+  @override
+  State<_StreamUrlField> createState() => _StreamUrlFieldState();
+}
+
+class _StreamUrlFieldState extends State<_StreamUrlField> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.value,
+  );
+  bool _invalid = false;
+
+  @override
+  void didUpdateWidget(_StreamUrlField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value != _controller.text) {
+      final wasInvalid = _invalid;
+      _invalid = false;
+      if (wasInvalid) widget.onValidityChanged(true);
+      _controller.value = TextEditingValue(
+        text: widget.value,
+        selection: TextSelection.collapsed(offset: widget.value.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String raw) {
+    final value = raw.trim();
+    final valid = _validPublicBaseUrl(value);
+    setState(() => _invalid = !valid);
+    widget.onValidityChanged(valid);
+    if (valid) widget.onChanged(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LumenPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LumenTextField(
+          controller: _controller,
+          hint: 'https://example.com',
+          onChanged: _onChanged,
+        ),
+        if (_invalid)
+          Padding(
+            padding: const EdgeInsets.only(top: LumenSpace.xs),
+            child: Text(
+              widget.invalidText,
+              style: SettingsText.secondary(context).copyWith(color: p.danger),
+            ),
+          ),
+      ],
+    );
   }
 }
