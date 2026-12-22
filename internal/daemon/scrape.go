@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
@@ -42,6 +43,59 @@ func (d *Daemon) newMatcher() (scrape.Matcher, error) {
 	})
 }
 
+// adultOptionsFromConfig converts the adult scraping configuration into
+// scrape.AdultOptions. It returns nil when adult scraping is disabled or has
+// no provider. The TMDB provider falls back to scrape.tmdb.* for its key/base/
+// language; the other providers never inherit the TMDB API key because they
+// talk to a different service.
+func adultOptionsFromConfig(c config.ScrapeConfig) *scrape.AdultOptions {
+	a := c.Adult
+	if !a.Enabled || strings.TrimSpace(a.Provider) == "" {
+		return nil
+	}
+	opts := &scrape.AdultOptions{
+		Enabled:     true,
+		Provider:    strings.TrimSpace(a.Provider),
+		APIBase:     strings.TrimSpace(a.APIBase),
+		APIKey:      a.APIKey,
+		Providers:   append([]string(nil), a.Providers...),
+		Language:    strings.TrimSpace(a.Language),
+		Sites:       a.Sites,
+		Timeout:     time.Duration(a.TimeoutSeconds) * time.Second,
+		Concurrency: a.Concurrency,
+		Template:    a.Template,
+		ImageBase:   c.TMDB.ImageBase,
+		Proxy:       scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
+	}
+	if opts.Timeout <= 0 {
+		opts.Timeout = 15 * time.Second
+	}
+	if opts.Concurrency <= 0 {
+		opts.Concurrency = 1
+	}
+	if strings.EqualFold(opts.Provider, "tmdb") {
+		if opts.APIKey == "" {
+			opts.APIKey = c.TMDB.APIKey
+		}
+		if opts.APIBase == "" {
+			opts.APIBase = c.TMDB.APIBase
+		}
+		if opts.ImageBase == "" {
+			opts.ImageBase = c.TMDB.ImageBase
+		}
+	}
+	if opts.Language == "" {
+		opts.Language = c.TMDB.Language
+	}
+	return opts
+}
+
+// adultScrapeOptions returns the adult options for the current config, or nil
+// when adult scraping is disabled.
+func (d *Daemon) adultScrapeOptions() *scrape.AdultOptions {
+	return adultOptionsFromConfig(d.scrapeConfig())
+}
+
 // ScrapeStatus implements ui.Backend.
 func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 	c := d.scrapeConfig()
@@ -50,12 +104,14 @@ func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 		roots = append(roots, r.Path)
 	}
 	counts := map[string]int{}
+	adultUnscraped := 0
 	if st := d.local.Load(); st != nil {
 		if m, err := st.Counts(0, d.uiVisibility()); err == nil {
 			for k, v := range m {
 				counts[string(k)] = v
 			}
 		}
+		adultUnscraped, _ = st.UnscrapedAdultCount()
 	}
 	d.scrapeMu.Lock()
 	st := ui.ScrapeStatus{
@@ -63,7 +119,7 @@ func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 		Total: d.scrapeTotal, Done: d.scrapeDone, Matched: d.scrapeMatched,
 		Failed: d.scrapeFailed, Current: d.scrapeCurrent, Error: d.scrapeErr,
 		Dirs: d.scrapeDirs, EmptyDirs: d.scrapeEmpty,
-		TMDB: c.TMDB.APIKey != "", DB: c.DB,
+		TMDB: c.TMDB.APIKey != "", DB: c.DB, AdultUnscraped: adultUnscraped,
 	}
 	d.scrapeMu.Unlock()
 	d.identifyMu.Lock()
@@ -102,6 +158,7 @@ func (d *Daemon) ScrapeStart(root string) error {
 	if err != nil {
 		return err
 	}
+	adultOpts := adultOptionsFromConfig(c)
 
 	d.scrapeMu.Lock()
 	if d.scrapeRunning {
@@ -124,11 +181,11 @@ func (d *Daemon) ScrapeStart(root string) error {
 			Proxy: scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
 		})
 	}
-	d.safeGo("scrape", func() { d.runScrape(ctx, st, roots, matcher, exporter) })
+	d.safeGo("scrape", func() { d.runScrape(ctx, st, roots, matcher, adultOpts, exporter) })
 	return nil
 }
 
-func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string, matcher scrape.Matcher, exporter *scrape.Exporter) {
+func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string, matcher scrape.Matcher, adultOpts *scrape.AdultOptions, exporter *scrape.Exporter) {
 	engine := &scrape.Engine{Store: st}
 	var lastErr error
 	var warning string
@@ -140,12 +197,23 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		// seeds it. Looking it up here stops a page-triggered scan of a
 		// disabled library from resetting its kind to "auto".
 		kind := "auto"
-		if lib, err := st.LibraryByRoot(root); err == nil && lib.Kind != "" {
-			kind = lib.Kind
-		} else {
-			for _, r := range d.scrapeConfig().Roots {
-				if r.Path == root && r.Kind != "" {
+		adultRoot := false
+		lib, libErr := st.LibraryByRoot(root)
+		if libErr == nil {
+			if lib.Kind != "" {
+				kind = lib.Kind
+			}
+			adultRoot = lib.Adult
+		}
+		for _, r := range d.scrapeConfig().Roots {
+			if r.Path == root {
+				if libErr != nil && r.Kind != "" {
 					kind = r.Kind
+				}
+				// scrape.roots[].adult (seeded into the library row, or set
+				// directly in the config) marks new items as adult.
+				if r.Adult {
+					adultRoot = true
 				}
 			}
 		}
@@ -176,6 +244,8 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 			Source:        src,
 			ScanRoot:      scanRoot,
 			SourceID:      sourceID,
+			Adult:         adultRoot,
+			AdultOptions:  adultOpts,
 			GenreLanguage: d.scrapeConfig().TMDB.Language,
 			Progress: func(p scrape.Progress) {
 				d.scrapeMu.Lock()
@@ -624,6 +694,20 @@ func (d *Daemon) runRepair(st *scrape.Store, m scrape.Matcher) {
 		d.setRepairErr(err)
 		return
 	}
+	// Repair only talks to the regular TMDB matcher; adult items are owned by
+	// the adult scraper and must never fall back to it (they can be scraped
+	// through the manual adult-scrape action instead).
+	withoutAdult := func(items []scrape.Item) []scrape.Item {
+		out := items[:0]
+		for _, it := range items {
+			if !it.Adult {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	missing = withoutAdult(missing)
+	failed = withoutAdult(failed)
 	all := make([]scrape.Item, 0, len(missing)+len(failed))
 	all = append(all, missing...)
 	all = append(all, failed...)
@@ -753,6 +837,14 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 	if err != nil {
 		return err
 	}
+	// A manual re-match must not rewrite an adult item's NFO without its adult
+	// fields: GetItem does not load adult_meta, so attach the stored payload
+	// before exporting. The exporter still skips private items.
+	if it.Adult {
+		if _, payload, aerr := st.AdultMeta(it.ID); aerr == nil && payload != "" {
+			it.AdultMeta = payload
+		}
+	}
 	m, err := d.newMatcher()
 	if err != nil {
 		return err
@@ -834,6 +926,150 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 		return nil
 	}
 	return i18n.Errorf(i18n.KeyScrapeUnsupportedMatch)
+}
+
+// ManualAdultScrape implements ui.Backend: it runs the configured adult
+// scraper for the given item ids (all visible adult items when ids is empty).
+// It returns how many items were scraped successfully and how many failed. It
+// returns ui.ErrAdultScraperDisabled while scrape.adult.enabled is off.
+func (d *Daemon) ManualAdultScrape(ctx context.Context, ids []int64) (processed, failed int, err error) {
+	st := d.local.Load()
+	if st == nil {
+		return 0, 0, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	c := d.scrapeConfig()
+	opts := adultOptionsFromConfig(c)
+	if opts == nil {
+		return 0, 0, ui.ErrAdultScraperDisabled
+	}
+	scraper, err := scrape.NewAdultScraper(*opts)
+	if err != nil {
+		return 0, 0, err
+	}
+	vis := scrape.Visibility{IncludePrivate: d.PrivateUnlocked(), IncludeAdult: true}
+	var items []*scrape.Item
+	if len(ids) > 0 {
+		seen := make(map[int64]struct{}, len(ids))
+		for _, id := range ids {
+			if id <= 0 {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			it, ierr := st.GetItem(id)
+			if ierr != nil {
+				failed++
+				continue
+			}
+			if it == nil || !it.Adult {
+				continue
+			}
+			if it.Private && !vis.IncludePrivate {
+				continue
+			}
+			items = append(items, it)
+		}
+	} else {
+		list, _, lerr := st.ListItems(scrape.Query{Kind: scrape.KindAny, Limit: 5000, Visibility: vis})
+		if lerr != nil {
+			return 0, 0, lerr
+		}
+		for i := range list {
+			if list[i].Adult {
+				cp := list[i]
+				items = append(items, &cp)
+			}
+		}
+	}
+	if len(items) == 0 {
+		return 0, 0, nil
+	}
+	workers := opts.Concurrency
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(items) {
+		workers = len(items)
+	}
+	var mu sync.Mutex
+	var succeeded []*scrape.Item
+	jobs := make(chan *scrape.Item)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for it := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				_, serr := scrape.ScrapeAdultItem(ctx, st, scraper, it)
+				mu.Lock()
+				if serr != nil {
+					failed++
+				} else {
+					processed++
+					succeeded = append(succeeded, it)
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+send:
+	for _, it := range items {
+		select {
+		case jobs <- it:
+		case <-ctx.Done():
+			break send
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	d.publishLibrary()
+	d.publishScrape()
+	if ctx.Err() != nil {
+		return processed, failed, ctx.Err()
+	}
+	// Like a manual match, write sidecars for the scraped items when the user
+	// enabled NFO/artwork export.
+	if len(succeeded) > 0 && (c.WriteNFO || c.DownloadImages) {
+		exporter := scrape.NewExporter(scrape.ExportOptions{
+			NFO: c.WriteNFO, Images: c.DownloadImages, ImageBase: c.TMDB.ImageBase,
+			Overwrite: true,
+			Proxy:     scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
+		})
+		exporter.Export(ctx, succeeded, nil)
+	}
+	return processed, failed, nil
+}
+
+// SetLocalItemFlags implements ui.Backend: it marks items private and/or adult
+// in one transaction. Nil pointers leave the corresponding flag unchanged.
+func (d *Daemon) SetLocalItemFlags(ids []int64, private, adult *bool) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if private != nil {
+		if err := st.SetPrivate(ids, *private); err != nil {
+			return err
+		}
+	}
+	if adult != nil {
+		if err := st.SetAdult(ids, *adult); err != nil {
+			return err
+		}
+	}
+	d.publishLibrary()
+	if adult != nil {
+		d.publishScrape()
+	}
+	return nil
 }
 
 // cancelScrape stops a scan on shutdown.

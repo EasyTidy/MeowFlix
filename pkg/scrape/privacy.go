@@ -74,3 +74,14 @@ func (s *Store) ItemFlags(id int64) (private, adult bool, err error) {
 	}
 	return p != 0, a != 0, nil
 }
+
+// UnscrapedAdultCount returns how many adult movies/series do not have match
+// metadata yet (unmatched or failed), e.g. because adult scraping is off.
+// Items matched automatically, manually or from a local NFO are not counted.
+func (s *Store) UnscrapedAdultCount() (int, error) {
+	var n int
+	err := s.q().QueryRow(`SELECT COUNT(*) FROM items
+		WHERE is_adult = 1 AND kind IN ('movie','series')
+		AND match_state NOT IN ('auto','manual','nfo')`).Scan(&n)
+	return n, err
+}

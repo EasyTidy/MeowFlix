@@ -69,7 +69,7 @@ func TestAdultConfigDefaultsAndValidate(t *testing.T) {
 	if err := c.Validate(); err == nil { t.Fatal(...) }
 	c.Scrape.Adult.APIBase = "http://127.0.0.1:8080"
 	if err := c.Validate(); err != nil { t.Fatal(err) }
-	c.Scrape.Adult.Sites = map[string]string{"javbus": "ftp://bad"}
+	c.Scrape.Adult.Sites = map[string]string{"example-site": "ftp://bad"}
 	if err := c.Validate(); err == nil { t.Fatal(...) }
 	c.Scrape.Adult.Sites = nil
 	c.Scrape.Adult.TimeoutSeconds = 0 // error; Concurrency = 5 // error

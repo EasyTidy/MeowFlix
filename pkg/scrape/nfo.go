@@ -1,9 +1,13 @@
 package scrape
 
 import (
+	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,20 +26,287 @@ type NFOInfo struct {
 	TMDBID   int64
 }
 
+type nfoSet struct {
+	Name string `xml:"name,omitempty"`
+}
+
 type nfoXML struct {
-	Title     string   `xml:"title"`
-	Year      int      `xml:"year"`
-	Premiered string   `xml:"premiered"`
-	Plot      string   `xml:"plot"`
-	Outline   string   `xml:"outline"`
-	Rating    float64  `xml:"rating"`
-	Runtime   int      `xml:"runtime"`
-	Genres    []string `xml:"genre"`
-	TMDBID    int64    `xml:"tmdbid"`
-	UniqueIDs []struct {
+	Title         string   `xml:"title"`
+	OriginalTitle string   `xml:"originaltitle,omitempty"`
+	SortTitle     string   `xml:"sorttitle,omitempty"`
+	Num           string   `xml:"num,omitempty"`
+	Year          int      `xml:"year"`
+	Premiered     string   `xml:"premiered,omitempty"`
+	Plot          string   `xml:"plot"`
+	Outline       string   `xml:"outline"`
+	Rating        float64  `xml:"rating"`
+	Runtime       int      `xml:"runtime"`
+	Genres        []string `xml:"genre"`
+	Maker         string   `xml:"maker,omitempty"`
+	Label         string   `xml:"label,omitempty"`
+	Publisher     string   `xml:"publisher,omitempty"`
+	Set           *nfoSet  `xml:"set,omitempty"`
+	Trailer       string   `xml:"trailer,omitempty"`
+	TMDBID        int64    `xml:"tmdbid"`
+	UniqueIDs     []struct {
 		Type  string `xml:"type,attr"`
 		Value string `xml:",chardata"`
 	} `xml:"uniqueid"`
+}
+
+// adultNFOPayload is the subset of the adult_meta JSON payload that is safe
+// to write into a Kodi movie NFO. Internal fields (provider, source_url,
+// provider-scoped "provider#id" unique ids, ...) have no destination here and
+// are deliberately never read.
+type adultNFOPayload struct {
+	Num           string
+	OriginalTitle string
+	SortTitle     string
+	Outline       string
+	Maker         string
+	Label         string
+	Publisher     string
+	Series        string
+	Premiered     string
+	Trailer       string
+	Director      string
+	Rating        float64
+	Runtime       int
+	Actors        []string
+	Tags          []string
+	UniqueIDs     map[string]string
+}
+
+// empty reports whether the parsed payload carries no safe NFO field. An empty
+// object "{}" or a payload with only internal fields (provider, source_url,
+// provider-scoped ids) must not turn on adult NFO tags.
+func (m adultNFOPayload) empty() bool {
+	if m.Num != "" || m.OriginalTitle != "" || m.SortTitle != "" || m.Outline != "" ||
+		m.Maker != "" || m.Label != "" || m.Publisher != "" || m.Series != "" ||
+		m.Premiered != "" || m.Trailer != "" || m.Director != "" ||
+		len(m.Actors) > 0 || len(m.Tags) > 0 || adultUniqueNum(m.UniqueIDs) != "" ||
+		m.Rating != 0 || m.Runtime != 0 {
+		return false
+	}
+	return true
+}
+
+// adultMovieMeta returns the adult metadata to write for an item. Only adult,
+// non-private items with a usable payload qualify; malformed, "{}" and
+// internal-only payloads are treated as no metadata.
+func adultMovieMeta(it *Item) (adultNFOPayload, bool) {
+	if it == nil || !it.Adult || it.Private || strings.TrimSpace(it.AdultMeta) == "" {
+		return adultNFOPayload{}, false
+	}
+	meta, ok := parseAdultNFOPayload(it.AdultMeta)
+	if !ok || meta.empty() {
+		return adultNFOPayload{}, false
+	}
+	return meta, true
+}
+
+// writeAdultMovieNFO appends the adult-specific Kodi <movie> tags to a movie
+// NFO. Fields come from the item's adult_meta payload (Item.AdultMeta). Only
+// adult, non-private items with a payload get them; an empty or malformed
+// payload adds nothing, so ordinary items always produce the plain NFO.
+func writeAdultMovieNFO(b *bytes.Buffer, it *Item) {
+	meta, ok := adultMovieMeta(it)
+	if !ok {
+		return
+	}
+	num := meta.Num
+	if num == "" {
+		num = adultUniqueNum(meta.UniqueIDs)
+	}
+	if num == "" {
+		for _, p := range it.Paths {
+			if n := ParseAdultNumber(p); n != "" {
+				num = n
+				break
+			}
+		}
+	}
+	line(b, "originaltitle", meta.OriginalTitle)
+	line(b, "sorttitle", meta.SortTitle)
+	line(b, "outline", meta.Outline)
+	line(b, "num", num)
+	if num != "" {
+		fmt.Fprintf(b, "  <uniqueid type=\"num\">%s</uniqueid>\n", esc(num))
+	}
+	line(b, "maker", meta.Maker)
+	line(b, "label", meta.Label)
+	line(b, "publisher", meta.Publisher)
+	if meta.Series != "" {
+		fmt.Fprintf(b, "  <set><name>%s</name></set>\n", esc(meta.Series))
+	}
+	line(b, "premiered", meta.Premiered)
+	line(b, "trailer", meta.Trailer)
+	for _, actor := range meta.Actors {
+		fmt.Fprintf(b, "  <actor><name>%s</name></actor>\n", esc(actor))
+	}
+	line(b, "director", meta.Director)
+	for _, tag := range meta.Tags {
+		line(b, "tag", tag)
+	}
+}
+
+// normalizeAdultPayloadKey maps payload keys such as "original_title",
+// "OriginalTitle" and "original-title" to the same canonical form, so payloads
+// marshalled from Go structs with or without json tags parse the same way.
+func normalizeAdultPayloadKey(k string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(k) {
+		switch r {
+		case '_', '-', ' ':
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func parseAdultNFOPayload(payload string) (adultNFOPayload, bool) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(payload), &raw); err != nil || raw == nil {
+		return adultNFOPayload{}, false
+	}
+	norm := make(map[string]json.RawMessage, len(raw))
+	for k, v := range raw {
+		norm[normalizeAdultPayloadKey(k)] = v
+	}
+	getString := func(keys ...string) string {
+		for _, k := range keys {
+			raw, ok := norm[k]
+			if !ok {
+				continue
+			}
+			var s string
+			if err := json.Unmarshal(raw, &s); err == nil {
+				if s = strings.TrimSpace(s); s != "" {
+					return s
+				}
+			}
+		}
+		return ""
+	}
+	getFloat := func(keys ...string) float64 {
+		for _, k := range keys {
+			raw, ok := norm[k]
+			if !ok {
+				continue
+			}
+			var f float64
+			if err := json.Unmarshal(raw, &f); err == nil {
+				return f
+			}
+			var s string
+			if err := json.Unmarshal(raw, &s); err == nil {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
+					return f
+				}
+			}
+		}
+		return 0
+	}
+	var out adultNFOPayload
+	out.Num = getString("num", "number")
+	out.OriginalTitle = getString("originaltitle")
+	out.SortTitle = getString("sorttitle")
+	out.Outline = getString("outline", "plot")
+	out.Maker = getString("maker", "studio")
+	out.Label = getString("label")
+	out.Publisher = getString("publisher")
+	out.Series = getString("series")
+	out.Premiered = getString("premiered", "releasedate")
+	out.Trailer = getString("trailer")
+	out.Director = getString("director")
+	out.Rating = getFloat("rating")
+	if rt := getFloat("runtime"); rt > 0 {
+		out.Runtime = int(math.Round(rt))
+	}
+	out.Actors = decodeAdultNameList(norm["actors"])
+	out.Tags = decodeAdultNameList(norm["tags"])
+	out.UniqueIDs = decodeAdultUniqueIDs(norm["uniqueids"])
+	return out, true
+}
+
+// decodeAdultNameList accepts a list of names written either as plain strings
+// or as objects carrying a name/title (e.g. [{"name":"Actor"}]).
+func decodeAdultNameList(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	trim := func(s string) string { return strings.TrimSpace(s) }
+	var single string
+	if err := json.Unmarshal(raw, &single); err == nil {
+		if single = trim(single); single != "" {
+			return []string{single}
+		}
+		return nil
+	}
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		var s string
+		if err := json.Unmarshal(item, &s); err == nil {
+			if s = trim(s); s != "" {
+				out = append(out, s)
+			}
+			continue
+		}
+		var obj struct {
+			Name  string `json:"name"`
+			Title string `json:"title"`
+		}
+		if err := json.Unmarshal(item, &obj); err == nil {
+			name := trim(obj.Name)
+			if name == "" {
+				name = trim(obj.Title)
+			}
+			if name != "" {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+func decodeAdultUniqueIDs(raw json.RawMessage) map[string]string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal(raw, &m); err == nil {
+		return m
+	}
+	var anyMap map[string]any
+	if err := json.Unmarshal(raw, &anyMap); err != nil {
+		return nil
+	}
+	out := make(map[string]string, len(anyMap))
+	for k, v := range anyMap {
+		switch x := v.(type) {
+		case string:
+			out[k] = x
+		case float64:
+			out[k] = strconv.FormatInt(int64(x), 10)
+		}
+	}
+	return out
+}
+
+// adultUniqueNum returns the "num" value from a uniqueids map. Provider-scoped
+// ids ("provider#id") are intentionally ignored.
+func adultUniqueNum(ids map[string]string) string {
+	for k, v := range ids {
+		if normalizeAdultPayloadKey(k) == "num" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 // nfoCandidates lists the NFO files an item may have, best match first.

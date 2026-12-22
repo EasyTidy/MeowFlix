@@ -9,6 +9,7 @@ class StoredMediaSource {
     required this.name,
     required this.configJson,
     required this.enabled,
+    this.adult = false,
   });
 
   final int id;
@@ -16,6 +17,10 @@ class StoredMediaSource {
   final String name;
   final String configJson;
   final bool enabled;
+
+  /// Items first discovered under this source inherit the adult flag. Off by
+  /// default and only ever set by the user.
+  final bool adult;
 
   Map<String, dynamic> get config {
     try {
@@ -38,6 +43,7 @@ class StoredMediaSource {
         name: json['name'] as String? ?? '',
         configJson: json['config_json'] as String? ?? '{}',
         enabled: json['enabled'] as bool? ?? false,
+        adult: json['adult'] as bool? ?? false,
       );
 }
 

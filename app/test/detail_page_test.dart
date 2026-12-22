@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meowflix_ui/core/api/api_client.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
 import 'package:meowflix_ui/core/image/image_cache.dart' as app;
+import 'package:meowflix_ui/core/models/api_error.dart';
 import 'package:meowflix_ui/core/models/media.dart';
 import 'package:meowflix_ui/core/providers.dart';
 import 'package:meowflix_ui/core/source/media_source.dart';
@@ -125,17 +126,34 @@ class _EmptyCache extends app.ImageCache {
   Future<Uint8List?> load(Uri uri) async => null;
 }
 
+class _FlagsClient extends ApiClient {
+  _FlagsClient() : super(baseUrl: 'http://test/', language: 'zh');
+
+  final List<(String, Object?)> posts = [];
+  ApiException? failure;
+
+  @override
+  Future<T> post<T>(String path, {Object? body}) async {
+    posts.add((path, body));
+    final fail = failure;
+    if (fail != null) throw fail;
+    return <String, dynamic>{'status': 'ok'} as T;
+  }
+}
+
 Future<_DetailSource> _pump(
   WidgetTester tester, {
   MediaDetail detail = _series,
   String id = '7',
   List<MediaItem> seasonEpisodes = const [],
+  _FlagsClient? client,
 }) async {
   final source = _DetailSource(detail, seasonEpisodes: seasonEpisodes);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         mediaSourceProvider.overrideWithValue(source),
+        apiClientProvider.overrideWithValue(client ?? _FlagsClient()),
         app.imageCacheProvider.overrideWithValue(_EmptyCache()),
         i18nProvider.overrideWithValue(I18n('zh')),
       ],
@@ -369,6 +387,75 @@ void main() {
     await tester.pumpAndSettle();
     expect(source.favorites, ['7/true']);
     expect(find.text('取消收藏'), findsOneWidget);
+  });
+
+  testWidgets('adult button marks and unmarks the local item', (tester) async {
+    final client = _FlagsClient();
+    await _pump(tester, client: client);
+
+    expect(find.text('设为成人'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('detail-toggle-adult')));
+    await tester.pumpAndSettle();
+    expect(client.posts, hasLength(1));
+    expect(client.posts.single.$1, 'api/local/item/flags');
+    expect(client.posts.single.$2, {
+      'ids': [7],
+      'adult': true,
+    });
+    expect(find.text('取消成人'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('detail-toggle-adult')));
+    await tester.pumpAndSettle();
+    expect(client.posts, hasLength(2));
+    expect(client.posts.last.$2, {
+      'ids': [7],
+      'adult': false,
+    });
+    expect(find.text('设为成人'), findsOneWidget);
+  });
+
+  testWidgets('an adult item starts with the unmark action', (tester) async {
+    final client = _FlagsClient();
+    await _pump(
+      tester,
+      client: client,
+      detail: const MediaDetail(
+        item: MediaItem(
+          id: '8',
+          title: 'Adult Film',
+          type: 'movie',
+          isAdult: true,
+        ),
+      ),
+      id: '8',
+    );
+
+    expect(find.text('取消成人'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('detail-toggle-adult')));
+    await tester.pumpAndSettle();
+    expect(client.posts, hasLength(1));
+    expect(client.posts.single.$2, {
+      'ids': [8],
+      'adult': false,
+    });
+    expect(find.text('设为成人'), findsOneWidget);
+  });
+
+  testWidgets('private_locked adult toggle shows the localized notice', (
+    tester,
+  ) async {
+    final client = _FlagsClient()
+      ..failure = ApiException(
+        statusCode: 403,
+        code: 'private_locked',
+        message: 'private library is locked',
+      );
+    await _pump(tester, client: client);
+
+    await tester.tap(find.byKey(const Key('detail-toggle-adult')));
+    await tester.pumpAndSettle();
+    expect(find.text('私密媒体库已锁定，请先解锁'), findsOneWidget);
+    expect(find.text('设为成人'), findsOneWidget);
   });
 
   testWidgets('a missing item shows the not-found message', (tester) async {

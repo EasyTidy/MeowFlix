@@ -37,6 +37,7 @@ type fakeBackend struct {
 	traktRates        []trakt.RatingItem
 	traktErr          error
 	playbackOn        bool
+	includeAdult      bool
 	localNow          *playback.NowPlaying
 	localCmd          string
 	localPos          float64
@@ -73,6 +74,15 @@ type fakeBackend struct {
 	editMeta              scrape.ItemMetadata
 	clearProgID           int64
 	clearProgErr          error
+	adultScrapeProcessed  int
+	adultScrapeFailed     int
+	adultUnscraped        int
+	adultScrapeErr        error
+	adultScrapeIDs        [][]int64
+	flagIDs               []int64
+	flagPrivate           *bool
+	flagAdult             *bool
+	flagErr               error
 
 	traktStart         *TraktAuthStart
 	traktStartErr      error
@@ -451,6 +461,7 @@ func (f *fakeBackend) TraktRatings(context.Context, int, int, bool) ([]trakt.Rat
 	return f.traktRates, f.traktErr
 }
 func (f *fakeBackend) AgentPlaybackEnabled() bool            { return f.playbackOn }
+func (f *fakeBackend) AgentIncludeAdult() bool               { return f.includeAdult }
 func (f *fakeBackend) LocalNowPlaying() *playback.NowPlaying { return f.localNow }
 func (f *fakeBackend) AgentSkillsEnabled() bool              { return f.skillsOn }
 func (f *fakeBackend) OpenSettingsRoute(route string) error {
@@ -465,7 +476,9 @@ func (f *fakeBackend) InstallAgentSkill(id string) (agentskills.Status, error) {
 	}
 	return agentskills.Status{ID: id, Name: id, Detected: true, Installed: true}, nil
 }
-func (f *fakeBackend) ScrapeStatus() ScrapeStatus { return ScrapeStatus{} }
+func (f *fakeBackend) ScrapeStatus() ScrapeStatus {
+	return ScrapeStatus{AdultUnscraped: f.adultUnscraped}
+}
 func (f *fakeBackend) ScrapeStart(string) error   { return nil }
 func (f *fakeBackend) ScrapeCancel()              {}
 func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit, error) {
@@ -474,6 +487,18 @@ func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit
 func (f *fakeBackend) ScrapeRepair() error                             { return nil }
 func (f *fakeBackend) ScrapeMatch(context.Context, int64, int64) error { return nil }
 func (f *fakeBackend) ScrapeRefresh(context.Context, int64) error      { return nil }
+func (f *fakeBackend) ManualAdultScrape(_ context.Context, ids []int64) (int, int, error) {
+	f.adultScrapeIDs = append(f.adultScrapeIDs, append([]int64(nil), ids...))
+	if f.adultScrapeErr != nil {
+		return 0, 0, f.adultScrapeErr
+	}
+	return f.adultScrapeProcessed, f.adultScrapeFailed, nil
+}
+func (f *fakeBackend) SetLocalItemFlags(ids []int64, private, adult *bool) error {
+	f.flagIDs = append([]int64(nil), ids...)
+	f.flagPrivate, f.flagAdult = private, adult
+	return f.flagErr
+}
 func (f *fakeBackend) Libraries() ([]scrape.Library, error)            { return nil, nil }
 func (f *fakeBackend) AddLibrary(string, string, string) (*scrape.Library, error) {
 	return &scrape.Library{}, nil

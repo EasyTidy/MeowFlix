@@ -124,8 +124,17 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 	if _, done := kv[setRootsImported]; !done && len(c.Roots) > 0 {
 		if len(libs) == 0 {
 			for _, r := range c.Roots {
-				if _, err := st.AddLibraryFull(filepath.Base(filepath.Clean(r.Path)), r.Path, r.Kind); err != nil {
+				lib, err := st.AddLibraryFull(filepath.Base(filepath.Clean(r.Path)), r.Path, r.Kind)
+				if err != nil {
 					d.log.Warn("import scrape root", "path", r.Path, "err", err)
+					continue
+				}
+				// scrape.roots[].adult seeds the library's adult flag so new
+				// items inherit is_adult=1 on every later scan.
+				if r.Adult && lib != nil {
+					if err := st.SetLibraryAdult(lib.ID, true); err != nil {
+						d.log.Warn("mark adult library", "path", r.Path, "err", err)
+					}
 				}
 			}
 			if libs, err = st.Libraries(); err != nil {
@@ -148,10 +157,21 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 	// Build a new slice: reusing c.Roots' backing array mutated the caller's
 	// config when the lengths differed (M8), so every settings save looked
 	// like a change and reopened SQLite / restarted the cast session.
+	// scrape.roots[].adult from the config is OR-ed with the stored library
+	// flag so an existing library imported before the flag existed still scans
+	// its new items as adult.
+	configAdult := map[string]bool{}
+	for _, r := range c.Roots {
+		if r.Adult {
+			configAdult[r.Path] = true
+			configAdult[filepath.Clean(r.Path)] = true
+		}
+	}
 	roots := make([]config.ScrapeRoot, 0, len(libs))
 	for _, l := range libs {
 		if l.Enabled {
-			roots = append(roots, config.ScrapeRoot{Path: l.Root, Kind: l.Kind})
+			adult := l.Adult || configAdult[l.Root] || configAdult[filepath.Clean(l.Root)]
+			roots = append(roots, config.ScrapeRoot{Path: l.Root, Kind: l.Kind, Adult: adult})
 		}
 	}
 	c.Roots = roots

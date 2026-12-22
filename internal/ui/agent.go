@@ -71,7 +71,7 @@ func localToAgent(it scrape.Item, w scrape.WatchInfo, fields string) agent.Item 
 		Source: "local", ID: strconv.FormatInt(it.ID, 10), Kind: string(it.Kind),
 		Title: it.Title, Year: it.Year, Rating: it.Rating, Runtime: it.Runtime,
 		Genres: it.Genres, Certification: it.Certification, Favorite: it.Favorite,
-		TMDBID: it.TMDBID, Watched: w.Played(),
+		Adult: it.Adult, TMDBID: it.TMDBID, Watched: w.Played(),
 	}
 	if w.Duration > 0 {
 		item.Progress = w.Position / w.Duration
@@ -109,10 +109,17 @@ func embyToAgent(it mediaserver.LibraryItem, fields string) agent.Item {
 	return item
 }
 
-func localQuery(p agent.Params) scrape.Query {
+// agentVisibility is what the AI agent may see: private items never, adult
+// items only while agent.include_adult is enabled. The private UI lock is
+// deliberately not consulted: unlocking the app never exposes private items
+// (or adult items while the switch is off) to the agent.
+func (h *handler) agentVisibility() scrape.Visibility {
+	return scrape.Visibility{IncludePrivate: false, IncludeAdult: h.b.AgentIncludeAdult()}
+}
+
+func localQuery(p agent.Params, vis scrape.Visibility) scrape.Query {
 	q := scrape.Query{
-		// v1: the agent never sees private or adult items, unlocked or not.
-		Visibility: scrape.Visibility{},
+		Visibility: vis,
 		Genre:      p.Genre, Person: p.Person, Search: p.Search,
 		YearFrom: p.YearFrom, YearTo: p.YearTo, RatingMin: p.RatingMin,
 		RuntimeMax: p.RuntimeMax, Start: p.Offset, Limit: p.Limit, Dir: p.Dir,
@@ -153,7 +160,8 @@ func (h *handler) agentLocal(p agent.Params) ([]agent.Item, int, *agent.SourceSt
 	if st == nil {
 		return nil, 0, &agent.SourceState{Code: "local_disabled", Error: "local library is disabled"}
 	}
-	items, total, err := st.ListItems(localQuery(p))
+	vis := h.agentVisibility()
+	items, total, err := st.ListItems(localQuery(p, vis))
 	if err != nil {
 		return nil, 0, &agent.SourceState{Code: "upstream_failed", Error: err.Error()}
 	}
@@ -162,8 +170,8 @@ func (h *handler) agentLocal(p agent.Params) ([]agent.Item, int, *agent.SourceSt
 	skipped := 0
 	for _, it := range items {
 		// Defence in depth: even a library that ignores Query.Visibility must
-		// not leak private or adult items to the agent.
-		if it.Private || it.Adult {
+		// not leak private items, or adult items while include_adult is off.
+		if it.Private || (it.Adult && !vis.IncludeAdult) {
 			skipped++
 			continue
 		}
@@ -347,7 +355,7 @@ func (h *handler) agentItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		it, err := st.GetItem(n)
-		if err != nil || it == nil || it.Private || it.Adult {
+		if err != nil || it == nil || it.Private || (it.Adult && !h.b.AgentIncludeAdult()) {
 			writeAgentErr(w, http.StatusNotFound, "not_found", "no such item")
 			return
 		}
@@ -399,10 +407,11 @@ func (h *handler) agentNowPlayingSnapshot() agent.NowPlaying {
 }
 
 // agentNowPlayingPrivate reports whether a local now-playing snapshot must be
-// masked. Private and adult items are masked whether or not the UI is
-// unlocked. A local session whose item cannot be resolved (malformed id, no
-// store, deleted row) is masked too: fail closed so an unresolvable session
-// can never leak a title or id to the agent.
+// masked. Private items are always masked, whether or not the UI is unlocked;
+// adult items are masked unless agent.include_adult is enabled. A local
+// session whose item cannot be resolved (malformed id, no store, deleted row)
+// is masked too: fail closed so an unresolvable session can never leak a
+// title or id to the agent.
 func (h *handler) agentNowPlayingPrivate(np *playback.NowPlaying) bool {
 	id, err := strconv.ParseInt(np.ItemID, 10, 64)
 	if err != nil {
@@ -416,7 +425,7 @@ func (h *handler) agentNowPlayingPrivate(np *playback.NowPlaying) bool {
 	if err != nil || it == nil {
 		return true
 	}
-	return it.Private || it.Adult
+	return it.Private || (it.Adult && !h.b.AgentIncludeAdult())
 }
 
 func (h *handler) agentNowPlaying(w http.ResponseWriter, r *http.Request) {
@@ -658,13 +667,14 @@ func (h *handler) agentOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	if st := h.b.LocalLibrary(); st != nil {
 		out.Local.OK = true
-		if counts, err := st.Counts(0, scrape.Visibility{}); err == nil {
+		vis := h.agentVisibility()
+		if counts, err := st.Counts(0, vis); err == nil {
 			out.Local.Counts = map[string]int{}
 			for k, v := range counts {
 				out.Local.Counts[string(k)] = v
 			}
 		}
-		if genres, err := st.GenreCounts(0, scrape.Visibility{}); err == nil {
+		if genres, err := st.GenreCounts(0, vis); err == nil {
 			out.Local.Genres = genres
 		}
 	} else {
@@ -765,9 +775,10 @@ func (h *handler) agentPlay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		it, err := st.GetItem(id)
-		if err != nil || it == nil || it.Private || it.Adult {
-			// v1 treats private and adult items as nonexistent for the agent;
-			// do not reveal that they exist or why they were refused.
+		if err != nil || it == nil || it.Private || (it.Adult && !h.b.AgentIncludeAdult()) {
+			// Private items (and adult items while agent.include_adult is off)
+			// are treated as nonexistent for the agent; do not reveal that they
+			// exist or why they were refused.
 			h.log.Warn("agent local play: item is not available to the agent",
 				slog.Int64("id", id), slog.Any("err", err))
 			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")

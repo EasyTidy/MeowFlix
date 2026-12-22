@@ -155,6 +155,22 @@ void main() {
       expect(unrated.userRating, 0);
     });
 
+    test('maps the adult flag', () {
+      final adult = LocalSource.fromJson(const {
+        'id': 50,
+        'type': 'Movie',
+        'name': '成人影片',
+        'adult': true,
+      });
+      expect(adult.isAdult, isTrue);
+      final normal = LocalSource.fromJson(const {
+        'id': 51,
+        'type': 'Movie',
+        'name': '普通影片',
+      });
+      expect(normal.isAdult, isFalse);
+    });
+
     test('keeps collection pseudo items distinguishable', () {
       final item = LocalSource.fromJson(const {
         'id': 9,

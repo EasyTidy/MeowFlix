@@ -292,6 +292,9 @@ type Backend interface {
 	TraktHistory(ctx context.Context, page, limit int, fresh bool) ([]trakt.HistoryItem, error)
 	TraktRatings(ctx context.Context, page, limit int, fresh bool) ([]trakt.RatingItem, error)
 	AgentPlaybackEnabled() bool
+	// AgentIncludeAdult mirrors agent.include_adult: adult library items are
+	// visible to the AI agent only when true. Private items stay hidden.
+	AgentIncludeAdult() bool
 	LocalNowPlaying() *playback.NowPlaying
 	// Agent skills installer (see internal/agentskills).
 	AgentSkillsEnabled() bool
@@ -311,6 +314,13 @@ type Backend interface {
 	ScrapeRepair() error
 	ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error
 	ScrapeRefresh(ctx context.Context, itemID int64) error
+	// ManualAdultScrape runs the adult scraper for the given item ids (all
+	// adult items when ids is empty) and reports how many succeeded and failed.
+	// It returns ErrAdultScraperDisabled while adult scraping is off.
+	ManualAdultScrape(ctx context.Context, ids []int64) (processed, failed int, err error)
+	// SetLocalItemFlags marks items private and/or adult; nil leaves a flag
+	// unchanged.
+	SetLocalItemFlags(ids []int64, private, adult *bool) error
 	// Library management (stored in SQLite).
 	Libraries() ([]scrape.Library, error)
 	AddLibrary(name, path, kind string) (*scrape.Library, error)

@@ -704,6 +704,20 @@ func (s *Store) UpdateLibrary(id int64, name, root, kind string, enabled bool) e
 	return nil
 }
 
+// SetLibraryAdult marks the library (root or media source) as adult, so newly
+// discovered items inherit is_adult=1 on the next scan. Existing items keep
+// their own flags and are never changed here.
+func (s *Store) SetLibraryAdult(id int64, adult bool) error {
+	res, err := s.db.Exec(`UPDATE libraries SET adult=? WHERE id=?`, boolInt(adult), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("scrape: library %d not found", id)
+	}
+	return nil
+}
+
 // LibraryByRoot loads one library by its root path.
 func (s *Store) LibraryByRoot(root string) (*Library, error) {
 	var l Library
@@ -920,6 +934,10 @@ func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
 		if err := del.Close(); err != nil {
 			return err
 		}
+		// adult_meta has no ON DELETE CASCADE; drop rows whose item is gone.
+		if _, err := tx.Exec(`DELETE FROM adult_meta WHERE item_id NOT IN (SELECT id FROM items)`); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -1002,6 +1020,16 @@ func (s *Store) MigrateRenamedItems(libraryID int64, renames map[string]string) 
 		}
 		if _, err := tx.Exec(`UPDATE items SET is_adult = 1 WHERE id = ? AND is_adult = 0
 			AND COALESCE((SELECT is_adult FROM items WHERE id = ?), 0) != 0`, newID, oldID); err != nil {
+			return err
+		}
+		// The adult metadata follows the row across a key rename; the old row
+		// is deleted by the publish step, which would otherwise drop the
+		// adult_meta row (the table has no ON DELETE CASCADE).
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO adult_meta (item_id, provider, payload, updated_at)
+			SELECT ?, provider, payload, updated_at FROM adult_meta WHERE item_id = ?`, newID, oldID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM adult_meta WHERE item_id = ?`, oldID); err != nil {
 			return err
 		}
 	}
@@ -1311,6 +1339,21 @@ func (s *Store) GetItem(id int64) (*Item, error) {
 	return &it, nil
 }
 
+// ItemIDByLibraryKey resolves the row id of one item by its library and key.
+// Fresh scan results have Item.ID == 0 until the next reload, so callers that
+// must write side tables (adult_meta) look the id up here after publishing.
+func (s *Store) ItemIDByLibraryKey(libraryID int64, key string) (int64, error) {
+	var id int64
+	err := s.q().QueryRow(`SELECT id FROM items WHERE library_id = ? AND key = ?`, libraryID, key).Scan(&id)
+	if err == sql.ErrNoRows {
+		return 0, fmt.Errorf("%w: %s", ErrItemNotFound, key)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
 // SplitItem detaches one file from a multi-version movie or episode and stores
 // it as its own unmatched item. The path override keeps the scanner from
 // merging it back on the next scan, so the user can identify it separately in
@@ -1476,6 +1519,10 @@ func (s *Store) CombineItems(ids []int64) (*Item, error) {
 	for _, it := range items {
 		if it.ID == target.ID {
 			continue
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO adult_meta (item_id, provider, payload, updated_at)
+			SELECT ?, provider, payload, updated_at FROM adult_meta WHERE item_id = ?`, target.ID, it.ID); err != nil {
+			return nil, err
 		}
 		if _, err := tx.Exec(`DELETE FROM items WHERE id = ?`, it.ID); err != nil {
 			return nil, err
@@ -1699,6 +1746,10 @@ func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
 			if err := s.rekeyEpisode(tx, ep, target); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO adult_meta (item_id, provider, payload, updated_at)
+			SELECT ?, provider, payload, updated_at FROM adult_meta WHERE item_id = ?`, target.id, dup.id); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM items WHERE id=?`, dup.id); err != nil {
 			return err
@@ -2836,4 +2887,59 @@ func (s *Store) UpdateSeriesEpisodes(seriesKey string, genres []string, state Ma
 	_, err := s.db.Exec(`UPDATE items SET genres=?, match_state=?, match_score=?, updated_at=?
 		WHERE kind='episode' AND series_key=?`, g, string(state), score, time.Now().Unix(), seriesKey)
 	return err
+}
+
+// ---- adult metadata -----------------------------------------------------------
+
+// SaveAdultMeta stores the adult metadata payload for one item (insert or
+// replace). provider identifies the metadata source; payload is the normalised
+// adult detail JSON written by the adult scraper.
+func (s *Store) SaveAdultMeta(itemID int64, provider, payload string) error {
+	if payload == "" {
+		payload = "{}"
+	}
+	_, err := s.db.Exec(`INSERT INTO adult_meta (item_id, provider, payload, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(item_id) DO UPDATE SET provider=excluded.provider,
+			payload=excluded.payload, updated_at=excluded.updated_at`,
+		itemID, provider, payload, time.Now().Unix())
+	return err
+}
+
+// AdultMeta returns the stored adult metadata for an item. A missing row is
+// not an error: provider and payload are empty.
+func (s *Store) AdultMeta(itemID int64) (provider, payload string, err error) {
+	err = s.q().QueryRow(`SELECT provider, payload FROM adult_meta WHERE item_id = ?`, itemID).Scan(&provider, &payload)
+	if err == sql.ErrNoRows {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return provider, payload, nil
+}
+
+// AdultMetaPayloads returns the stored adult_meta payload of every adult item
+// in a library keyed by item key. Scan results carry their key (and their row
+// id only after a reload), so this is how the engine attaches stored adult
+// metadata to fresh scan results before writing NFO files.
+func (s *Store) AdultMetaPayloads(libraryID int64) (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT i.key, m.payload FROM items i
+		JOIN adult_meta m ON m.item_id = i.id
+		WHERE i.library_id = ? AND i.is_adult = 1`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var key, payload string
+		if err := rows.Scan(&key, &payload); err != nil {
+			return nil, err
+		}
+		if payload != "" {
+			out[key] = payload
+		}
+	}
+	return out, rows.Err()
 }
