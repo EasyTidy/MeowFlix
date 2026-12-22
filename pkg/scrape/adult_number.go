@@ -19,16 +19,20 @@ import (
 var adultFC2RE = regexp.MustCompile(`(?i)fc2[-_. ]?ppv[-_. ]?(\d{5,9})`)
 
 // adultNumberRE matches the generic "3-4 letters + optional separator + 2-5
-// digits" code. Boundaries are checked by hand after matching so that matches
-// embedded in longer alphanumeric tokens ("S01E01", "Movie2020") are rejected.
-var adultNumberRE = regexp.MustCompile(`(?i)[a-z]{3,4}[-_. ]?\d{2,5}`)
+// digits" code. Only "-" and "_" (or no separator) count as separators: dots
+// and spaces separate words in ordinary film titles, so allowing them would
+// turn "The.39.Steps.1935" or "Code.46.2003" into false release numbers.
+// Boundaries are checked by hand after matching so that matches embedded in
+// longer alphanumeric tokens ("S01E01", "Movie2020") are rejected.
+var adultNumberRE = regexp.MustCompile(`(?i)[a-z]{3,4}[-_]?\d{2,5}`)
 
 // adultNumberSkipPrefixes are technical/container tokens that must never be
-// mistaken for a release prefix (e.g. "HDR10", "HEVC10", "PART01", "VOL02").
+// mistaken for a release prefix (e.g. "HDR10", "HEVC10", "PART01", "VOL02"),
+// plus FC2 tokens too short to be a complete FC2-PPV number.
 var adultNumberSkipPrefixes = map[string]bool{
 	"AAC": true, "DISC": true, "DISK": true, "DTS": true, "DVD": true,
-	"FHD": true, "HDR": true, "HEVC": true, "PART": true, "SDR": true,
-	"UHD": true, "VOL": true,
+	"FC2": true, "FHD": true, "HDR": true, "HEVC": true, "PART": true,
+	"PPV": true, "SDR": true, "UHD": true, "VOL": true,
 }
 
 // adultNumberSkipValues are 4-digit tokens that are resolution or quality
@@ -69,7 +73,7 @@ func ParseAdultNumber(name string) string {
 			i++
 		}
 		prefix := strings.ToUpper(token[:i])
-		digits := strings.TrimLeft(token[i:], "-_. ")
+		digits := strings.TrimLeft(token[i:], "-_")
 		if adultNumberSkipPrefixes[prefix] || digits == "" {
 			continue
 		}

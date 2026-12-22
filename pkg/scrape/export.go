@@ -306,6 +306,7 @@ func esc(s string) string {
 }
 
 func movieNFO(it *Item) []byte {
+	adult, hasAdult := adultMovieMeta(it)
 	var b bytes.Buffer
 	b.Write(xmlHdr)
 	b.Write(nfoMarker)
@@ -314,12 +315,24 @@ func movieNFO(it *Item) []byte {
 	if it.Year > 0 {
 		line(&b, "year", fmt.Sprint(it.Year))
 	}
-	line(&b, "plot", it.Overview)
-	if it.Rating > 0 {
-		line(&b, "rating", fmt.Sprintf("%.1f", it.Rating))
+	overview := it.Overview
+	if overview == "" && hasAdult {
+		overview = adult.Outline
 	}
-	if it.Runtime > 0 {
-		line(&b, "runtime", fmt.Sprint(it.Runtime))
+	line(&b, "plot", overview)
+	rating := it.Rating
+	if rating <= 0 && hasAdult && adult.Rating > 0 {
+		rating = adult.Rating
+	}
+	if rating > 0 {
+		line(&b, "rating", fmt.Sprintf("%.1f", rating))
+	}
+	runtime := it.Runtime
+	if runtime <= 0 && hasAdult && adult.Runtime > 0 {
+		runtime = adult.Runtime
+	}
+	if runtime > 0 {
+		line(&b, "runtime", fmt.Sprint(runtime))
 	}
 	for _, g := range it.Genres {
 		line(&b, "genre", g)

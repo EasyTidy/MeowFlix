@@ -34,11 +34,19 @@ func TestParseAdultNumber(t *testing.T) {
 		"ABC-123.2020.1080p":               "ABC-123",
 		"Some.File.With.ABC-123.In.It.mkv": "ABC-123",
 		"ABC_123.mkv":                      "ABC-123",
-		"ABC 123.mkv":                      "ABC-123",
-		"ABC.123.mkv":                      "ABC-123",
-		"ABC.123":                          "ABC-123",
 		"abc-1234-extra.mkv":               "ABC-1234",
 		"ABCD12345.mkv":                    "ABCD-12345",
+
+		// Dots/spaces separate ordinary title words; they must not create
+		// release numbers ("The 39 Steps", "Code 46", "The 100").
+		"The.39.Steps.1935.mkv":      "",
+		"The.400.Blows.1959.mkv":     "",
+		"Code.46.2003.mkv":           "",
+		"The.100.S01E01.mkv":         "",
+		"Movie.2020.1080p.HDR10.mkv": "",
+		// Too few digits for FC2 must not fall back to a generic PPV number.
+		"FC2-PPV-1234.mkv": "",
+		"fc2ppv1234.mkv":   "",
 	}
 	for in, want := range cases {
 		if got := ParseAdultNumber(in); got != want {
@@ -56,7 +64,6 @@ func TestAdultSearchHint(t *testing.T) {
 		{"nil", nil, ""},
 		{"number from file name", &Item{Title: "Some Title", Paths: []string{"/media/abc-123.mkv"}}, "ABC-123"},
 		{"number from parent dir", &Item{Title: "Some Title", Paths: []string{"/media/ABC-123/movie.mkv"}}, "ABC-123"},
-		{"dot-separated number in parent dir", &Item{Title: "Some Title", Paths: []string{"/media/ABC.123/video.mkv"}}, "ABC-123"},
 		{"number from title", &Item{Title: "ABCD-12345 Original Title", Paths: []string{"/media/unknown.mkv"}}, "ABCD-12345"},
 		{"title fallback", &Item{Title: "Some Title", Paths: []string{"/media/unknown-name.mkv"}}, "Some Title"},
 		{"file name fallback", &Item{Paths: []string{"/media/Some.File.Name.mkv"}}, "Some.File.Name"},

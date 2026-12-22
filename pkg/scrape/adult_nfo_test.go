@@ -48,6 +48,7 @@ func TestMovieNFOAdultFields(t *testing.T) {
 		`<uniqueid type="num">ABC-123</uniqueid>`,
 		"<originaltitle>元のタイトル</originaltitle>",
 		"<sorttitle>ABC-123</sorttitle>",
+		"<outline>outline text</outline>",
 		"<maker>Maker Studio</maker>",
 		"<label>Label X</label>",
 		"<publisher>Publisher Y</publisher>",
@@ -73,6 +74,62 @@ func TestMovieNFOAdultFields(t *testing.T) {
 	// The genre list stays intact alongside adult tags.
 	if !strings.Contains(out, "<genre>Drama</genre>") {
 		t.Errorf("adult movie NFO lost genre:\n%s", out)
+	}
+}
+
+func TestMovieNFOAdultPayloadFallbacks(t *testing.T) {
+	// Empty Item fields fall back to the adult payload for plot/outline,
+	// rating and runtime.
+	bare := &Item{Kind: KindMovie, Title: "Bare Adult", Adult: true, AdultMeta: adultPayloadSnake,
+		Paths: []string{"/media/ABC-123.mkv"}}
+	out := string(movieNFO(bare))
+	for _, want := range []string{
+		"<plot>outline text</plot>",
+		"<outline>outline text</outline>",
+		"<rating>8.5</rating>",
+		"<runtime>120</runtime>",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("fallback NFO missing %q:\n%s", want, out)
+		}
+	}
+
+	// Values already stored on the Item win; outline is still emitted.
+	rich := &Item{Kind: KindMovie, Title: "Rich Adult", Adult: true, AdultMeta: adultPayloadSnake,
+		Overview: "item plot", Rating: 7, Runtime: 90, Paths: []string{"/media/ABC-123.mkv"}}
+	out = string(movieNFO(rich))
+	for _, want := range []string{
+		"<plot>item plot</plot>",
+		"<outline>outline text</outline>",
+		"<rating>7.0</rating>",
+		"<runtime>90</runtime>",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("precedence NFO missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "<rating>8.5</rating>") || strings.Contains(out, "<runtime>120</runtime>") {
+		t.Errorf("payload rating/runtime overwrote Item values:\n%s", out)
+	}
+}
+
+func TestMovieNFOAdultXMLEscaping(t *testing.T) {
+	it := &Item{
+		Kind:      KindMovie,
+		Title:     "Escape",
+		Adult:     true,
+		AdultMeta: `{"num":"ESC-001","maker":"M & N","series":"Series & <Co>","actors":["A & B"],"tags":["T<1>"]}`,
+	}
+	out := string(movieNFO(it))
+	for _, want := range []string{
+		"<maker>M &amp; N</maker>",
+		"<set><name>Series &amp; &lt;Co&gt;</name></set>",
+		"<actor><name>A &amp; B</name></actor>",
+		"<tag>T&lt;1&gt;</tag>",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("escaped adult NFO missing %q:\n%s", want, out)
+		}
 	}
 }
 
@@ -129,6 +186,17 @@ func TestMovieNFONoAdultFieldsForOrdinaryItems(t *testing.T) {
 	for _, tag := range adultTags {
 		if strings.Contains(string(movieNFO(invalid)), tag) {
 			t.Errorf("adult movie with invalid meta contains %q:\n%s", tag, movieNFO(invalid))
+		}
+	}
+
+	// Empty object / internal-only payload counts as no metadata, even when the
+	// path would yield a release number.
+	for _, payload := range []string{`{}`, ` {"provider":"metatube","source_url":"https://internal.example/x","uniqueids":{"metatube#1":"2"}} `} {
+		emptyMeta := &Item{Kind: KindMovie, Title: "Adult Empty Meta", Adult: true, AdultMeta: payload, Paths: []string{"/media/ABC-123.mkv"}}
+		for _, tag := range adultTags {
+			if strings.Contains(string(movieNFO(emptyMeta)), tag) {
+				t.Errorf("adult movie with empty meta %q contains %q:\n%s", payload, tag, movieNFO(emptyMeta))
+			}
 		}
 	}
 
@@ -287,6 +355,54 @@ func TestEngineExportAttachesStoredAdultMeta(t *testing.T) {
 	}
 	if strings.Contains(string(data), "source_url") || strings.Contains(string(data), "internal.example") {
 		t.Errorf("rescan NFO leaked internal adult meta fields:\n%s", data)
+	}
+}
+
+func TestAttachAdultMetaPrefersInMemoryPayload(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "ABC-123.mkv"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng := &Engine{Store: st}
+	res, err := eng.Run(context.Background(), RunOptions{Root: root, Kind: "movies", Adult: true, NoNFOReuse: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemID := itemIDByPath(t, st, res.Library.ID, "ABC-123.mkv")
+	if err := st.SaveAdultMeta(itemID, "metatube", adultPayloadSnake); err != nil {
+		t.Fatal(err)
+	}
+	byKey, err := st.ItemsByLibrary(res.Library.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	for _, it := range byKey {
+		if it.ID == itemID {
+			key = it.Key
+		}
+	}
+	if key == "" {
+		t.Fatal("scanned item key not found")
+	}
+
+	kept := &Item{Key: key, Adult: true, AdultMeta: `{"num":"MEM-001"}`}
+	filled := &Item{Key: key, Adult: true}
+	ordinary := &Item{Key: key}
+	eng.attachAdultMeta(res.Library.ID, []*Item{kept, filled, ordinary})
+	if kept.AdultMeta != `{"num":"MEM-001"}` {
+		t.Fatalf("in-memory AdultMeta overwritten: %q", kept.AdultMeta)
+	}
+	if filled.AdultMeta != adultPayloadSnake {
+		t.Fatalf("stored AdultMeta not attached: %q", filled.AdultMeta)
+	}
+	if ordinary.AdultMeta != "" {
+		t.Fatalf("non-adult item got AdultMeta: %q", ordinary.AdultMeta)
 	}
 }
 

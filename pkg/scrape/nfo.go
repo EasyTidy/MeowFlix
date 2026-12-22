@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -61,6 +62,7 @@ type adultNFOPayload struct {
 	Num           string
 	OriginalTitle string
 	SortTitle     string
+	Outline       string
 	Maker         string
 	Label         string
 	Publisher     string
@@ -68,9 +70,39 @@ type adultNFOPayload struct {
 	Premiered     string
 	Trailer       string
 	Director      string
+	Rating        float64
+	Runtime       int
 	Actors        []string
 	Tags          []string
 	UniqueIDs     map[string]string
+}
+
+// empty reports whether the parsed payload carries no safe NFO field. An empty
+// object "{}" or a payload with only internal fields (provider, source_url,
+// provider-scoped ids) must not turn on adult NFO tags.
+func (m adultNFOPayload) empty() bool {
+	if m.Num != "" || m.OriginalTitle != "" || m.SortTitle != "" || m.Outline != "" ||
+		m.Maker != "" || m.Label != "" || m.Publisher != "" || m.Series != "" ||
+		m.Premiered != "" || m.Trailer != "" || m.Director != "" ||
+		len(m.Actors) > 0 || len(m.Tags) > 0 || adultUniqueNum(m.UniqueIDs) != "" ||
+		m.Rating != 0 || m.Runtime != 0 {
+		return false
+	}
+	return true
+}
+
+// adultMovieMeta returns the adult metadata to write for an item. Only adult,
+// non-private items with a usable payload qualify; malformed, "{}" and
+// internal-only payloads are treated as no metadata.
+func adultMovieMeta(it *Item) (adultNFOPayload, bool) {
+	if it == nil || !it.Adult || it.Private || strings.TrimSpace(it.AdultMeta) == "" {
+		return adultNFOPayload{}, false
+	}
+	meta, ok := parseAdultNFOPayload(it.AdultMeta)
+	if !ok || meta.empty() {
+		return adultNFOPayload{}, false
+	}
+	return meta, true
 }
 
 // writeAdultMovieNFO appends the adult-specific Kodi <movie> tags to a movie
@@ -78,10 +110,7 @@ type adultNFOPayload struct {
 // adult, non-private items with a payload get them; an empty or malformed
 // payload adds nothing, so ordinary items always produce the plain NFO.
 func writeAdultMovieNFO(b *bytes.Buffer, it *Item) {
-	if it == nil || !it.Adult || it.Private || strings.TrimSpace(it.AdultMeta) == "" {
-		return
-	}
-	meta, ok := parseAdultNFOPayload(it.AdultMeta)
+	meta, ok := adultMovieMeta(it)
 	if !ok {
 		return
 	}
@@ -99,6 +128,7 @@ func writeAdultMovieNFO(b *bytes.Buffer, it *Item) {
 	}
 	line(b, "originaltitle", meta.OriginalTitle)
 	line(b, "sorttitle", meta.SortTitle)
+	line(b, "outline", meta.Outline)
 	line(b, "num", num)
 	if num != "" {
 		fmt.Fprintf(b, "  <uniqueid type=\"num\">%s</uniqueid>\n", esc(num))
@@ -159,10 +189,30 @@ func parseAdultNFOPayload(payload string) (adultNFOPayload, bool) {
 		}
 		return ""
 	}
+	getFloat := func(keys ...string) float64 {
+		for _, k := range keys {
+			raw, ok := norm[k]
+			if !ok {
+				continue
+			}
+			var f float64
+			if err := json.Unmarshal(raw, &f); err == nil {
+				return f
+			}
+			var s string
+			if err := json.Unmarshal(raw, &s); err == nil {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
+					return f
+				}
+			}
+		}
+		return 0
+	}
 	var out adultNFOPayload
 	out.Num = getString("num", "number")
 	out.OriginalTitle = getString("originaltitle")
 	out.SortTitle = getString("sorttitle")
+	out.Outline = getString("outline", "plot")
 	out.Maker = getString("maker", "studio")
 	out.Label = getString("label")
 	out.Publisher = getString("publisher")
@@ -170,6 +220,10 @@ func parseAdultNFOPayload(payload string) (adultNFOPayload, bool) {
 	out.Premiered = getString("premiered", "releasedate")
 	out.Trailer = getString("trailer")
 	out.Director = getString("director")
+	out.Rating = getFloat("rating")
+	if rt := getFloat("runtime"); rt > 0 {
+		out.Runtime = int(math.Round(rt))
+	}
 	out.Actors = decodeAdultNameList(norm["actors"])
 	out.Tags = decodeAdultNameList(norm["tags"])
 	out.UniqueIDs = decodeAdultUniqueIDs(norm["uniqueids"])
