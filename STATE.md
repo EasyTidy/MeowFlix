@@ -1,6 +1,6 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-22 · Claude Code（成人内容刮削 Task 7 验收收尾）
+- 最后更新：2026-12-22 · Claude Code（成人内容刮削终审修复收尾）
 - 当前分支：`feat/adult-scraping`（worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/adult-scraping`，基于 `feat/private-library` 的 `43f96f6`）。Task 1–7 已提交（`d67aaa2..77c0862`）+ 文档收尾。
 - 这一棒想达成：按 `docs/superpowers/plans/2026-12-21-adult-scraping.md` 完成规格 §11 第 7、8 条对应的成人内容刮削（配置与来源/条目标记、番号解析与成人 NFO、三 provider、引擎接入与手动触发、AI 可见性开关、设置页区块）。MCP 串流链接、外部观影记录、影院模式（规格 §6–§8）仍未实现，见其余计划。
 
@@ -23,6 +23,12 @@
   - 真实 Metatube 服务联调（用户自建服务）、真实 TMDB key 拉取成人条目、真实 custom 元数据服务联调均未执行，全部以 httptest 模拟服务验证协议/字段/超时/缓存/脱敏。
   - Flutter 人工 GUI 截图与真实窗口交互未做（仅 widget 测试 + 静态分析）；设置页 18+ 确认与表单交互在测试中覆盖，未在真实 Windows 窗口人工点按。
   - 真实媒体库大批量扫描/成人 NFO 被第三方媒体服务器读取的兼容性未实测。
+- 终审修复（final-fix 浪潮）：
+  - 成人 provider（metatube / tmdb / custom 与手动刮削）沿用 `scrape.proxy`（system / http / socks5 / none；none 忽略环境代理）；daemon 的 `adultOptionsFromConfig` 透传 `scrape.proxy`，`AdultOptions.Proxy` 在未注入 HTTPClient 时生效。
+  - 引擎新增成人连续错误熔断（阈值沿用 `maxConsecutiveErrors=2`）：仅传输/超时/5xx（含 429）计入，达到阈值后设置 warning「成人刮削连续请求失败，已跳过后续成人匹配并保留未处理条目」，后续成人条目不发请求且保留原状态；普通条目匹配不受影响，「无候选项」不触发熔断。
+  - Flutter 入口补齐：设置页成人区块显示未刮削成人条目数（`GET /api/scrape/status` 新增 `adult_unscraped`）与「立即刮削成人条目」按钮（`POST /api/local/adult-scrape`，成功显示 processed/failed，403 `adult_scraper_disabled` 本地化提示，仅在 enabled 且配置合法时显示）；详情页新增「设为成人 / 取消成人」（`POST /api/local/item/flags`，403 `private_locked` 本地化提示），本地条目 JSON 新增 `adult` 字段，`MediaItem.isAdult` 解析并刷新 provider。
+  - 配置校验：`scrape.adult.api_base` 校验前 TrimSpace、设置页保存前 trim；`enabled && provider=custom` 要求模板非空（可用 sites["template"] 回退），内联 JSON 校验 search.path / detail.path / detail.fields 基本结构，前端 `_validate` 同步提示。
+  - 已知限制：CLI / FFI 入口仍不构造成人刮削器（成人条目只在 daemon 扫描与 `POST /api/local/adult-scrape` 中处理）；成人 provider 沿用 `scrape.proxy`。
 - 交接说明：
   - **成人条目暂不同步 Trakt**：v1 既定取舍，`hiddenFromTrakt` 同时排除私密与成人条目，保持不变；后续如需同步再单独立项。
   - `GET /api/config`（仅本机已鉴权设置页）返回配置中的 `scrape.adult.api_key` 供表单回显，与现有 `scrape.tmdb.api_key`/`server.password` 规则一致；刮削器错误文本、超时与日志均将 api_key 替换为 `***`，手动刮削响应只返回 `{processed, failed}`，不包含密钥。
