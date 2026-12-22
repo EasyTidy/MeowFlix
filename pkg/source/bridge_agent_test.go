@@ -61,6 +61,22 @@ func TestBridgeAgentTokenRoundTrip(t *testing.T) {
 		t.Fatalf("VerifyAgent default ttl: %v", err)
 	}
 
+	// Empty Purpose defaults to AgentStreamPurpose.
+	defaulted, _, err := b.SignAgent(AgentStreamSpec{ItemID: 9, SourceID: 1, Path: "/movies/b.mkv", Gen: 3}, time.Minute)
+	if err != nil {
+		t.Fatalf("SignAgent default purpose: %v", err)
+	}
+	gotDefault, err := b.VerifyAgent(defaulted)
+	if err != nil {
+		t.Fatalf("VerifyAgent default purpose: %v", err)
+	}
+	if gotDefault.Purpose != AgentStreamPurpose {
+		t.Fatalf("default purpose = %q, want %q", gotDefault.Purpose, AgentStreamPurpose)
+	}
+	if gotDefault.ItemID != 9 || gotDefault.SourceID != 1 || gotDefault.Path != "/movies/b.mkv" || gotDefault.Gen != 3 {
+		t.Fatalf("default purpose spec = %+v", gotDefault)
+	}
+
 	// Path is cleaned with CleanPath.
 	cleaned, _, err := b.SignAgent(AgentStreamSpec{Purpose: "agent-stream", ItemID: 1, Path: "movies//./a.mkv"}, time.Minute)
 	if err != nil {
@@ -300,7 +316,7 @@ func TestServeRangeHelperReuse(t *testing.T) {
 	req := httptest.NewRequest("GET", "/", nil)
 	req.Header.Set("Range", "bytes=2-5")
 	rec := httptest.NewRecorder()
-	serveRange(rec, req, "clip.mp4", 10, http.StatusInternalServerError, openLocal)
+	ServeRange(rec, req, "clip.mp4", 10, http.StatusInternalServerError, openLocal)
 	if rec.Code != http.StatusPartialContent || rec.Body.String() != "cdef" {
 		t.Fatalf("local serveRange = %d %q", rec.Code, rec.Body.String())
 	}
@@ -316,7 +332,7 @@ func TestServeRangeHelperReuse(t *testing.T) {
 
 	// HEAD with local file must not open the file.
 	headRec := httptest.NewRecorder()
-	serveRange(headRec, httptest.NewRequest("HEAD", "/", nil), "clip.mp4", 10, http.StatusInternalServerError,
+	ServeRange(headRec, httptest.NewRequest("HEAD", "/", nil), "clip.mp4", 10, http.StatusInternalServerError,
 		func(context.Context, int64, int64) (io.ReadCloser, error) {
 			t.Fatal("openRange called for HEAD")
 			return nil, nil
@@ -332,7 +348,7 @@ func TestServeRangeHelperReuse(t *testing.T) {
 		return rc, err
 	}
 	fullRec := httptest.NewRecorder()
-	serveRange(fullRec, httptest.NewRequest("GET", "/", nil), "a.bin", 10, http.StatusBadGateway, openFake)
+	ServeRange(fullRec, httptest.NewRequest("GET", "/", nil), "a.bin", 10, http.StatusBadGateway, openFake)
 	if fullRec.Code != http.StatusOK || fullRec.Body.String() != "0123456789" {
 		t.Fatalf("fake serveRange = %d %q", fullRec.Code, fullRec.Body.String())
 	}
@@ -346,7 +362,7 @@ func TestServeRangeHelperReuse(t *testing.T) {
 
 	// Open error uses the caller-supplied status.
 	errRec := httptest.NewRecorder()
-	serveRange(errRec, httptest.NewRequest("GET", "/", nil), "a.bin", 10, http.StatusBadGateway,
+	ServeRange(errRec, httptest.NewRequest("GET", "/", nil), "a.bin", 10, http.StatusBadGateway,
 		func(context.Context, int64, int64) (io.ReadCloser, error) { return nil, errors.New("boom") })
 	if errRec.Code != http.StatusBadGateway {
 		t.Fatalf("open error status = %d", errRec.Code)
@@ -354,14 +370,14 @@ func TestServeRangeHelperReuse(t *testing.T) {
 
 	// Method check is shared.
 	postRec := httptest.NewRecorder()
-	serveRange(postRec, httptest.NewRequest("POST", "/", nil), "a.bin", 10, http.StatusBadGateway, openFake)
+	ServeRange(postRec, httptest.NewRequest("POST", "/", nil), "a.bin", 10, http.StatusBadGateway, openFake)
 	if postRec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST status = %d", postRec.Code)
 	}
 
 	// Unknown extension falls back to application/octet-stream.
 	fallbackRec := httptest.NewRecorder()
-	serveRange(fallbackRec, httptest.NewRequest("GET", "/", nil), "noext", 10, http.StatusBadGateway, openFake)
+	ServeRange(fallbackRec, httptest.NewRequest("GET", "/", nil), "noext", 10, http.StatusBadGateway, openFake)
 	if got := fallbackRec.Header().Get("Content-Type"); got != "application/octet-stream" {
 		t.Fatalf("fallback Content-Type = %q", got)
 	}

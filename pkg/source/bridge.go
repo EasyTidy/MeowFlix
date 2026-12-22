@@ -177,17 +177,19 @@ func (b *Bridge) Serve(w http.ResponseWriter, r *http.Request, token string, res
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	serveRange(w, r, p, entry.Size, http.StatusBadGateway, func(ctx context.Context, offset, length int64) (io.ReadCloser, error) {
+	ServeRange(w, r, p, entry.Size, http.StatusBadGateway, func(ctx context.Context, offset, length int64) (io.ReadCloser, error) {
 		rc, _, err := src.OpenRange(ctx, p, offset, length)
 		return rc, err
 	})
 }
 
-// serveRange writes a GET/HEAD response for content of the given size using a
-// single HTTP Range (when present). name is used to pick Content-Type.
-// openRange is invoked only for GET bodies; failures are reported with
-// openErrStatus. It is shared by Serve and daemon agent streaming.
-func serveRange(w http.ResponseWriter, r *http.Request, name string, size int64, openErrStatus int, openRange func(ctx context.Context, offset, length int64) (io.ReadCloser, error)) {
+// ServeRange writes a GET/HEAD response for content of the given size,
+// honoring a single HTTP Range when present. name is used to pick Content-Type
+// from its extension. openRange is invoked only for GET bodies (never HEAD);
+// open failures are reported with openErrStatus. It is exported so daemon
+// agent streams (local files via os.Open+Seek or remote sources via
+// Source.OpenRange) can reuse the same Range/HEAD/header handling as Serve.
+func ServeRange(w http.ResponseWriter, r *http.Request, name string, size int64, openErrStatus int, openRange func(ctx context.Context, offset, length int64) (io.ReadCloser, error)) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
