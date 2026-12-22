@@ -1,8 +1,38 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-22 · Claude Code（成人内容刮削终审修复收尾）
-- 当前分支：`feat/adult-scraping`（worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/adult-scraping`，基于 `feat/private-library` 的 `43f96f6`）。Task 1–7 已提交（`d67aaa2..77c0862`）+ 文档收尾。
-- 这一棒想达成：按 `docs/superpowers/plans/2026-12-21-adult-scraping.md` 完成规格 §11 第 7、8 条对应的成人内容刮削（配置与来源/条目标记、番号解析与成人 NFO、三 provider、引擎接入与手动触发、AI 可见性开关、设置页区块）。MCP 串流链接、外部观影记录、影院模式（规格 §6–§8）仍未实现，见其余计划。
+- 最后更新：2026-12-22 · Claude Code（MCP 播放串流链接验收收尾）
+- 当前分支：`feat/mcp-stream-links`（worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/mcp-stream-links`，基于 `feat/adult-scraping` 的 `3da6f61`；本地 `main` 已合并为 `1759831`）。Task 1–6 已提交（`3da6f61..4ceea6c`，12 个提交）+ Task 7 文档收尾。
+- 这一棒想达成：按 `docs/superpowers/plans/2026-12-21-mcp-stream-links.md` 实现规格 §6（§11 第 9–13 条）MCP 播放串流链接（配置开关、v2 agent token、daemon 签发/吊销/Range 服务、`/api/agent/stream*` 与 `play_item target=device`、MCP `list_play_targets`/CLI `--target device`、设置页串流区块）。外部观影记录、影院模式（规格 §7–§8）仍未实现，见其余计划。
+
+## 2026-12-22 MCP 播放串流链接（分支 `feat/mcp-stream-links`，提交 `3da6f61..4ceea6c` + 文档收尾）
+
+- 计划：`docs/superpowers/plans/2026-12-21-mcp-stream-links.md`；规格：`docs/superpowers/specs/2026-12-21-private-library-adult-mcp-stream-design.md`（§6、§11 第 9–13/16 条）。验收完整记录见 `.superpowers/sdd/2026-12-21-mcp-stream-links/task-7-report.md`（本机未跟踪）。
+- 已完成（Task 1–6，提交 `3da6f61..4ceea6c`）：
+  - 配置：`agent.stream.{enabled=false, public_base_url="", ttl_minutes=15 (1..120), bind_client_ip=false}`、`agent.lan.allow_stream=false`；`config.Validate` 校验 TTL 与 http(s) `public_base_url`；`Daemon.AgentStreamEnabled/AgentStreamConfig` 读实时配置。
+  - Bridge v2：`pkg/source/bridge.go` `SignAgent/VerifyAgent`（payload 含 `purpose:"agent-stream"`、source_id、path、item_id、generation、可选 ip、subtitle、exp；与 v1 token 互相拒绝）；`ServeRange` 导出复用。
+  - daemon：`IssueAgentStream`/`IssueAgentStreamLink`（私密与隐藏成人统一 `ErrNotFound`；本地文件与远程来源、sidecar 字幕、TTL、`bind_client_ip`、每进程随机 `streamGen`）、`ServeAgentStream`（GET/HEAD + 单 Range；非法/过期/吊销/IP 不符/路径越权统一 403 `forbidden`；错误不回显路径/来源；日志仅 item_id/status/bytes）、`RevokeAgentStreams`（generation 递增即全部失效）；基址 `ResolveStreamBase`/UI `agentStreamBase`（`public_base_url` → configured；LAN 请求 Host → lan；回环绑定地址 → local_only，支持 `[::1]`）。
+  - HTTP/MCP：`POST /api/agent/stream`、`GET /api/agent/stream/{token}`（免 session，仅签名 token；LAN 上 GET/HEAD 免 LAN bearer）、`GET /api/agent/targets`、`POST /api/agent/play` `target=device`（不启动服务端播放、不动 `now_playing`、不要求 `agent.playback.enabled`；`source=emby` → 400 `bad_request`）；`POST /api/agent/stream-revoke` 仅本机路由（LAN 404）；LAN `allow_stream` 与 `allow_playback` 独立，`allow_stream=false` → 403 `stream_disabled`。
+  - MCP/CLI：新增只读工具 `list_play_targets`（共 10 个工具）；`play_item` 增加 `target` enum `server|device`；`cmd/meowflix lib play --target device` 输出 StreamLink JSON，非法 target 退出码 1。
+  - 设置页（Flutter）：AI 接入页「播放串流链接」分组（enabled、TTL 校验 1–120、public_base_url 校验、bind_client_ip、`local_only` 提示、吊销全部串流链接确认/本地化失败提示）；LAN 区块 `allow_stream` 开关；保存前补齐 `agent.stream` 4 字段并保留 `agent.lan` 既有字段。
+- 验证（2026-12-22 Task 7 实测）：
+  - `go build ./...` 通过；`go test -count=1 ./...` 31 个有测试的包全部 `ok`、0 FAIL（含 `internal/config`、`internal/daemon`、`internal/ui`、`internal/mcp`、`internal/agentclient`、`cmd/meowflix`、`pkg/source`）。
+  - `cd app && flutter test --no-pub`：330 项全部通过（含 `test/agent_stream_settings_test.dart` 10 项）；`flutter analyze --no-pub`：No issues found。
+  - §11 第 9–13 条逐条核对通过：Range 206/HEAD/全量 GET、过期 403、重新签发新 token、`list_play_targets` 随开关；可达基址三分支（configured/lan/local_only，含 `[::1]`）；LAN 双开关 5 个子用例（`allow_stream=false` → `stream_disabled`、`allow_playback`/`allow_stream` 独立）；`target=device` 不改 `now_playing`、不阻塞、`source=emby` → `bad_request`；吊销后旧链接立即 403。测试证据见 `task-7-report.md` §2。
+  - 结构检查：默认 `agent.stream.enabled=false`、`agent.lan.allow_stream=false`；`/api/agent/stream/` 免 session 前缀仅 `cleanPath` 后带尾斜杠的 GET/HEAD 签名拉流（签发与吊销仍需会话，吊销仅本机）；响应体/错误/日志不含路径、来源凭据、token；`play_item target=device` 不触达服务端播放。
+  - 隔离本机实例 CLI 冒烟（临时目录、独立端口 `127.0.0.1:18196`、`agent.playback.enabled=false`、`agent.stream.enabled=true`，36 字节测试 mp4，`scrape --no-match` 索引 id=1）：`meowflix lib play --source local --id 1 --target device` exit 0 返回 `target=device`、`reachable_from=local_only`、`direct_play=true`、`subtitles=[]` 的 StreamLink；随后 `now-playing` 为 `{"playing":false}`；`--target server` 返回 `playback_disabled`（exit 3，证明串流开关独立于播放开关）；`--source emby --target device` 返回 `bad_request`（exit 1）；curl Range `bytes=4-7` → 206 `Content-Range: bytes 4-7/36` body `EFGH`，HEAD → 200 `Content-Length: 36`，全量 GET 36 字节，篡改 token 403；daemon 日志仅 `item_id/status/bytes`。冒烟进程按精确 PID 停止并清理临时目录。
+- 未实测 / 未覆盖（如实记录）：
+  - 真实设备播放器（mpv/VLC/手机/电视）拉流播放、字幕轨与 seek 未实测（仅 curl Range/HEAD/GET + 单测）。
+  - LAN 真实跨设备未实测：另一主机经 LAN 监听器签发（`reachable_from=lan`、Host 基址）、LAN bearer token、`allow_stream`/`allow_playback` 独立、`bind_client_ip` 真实来源 IP、TLS 场景仅 httptest/单测。
+  - IPv6 UI 监听实机（`[::1]` 启动 daemon + 真实客户端拉流）未实测，仅单测 `TestStreamBaseUsesBoundLoopbackHost`。
+  - mDNS / 服务发现未实现（不在本计划范围）。
+  - 设置页真实 Windows 窗口人工交互/截图未做（仅 widget 测试 + `flutter analyze`）。
+  - 真实远程来源（WebDAV/OpenList 等）拉流与 Range 未实测（假 source 单测覆盖）；15 分钟真实 TTL 到期未等待（短 TTL 单测覆盖）。
+- 已知限制 / 观察：
+  - `GET /api/agent/targets` 在 LAN 上返回有效权限（全局开关 AND `allow_*`）；`hints` 为英文固定文案，未配置 `public_base_url` 时多一条提示（条数不固定）。
+  - CLI `--source emby --target device` 由服务端返回 400 `bad_request`（不在客户端提前拒绝）；`--target` 校验位于 `gateLocalCLI` 之后。
+  - stream token 为 `<base64url(JSON payload)>.<HMAC>`，payload 含 `p` 路径字段（与既有 v1 bridge 编码及规格 §6 payload 定义一致）；响应体/错误/日志无明文路径，但拿到链接者可 base64url 解码看到路径；若后续要求不可读路径需改为服务端查表/不透明 ID。
+  - Task 1–6 评审遗留 deferred minor 见 `.superpowers/sdd/2026-12-21-mcp-stream-links/progress.md`（`public_base_url_set` 未去尾斜杠、基址解析 ui/daemon 各一份、非规范路径/LAN targets 401 测试缺口、CLI 测试细节、`didUpdateWidget` 外部值不重校验基线）。
+  - 分支尚未合并到 `main`；`feat/mcp-stream-links` 基于 `feat/adult-scraping` 的 `3da6f61`（本地 `main` 已合并 `feat/adult-scraping` 为 `1759831`），合并/PR 时注意顺序。
 
 ## 2026-12-22 成人内容刮削（分支 `feat/adult-scraping`，提交 `d67aaa2..77c0862` + 文档收尾）
 
