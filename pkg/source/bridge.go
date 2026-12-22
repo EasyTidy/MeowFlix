@@ -196,6 +196,7 @@ func ServeRange(w http.ResponseWriter, r *http.Request, name string, size int64,
 	}
 	offset, length := int64(0), int64(0)
 	status := http.StatusOK
+	contentRange := ""
 	if rng := r.Header.Get("Range"); rng != "" {
 		start, end, ok := parseRange(rng, size)
 		if !ok {
@@ -206,9 +207,25 @@ func ServeRange(w http.ResponseWriter, r *http.Request, name string, size int64,
 		offset = start
 		length = end - start + 1
 		status = http.StatusPartialContent
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
+		contentRange = fmt.Sprintf("bytes %d-%d/%d", start, end, size)
 	} else {
 		length = size
+	}
+	// Open before writing any headers, so an open failure cannot leave a
+	// stale Content-Length behind. The error body is generic on purpose:
+	// openRange errors can carry host paths, source URLs or cloud credentials.
+	var rc io.ReadCloser
+	if r.Method != http.MethodHead {
+		var err error
+		rc, err = openRange(r.Context(), offset, length)
+		if err != nil {
+			http.Error(w, "stream unavailable", openErrStatus)
+			return
+		}
+		defer rc.Close()
+	}
+	if contentRange != "" {
+		w.Header().Set("Content-Range", contentRange)
 	}
 	ct := mime.TypeByExtension(path.Ext(name))
 	if ct == "" {
@@ -221,12 +238,6 @@ func ServeRange(w http.ResponseWriter, r *http.Request, name string, size int64,
 		w.WriteHeader(status)
 		return
 	}
-	rc, err := openRange(r.Context(), offset, length)
-	if err != nil {
-		http.Error(w, err.Error(), openErrStatus)
-		return
-	}
-	defer rc.Close()
 	w.WriteHeader(status)
 	_, _ = io.CopyN(w, rc, length)
 }

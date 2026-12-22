@@ -34,6 +34,15 @@ import (
 
 const agentStreamURLPath = "/api/agent/stream/"
 
+// errStreamOpenFailed is the only error handed back from stream open closures
+// to source.ServeRange. Raw os/source errors can contain host paths, source
+// addresses or cloud URLs and must never reach a response body.
+var errStreamOpenFailed = errors.New("stream open failed")
+
+// openAgentLocalStreamRange is a test seam around openLocalStreamRange; tests
+// override it to simulate an open failure after Stat succeeded.
+var openAgentLocalStreamRange = openLocalStreamRange
+
 // newAgentStreamGen returns a non-zero random generation value. A random
 // value (rather than a counter) guarantees two processes started at any time
 // do not share a generation, so links from a previous run never validate.
@@ -232,6 +241,9 @@ func (d *Daemon) IssueAgentStream(itemID int64, base string, ip string, ttlOverr
 	bindIP := ""
 	if cfg.BindClientIP {
 		bindIP = normalizeStreamIP(ip)
+		if bindIP == "" {
+			return nil, agent.ErrStreamClientIPRequired
+		}
 	}
 	gen := d.currentStreamGen()
 	spec := source.AgentStreamSpec{
@@ -254,7 +266,10 @@ func (d *Daemon) IssueAgentStream(itemID int64, base string, ip string, ttlOverr
 		subSpec.Subtitle = true
 		remaining := time.Until(exp)
 		if remaining <= 0 {
-			continue
+			// The video link is already at (or past) its expiry boundary; still
+			// sign the subtitle with the smallest positive ttl instead of
+			// dropping it, so the subtitle list never depends on clock ticks.
+			remaining = time.Nanosecond
 		}
 		subTok, _, err := daemonSourceBridge.SignAgent(subSpec, remaining)
 		if err != nil {
@@ -398,10 +413,14 @@ func scanSourceSubtitles(ctx context.Context, src source.Source, videoPath strin
 		if subPath == "" {
 			subPath = path.Join(dir, name)
 		}
+		cleanSubPath, err := source.CleanPath(subPath)
+		if err != nil {
+			continue
+		}
 		lang, forced := subtitleTagLanguage(tagPart)
 		ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
 		out = append(out, streamSubtitleFile{
-			path:     subPath,
+			path:     cleanSubPath,
 			language: lang,
 			label:    streamSubtitleLabel(lang, tagPart, name, forced),
 			format:   ext,
@@ -441,8 +460,9 @@ func (d *Daemon) ServeAgentStream(w http.ResponseWriter, r *http.Request, token 
 		reject("rejected expired", spec.ItemID)
 		return
 	}
-	cfg := d.AgentStreamConfig()
-	if cfg.BindClientIP && spec.IP != "" {
+	// A token that carries an IP stays bound to it even if bind_client_ip is
+	// later switched off: turning the setting off must not widen live links.
+	if spec.IP != "" {
 		if normalizeStreamIP(spec.IP) != normalizeStreamIP(streamClientIP(r)) {
 			reject("rejected client ip", spec.ItemID)
 			return
@@ -478,7 +498,11 @@ func (d *Daemon) ServeAgentStream(w http.ResponseWriter, r *http.Request, token 
 			return
 		}
 		source.ServeRange(sw, r, filepath.Base(filePath), fi.Size(), http.StatusNotFound, func(_ context.Context, offset, length int64) (io.ReadCloser, error) {
-			return openLocalStreamRange(filePath, offset, length)
+			rc, err := openAgentLocalStreamRange(filePath, offset, length)
+			if err != nil {
+				return nil, errStreamOpenFailed
+			}
+			return rc, nil
 		})
 		d.logAgentStream("stream served", spec.ItemID, sw.statusCode(), sw.bytes, spec.Subtitle)
 		return
@@ -505,7 +529,10 @@ func (d *Daemon) ServeAgentStream(w http.ResponseWriter, r *http.Request, token 
 	}
 	source.ServeRange(sw, r, streamPath, entry.Size, http.StatusBadGateway, func(ctx context.Context, offset, length int64) (io.ReadCloser, error) {
 		rc, _, err := src.OpenRange(ctx, streamPath, offset, length)
-		return rc, err
+		if err != nil {
+			return nil, errStreamOpenFailed
+		}
+		return rc, nil
 	})
 	d.logAgentStream("stream served", spec.ItemID, sw.statusCode(), sw.bytes, spec.Subtitle)
 }
@@ -566,14 +593,16 @@ func matchSourceStreamPath(it *scrape.Item, specPath string, subtitle bool) (str
 	return "", false
 }
 
+// openLocalStreamRange opens a local file at offset/length. Errors are
+// intentionally generic: os.PathError carries the absolute host path.
 func openLocalStreamRange(filePath string, offset, length int64) (io.ReadCloser, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
-		return nil, err
+		return nil, errStreamOpenFailed
 	}
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		_ = f.Close()
-		return nil, err
+		return nil, errStreamOpenFailed
 	}
 	return streamRangeReader{Reader: io.LimitReader(f, length), Closer: f}, nil
 }
@@ -584,8 +613,7 @@ type streamRangeReader struct {
 }
 
 // streamResponseWriter counts bytes written and remembers the status code for
-// the access log. It forwards Flush/ReadFrom when available through the
-// embedded ResponseWriter.
+// the agent stream access log.
 type streamResponseWriter struct {
 	http.ResponseWriter
 	status int

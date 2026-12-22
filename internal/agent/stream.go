@@ -16,6 +16,11 @@ var ErrNotFound = errors.New("agent: not found")
 // Callers map it to not_playable without echoing internal paths.
 var ErrStreamNotPlayable = errors.New("agent: item is not playable")
 
+// ErrStreamClientIPRequired is returned when agent.stream.bind_client_ip is
+// enabled but the caller did not supply a usable client IP to bind the link
+// to. Issuing an unbound token in that case would fail open, so it is refused.
+var ErrStreamClientIPRequired = errors.New("agent: client IP is required to bind stream links")
+
 // StreamSubtitle is one sidecar subtitle offered with a direct-play link.
 // URL is a signed short-lived stream URL; Label and Language never contain a
 // host file path.

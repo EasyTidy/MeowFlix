@@ -360,12 +360,25 @@ func TestServeRangeHelperReuse(t *testing.T) {
 		t.Fatalf("Content-Type = %q, want %q", got, wantBinary)
 	}
 
-	// Open error uses the caller-supplied status.
+	// Open error uses the caller-supplied status and a generic body: raw
+	// open errors can carry host paths, source URLs or credentials. No stale
+	// Content-Length from the would-be body may remain either.
 	errRec := httptest.NewRecorder()
 	ServeRange(errRec, httptest.NewRequest("GET", "/", nil), "a.bin", 10, http.StatusBadGateway,
-		func(context.Context, int64, int64) (io.ReadCloser, error) { return nil, errors.New("boom") })
+		func(context.Context, int64, int64) (io.ReadCloser, error) {
+			return nil, errors.New("open C:\\secret\\a.bin http://user:pass@host/raw?token=x: boom")
+		})
 	if errRec.Code != http.StatusBadGateway {
 		t.Fatalf("open error status = %d", errRec.Code)
+	}
+	body := errRec.Body.String()
+	for _, banned := range []string{"secret", "a.bin", "http://", "user:pass", "token=x", "boom"} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("open error body leaks %q: %q", banned, body)
+		}
+	}
+	if got := errRec.Header().Get("Content-Length"); got != "" {
+		t.Fatalf("open error kept Content-Length %q, want none", got)
 	}
 
 	// Method check is shared.

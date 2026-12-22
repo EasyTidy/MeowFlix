@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -488,6 +489,16 @@ func TestStreamSubtitles(t *testing.T) {
 	if !strings.Contains(string(raw), `"subtitles":[]`) {
 		t.Fatalf("no-subtitle JSON = %s, want subtitles:[]", raw)
 	}
+
+	// Even a tiny TTL (where the video expiry boundary has already been
+	// reached within the same call) must not silently drop subtitle links.
+	tiny, err := d.IssueAgentStream(ids["m:video"], base, "", time.Nanosecond)
+	if err != nil {
+		t.Fatalf("IssueAgentStream tiny ttl: %v", err)
+	}
+	if len(tiny.Subtitles) != 1 {
+		t.Fatalf("tiny ttl subtitles = %+v, want 1", tiny.Subtitles)
+	}
 }
 
 func TestStreamPathSafety(t *testing.T) {
@@ -505,15 +516,17 @@ func TestStreamPathSafety(t *testing.T) {
 	})
 	base := "http://127.0.0.1:18096"
 
-	// Traversal and missing files never produce a link.
-	if _, err := d.IssueAgentStream(ids["m:escape"], base, ""); err == nil {
-		t.Fatal("traversal item path was signed")
+	// Traversal, missing files and series directories never produce a link.
+	if _, err := d.IssueAgentStream(ids["m:escape"], base, ""); !errors.Is(err, agent.ErrStreamNotPlayable) {
+		t.Fatalf("traversal item err = %v, want ErrStreamNotPlayable", err)
+	} else if strings.Contains(err.Error(), dir) || strings.Contains(err.Error(), root) {
+		t.Fatalf("traversal error leaks path: %v", err)
 	}
-	if _, err := d.IssueAgentStream(ids["m:missing"], base, ""); err == nil {
-		t.Fatal("missing file was signed")
+	if _, err := d.IssueAgentStream(ids["m:missing"], base, ""); !errors.Is(err, agent.ErrStreamNotPlayable) {
+		t.Fatalf("missing file err = %v, want ErrStreamNotPlayable", err)
 	}
-	if _, err := d.IssueAgentStream(ids["s:show"], base, ""); err == nil {
-		t.Fatal("series directory was signed")
+	if _, err := d.IssueAgentStream(ids["s:show"], base, ""); !errors.Is(err, agent.ErrStreamNotPlayable) {
+		t.Fatalf("series dir err = %v, want ErrStreamNotPlayable", err)
 	}
 
 	// Malformed / empty / foreign (v1) tokens are rejected with 403.
@@ -619,10 +632,30 @@ func TestStreamClientIPBinding(t *testing.T) {
 	if rec := serveStream(t, d, http.MethodGet, subTok, "192.168.31.50:4444", ""); rec.Code != http.StatusOK || rec.Body.String() != srtContent {
 		t.Fatalf("matching IP subtitle = %d %q", rec.Code, rec.Body.String())
 	}
-	// Binding off at issue time leaves the token unbound.
+
+	// BindClientIP=true without a usable client IP must fail closed at issue.
+	for _, emptyIP := range []string{"", "   "} {
+		if _, err := d.IssueAgentStream(ids["m:one"], base, emptyIP); !errors.Is(err, agent.ErrStreamClientIPRequired) {
+			t.Fatalf("IssueAgentStream with bind_client_ip and ip %q err = %v, want ErrStreamClientIPRequired", emptyIP, err)
+		}
+	}
+
+	// Turning bind_client_ip off later must not widen a token that already
+	// carries an IP: it stays bound to the original client.
 	cfg2 := cfg.Clone()
 	cfg2.Agent.Stream.BindClientIP = false
 	d.cfgAtomic.Store(cfg2)
+	if rec := serveStream(t, d, http.MethodGet, tok, "10.0.0.7:9999", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("bound token after disabling bind_client_ip from another IP = %d, want 403", rec.Code)
+	}
+	if rec := serveStream(t, d, http.MethodGet, tok, "192.168.31.50:4444", ""); rec.Code != http.StatusOK {
+		t.Fatalf("bound token after disabling bind_client_ip from bound IP = %d, want 200", rec.Code)
+	}
+	if rec := serveStream(t, d, http.MethodGet, subTok, "10.0.0.7:9999", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("bound subtitle after disabling bind_client_ip from another IP = %d, want 403", rec.Code)
+	}
+
+	// Binding off at issue time leaves the new token unbound.
 	link2, err := d.IssueAgentStream(ids["m:one"], base, "192.168.31.50")
 	if err != nil {
 		t.Fatal(err)
@@ -687,6 +720,9 @@ func TestStreamRemoteSource(t *testing.T) {
 		t.Fatalf("remote subtitles = %+v, want 1", link.Subtitles)
 	}
 	subTok := streamTokenFromURL(t, link.Subtitles[0].URL, base)
+	if got := decodeAgentToken(t, subTok).Path; got != "/movies/film.en.srt" {
+		t.Fatalf("remote subtitle token path = %q, want normalized /movies/film.en.srt", got)
+	}
 	rec = serveStream(t, d, http.MethodGet, subTok, "127.0.0.1:5555", "")
 	if rec.Code != http.StatusOK || rec.Body.String() != "remote subtitle" {
 		t.Fatalf("remote subtitle = %d %q", rec.Code, rec.Body.String())
@@ -708,4 +744,47 @@ func forgeAgentStreamToken(t *testing.T, spec source.AgentStreamSpec) string {
 		t.Fatal(err)
 	}
 	return tok
+}
+
+func TestStreamOpenFailureRedaction(t *testing.T) {
+	dir := t.TempDir()
+	video := writeStreamFile(t, dir, "movie.mkv", []byte("0123456789ABCDEF"))
+	cfg := streamTestConfig()
+	base := "http://127.0.0.1:18096"
+	d, _, ids := newStreamTestDaemon(t, cfg, []*scrape.Item{
+		{Key: "m:one", Kind: scrape.KindMovie, Title: "One", Paths: []string{video}},
+	})
+	link, err := d.IssueAgentStream(ids["m:one"], base, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := streamTokenFromURL(t, link.StreamURL, base)
+
+	// Simulate the file becoming unopenable after Stat succeeded: the open
+	// closure returns an error containing both the host path and a URL.
+	secret := "http://user:pass@cloud.example/raw?token=secret " + video
+	old := openAgentLocalStreamRange
+	openAgentLocalStreamRange = func(string, int64, int64) (io.ReadCloser, error) {
+		return nil, errors.New("open " + secret + ": access denied")
+	}
+	t.Cleanup(func() { openAgentLocalStreamRange = old })
+
+	rec := serveStream(t, d, http.MethodGet, tok, "127.0.0.1:5555", "")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("open failure status = %d, want 404", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, banned := range []string{dir, video, "movie.mkv", "cloud.example", "token=secret", "user:pass", "access denied"} {
+		if strings.Contains(body, banned) {
+			t.Fatalf("open failure body leaks %q: %q", banned, body)
+		}
+	}
+	if got := rec.Header().Get("Content-Length"); got != "" && got != strconv.Itoa(len(body)) {
+		t.Fatalf("open failure left stale Content-Length %q for body %q", got, body)
+	}
+
+	// The helper itself returns a generic error without the path.
+	if _, err := openLocalStreamRange(filepath.Join(dir, "missing.mkv"), 0, 4); err == nil || strings.Contains(err.Error(), dir) {
+		t.Fatalf("openLocalStreamRange error = %v, want generic error without path", err)
+	}
 }
