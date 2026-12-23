@@ -261,6 +261,16 @@ type NowPlaying struct {
 	QueueIndex int          `json:"queue_index"`
 	QueueLen   int          `json:"queue_len"`
 	Skip       *skip.Status `json:"skip,omitempty"`
+	// Cinema-mode pre-roll state. Phase is "preroll" while a clip is playing;
+	// the remaining fields describe the clip and the upcoming main feature.
+	Phase          string `json:"phase,omitempty"`
+	ClipTitle      string `json:"clip_title,omitempty"`
+	ClipKind       string `json:"clip_kind,omitempty"`
+	ClipIndex      int    `json:"clip_index,omitempty"`
+	ClipTotal      int    `json:"clip_total,omitempty"`
+	UpcomingItemID string `json:"upcoming_item_id,omitempty"`
+	UpcomingTitle  string `json:"upcoming_title,omitempty"`
+	UpcomingKind   string `json:"upcoming_kind,omitempty"`
 }
 
 // Skip performs a manual skip on the cast session currently playing.

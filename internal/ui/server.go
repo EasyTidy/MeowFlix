@@ -234,6 +234,8 @@ type Backend interface {
 	// queue is exhausted and the session ended.
 	AdvancePlaybackSession(id string, delta int, position, duration float64) (*PlaybackSession, error)
 	SkipPlaybackSession(id, kind string) (PlaybackSkipAction, error)
+	// SkipPreRoll jumps from cinema-mode pre-roll clips straight to the feature.
+	SkipPreRoll(id string) (*PlaybackSession, error)
 	// Subtitle preferences (schema v18).
 	LocalSubtitlePref(itemID int64) (*scrape.SubtitlePref, error)
 	SaveLocalSubtitlePref(pref scrape.SubtitlePref) error

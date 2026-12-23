@@ -45,6 +45,14 @@ type builtinSession struct {
 	seriesKey    string
 	externalSubs []ui.ExternalSubtitle
 
+	// Cinema-mode pre-roll state. During "preroll", target stays the upcoming
+	// main feature while title/paths/chapters/externalSubs describe the clip;
+	// mainPrep holds the main feature's prepared data until enterMain.
+	phase      string
+	preroll    []scrape.CinemaClip
+	prerollIdx int
+	mainPrep   *localItemPrep
+
 	mu        sync.Mutex
 	saveMu    sync.Mutex
 	position  float64
@@ -182,6 +190,25 @@ func (d *Daemon) builtinSessionDTO(sess *builtinSession) *ui.PlaybackSession {
 		Chapters:          append([]ui.PlaybackChapter(nil), sess.chapters...),
 		SeriesKey:         sess.seriesKey,
 		ExternalSubtitles: append([]ui.ExternalSubtitle(nil), sess.externalSubs...),
+		Phase:             sess.phase,
+	}
+	if sess.phase == "preroll" && len(sess.preroll) > 0 {
+		idx := sess.prerollIdx
+		if idx < 0 {
+			idx = 0
+		}
+		if idx >= len(sess.preroll) {
+			idx = len(sess.preroll) - 1
+		}
+		clip := sess.preroll[idx]
+		dto.PreRoll = &ui.PlaybackPreRoll{
+			Index: idx + 1, Total: len(sess.preroll),
+			Title: sess.title, Kind: clip.ClipKind,
+			Upcoming: &ui.PlaybackClip{
+				Source: "local", ID: fmt.Sprint(sess.target.ID),
+				Title: sess.target.Title, Kind: string(sess.target.Kind),
+			},
+		}
 	}
 	if sess.tracker != nil && sess.tracker.Markers().HasAny() {
 		st := sess.tracker.Markers().Status(sess.tracker.Active(sess.position))
@@ -212,6 +239,23 @@ func (d *Daemon) builtinNowPlaying() *playback.NowPlaying {
 		Paused:     sess.paused,
 		QueueIndex: sess.index,
 		QueueLen:   len(sess.ids),
+	}
+	if sess.phase == "preroll" && len(sess.preroll) > 0 {
+		idx := sess.prerollIdx
+		if idx < 0 {
+			idx = 0
+		}
+		if idx >= len(sess.preroll) {
+			idx = len(sess.preroll) - 1
+		}
+		np.Phase = "preroll"
+		np.ClipTitle = sess.title
+		np.ClipKind = sess.preroll[idx].ClipKind
+		np.ClipIndex = idx + 1
+		np.ClipTotal = len(sess.preroll)
+		np.UpcomingItemID = fmt.Sprint(sess.target.ID)
+		np.UpcomingTitle = sess.target.Title
+		np.UpcomingKind = string(sess.target.Kind)
 	}
 	if sess.tracker != nil && sess.tracker.Markers().HasAny() {
 		st := sess.tracker.Markers().Status(sess.tracker.Active(sess.position))
@@ -263,18 +307,41 @@ func (d *Daemon) CreatePlaybackSession(req ui.PlaybackSessionRequest) (*ui.Playb
 	// A new playback replaces whatever was active, external player included.
 	d.LocalStop()
 
-	sess := &builtinSession{
-		id: newBuiltinSessionID(), st: st, ids: ids, index: start, opts: opts, vis: vis,
-		target: prep.target, title: prep.title, paths: prep.paths, tracker: prep.tracker,
-		chapters: d.chaptersForPath(prep.paths[0]), audio: prep.audio,
-		seriesKey: prep.target.SeriesKey, externalSubs: d.externalSubtitlesFor(prep.paths[0]),
-		syncState: &progressSyncState{resetPending: opts.FromStart},
-		position:  prep.start,
+	var sess *builtinSession
+	cfg := d.config()
+	if d.prerollEligible(st, prep.target, opts, ids, start) {
+		clips := d.buildPreRoll(st, prep.target, cfg)
+		if len(clips) > 0 {
+			if idx, clipTitle, clipPath, ok := d.pickInitialClip(clips); ok {
+				clip := clips[idx]
+				sess = &builtinSession{
+					id: newBuiltinSessionID(), st: st, ids: ids, index: start, opts: opts, vis: vis,
+					target: prep.target, title: clipTitle, paths: []string{clipPath},
+					chapters: d.chaptersForPath(clipPath), audio: 0,
+					seriesKey: "", externalSubs: d.externalSubtitlesFor(clipPath),
+					syncState: &progressSyncState{},
+					phase:     "preroll", preroll: clips, prerollIdx: idx, mainPrep: prep,
+					position: 0, duration: float64(clip.DurationSeconds),
+				}
+				d.setScrobble(nil)
+				d.setPresence(nil)
+			}
+		}
 	}
-	sess.scrobble = d.startTraktScrobble(st, prep.target, prep.start)
-	d.setScrobble(sess.scrobble)
-	sess.presence = d.startTraktPresence(st, prep.target)
-	d.setPresence(sess.presence)
+	if sess == nil {
+		sess = &builtinSession{
+			id: newBuiltinSessionID(), st: st, ids: ids, index: start, opts: opts, vis: vis,
+			target: prep.target, title: prep.title, paths: prep.paths, tracker: prep.tracker,
+			chapters: d.chaptersForPath(prep.paths[0]), audio: prep.audio,
+			seriesKey: prep.target.SeriesKey, externalSubs: d.externalSubtitlesFor(prep.paths[0]),
+			syncState: &progressSyncState{resetPending: opts.FromStart},
+			position:  prep.start,
+		}
+		sess.scrobble = d.startTraktScrobble(st, prep.target, prep.start)
+		d.setScrobble(sess.scrobble)
+		sess.presence = d.startTraktPresence(st, prep.target)
+		d.setPresence(sess.presence)
+	}
 
 	d.builtinMu.Lock()
 	d.builtinSess = sess
@@ -320,6 +387,28 @@ func (d *Daemon) ReportPlaybackProgress(id string, req ui.PlaybackProgressReques
 	}
 	if dur < 0 {
 		dur = 0
+	}
+	sess.mu.Lock()
+	preRoll := sess.phase == "preroll" && !sess.finished
+	sess.mu.Unlock()
+	if preRoll {
+		if req.State == "ended" {
+			d.advancePreRoll(sess)
+			return ui.PlaybackProgressResult{}, nil
+		}
+		sess.mu.Lock()
+		if sess.finished {
+			sess.mu.Unlock()
+			return ui.PlaybackProgressResult{}, ui.ErrPlaybackSessionStale
+		}
+		sess.position = pos
+		if dur > 0 {
+			sess.duration = dur
+		}
+		sess.paused = req.Paused || req.State == "paused"
+		sess.mu.Unlock()
+		d.publishNowPlaying()
+		return ui.PlaybackProgressResult{}, nil
 	}
 	if req.State == "ended" {
 		d.finishBuiltinSession(sess, pos, dur)
@@ -447,12 +536,13 @@ func (d *Daemon) finishBuiltinSession(sess *builtinSession, pos, dur float64) {
 		pos, dur = sess.position, sess.duration
 	}
 	published := sess.published
+	phase := sess.phase
 	st, target, syncState := sess.st, sess.target, sess.syncState
 	scrobble, presence := sess.scrobble, sess.presence
 	sess.mu.Unlock()
 
 	saveDur := d.keepDuration(st, target, dur)
-	if hasProgress && st != nil && target != nil {
+	if hasProgress && phase != "preroll" && st != nil && target != nil {
 		if d.saveLocalProgress(st, target, pos, saveDur, syncState, true, time.Now()) {
 			published = true
 		}
@@ -567,6 +657,23 @@ func (d *Daemon) AdvancePlaybackSession(id string, delta int, pos, dur float64) 
 	}
 	if delta == 0 {
 		return nil, ui.ErrPlaybackSessionNoSibling
+	}
+	sess.mu.Lock()
+	preRoll := sess.phase == "preroll" && !sess.finished
+	finished := sess.finished
+	sess.mu.Unlock()
+	if preRoll {
+		if delta < 0 {
+			return nil, ui.ErrPlaybackSessionNoSibling
+		}
+		d.advancePreRoll(sess)
+		if finished {
+			return nil, ui.ErrPlaybackSessionStale
+		}
+		return d.builtinSessionDTO(sess), nil
+	}
+	if finished {
+		return nil, ui.ErrPlaybackSessionStale
 	}
 
 	sess.saveMu.Lock()

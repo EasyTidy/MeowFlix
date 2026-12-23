@@ -147,14 +147,16 @@ type fakeBackend struct {
 		delta    int
 		pos, dur float64
 	}
-	playAdvanceRes *PlaybackSession
-	playAdvanceErr error
-	playSkipID     string
-	playSkipKind   string
-	playSkipRes    PlaybackSkipAction
-	playSkipErr    error
-	subtitlePref   *scrape.SubtitlePref
-	seriesPref     *scrape.SeriesSubtitlePref
+	playAdvanceRes     *PlaybackSession
+	playAdvanceErr     error
+	playSkipID         string
+	playSkipKind       string
+	playSkipRes        PlaybackSkipAction
+	playSkipErr        error
+	playSkipPreRollID  string
+	playSkipPreRollErr error
+	subtitlePref       *scrape.SubtitlePref
+	seriesPref         *scrape.SeriesSubtitlePref
 }
 
 func (f *fakeBackend) Status(string) Status {
@@ -330,6 +332,13 @@ func (f *fakeBackend) AdvancePlaybackSession(id string, delta int, position, dur
 func (f *fakeBackend) SkipPlaybackSession(id, kind string) (PlaybackSkipAction, error) {
 	f.playSkipID, f.playSkipKind = id, kind
 	return f.playSkipRes, f.playSkipErr
+}
+func (f *fakeBackend) SkipPreRoll(id string) (*PlaybackSession, error) {
+	f.playSkipPreRollID = id
+	if f.playSkipPreRollErr != nil {
+		return nil, f.playSkipPreRollErr
+	}
+	return f.playSessionRes, nil
 }
 func (f *fakeBackend) LocalSubtitlePref(int64) (*scrape.SubtitlePref, error) {
 	return f.subtitlePref, nil

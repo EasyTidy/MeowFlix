@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -127,6 +128,8 @@ type Daemon struct {
 	// watchMetaLookup is the TMDB enrichment seam for external watch records;
 	// nil uses defaultWatchMetaLookup.
 	watchMetaLookup watchMetaLookupFunc
+	// cinemaRand is the optional deterministic RNG seam for cinema pre-roll.
+	cinemaRand *rand.Rand
 	// streamGen is the generation stamped into agent stream tokens. It is
 	// random per process start and bumped by RevokeAgentStreams, so tokens die
 	// on restart and on explicit revocation.

@@ -403,10 +403,36 @@ func (h *handler) agentNowPlayingSnapshot() agent.NowPlaying {
 	if np == nil {
 		return agent.NowPlaying{}
 	}
-	if source == "local" && h.agentNowPlayingPrivate(np) {
-		// v1: private items are never described to the agent. Keep only the
-		// fact that something is playing.
-		return agent.NowPlaying{Playing: true, Private: true}
+	if source == "local" {
+		if np.Phase == "preroll" {
+			id := np.UpcomingItemID
+			if id == "" {
+				id = np.ItemID
+			}
+			if h.agentLocalItemHidden(id) {
+				return agent.NowPlaying{Playing: true, Private: true}
+			}
+			title := np.ClipTitle
+			if title == "" {
+				title = np.Title
+			}
+			return agent.NowPlaying{
+				Playing: true, Source: source, Title: title,
+				Position: np.Position, Duration: np.Duration, Paused: np.Paused, Player: np.Player,
+				Phase: "preroll",
+				Clip: &agent.NowPlayingClip{
+					Title: title, Kind: np.ClipKind, Index: np.ClipIndex, Total: np.ClipTotal,
+				},
+				Upcoming: &agent.NowPlayingUpcoming{
+					Source: "local", ID: id, Title: np.UpcomingTitle, Kind: np.UpcomingKind,
+				},
+			}
+		}
+		if h.agentNowPlayingPrivate(np) {
+			// v1: private items are never described to the agent. Keep only the
+			// fact that something is playing.
+			return agent.NowPlaying{Playing: true, Private: true}
+		}
 	}
 	return agent.NowPlaying{
 		Playing: true, Source: source, ID: np.ItemID, Title: np.Title,
@@ -421,7 +447,14 @@ func (h *handler) agentNowPlayingSnapshot() agent.NowPlaying {
 // is masked too: fail closed so an unresolvable session can never leak a
 // title or id to the agent.
 func (h *handler) agentNowPlayingPrivate(np *playback.NowPlaying) bool {
-	id, err := strconv.ParseInt(np.ItemID, 10, 64)
+	return h.agentLocalItemHidden(np.ItemID)
+}
+
+// agentLocalItemHidden reports whether a local item id must be hidden from AI
+// clients (private always, adult while agent.include_adult is off). Unknown or
+// unresolvable ids fail closed.
+func (h *handler) agentLocalItemHidden(idStr string) bool {
+	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
 		return true
 	}

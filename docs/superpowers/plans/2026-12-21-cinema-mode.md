@@ -189,7 +189,7 @@ git commit -m "feat(cinema): 扫描收集预告片/花絮并同步片段库"
 
 **文件：** 修改 `internal/daemon/builtin_session.go`、`internal/daemon/daemon.go`、`internal/daemon/playback_queue_test.go` 周边、`internal/ui/playback.go`、`internal/ui/server.go`、`internal/ui/server_test.go`；新建 `internal/daemon/cinema.go`、`internal/daemon/cinema_test.go`、`internal/ui/cinema_test.go`；修改 `internal/agent/dto.go`、`internal/ui/agent.go`。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
 ```go
 // internal/daemon/cinema_test.go
@@ -217,9 +217,9 @@ func TestPreRollNowPlayingMasksPrivateUpcoming(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：运行** `go test ./internal/daemon -run 'TestPreRoll|TestSkipPreRoll' -v`，预期 FAIL。
+- [x] **步骤 2：运行** `go test ./internal/daemon -run 'TestPreRoll|TestSkipPreRoll' -v`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `ui.PlaybackSession` 增加：`Phase string \`json:"phase,omitempty"\``（`"preroll"` 仅预播阶段出现，正片省略或 `"feature"`）、`PreRoll *PlaybackPreRoll \`json:"pre_roll,omitempty"\``（`{Index, Total int; Title, Kind string; Upcoming *PlaybackClip}`）、`PlaybackPreRoll`/`PlaybackClip` 类型；`PlaybackProgressResult` 不变。
   - `builtinSession` 增加 `preroll []scrape.CinemaClip`、`prerollIdx int`、`phase string`；`CreatePlaybackSession` 在 `localPlayQueue` 前判断资格（电影、非 playlist/from_here、`!req.FromStart` 时检查是否续播：有既有进度则不插播；无进度/FromStart 插播）并调用 `d.buildPreRoll(st, item, cfg)`（读 config + `SelectPreRollClips` + 过滤：私密片段要求 `PrivateUnlocked()`、成人片段要求 `cfg.Scrape.Adult.Enabled && cfg.Playback.Cinema.IncludeAdult`，最近列表 `Store.CinemaRecent` 传入，选中后把 id 追加写回最近列表截断到 `no_repeat_recent`）。
   - 预播阶段准备：`prepareLocalItem` 目前接收 item ID；为片段构造临时 `scrape.Item` 或 refactor 准备函数接受路径——建议新增 `prepareClip(path, title)` 返回 `target`/`title`/`paths`/`start=0`/`audio=0`，不需要 skip tracker（tracker nil）、不登记 seriesKey/Trakt/scrobble/presence；会话 `ids` 仍只保留正片队列，`index` 推进逻辑复用；进入正片前清理 preroll 状态并执行原有正片初始化（tracker、Trakt scrobble/presence、进度同步）。
@@ -228,9 +228,9 @@ func TestPreRollNowPlayingMasksPrivateUpcoming(t *testing.T) {
   - `LocalNowPlaying()`：预播阶段返回 `playback.NowPlaying` 扩展 `Phase string`、`ClipTitle/Kind/Index/Total`、`Upcoming` 信息（私有字段供 UI 用）；`agent.NowPlaying` 在锁定/私密时遮蔽 upcoming（复用私密计划的 `now_playing` 遮蔽逻辑：如果 upcoming 条目 `is_private` 或未解锁 → `private:true` 占位、不含标题/id）。
   - 错误处理：预播准备失败 → 记录日志（clip id）并跳到下一个片段/正片。
 
-- [ ] **步骤 4：运行** `go test ./internal/daemon ./internal/ui ./internal/agent ./...`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./internal/daemon ./internal/ui ./internal/agent ./...`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add internal/daemon internal/ui internal/agent
