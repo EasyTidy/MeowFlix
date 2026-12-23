@@ -61,9 +61,22 @@ void goBack(BuildContext context, WidgetRef ref) {
 List<NavItem> navItems(WidgetRef ref) {
   final caps = ref.watch(sourceCapsProvider);
   return [
-    const NavItem(labelKey: 'nav.home', path: '/home', icon: Icons.home_outlined, exact: true),
-    const NavItem(labelKey: 'nav.movies', path: '/movies', icon: Icons.movie_outlined),
-    const NavItem(labelKey: 'nav.tv', path: '/tv', icon: Icons.live_tv_outlined),
+    const NavItem(
+      labelKey: 'nav.home',
+      path: '/home',
+      icon: Icons.home_outlined,
+      exact: true,
+    ),
+    const NavItem(
+      labelKey: 'nav.movies',
+      path: '/movies',
+      icon: Icons.movie_outlined,
+    ),
+    const NavItem(
+      labelKey: 'nav.tv',
+      path: '/tv',
+      icon: Icons.live_tv_outlined,
+    ),
     if (caps.collections)
       const NavItem(
         labelKey: 'nav.collections',
@@ -76,12 +89,21 @@ List<NavItem> navItems(WidgetRef ref) {
         path: '/playlists',
         icon: Icons.queue_music,
       ),
+    const NavItem(
+      labelKey: 'nav.watchlog',
+      path: '/watchlog',
+      icon: Icons.bookmark_added_outlined,
+    ),
     const NavItem(labelKey: 'nav.recent', path: '/recent', icon: Icons.history),
     // The top bar shows these two as icons on the right; the side bar has no
     // toolbar of its own, so it keeps them as entries (nav.search decides
     // whether the search entry is replaced by the rail's search field).
     const NavItem(labelKey: 'nav.search', path: '/search', icon: Icons.search),
-    const NavItem(labelKey: 'nav.settings', path: '/settings', icon: Icons.settings_outlined),
+    const NavItem(
+      labelKey: 'nav.settings',
+      path: '/settings',
+      icon: Icons.settings_outlined,
+    ),
   ];
 }
 

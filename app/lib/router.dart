@@ -10,6 +10,7 @@ import 'features/player/player_page.dart';
 import 'features/playlists/playlists_page.dart';
 import 'features/search/search_page.dart';
 import 'features/settings/settings_page.dart';
+import 'features/watchlog/watchlog_page.dart';
 import 'core/providers.dart';
 import 'core/theme/lumen.dart';
 import 'features/shell/app_shell.dart';
@@ -146,11 +147,12 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
           ),
           GoRoute(
+            path: '/watchlog',
+            pageBuilder: (_, state) => _fadePage(state, const WatchlogPage()),
+          ),
+          GoRoute(
             path: '/playlists',
-            pageBuilder: (_, state) => _fadePage(
-              state,
-              const PlaylistsPage(),
-            ),
+            pageBuilder: (_, state) => _fadePage(state, const PlaylistsPage()),
           ),
           GoRoute(
             path: '/item/:id',

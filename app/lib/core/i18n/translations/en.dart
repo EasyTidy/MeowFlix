@@ -203,7 +203,8 @@ const Map<String, String> enMessages = {
   'detail.splitVersionFailed': 'Split failed: {msg}',
   'detail.markAdult': 'Mark as adult',
   'detail.unmarkAdult': 'Unmark adult',
-  'detail.adultPrivateLocked': 'The private library is locked. Unlock it first.',
+  'detail.adultPrivateLocked':
+      'The private library is locked. Unlock it first.',
   'detail.adultToggleFailed': 'Action failed: {msg}',
   'detail.audio': 'Audio',
   'detail.chapters': 'Chapters',
@@ -292,8 +293,7 @@ const Map<String, String> enMessages = {
   'settings.privateStatusUnlocked': 'Unlocked',
   'settings.privateStatusDisabled': 'Off',
   'settings.privateHello': 'Windows Hello unlock',
-  'settings.privateHelloHint':
-      'Once enabled, the system biometric unlock can be used; the password keeps working',
+  'settings.privateHelloHint': 'Once enabled, the system biometric unlock can be used; the password keeps working',
   'settings.privateHelloNotEnabled':
       'Windows Hello is not enabled yet; turn it on above first',
   'settings.privateUnlockSection': 'Unlock',
@@ -310,22 +310,18 @@ const Map<String, String> enMessages = {
       'Hides entries and browsing only; playback already in progress continues',
   'settings.privatePasswordSection': 'Password',
   'settings.privateOldPassword': 'Current password',
-  'settings.privateOldPasswordHint':
-      'Leave empty when setting the first password; required while locked once a password exists',
+  'settings.privateOldPasswordHint': 'Leave empty when setting the first password; required while locked once a password exists',
   'settings.privateNewPassword': 'New password',
-  'settings.privateNewPasswordHint':
-      'At least 6 characters; a successful change locks the private library immediately',
+  'settings.privateNewPasswordHint': 'At least 6 characters; a successful change locks the private library immediately',
   'settings.privateChangePassword': 'Set / change password',
   'settings.privatePasswordChanged':
       'Password updated; the private library is locked',
   'settings.privateResetSection': 'Reset',
   'settings.privateReset': 'Reset private lock',
-  'settings.privateResetHint':
-      'Clears the password and Windows Hello settings; only available while unlocked',
+  'settings.privateResetHint': 'Clears the password and Windows Hello settings; only available while unlocked',
   'settings.privateResetAction': 'Reset',
   'settings.privateResetConfirmTitle': 'Reset the private lock',
-  'settings.privateResetConfirmBody':
-      'This clears the password and Windows Hello settings and locks immediately; a new password must be set afterwards. Private item flags are kept.',
+  'settings.privateResetConfirmBody': 'This clears the password and Windows Hello settings and locks immediately; a new password must be set afterwards. Private item flags are kept.',
   'settings.privateResetOk': 'Reset',
   'settings.privateResetDone': 'Reset; set a new password',
   'settings.privateConfigSection': 'Private library settings',
@@ -340,10 +336,12 @@ const Map<String, String> enMessages = {
   'settings.privateErrRateLimited': 'Too many attempts. Try again later.',
   'settings.privateErrHelloUnavailable':
       'Windows Hello unlock is not enabled on this device.',
-  'settings.privateErrHelloCanceled': 'Windows Hello verification was canceled.',
+  'settings.privateErrHelloCanceled':
+      'Windows Hello verification was canceled.',
   'settings.privateErrHelloFailed':
       'Windows Hello verification failed. Try again or use your password.',
-  'settings.privateErrLocked': 'The private library is locked. Unlock it first.',
+  'settings.privateErrLocked':
+      'The private library is locked. Unlock it first.',
   'settings.privateErrBadRequest':
       'Invalid request, or the password is too short (at least 6 characters).',
 
@@ -384,39 +382,35 @@ const Map<String, String> enMessages = {
   'settings.agentOriginsHint':
       'Comma separated; empty rejects every browser request carrying an Origin',
   'settings.agentAllowStream': 'Allow LAN streaming',
-  'settings.agentAllowStreamHint':
-      'When on, LAN clients can create stream links for other devices; requires "Enable stream links" and "Enable LAN listener", and is independent of "Allow LAN playback" (off returns stream_disabled)',
+  'settings.agentAllowStreamHint': 'When on, LAN clients can create stream links for other devices; requires "Enable stream links" and "Enable LAN listener", and is independent of "Allow LAN playback" (off returns stream_disabled)',
   'settings.agentStreamSection': 'Playback stream links',
   'settings.agentStreamEnabled': 'Enable stream links',
-  'settings.agentStreamEnabledHint':
-      'When on, AI can hand TV, phone and other devices a temporary direct link to play from; off by default',
+  'settings.agentStreamEnabledHint': 'When on, AI can hand TV, phone and other devices a temporary direct link to play from; off by default',
   'settings.agentStreamTtl': 'Link lifetime (minutes)',
-  'settings.agentStreamTtlHint': '1–120 minutes; links expire automatically afterwards',
+  'settings.agentStreamTtlHint':
+      '1–120 minutes; links expire automatically afterwards',
   'settings.agentStreamTtlInvalid': 'Enter a whole number between 1 and 120',
   'settings.agentStreamPublicUrl': 'Public base URL',
-  'settings.agentStreamPublicUrlHint':
-      'The http(s) address devices use to reach this machine, e.g. https://media.example.com; leave empty to derive it from the request',
+  'settings.agentStreamPublicUrlHint': 'The http(s) address devices use to reach this machine, e.g. https://media.example.com; leave empty to derive it from the request',
   'settings.agentStreamPublicUrlInvalid':
       'Enter an address starting with http:// or https://',
   'settings.agentStreamBindIp': 'Bind to client IP',
-  'settings.agentStreamBindIpHint':
-      'When on, a link only opens from the device that requested it; re-request it if that device\'s address changes',
-  'settings.agentStreamLocalOnly':
-      'This link only opens on this machine; to play on a TV, phone or other device, fill in the public base URL',
+  'settings.agentStreamBindIpHint': 'When on, a link only opens from the device that requested it; re-request it if that device\'s address changes',
+  'settings.agentStreamLocalOnly': 'This link only opens on this machine; to play on a TV, phone or other device, fill in the public base URL',
   'settings.agentStreamRevoke': 'Revoke stream links',
-  'settings.agentStreamRevokeHint': 'Invalidates every issued stream link immediately',
+  'settings.agentStreamRevokeHint':
+      'Invalidates every issued stream link immediately',
   'settings.agentStreamRevokeAction': 'Revoke all stream links',
   'settings.agentStreamRevokeConfirmTitle': 'Revoke all stream links',
-  'settings.agentStreamRevokeConfirmBody':
-      'Issued stream links stop working immediately; devices that are playing need to request a new link.',
+  'settings.agentStreamRevokeConfirmBody': 'Issued stream links stop working immediately; devices that are playing need to request a new link.',
   'settings.agentStreamRevokeConfirmOk': 'Revoke',
   'settings.agentStreamRevokeDone': 'Revoked all stream links',
-  'settings.agentStreamRevokeFailed': 'Could not revoke stream links, try again later',
+  'settings.agentStreamRevokeFailed':
+      'Could not revoke stream links, try again later',
   'settings.agentUsage': 'CLI and MCP usage',
   'settings.agentSkillsSection': 'Connect an AI assistant (Agent Skills)',
   'settings.agentSkills': 'Enable AI features',
-  'settings.agentSkillsHint':
-      'Lets AI access the library through the meowflix CLI and read the coding agents\' skills configuration; when off, the CLI asks you to enable it first',
+  'settings.agentSkillsHint': 'Lets AI access the library through the meowflix CLI and read the coding agents\' skills configuration; when off, the CLI asks you to enable it first',
   'settings.agentSkillsConfirmTitle': 'Enable AI features',
   'settings.agentSkillsConfirmBody': 'Once enabled, the app can read the Agent Skills configuration available on this machine and use it in AI conversations.',
   'settings.agentSkillsConfirmOk': 'Enable',
@@ -625,8 +619,7 @@ const Map<String, String> enMessages = {
   'settings.traktHint':
       'Connect with the built-in MeowFlix app, or switch to a custom Client ID',
   'settings.traktUseCustom': 'Use a custom Client ID',
-  'settings.traktUseCustomHint':
-      'Advanced / self-hosted apps: register the Redirect URI below in your Trakt app',
+  'settings.traktUseCustomHint': 'Advanced / self-hosted apps: register the Redirect URI below in your Trakt app',
   'settings.traktCustomRequired':
       'This build has no built-in Trakt app; enter a custom Client ID',
   'settings.traktClientIdRequired': 'Enter a custom Client ID',
@@ -655,8 +648,7 @@ const Map<String, String> enMessages = {
   'settings.traktSaveFirst': 'Save the Client ID first',
   'settings.traktSync': 'Two-way sync',
   'settings.traktSyncEnable': 'Enable two-way sync',
-  'settings.traktSyncEnableHint':
-      'When enabled, the sync engine owns real-time scrobbles and Trakt no longer shows “watching” live; disconnecting clears local Trakt sync metadata',
+  'settings.traktSyncEnableHint': 'When enabled, the sync engine owns real-time scrobbles and Trakt no longer shows “watching” live; disconnecting clears local Trakt sync metadata',
   'settings.traktSyncInterval': 'Sync interval',
   'settings.traktSyncIntervalMinutes': 'Every {n} minutes',
   'settings.traktSyncIntervalManual': 'Manual only',
@@ -691,7 +683,8 @@ const Map<String, String> enMessages = {
   'settings.traktSyncPreview': 'Initial sync preview',
   'settings.traktSyncPreviewButton': 'Preview initial sync',
   'settings.traktSyncPreviewWatchedRemote': 'Watched pulled from Trakt: {n}',
-  'settings.traktSyncPreviewWatchedLocal': 'Local watched to push to Trakt: {n}',
+  'settings.traktSyncPreviewWatchedLocal':
+      'Local watched to push to Trakt: {n}',
   'settings.traktSyncPreviewProgressConflicts': 'Progress conflicts: {n}',
   'settings.traktSyncPreviewRatingConflicts': 'Rating conflicts: {n}',
   'settings.traktSyncPreviewUnmatched': 'Unmatched items: {n}',
@@ -715,10 +708,8 @@ const Map<String, String> enMessages = {
   'settings.traktConflictUseRemote': 'Use Trakt',
   'settings.traktConflictUseFarthest': 'Keep furthest',
   'settings.traktConflictUseLatest': 'Keep latest',
-  'settings.traktConflictRecord':
-      '{entity} · {field}: local {local} vs Trakt {remote} → {winner} {resolved} wins ({policy})',
-  'settings.traktConflictRecordSame':
-      '{entity} · {field}: local and Trakt are essentially equal ({value}); kept {winner} ({policy})',
+  'settings.traktConflictRecord': '{entity} · {field}: local {local} vs Trakt {remote} → {winner} {resolved} wins ({policy})',
+  'settings.traktConflictRecordSame': '{entity} · {field}: local and Trakt are essentially equal ({value}); kept {winner} ({policy})',
   'settings.traktEntityMovie': 'Movie (TMDB {id})',
   'settings.traktEntityEpisode': 'Episode S{season}E{episode} (TMDB {id})',
   'settings.traktConflictWinnerLocal': 'Local',
@@ -731,10 +722,8 @@ const Map<String, String> enMessages = {
   'settings.traktConflictPolicyRatingLatest': 'Keep latest rating',
   'settings.traktConflictPolicyAsk': 'Ask every time',
   'settings.traktConflictPolicyWatchedWins': 'Watched wins',
-  'settings.traktBackfillLine':
-      '{series} synced up to S{season}E{episode}; {n} earlier episodes are unwatched locally',
-  'settings.traktBackfillUnmapped':
-      'Not matched to TMDB; cannot push to Trakt and can only be marked locally',
+  'settings.traktBackfillLine': '{series} synced up to S{season}E{episode}; {n} earlier episodes are unwatched locally',
+  'settings.traktBackfillUnmapped': 'Not matched to TMDB; cannot push to Trakt and can only be marked locally',
   'settings.traktBackfillSkipped':
       '{n} episodes are not matched to TMDB and cannot be pushed to Trakt',
   'settings.traktBackfillActionLocal': 'Mark locally only',
@@ -918,7 +907,8 @@ const Map<String, String> enMessages = {
   'common.off': 'Disabled',
   'settings.sourceKindSmb': 'SMB / Windows share',
   'settings.sourceImport': 'Import existing config',
-  'settings.sourceImportHint': 'Detect and import OpenList host/token from the config file',
+  'settings.sourceImportHint':
+      'Detect and import OpenList host/token from the config file',
   'settings.sourceImported': 'Imported {count} source(s)',
   'settings.sourceImportNone': 'No existing OpenList configuration found',
   'settings.librarySource': 'Media source',
@@ -935,13 +925,15 @@ const Map<String, String> enMessages = {
   'settings.sourcePresetRclone': 'rclone WebDAV server',
   'settings.sourcePresetOpenList': 'OpenList API',
   'settings.sourceDiscover': 'Discover LAN devices',
-  'settings.sourceDiscoverHint': 'Scan nearby SMB, WebDAV and media servers via mDNS / SSDP',
+  'settings.sourceDiscoverHint':
+      'Scan nearby SMB, WebDAV and media servers via mDNS / SSDP',
   'settings.sourceDiscoverEmpty': 'No devices found on the local network',
   'settings.sourceDiscoverFailed': 'Discovery failed',
   'settings.sourceUse': 'Use',
   'settings.sourceUpnpUnsupported': 'UPnP',
   'settings.openlistManaged': 'Managed OpenList',
-  'settings.openlistManagedHint': 'Download and start OpenList in one click and add it as a media source',
+  'settings.openlistManagedHint':
+      'Download and start OpenList in one click and add it as a media source',
   'settings.openlistRunning': 'Running',
   'settings.openlistInstall': 'Install & start',
   'settings.openlistStart': 'Start',
@@ -952,10 +944,10 @@ const Map<String, String> enMessages = {
   // Adult scraping, adult source flag and AI adult visibility.
   'settings.adultScrapeSection': 'Adult scraping',
   'settings.adultScrape': 'Enable adult scraping',
-  'settings.adultScrapeHint': 'Only applies to sources and items marked adult; off by default',
+  'settings.adultScrapeHint':
+      'Only applies to sources and items marked adult; off by default',
   'settings.adultConfirmTitle': 'Enable adult scraping',
-  'settings.adultConfirmBody':
-      'For adults 18 and older only. Scraped content comes from third-party addresses you configure; follow local laws and the source terms.',
+  'settings.adultConfirmBody': 'For adults 18 and older only. Scraped content comes from third-party addresses you configure; follow local laws and the source terms.',
   'settings.adultConfirmOk': 'I am 18 or older',
   'settings.adultProvider': 'Provider',
   'settings.adultProviderNone': 'Not selected',
@@ -963,12 +955,15 @@ const Map<String, String> enMessages = {
   'settings.adultProviderRequired': 'Choose a provider when enabled',
   'settings.adultApiBase': 'API base URL',
   'settings.adultApiBaseRequired': 'Metatube / Custom requires an API base URL',
-  'settings.adultApiBaseInvalid': 'API base URL must start with http:// or https://',
+  'settings.adultApiBaseInvalid':
+      'API base URL must start with http:// or https://',
   'settings.adultApiKey': 'API key',
   'settings.adultApiKeyHint': 'Optional; sent as a Bearer token',
   'settings.adultProviders': 'Providers',
-  'settings.adultProvidersHint': 'Metatube site filter: comma-separated or a JSON array; blank means all',
-  'settings.adultProvidersInvalid': 'Providers must be a list of non-empty strings',
+  'settings.adultProvidersHint':
+      'Metatube site filter: comma-separated or a JSON array; blank means all',
+  'settings.adultProvidersInvalid':
+      'Providers must be a list of non-empty strings',
   'settings.adultLanguage': 'Language',
   'settings.adultLanguageHint': 'For example zh-CN or ja-JP',
   'settings.adultSites': 'Site URL overrides',
@@ -986,12 +981,54 @@ const Map<String, String> enMessages = {
   'settings.adultTemplateRequired': 'Custom provider requires a template',
   'settings.adultTemplateInvalid': 'Custom template must be a JSON object with search.path, detail.path and detail.fields',
   'settings.adultRunScrape': 'Scrape adult items now',
-  'settings.adultScrapeResult': 'Scrape finished: {processed} succeeded, {failed} failed',
-  'settings.adultScraperDisabled': 'Adult scraping is not enabled or is invalid; save and enable it first',
+  'settings.adultScrapeResult':
+      'Scrape finished: {processed} succeeded, {failed} failed',
+  'settings.adultScraperDisabled':
+      'Adult scraping is not enabled or is invalid; save and enable it first',
   'settings.adultUnscrapedCount': '{n} adult items not yet scraped',
   'settings.sourceAdult': 'Adult library',
   'settings.sourceAdultHint': 'Newly scanned items are marked adult and handled only by the adult scraper',
   'settings.agentVisibilitySection': 'Content visibility',
   'settings.agentIncludeAdult': 'Let AI see adult items',
   'settings.agentIncludeAdultHint': 'Adult items are hidden from AI by default; when on, MCP / CLI results include them (private items stay hidden)',
+  // Watchlog (external watches).
+  'nav.watchlog': 'Watchlog',
+  'page.watchlog': 'Watchlog',
+  'watchlog.add': 'Add record',
+  'watchlog.edit': 'Edit record',
+  'watchlog.empty': 'No watch records yet',
+  'watchlog.emptyHint': 'Use "Add record" to save a film you watched at a cinema or on a streaming service',
+  'watchlog.searchHint': 'Search title or note',
+  'watchlog.stats': '{count} recorded this year · {cinema} at cinemas',
+  'watchlog.count': '{total} records',
+  'watchlog.title': 'Title',
+  'watchlog.year': 'Year',
+  'watchlog.kind': 'Kind',
+  'watchlog.kindMovie': 'Movie',
+  'watchlog.kindSeries': 'Series',
+  'watchlog.kindUnknown': 'Unknown',
+  'watchlog.date': 'Watched date',
+  'watchlog.venue': 'Venue / service',
+  'watchlog.venueKind': 'Venue type',
+  'watchlog.venueKindNone': 'Unspecified',
+  'watchlog.venueAll': 'All venues',
+  'watchlog.venueCinema': 'Cinema',
+  'watchlog.venueStreaming': 'Streaming',
+  'watchlog.venueTv': 'TV',
+  'watchlog.venueOther': 'Other',
+  'watchlog.rating': 'Rating',
+  'watchlog.favorite': 'Favorite',
+  'watchlog.unfavorite': 'Remove favorite',
+  'watchlog.note': 'Note',
+  'watchlog.adult': 'Adult',
+  'watchlog.editAction': 'Edit',
+  'watchlog.titleRequired': 'Title is required',
+  'watchlog.deleteConfirmTitle': 'Delete watch record',
+  'watchlog.deleteConfirmBody': 'Delete "{title}"?',
+  // Watchlog AI write controls.
+  'settings.agentWatchlogSection': 'Watchlog',
+  'settings.agentWatchlog': 'Let AI write watch records',
+  'settings.agentWatchlogHint': 'When on, MCP / CLI can add, update and remove watch records; read tools keep working when off, and the in-app page is never gated',
+  'settings.agentAllowWatchlog': 'Allow LAN watchlog writes',
+  'settings.agentAllowWatchlogHint': 'Requires both "Let AI write watch records" and "Enable LAN listener"; independent of LAN playback/stream, otherwise watchlog_disabled is returned',
 };

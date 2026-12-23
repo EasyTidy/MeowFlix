@@ -226,11 +226,11 @@ git commit -m "feat(watchlog): MCP 工具、CLI watch 子命令与 AI Skill"
 
 **文件：** 新建 `app/lib/features/watchlog/{watchlog_page.dart,watchlog_api.dart,watchlog_models.dart,watchlog_edit_dialog.dart}`、`app/test/watchlog_page_test.dart`；修改 `app/lib/router.dart`、`app/lib/features/shell/nav_items.dart`、`app/lib/core/i18n/translations/{zh,en}.dart`。
 
-- [ ] **步骤 1：写失败 widget 测试**：导航出现「观影记录」入口；页面加载列表并展示标题/年份/日期/地点/评分/收藏星标；点「添加」弹出表单，填标题与日期保存调用 POST `/api/external-watches`；点收藏图标调用 PATCH；删除需确认；空列表有空态文案；搜索/筛选（收藏、地点类型）触发对应查询参数。
+- [x] **步骤 1：写失败 widget 测试**：导航出现「观影记录」入口；页面加载列表并展示标题/年份/日期/地点/评分/收藏星标；点「添加」弹出表单，填标题与日期保存调用 POST `/api/external-watches`；点收藏图标调用 PATCH；删除需确认；空列表有空态文案；搜索/筛选（收藏、地点类型）触发对应查询参数。
 
-- [ ] **步骤 2：运行** `flutter test test/watchlog_page_test.dart`，预期 FAIL。
+- [x] **步骤 2：运行** `flutter test test/watchlog_page_test.dart`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `watchlog_models.dart`：`ExternalWatch`/`WatchlogFilter` fromJson/toJson。
   - `watchlog_api.dart`：用现有 API client/provider 模式（参考 `app/lib/core/source/local_source.dart` 或 `providers.dart` 的 API 访问方式）封装 CRUD。
   - `watchlog_page.dart`：列表 + 筛选栏 + 统计条（今年记录数、影院数简单本地计算）；卡片显示「库内已有」徽标（若接口返回/按 tmdb_id 匹配本地项——可在列表项加 `local_matches` 或由前端过滤简单提示；按现有 API 能力实现，不阻塞主流程）。
@@ -238,9 +238,9 @@ git commit -m "feat(watchlog): MCP 工具、CLI watch 子命令与 AI Skill"
   - `router.dart` 增加 `/watchlog` 路由；`nav_items.dart` 增加导航项（放在本地库/媒体库之外的独立入口，图标自选现成 Icon）。
   - i18n 中英文键。
 
-- [ ] **步骤 4：运行** `flutter test test/watchlog_page_test.dart` 与 `go build ./... && go test ./...`，预期 PASS。
+- [x] **步骤 4：运行** `flutter test test/watchlog_page_test.dart` 与 `go build ./... && go test ./...`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add app/lib app/test
