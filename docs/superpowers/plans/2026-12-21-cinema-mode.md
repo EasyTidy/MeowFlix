@@ -99,7 +99,7 @@ git commit -m "feat(cinema): 影院模式配置与片段存取"
 
 **文件：** 新建 `pkg/scrape/cinema_pool.go`、`pkg/scrape/cinema_pool_test.go`；修改 `pkg/scrape/recent.go`（或 `store.go`）：`CinemaRecentIDs()` / `SetCinemaRecentIDs(ids []int64) error`（`settings` 表 key `cinema_recent`，JSON 数组）。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
 ```go
 func TestSelectPreRollPool(t *testing.T) {
@@ -126,15 +126,15 @@ func TestSelectPreRollClipKindMapping(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：运行** `go test ./pkg/scrape -run 'TestSelectPreRoll' -v`，预期 FAIL。
+- [x] **步骤 2：运行** `go test ./pkg/scrape -run 'TestSelectPreRoll' -v`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `PreRollOptions{Sources map[string]bool; CurrentItemID int64; ExcludeCurrent bool; MaxClipMinutes int; Unlocked bool; IncludeAdult bool; RecentIDs []int64; Count int; Rand *rand.Rand}`；`SelectPreRollClips(clips []CinemaClip, opts PreRollOptions) []CinemaClip`：过滤源类型（处理单复数映射）、时长（0 未知放行；`> MaxClipMinutes*60` 排除）、`Private`（`!Unlocked` 排除）、`Adult`（`!IncludeAdult` 排除）、`ExcludeCurrent` 时排除 `ItemID==CurrentItemID && ClipKind!="trailer"`；过滤 `RecentIDs`（不足时按最近列表顺序从旧到新补回）；随机洗牌取前 `Count` 个。
   - `recent.go`：`Cursor` 辅助或 `Store.CinemaRecent() ([]int64, error)` / `Store.SetCinemaRecent(ids []int64) error`（读写 `settings` key，最多保留 `no_repeat_recent` 长度由调用方截断）。
 
-- [ ] **步骤 4：运行** `go test ./pkg/scrape -run 'TestSelectPreRoll|TestCinemaRecent' -v`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./pkg/scrape -run 'TestSelectPreRoll|TestCinemaRecent' -v`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add pkg/scrape
