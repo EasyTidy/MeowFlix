@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -87,4 +88,75 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func TestWatchlogRoutesAndExitCode(t *testing.T) {
+	var gotPath, gotMethod, gotBody, gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotMethod, gotQuery = r.URL.Path, r.Method, r.URL.RawQuery
+		buf := make([]byte, 4096)
+		n, _ := r.Body.Read(buf)
+		gotBody = string(buf[:n])
+		if r.URL.Path == "/api/agent/external-watches" && r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`{"error":"watchlog writes are disabled","code":"watchlog_disabled"}`))
+			return
+		}
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	c := NewRemote(srv.URL, "tok")
+
+	if _, err := c.Call(context.Background(), "add_external_watch", map[string]any{"title": "Dune"}); err == nil {
+		t.Fatal("expected watchlog_disabled error")
+	} else if !strings.Contains(err.Error(), "watchlog_disabled") {
+		t.Fatalf("error = %v", err)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/api/agent/external-watches" {
+		t.Fatalf("add route = %s %s", gotMethod, gotPath)
+	}
+
+	if _, err := c.Call(context.Background(), "list_external_watches", map[string]any{"favorite": true, "limit": 5}); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodGet || gotPath != "/api/agent/external-watches" {
+		t.Fatalf("list route = %s %s", gotMethod, gotPath)
+	}
+	if !contains(gotQuery, "favorite=true") || !contains(gotQuery, "limit=5") {
+		t.Fatalf("list query = %q", gotQuery)
+	}
+
+	if _, err := c.Call(context.Background(), "update_external_watch", map[string]any{"id": float64(7), "favorite": false}); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodPatch || gotPath != "/api/agent/external-watches/7" {
+		t.Fatalf("update route = %s %s", gotMethod, gotPath)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(gotBody), &body); err != nil {
+		t.Fatalf("update body = %q err %v", gotBody, err)
+	}
+	if _, hasID := body["id"]; hasID {
+		t.Fatalf("update body should not include id: %v", body)
+	}
+	if fav, ok := body["favorite"]; !ok || fav != false {
+		t.Fatalf("update body = %v", body)
+	}
+
+	if _, err := c.Call(context.Background(), "remove_external_watch", map[string]any{"id": "9"}); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodDelete || gotPath != "/api/agent/external-watches/9" {
+		t.Fatalf("remove route = %s %s", gotMethod, gotPath)
+	}
+
+	if _, err := c.Call(context.Background(), "remove_external_watch", map[string]any{}); err == nil {
+		t.Fatal("remove without id should error")
+	}
+	if got := CodeExit("watchlog_disabled"); got != 3 {
+		t.Fatalf("CodeExit(watchlog_disabled) = %d, want 3", got)
+	}
+	if got := CodeExit("not_found"); got != 1 {
+		t.Fatalf("CodeExit(not_found) = %d, want 1", got)
+	}
 }

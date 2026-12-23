@@ -153,3 +153,12 @@ func TestBundledSkillIsShippable(t *testing.T) {
 		t.Fatal("SKILL.md must explain the skills_disabled error and how to enable AI features")
 	}
 }
+
+func TestBundledSkillCoversWatchlog(t *testing.T) {
+	text := string(bundled)
+	for _, want := range []string{"观影记录", "add_external_watch", "list_external_watches", "watchlog_disabled", "agent.watchlog.enabled"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("SKILL.md is missing %q", want)
+		}
+	}
+}

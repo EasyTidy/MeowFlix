@@ -197,23 +197,23 @@ git commit -m "feat(watchlog): 本机与 agent 观影记录接口"
 
 **文件：** 修改 `internal/mcp/tools.go`、`internal/agentclient/call.go`、`internal/agentclient/client.go`（退出码）、`cmd/meowflix/lib.go`、`internal/agentskills/SKILL.md`；新建/修改测试 `internal/mcp/tools_test.go`、`internal/agentclient/call_test.go`、`cmd/meowflix/lib_test.go`。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
   - MCP `tools/list` 含 `add_external_watch`、`list_external_watches`、`update_external_watch`、`remove_external_watch`；`add_external_watch` required 含 `title`，schema 禁额外属性；工具总数更新。
   - `agentclient` 路由：`add_external_watch` → POST `api/agent/external-watches`；`list_external_watches` → GET `api/agent/external-watches`；`update_external_watch` → PATCH `api/agent/external-watches/{id}`；`remove_external_watch` → DELETE；`watchlog_disabled` 退出码 3。
   - CLI：`meowflix lib watch add --title "Dune" --year 2021 --venue "万达影城" --venue-kind cinema --rating 8 --favorite` 输出 JSON；`watch list --json`；`watch update --id 1 --favorite false`；`watch remove --id 1`；`watch add` 缺 `--title` 退出码 1。
   - `SKILL.md` 含「观影记录」小节及 `add_external_watch` 调用说明、写开关关闭提示路径（与 `playback_disabled` 话术一致）。
 
-- [ ] **步骤 2：运行** `go test ./internal/mcp ./internal/agentclient ./cmd/meowflix -v`，预期 FAIL。
+- [x] **步骤 2：运行** `go test ./internal/mcp ./internal/agentclient ./cmd/meowflix -v`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `mcp/tools.go`：4 个工具描述（读工具注明 "Read-only"；写工具注明 "Write operation" 与参数语义；`add_external_watch` 描述注明重复添加会返回 `duplicate:true`，禁止编造未知年份/日期）。`agentclient/call.go` 的 `toolRoutes` 支持带路径参数的 PATCH/DELETE（例如 route endpoint 支持 `{id}` 占位或新增 `"update_external_watch": {"PATCH", "api/agent/external-watches"}` 并在 Call 里对需要 id 的写工具拼接 `/{id}` 并从 body 移除 id——沿用 `Post` 扩展一个 `CallWithID`/在 Call 内处理 `id` 参数）。
   - `client.go` `CodeExit` 把 `watchlog_disabled` 归 3。
   - `cmd/meowflix/lib.go`：新增 `case "watch":` → `runWatch(args)`：子命令 `list|add|update|remove`，flag 与 MCP 参数同名（`--title --year --kind --tmdb-id --watched-at --venue --venue-kind --rating --favorite --note --is-adult --force`），`--remote/--token/-config/--json/--table` 沿用现有公共解析。
   - `internal/agentskills/SKILL.md`（如仓库中是中英双语或模板，同步现有风格）新增观影记录章节：何时调用 `add_external_watch`（用户说在影院/平台看了某片、要记录/收藏已看片）、不编造日期/年份、修改删除先确认 id、写开关关闭时提示开启路径（设置 → AI 接入 → 观影记录写入）。
 
-- [ ] **步骤 4：运行** `go test ./internal/mcp ./internal/agentclient ./cmd/meowflix ./...`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./internal/mcp ./internal/agentclient ./cmd/meowflix ./...`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add internal/mcp internal/agentclient cmd/meowflix internal/agentskills

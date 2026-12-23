@@ -234,3 +234,114 @@ func TestGateLocalCLIRefusesWhenAIOff(t *testing.T) {
 		})
 	}
 }
+
+func TestLibWatchCLI(t *testing.T) {
+	type req struct {
+		method, path, query, body string
+	}
+	var got []req
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		buf := make([]byte, 8192)
+		n, _ := r.Body.Read(buf)
+		body := string(buf[:n])
+		got = append(got, req{r.Method, r.URL.Path, r.URL.RawQuery, body})
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost:
+			w.Write([]byte(`{"id":1,"title":"Dune","duplicate":false}`))
+		case r.Method == http.MethodGet:
+			w.Write([]byte(`{"items":[{"id":1,"title":"Dune"}],"total":1,"limit":50,"offset":0}`))
+		case r.Method == http.MethodPatch:
+			w.Write([]byte(`{"id":1,"title":"Dune","favorite":false}`))
+		case r.Method == http.MethodDelete:
+			w.Write([]byte(`{"deleted":true}`))
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+	base := []string{"--remote", srv.URL, "--token", "tok"}
+
+	code, out, errOut := captureRunLib(t, append(append([]string{}, base...),
+		"watch", "add", "--title", "Dune", "--year", "2021", "--venue", "万达影城",
+		"--venue-kind", "cinema", "--rating", "8", "--favorite"))
+	if code != 0 || errOut != "" || !strings.Contains(out, "Dune") {
+		t.Fatalf("watch add: exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if len(got) != 1 || got[0].method != http.MethodPost || got[0].path != "/api/agent/external-watches" {
+		t.Fatalf("watch add request = %+v", got)
+	}
+	var addBody map[string]any
+	if err := json.Unmarshal([]byte(got[0].body), &addBody); err != nil {
+		t.Fatalf("add body = %q err=%v", got[0].body, err)
+	}
+	if addBody["title"] != "Dune" || addBody["year"] != float64(2021) || addBody["venue"] != "万达影城" ||
+		addBody["venue_kind"] != "cinema" || addBody["rating"] != float64(8) || addBody["favorite"] != true {
+		t.Fatalf("add body = %v", addBody)
+	}
+
+	got = nil
+	code, out, errOut = captureRunLib(t, append(append([]string{}, base...),
+		"watch", "list", "--json", "--favorite", "--venue-kind", "cinema"))
+	if code != 0 || errOut != "" || !strings.Contains(out, "items") {
+		t.Fatalf("watch list: exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if len(got) != 1 || got[0].method != http.MethodGet || !strings.Contains(got[0].query, "favorite=true") ||
+		!strings.Contains(got[0].query, "venue_kind=cinema") {
+		t.Fatalf("watch list request = %+v", got)
+	}
+
+	got = nil
+	code, out, errOut = captureRunLib(t, append(append([]string{}, base...),
+		"watch", "update", "--id", "1", "--favorite", "false"))
+	if code != 0 || errOut != "" || !strings.Contains(out, "favorite") {
+		t.Fatalf("watch update: exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if len(got) != 1 || got[0].method != http.MethodPatch || got[0].path != "/api/agent/external-watches/1" {
+		t.Fatalf("watch update request = %+v", got)
+	}
+	var patch map[string]any
+	if err := json.Unmarshal([]byte(got[0].body), &patch); err != nil {
+		t.Fatalf("patch body = %q err=%v", got[0].body, err)
+	}
+	if fav, ok := patch["favorite"]; !ok || fav != false {
+		t.Fatalf("patch body = %v", patch)
+	}
+
+	got = nil
+	code, out, errOut = captureRunLib(t, append(append([]string{}, base...),
+		"watch", "remove", "--id", "1"))
+	if code != 0 || errOut != "" || !strings.Contains(out, "deleted") {
+		t.Fatalf("watch remove: exit=%d out=%s err=%s", code, out, errOut)
+	}
+	if len(got) != 1 || got[0].method != http.MethodDelete || got[0].path != "/api/agent/external-watches/1" {
+		t.Fatalf("watch remove request = %+v", got)
+	}
+
+	// Missing title fails locally with exit code 1 and no request.
+	got = nil
+	code, out, errOut = captureRunLib(t, append(append([]string{}, base...), "watch", "add"))
+	if code != 1 || out != "" || !strings.Contains(errOut, `"code":"bad_request"`) {
+		t.Fatalf("watch add missing title: exit=%d out=%q err=%q", code, out, errOut)
+	}
+	if len(got) != 0 {
+		t.Fatalf("missing title still sent a request: %+v", got)
+	}
+}
+
+func TestLibWatchDisabledExitCode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"error":"watchlog writes are disabled","code":"watchlog_disabled"}`))
+	}))
+	defer srv.Close()
+	code, out, errOut := captureRunLib(t, []string{"--remote", srv.URL, "--token", "tok",
+		"watch", "add", "--title", "Dune"})
+	if code != 3 {
+		t.Fatalf("exit = %d, want 3 (stderr = %s)", code, errOut)
+	}
+	if out != "" || !strings.Contains(errOut, `"code":"watchlog_disabled"`) {
+		t.Fatalf("stdout = %q stderr = %q", out, errOut)
+	}
+}

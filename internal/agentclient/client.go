@@ -198,9 +198,9 @@ func CodeExit(code string) int {
 		return 0
 	case "daemon_not_running":
 		return 2
-	case "bad_request", "not_playable", "unsupported_protocol_version":
+	case "bad_request", "not_playable", "not_found", "unsupported_protocol_version":
 		return 1
-	case "unauthorized", "forbidden_origin", "rate_limited", "playback_disabled", "stream_disabled", "playback_busy", "nothing_playing", "skills_disabled":
+	case "unauthorized", "forbidden_origin", "rate_limited", "playback_disabled", "stream_disabled", "watchlog_disabled", "playback_busy", "nothing_playing", "skills_disabled":
 		return 3
 	case "local_disabled", "emby_not_connected", "emby_no_user", "trakt_not_connected", "upstream_failed":
 		return 4
