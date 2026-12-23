@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:window_manager/window_manager.dart';
 
-
 import '../../core/player/playback_api.dart';
 import '../../core/player/playback_session.dart';
 import '../../core/player/player_session_provider.dart';
@@ -43,6 +42,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   bool _fullscreen = false;
   bool _leaving = false;
   bool _loadingSession = false;
+  bool _cinemaMode = false;
   final _focus = FocusNode();
 
   @override
@@ -59,6 +59,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         unawaited(_loadSession(widget.sessionId!));
       }
     }
+    _cinemaMode = _controller?.session.isPreRoll ?? false;
     _controller?.addListener(_onControllerChanged);
     if (widget.controller != null || _controller != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -71,12 +72,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   void _attachSession(PlaybackSession session) {
     _ownsController = true;
+    _cinemaMode = session.isPreRoll;
     _controller = BuiltinPlayerController(
       engine: MediaKitPlayerEngine(),
       api: PlaybackApi(ref.read(apiClientProvider)),
       session: session,
     );
-    WindowManagerShell.instance.setBeforeClose(() async => _controller?.close());
+    WindowManagerShell.instance.setBeforeClose(
+      () async => _controller?.close(),
+    );
   }
 
   Future<void> _loadSession(String id) async {
@@ -147,6 +151,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (c == null || event is! KeyDownEvent) return;
     final key = event.logicalKey;
     c.wakeOsd();
+    if (c.session.isPreRoll &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.select ||
+            key == LogicalKeyboardKey.numpadEnter)) {
+      await c.skipPreRoll();
+      return;
+    }
     if (key == LogicalKeyboardKey.space) {
       await c.togglePlay();
     } else if (key == LogicalKeyboardKey.arrowLeft) {
@@ -157,8 +168,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       _showAudioSheet();
     } else if (key == LogicalKeyboardKey.keyS) {
       _showSubtitleSheet();
-    } else if (key.keyLabel.length == 1 &&
-        '123456789'.contains(key.keyLabel)) {
+    } else if (key.keyLabel.length == 1 && '123456789'.contains(key.keyLabel)) {
       final n = int.parse(key.keyLabel);
       await c.seekTo(c.durationSeconds * n / 10);
     } else if (key == LogicalKeyboardKey.arrowUp) {
@@ -200,21 +210,26 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 for (var i = 0; i < chapters.length; i++)
                   ListTile(
                     leading: Icon(
-                      i == c.currentChapter
-                          ? Icons.play_arrow
-                          : Icons.list,
+                      i == c.currentChapter ? Icons.play_arrow : Icons.list,
                       color: Colors.white,
                     ),
                     title: Text(
                       chapters[i].title.isEmpty
-                          ? _clock(Duration(
-                              milliseconds: (chapters[i].start * 1000).round()))
+                          ? _clock(
+                              Duration(
+                                milliseconds: (chapters[i].start * 1000)
+                                    .round(),
+                              ),
+                            )
                           : chapters[i].title,
                       style: const TextStyle(color: Colors.white),
                     ),
                     subtitle: Text(
-                      _clock(Duration(
-                          milliseconds: (chapters[i].start * 1000).round())),
+                      _clock(
+                        Duration(
+                          milliseconds: (chapters[i].start * 1000).round(),
+                        ),
+                      ),
                       style: const TextStyle(color: Colors.white54),
                     ),
                     onTap: () {
@@ -249,15 +264,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 for (final t in tracks)
                   ListTile(
                     leading: Icon(
-                      t.selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                      t.selected
+                          ? Icons.check_circle
+                          : Icons.radio_button_unchecked,
                       color: Colors.white,
                     ),
                     title: Text(
                       t.title.isNotEmpty
                           ? t.title
                           : (t.language.isNotEmpty
-                              ? t.language
-                              : 'Audio ${t.id}'),
+                                ? t.language
+                                : 'Audio ${t.id}'),
                       style: const TextStyle(color: Colors.white),
                     ),
                     onTap: () {
@@ -280,14 +297,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       String? color,
       String? position,
       bool? assOriginal,
-    }) =>
-        SubtitleStyle(
-          fontSize: fontSize ?? c.subtitleStyle.fontSize,
-          outline: outline ?? c.subtitleStyle.outline,
-          color: color ?? c.subtitleStyle.color,
-          position: position ?? c.subtitleStyle.position,
-          assOriginal: assOriginal ?? c.subtitleStyle.assOriginal,
-        );
+    }) => SubtitleStyle(
+      fontSize: fontSize ?? c.subtitleStyle.fontSize,
+      outline: outline ?? c.subtitleStyle.outline,
+      color: color ?? c.subtitleStyle.color,
+      position: position ?? c.subtitleStyle.position,
+      assOriginal: assOriginal ?? c.subtitleStyle.assOriginal,
+    );
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF161616),
@@ -299,9 +315,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           final activeExt = c.activeExternalSubtitle;
           final activeInner = c.activeInternalSubtitle;
           Widget check(bool on) => Icon(
-                on ? Icons.check_circle : Icons.radio_button_unchecked,
-                color: Colors.white,
-              );
+            on ? Icons.check_circle : Icons.radio_button_unchecked,
+            color: Colors.white,
+          );
           return SafeArea(
             child: ListView(
               shrinkWrap: true,
@@ -319,8 +335,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 ),
                 ListTile(
                   leading: check(activeExt == null && activeInner == null),
-                  title: Text(i18n.t('player.subtitleOff'),
-                      style: const TextStyle(color: Colors.white)),
+                  title: Text(
+                    i18n.t('player.subtitleOff'),
+                    style: const TextStyle(color: Colors.white),
+                  ),
                   onTap: () async {
                     await c.disableSubtitles();
                     setSheet(() {});
@@ -333,12 +351,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       t.title.isNotEmpty
                           ? t.title
                           : (t.language.isNotEmpty
-                              ? t.language
-                              : i18n.t('player.subtitleTrack')),
+                                ? t.language
+                                : i18n.t('player.subtitleTrack')),
                       style: const TextStyle(color: Colors.white),
                     ),
                     subtitle: Text(
-                      [t.language, t.codec].where((v) => v.isNotEmpty).join(' · '),
+                      [
+                        t.language,
+                        t.codec,
+                      ].where((v) => v.isNotEmpty).join(' · '),
                       style: const TextStyle(color: Colors.white54),
                     ),
                     onTap: () async {
@@ -347,18 +368,23 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     },
                   ),
                 ListTile(
-                  leading: const Icon(Icons.file_open_outlined, color: Colors.white),
+                  leading: const Icon(
+                    Icons.file_open_outlined,
+                    color: Colors.white,
+                  ),
                   title: Text(
                     i18n.t('player.mountSubtitle'),
                     style: const TextStyle(color: Colors.white),
                   ),
                   onTap: () async {
-                    final file = await openFile(acceptedTypeGroups: const [
-                      XTypeGroup(
-                        label: 'Subtitles',
-                        extensions: ['srt', 'ass', 'ssa', 'vtt', 'sub'],
-                      ),
-                    ]);
+                    final file = await openFile(
+                      acceptedTypeGroups: const [
+                        XTypeGroup(
+                          label: 'Subtitles',
+                          extensions: ['srt', 'ass', 'ssa', 'vtt', 'sub'],
+                        ),
+                      ],
+                    );
                     if (file == null) return;
                     final ok = await c.mountSubtitle(file.path);
                     if (!context.mounted) return;
@@ -391,8 +417,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Row(
                     children: [
-                      Text(i18n.t('player.subtitleDelay'),
-                          style: const TextStyle(color: Colors.white70)),
+                      Text(
+                        i18n.t('player.subtitleDelay'),
+                        style: const TextStyle(color: Colors.white70),
+                      ),
                       const Spacer(),
                       for (final delta in const [-0.5, -0.1, 0.0, 0.1, 0.5])
                         TextButton(
@@ -421,8 +449,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   ),
                 ),
                 ListTile(
-                  title: Text(i18n.t('player.subtitleStyle'),
-                      style: const TextStyle(color: Colors.white70)),
+                  title: Text(
+                    i18n.t('player.subtitleStyle'),
+                    style: const TextStyle(color: Colors.white70),
+                  ),
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -430,8 +460,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     children: [
                       SizedBox(
                         width: 80,
-                        child: Text(i18n.t('player.fontSize'),
-                            style: const TextStyle(color: Colors.white70)),
+                        child: Text(
+                          i18n.t('player.fontSize'),
+                          style: const TextStyle(color: Colors.white70),
+                        ),
                       ),
                       Expanded(
                         child: Slider(
@@ -445,8 +477,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                           },
                         ),
                       ),
-                      Text('${c.subtitleStyle.fontSize.round()}',
-                          style: const TextStyle(color: Colors.white54)),
+                      Text(
+                        '${c.subtitleStyle.fontSize.round()}',
+                        style: const TextStyle(color: Colors.white54),
+                      ),
                     ],
                   ),
                 ),
@@ -456,8 +490,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     children: [
                       SizedBox(
                         width: 80,
-                        child: Text(i18n.t('player.outline'),
-                            style: const TextStyle(color: Colors.white70)),
+                        child: Text(
+                          i18n.t('player.outline'),
+                          style: const TextStyle(color: Colors.white70),
+                        ),
                       ),
                       Expanded(
                         child: Slider(
@@ -471,8 +507,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                           },
                         ),
                       ),
-                      Text(c.subtitleStyle.outline.toStringAsFixed(1),
-                          style: const TextStyle(color: Colors.white54)),
+                      Text(
+                        c.subtitleStyle.outline.toStringAsFixed(1),
+                        style: const TextStyle(color: Colors.white54),
+                      ),
                     ],
                   ),
                 ),
@@ -480,16 +518,24 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Row(
                     children: [
-                      Text(i18n.t('player.subtitleColor'),
-                          style: const TextStyle(color: Colors.white70)),
+                      Text(
+                        i18n.t('player.subtitleColor'),
+                        style: const TextStyle(color: Colors.white70),
+                      ),
                       const SizedBox(width: 16),
-                      for (final color in const ['#FFFFFFFF', '#FFFFFF00', '#FF00FFFF'])
+                      for (final color in const [
+                        '#FFFFFFFF',
+                        '#FFFFFF00',
+                        '#FF00FFFF',
+                      ])
                         Padding(
                           padding: const EdgeInsets.only(right: 8),
                           child: ChoiceChip(
                             selected: c.subtitleStyle.color == color,
                             onSelected: (_) async {
-                              await c.applySubtitleStyle(copyStyle(color: color));
+                              await c.applySubtitleStyle(
+                                copyStyle(color: color),
+                              );
                               setSheet(() {});
                             },
                             label: Text(color.substring(2, 8)),
@@ -499,18 +545,23 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   ),
                 ),
                 SwitchListTile(
-                  title: Text(i18n.t('player.subtitleTop'),
-                      style: const TextStyle(color: Colors.white)),
+                  title: Text(
+                    i18n.t('player.subtitleTop'),
+                    style: const TextStyle(color: Colors.white),
+                  ),
                   value: c.subtitleStyle.position == 'top',
                   onChanged: (v) async {
                     await c.applySubtitleStyle(
-                        copyStyle(position: v ? 'top' : 'bottom'));
+                      copyStyle(position: v ? 'top' : 'bottom'),
+                    );
                     setSheet(() {});
                   },
                 ),
                 SwitchListTile(
-                  title: Text(i18n.t('player.assOriginal'),
-                      style: const TextStyle(color: Colors.white)),
+                  title: Text(
+                    i18n.t('player.assOriginal'),
+                    style: const TextStyle(color: Colors.white),
+                  ),
                   value: c.subtitleStyle.assOriginal,
                   onChanged: (v) async {
                     await c.applySubtitleStyle(copyStyle(assOriginal: v));
@@ -552,6 +603,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     _controller?.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleCinema() async {
+    final c = _controller;
+    setState(() => _cinemaMode = !_cinemaMode);
+    if (!_cinemaMode && c != null && c.session.isPreRoll) {
+      await c.skipPreRoll();
+    }
   }
 
   @override
@@ -598,303 +657,356 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         child: MouseRegion(
           onHover: (_) => c.wakeOsd(),
           child: Stack(
-              children: [
-                Positioned.fill(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: c.togglePlay,
-                    child: Center(child: c.engine.buildVideo()),
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: c.togglePlay,
+                  child: Center(child: c.engine.buildVideo()),
+                ),
+              ),
+              if (c.loading)
+                const Positioned.fill(
+                  child: Center(
+                    child: CircularProgressIndicator(color: Colors.white),
                   ),
                 ),
-                if (c.loading)
-                  const Positioned.fill(
-                    child: Center(
-                      child: CircularProgressIndicator(color: Colors.white),
-                    ),
-                  ),
-                if (c.error != null)
-                  Positioned.fill(
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: const Color(0xCC000000),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              c.error!,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 15,
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            FilledButton(
-                              onPressed: _leave,
-                              child: Text(i18n.t('player.close')),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                // Top title strip.
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 200),
-                    opacity: c.showOsd ? 1 : 0,
+              if (c.error != null)
+                Positioned.fill(
+                  child: Center(
                     child: Container(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 28),
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Color(0xCC000000), Color(0x00000000)],
-                        ),
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC000000),
+                        borderRadius: BorderRadius.circular(16),
                       ),
-                      child: Row(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          IgnorePointer(
-                            ignoring: !c.showOsd,
-                            child: IconButton(
-                              onPressed: _leave,
-                              icon: const Icon(
-                                Icons.arrow_back,
-                                color: Colors.white,
-                              ),
-                              tooltip: i18n.t('player.back'),
+                          Text(
+                            c.error!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
                             ),
                           ),
-                          Expanded(
-                            child: DragToMoveArea(
-                              child: SizedBox(
-                                height: 48,
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    c.session.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: _leave,
+                            child: Text(i18n.t('player.close')),
                           ),
-                          if (_customWindowControls)
-                            const SizedBox(width: WindowButtons.width),
                         ],
                       ),
                     ),
                   ),
                 ),
-                if (c.notice.isNotEmpty)
-                  Positioned(
-                    top: 72,
-                    left: 0,
-                    right: 0,
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xCC000000),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          c.notice,
-                          style: const TextStyle(color: Colors.white),
-                        ),
+              // Top title strip.
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 200),
+                  opacity: c.showOsd ? 1 : 0,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 28),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xCC000000), Color(0x00000000)],
                       ),
                     ),
-                  ),
-                // Custom caption buttons for the standalone window on Windows.
-                if (_customWindowControls && !_fullscreen)
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    child: WindowButtons(overStage: true, height: 34),
-                  ),
-                // Bottom OSD.
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 200),
-                    opacity: c.showOsd ? 1 : 0,
-                    child: IgnorePointer(
-                      ignoring: !c.showOsd,
-                      child: Container(
-                        padding: const EdgeInsets.fromLTRB(16, 36, 16, 12),
-                        decoration: const BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.bottomCenter,
-                            end: Alignment.topCenter,
-                            colors: [Color(0xDD000000), Color(0x00000000)],
+                    child: Row(
+                      children: [
+                        IgnorePointer(
+                          ignoring: !c.showOsd,
+                          child: IconButton(
+                            onPressed: _leave,
+                            icon: const Icon(
+                              Icons.arrow_back,
+                              color: Colors.white,
+                            ),
+                            tooltip: i18n.t('player.back'),
                           ),
                         ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Row(
-                              children: [
-                                Text(
-                                  _clock(c.position),
+                        Expanded(
+                          child: DragToMoveArea(
+                            child: SizedBox(
+                              height: 48,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  c.session.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12,
+                                    color: Colors.white,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                Expanded(
-                                  child: Slider(
-                                    value: sliderValue,
-                                    max: sliderMax,
-                                    onChanged: durSec > 0
-                                        ? (v) => c.seekTo(v)
-                                        : null,
-                                  ),
-                                ),
-                                Text(
-                                  _clock(c.duration),
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
-                            Row(
-                              children: [
-                                IconButton(
-                                  onPressed: c.hasPrevious ? c.previous : null,
-                                  icon: const Icon(
-                                    Icons.skip_previous,
-                                    color: Colors.white,
-                                  ),
-                                  tooltip: i18n.t('player.previous'),
-                                ),
-                                IconButton(
-                                  onPressed: () => c.seekBy(-10),
-                                  icon: const Icon(
-                                    Icons.replay_10,
-                                    color: Colors.white,
-                                  ),
-                                  tooltip: i18n.t('player.back10'),
-                                ),
-                                IconButton(
-                                  onPressed: c.togglePlay,
-                                  icon: Icon(
-                                    c.paused
-                                        ? Icons.play_arrow
-                                        : Icons.pause,
-                                    color: Colors.white,
-                                    size: 32,
-                                  ),
-                                  tooltip: i18n.t(c.paused ? 'player.play' : 'player.pause'),
-                                ),
-                                IconButton(
-                                  onPressed: () => c.seekBy(10),
-                                  icon: const Icon(
-                                    Icons.forward_10,
-                                    color: Colors.white,
-                                  ),
-                                  tooltip: i18n.t('player.forward10'),
-                                ),
-                                IconButton(
-                                  onPressed: c.hasNext ? c.next : null,
-                                  icon: const Icon(
-                                    Icons.skip_next,
-                                    color: Colors.white,
-                                  ),
-                                  tooltip: i18n.t('player.next'),
-                                ),
-                                if (skip?.introAt(posSec) ?? false)
-                                  TextButton(
-                                    onPressed: () => c.skip('intro'),
-                                    child: Text(i18n.t('player.skipIntro')),
-                                  ),
-                                if (skip?.outroAt(posSec) ?? false)
-                                  TextButton(
-                                    onPressed: () => c.skip('outro'),
-                                    child: Text(i18n.t('player.skipOutro')),
-                                  ),
-                                const Spacer(),
-                                IconButton(
-                                  onPressed: _showChaptersSheet,
-                                  icon: const Icon(
-                                    Icons.bookmark,
-                                    color: Colors.white,
-                                  ),
-                                  tooltip: i18n.t('player.chapters'),
-                                ),
-                                IconButton(
-                                  onPressed: _showAudioSheet,
-                                  icon: const Icon(
-                                    Icons.audiotrack,
-                                    color: Colors.white,
-                                  ),
-                                  tooltip: i18n.t('player.audio'),
-                                ),
-                                IconButton(
-                                  onPressed: _showSubtitleSheet,
-                                  icon: const Icon(
-                                    Icons.subtitles,
-                                    color: Colors.white,
-                                  ),
-                                  tooltip: i18n.t('player.subtitles'),
-                                ),
-                                IconButton(
-                                  onPressed: c.toggleMute,
-                                  icon: Icon(
-                                    c.volume <= 0
-                                        ? Icons.volume_off
-                                        : Icons.volume_up,
-                                    color: Colors.white,
-                                  ),
-                                  tooltip: i18n.t('player.mute'),
-                                ),
-                                IconButton(
-                                  onPressed: _toggleFullscreen,
-                                  icon: Icon(
-                                    _fullscreen
-                                        ? Icons.fullscreen_exit
-                                        : Icons.fullscreen,
-                                    color: Colors.white,
-                                  ),
-                                  tooltip: i18n.t('player.fullscreen'),
-                                ),
-                                IconButton(
-                                  onPressed: _leave,
-                                  icon: const Icon(
-                                    Icons.logout,
-                                    color: Colors.white,
-                                  ),
-                                  tooltip: i18n.t('player.exit'),
-                                ),
-                              ],
-                            ),
-                          ],
+                          ),
                         ),
+                        Tooltip(
+                          message: i18n.t(
+                            _cinemaMode
+                                ? 'player.cinemaOn'
+                                : 'player.cinemaOff',
+                          ),
+                          child: IconButton(
+                            key: const Key('player-cinema-toggle'),
+                            onPressed: _toggleCinema,
+                            icon: Icon(
+                              Icons.theaters,
+                              color: _cinemaMode
+                                  ? const Color(0xFFFFC857)
+                                  : Colors.white70,
+                            ),
+                          ),
+                        ),
+                        if (_customWindowControls)
+                          const SizedBox(width: WindowButtons.width),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (c.notice.isNotEmpty)
+                Positioned(
+                  top: 72,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC000000),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        c.notice,
+                        style: const TextStyle(color: Colors.white),
                       ),
                     ),
                   ),
                 ),
-              ],
-            ),
+              // Custom caption buttons for the standalone window on Windows.
+              if (_customWindowControls && !_fullscreen)
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: WindowButtons(overStage: true, height: 34),
+                ),
+              // Bottom OSD.
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 200),
+                  opacity: c.showOsd ? 1 : 0,
+                  child: IgnorePointer(
+                    ignoring: !c.showOsd,
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(16, 36, 16, 12),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                          colors: [Color(0xDD000000), Color(0x00000000)],
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                _clock(c.position),
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              Expanded(
+                                child: Slider(
+                                  value: sliderValue,
+                                  max: sliderMax,
+                                  onChanged: durSec > 0
+                                      ? (v) => c.seekTo(v)
+                                      : null,
+                                ),
+                              ),
+                              Text(
+                                _clock(c.duration),
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (c.session.preRoll != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    key: const Key('player-preroll-badge'),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xCC000000),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      i18n.t('player.prerollCount', {
+                                        'index': c.session.preRoll!.index,
+                                        'total': c.session.preRoll!.total,
+                                      }),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  TextButton(
+                                    key: const Key('player-skip-preroll'),
+                                    onPressed: c.skipPreRoll,
+                                    child: Text(i18n.t('player.skipPreRoll')),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          Row(
+                            children: [
+                              IconButton(
+                                onPressed: c.hasPrevious ? c.previous : null,
+                                icon: const Icon(
+                                  Icons.skip_previous,
+                                  color: Colors.white,
+                                ),
+                                tooltip: i18n.t('player.previous'),
+                              ),
+                              IconButton(
+                                onPressed: () => c.seekBy(-10),
+                                icon: const Icon(
+                                  Icons.replay_10,
+                                  color: Colors.white,
+                                ),
+                                tooltip: i18n.t('player.back10'),
+                              ),
+                              IconButton(
+                                onPressed: c.togglePlay,
+                                icon: Icon(
+                                  c.paused ? Icons.play_arrow : Icons.pause,
+                                  color: Colors.white,
+                                  size: 32,
+                                ),
+                                tooltip: i18n.t(
+                                  c.paused ? 'player.play' : 'player.pause',
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: () => c.seekBy(10),
+                                icon: const Icon(
+                                  Icons.forward_10,
+                                  color: Colors.white,
+                                ),
+                                tooltip: i18n.t('player.forward10'),
+                              ),
+                              IconButton(
+                                onPressed: c.hasNext ? c.next : null,
+                                icon: const Icon(
+                                  Icons.skip_next,
+                                  color: Colors.white,
+                                ),
+                                tooltip: i18n.t('player.next'),
+                              ),
+                              if (skip?.introAt(posSec) ?? false)
+                                TextButton(
+                                  onPressed: () => c.skip('intro'),
+                                  child: Text(i18n.t('player.skipIntro')),
+                                ),
+                              if (skip?.outroAt(posSec) ?? false)
+                                TextButton(
+                                  onPressed: () => c.skip('outro'),
+                                  child: Text(i18n.t('player.skipOutro')),
+                                ),
+                              const Spacer(),
+                              IconButton(
+                                onPressed: _showChaptersSheet,
+                                icon: const Icon(
+                                  Icons.bookmark,
+                                  color: Colors.white,
+                                ),
+                                tooltip: i18n.t('player.chapters'),
+                              ),
+                              IconButton(
+                                onPressed: _showAudioSheet,
+                                icon: const Icon(
+                                  Icons.audiotrack,
+                                  color: Colors.white,
+                                ),
+                                tooltip: i18n.t('player.audio'),
+                              ),
+                              IconButton(
+                                onPressed: _showSubtitleSheet,
+                                icon: const Icon(
+                                  Icons.subtitles,
+                                  color: Colors.white,
+                                ),
+                                tooltip: i18n.t('player.subtitles'),
+                              ),
+                              IconButton(
+                                onPressed: c.toggleMute,
+                                icon: Icon(
+                                  c.volume <= 0
+                                      ? Icons.volume_off
+                                      : Icons.volume_up,
+                                  color: Colors.white,
+                                ),
+                                tooltip: i18n.t('player.mute'),
+                              ),
+                              IconButton(
+                                onPressed: _toggleFullscreen,
+                                icon: Icon(
+                                  _fullscreen
+                                      ? Icons.fullscreen_exit
+                                      : Icons.fullscreen,
+                                  color: Colors.white,
+                                ),
+                                tooltip: i18n.t('player.fullscreen'),
+                              ),
+                              IconButton(
+                                onPressed: _leave,
+                                icon: const Icon(
+                                  Icons.logout,
+                                  color: Colors.white,
+                                ),
+                                tooltip: i18n.t('player.exit'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

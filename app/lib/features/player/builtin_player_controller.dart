@@ -56,6 +56,7 @@ class BuiltinPlayerController extends ChangeNotifier {
     }
     return out;
   }
+
   bool _appliedInitialAudio = false;
   String? _failedCodec;
   bool _tracksReady = false;
@@ -185,9 +186,9 @@ class BuiltinPlayerController extends ChangeNotifier {
           lower.contains('sub-add')) {
         return;
       }
-      final decoder =
-          RegExp(r"Failed to initialize a decoder for codec '([^']+)'")
-              .firstMatch(message);
+      final decoder = RegExp(
+        r"Failed to initialize a decoder for codec '([^']+)'",
+      ).firstMatch(message);
       if (decoder != null) {
         _failedCodec = decoder.group(1)!.toLowerCase();
         if (_applyAudioFallback()) return;
@@ -265,7 +266,9 @@ class BuiltinPlayerController extends ChangeNotifier {
         try {
           final map = jsonDecode(pref.styleJson);
           if (map is Map) {
-            subtitleStyle = SubtitleStyle.fromJson(Map<String, dynamic>.from(map));
+            subtitleStyle = SubtitleStyle.fromJson(
+              Map<String, dynamic>.from(map),
+            );
           }
         } on Object {
           // Ignore a malformed style blob and keep defaults.
@@ -323,8 +326,12 @@ class BuiltinPlayerController extends ChangeNotifier {
                 }
               }
               match ??= subtitleTracks
-                  .where((t) =>
-                      t.title == title && t.codec == codec && t.language == lang)
+                  .where(
+                    (t) =>
+                        t.title == title &&
+                        t.codec == codec &&
+                        t.language == lang,
+                  )
                   .firstOrNull;
             }
           } on Object {
@@ -344,7 +351,9 @@ class BuiltinPlayerController extends ChangeNotifier {
         for (final s in allExternalSubtitles) {
           if (s.path == pref.key) match = s;
         }
-        if (match == null && pref.key.isNotEmpty && File(pref.key).existsSync()) {
+        if (match == null &&
+            pref.key.isNotEmpty &&
+            File(pref.key).existsSync()) {
           final remounted = await api.mountSubtitle(pref.key);
           if (remounted != null) {
             final key = _subtitleKey(remounted.path);
@@ -386,8 +395,10 @@ class BuiltinPlayerController extends ChangeNotifier {
     }
   }
 
-  Future<void> _selectInternal(PlaybackSubtitleTrack track,
-      {bool save = true}) async {
+  Future<void> _selectInternal(
+    PlaybackSubtitleTrack track, {
+    bool save = true,
+  }) async {
     await engine.selectSubtitleTrack(track.id);
     activeInternalSubtitle = track.id;
     activeExternalSubtitle = null;
@@ -420,8 +431,7 @@ class BuiltinPlayerController extends ChangeNotifier {
     }
   }
 
-  Future<void> _selectExternal(ExternalSubtitle sub,
-      {bool save = true}) async {
+  Future<void> _selectExternal(ExternalSubtitle sub, {bool save = true}) async {
     await engine.selectExternalSubtitle(
       sub.cachePath,
       title: sub.title,
@@ -520,15 +530,17 @@ class BuiltinPlayerController extends ChangeNotifier {
   }
 
   Future<void> _saveCurrentSubtitlePref() => api.saveSubtitlePref(
-        session.itemId,
-        kind: _prefKind,
-        key: _prefKey,
-        delayMs: (subtitleDelay * 1000).round(),
-        styleJson: jsonEncode(subtitleStyle.toJson()),
-      );
+    session.itemId,
+    kind: _prefKind,
+    key: _prefKey,
+    delayMs: (subtitleDelay * 1000).round(),
+    styleJson: jsonEncode(subtitleStyle.toJson()),
+  );
 
-  Future<void> _saveSeriesLanguage(String language,
-      {required bool preferAss}) async {
+  Future<void> _saveSeriesLanguage(
+    String language, {
+    required bool preferAss,
+  }) async {
     if (session.seriesKey.isEmpty || language.isEmpty) return;
     await api.saveSeriesSubtitlePref(
       session.seriesKey,
@@ -671,6 +683,23 @@ class BuiltinPlayerController extends ChangeNotifier {
     if (action.notify.isNotEmpty) _showNotice(action.notify);
   }
 
+  /// Skips the remaining cinema pre-roll clips and switches to the feature.
+  Future<void> skipPreRoll() async {
+    if (_closed || _ending) return;
+    _ending = true;
+    PlaybackSession? next;
+    try {
+      next = await api.skipPreRoll(session.id);
+    } on Object {
+      next = null;
+    }
+    if (_closed) return;
+    _ending = false;
+    if (next != null) {
+      await _switchTo(next);
+    }
+  }
+
   List<PlaybackChapter> get chapters => session.chapters;
 
   int get currentChapter {
@@ -753,8 +782,7 @@ class BuiltinPlayerController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> seekBy(double seconds) =>
-      seekTo(positionSeconds + seconds);
+  Future<void> seekBy(double seconds) => seekTo(positionSeconds + seconds);
 
   Future<void> seekTo(double seconds) async {
     if (_closed) return;

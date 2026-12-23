@@ -44,7 +44,8 @@ class FakePlayerEngine implements PlayerEngine {
   bool subtitleDisabled = false;
   double? subtitleDelay;
   SubtitleStyle? appliedSubtitleStyle;
-  void emitSubtitleTracks(List<PlaybackSubtitleTrack> tracks) => _subtitle.add(tracks);
+  void emitSubtitleTracks(List<PlaybackSubtitleTrack> tracks) =>
+      _subtitle.add(tracks);
 
   @override
   Stream<Duration> get positionStream => _position.stream;
@@ -59,7 +60,8 @@ class FakePlayerEngine implements PlayerEngine {
   @override
   Stream<List<PlaybackAudioTrack>> get audioTracksStream => _audio.stream;
   @override
-  Stream<List<PlaybackSubtitleTrack>> get subtitleTracksStream => _subtitle.stream;
+  Stream<List<PlaybackSubtitleTrack>> get subtitleTracksStream =>
+      _subtitle.stream;
 
   @override
   Widget buildVideo() => const SizedBox(key: Key('fake-video'));
@@ -86,14 +88,19 @@ class FakePlayerEngine implements PlayerEngine {
   @override
   Future<void> selectSubtitleTrack(String id) async => selectedSubtitle = id;
   @override
-  Future<void> selectExternalSubtitle(String path,
-      {String title = '', String language = ''}) async {
+  Future<void> selectExternalSubtitle(
+    String path, {
+    String title = '',
+    String language = '',
+  }) async {
     externalSubtitle = path;
   }
+
   @override
   Future<void> disableSubtitle() async => subtitleDisabled = true;
   @override
-  Future<void> setSubtitleDelay(double seconds) async => subtitleDelay = seconds;
+  Future<void> setSubtitleDelay(double seconds) async =>
+      subtitleDelay = seconds;
   @override
   Future<void> applySubtitleStyle(SubtitleStyle style) async =>
       appliedSubtitleStyle = style;
@@ -127,7 +134,11 @@ class FakePlaybackClient implements PlaybackSessionClient {
   }
 
   @override
-  Future<void> stop(String id, {double position = 0, double duration = 0}) async {
+  Future<void> stop(
+    String id, {
+    double position = 0,
+    double duration = 0,
+  }) async {
     stopCalls++;
   }
 
@@ -138,12 +149,25 @@ class FakePlaybackClient implements PlaybackSessionClient {
     required double position,
     required double duration,
   }) async {
-    advanceCalls.add({'delta': delta, 'position': position, 'duration': duration});
+    advanceCalls.add({
+      'delta': delta,
+      'position': position,
+      'duration': duration,
+    });
     return nextSession;
   }
 
   @override
   Future<PlaybackSkipAction?> skip(String id, String kind) async => skipResult;
+
+  PlaybackSession? skipPreRollResult;
+  int skipPreRollCalls = 0;
+
+  @override
+  Future<PlaybackSession> skipPreRoll(String id) async {
+    skipPreRollCalls++;
+    return skipPreRollResult ?? _session;
+  }
 
   final advanceCalls = <Map<String, Object>>[];
   PlaybackSession? nextSession;
@@ -159,11 +183,13 @@ class FakePlaybackClient implements PlaybackSessionClient {
   }
 
   @override
-  Future<void> saveSubtitlePref(int itemId,
-      {required String kind,
-      required String key,
-      required int delayMs,
-      required String styleJson}) async {
+  Future<void> saveSubtitlePref(
+    int itemId, {
+    required String kind,
+    required String key,
+    required int delayMs,
+    required String styleJson,
+  }) async {
     savedSubtitlePrefs.add({
       'item': itemId,
       'kind': kind,
@@ -174,11 +200,15 @@ class FakePlaybackClient implements PlaybackSessionClient {
   }
 
   @override
-  Future<SeriesSubtitlePref?> seriesSubtitlePref(String seriesKey) async => null;
+  Future<SeriesSubtitlePref?> seriesSubtitlePref(String seriesKey) async =>
+      null;
 
   @override
-  Future<void> saveSeriesSubtitlePref(String seriesKey,
-      {required String language, required bool preferAss}) async {
+  Future<void> saveSeriesSubtitlePref(
+    String seriesKey, {
+    required String language,
+    required bool preferAss,
+  }) async {
     savedSeriesPrefs.add({
       'series': seriesKey,
       'language': language,
@@ -209,16 +239,13 @@ BuiltinPlayerController _controller(
   FakePlaybackClient api, {
   Duration openTimeout = const Duration(seconds: 15),
   PlaybackSession session = _session,
-}) =>
-    BuiltinPlayerController(
-      engine: engine,
-      api: api,
-      session: session,
-      tick: const Duration(milliseconds: 10),
-      openTimeout: openTimeout,
-    );
-
-
+}) => BuiltinPlayerController(
+  engine: engine,
+  api: api,
+  session: session,
+  tick: const Duration(milliseconds: 10),
+  openTimeout: openTimeout,
+);
 
 const _subtitleSession = PlaybackSession(
   id: 's1',
@@ -233,7 +260,11 @@ const _subtitleSession = PlaybackSession(
   queueIndex: 0,
   seriesKey: 's:1',
   externalSubtitles: [
-    ExternalSubtitle(path: '/dir/Movie.zh.srt', cachePath: '/cache/utf8.srt', language: 'zh'),
+    ExternalSubtitle(
+      path: '/dir/Movie.zh.srt',
+      cachePath: '/cache/utf8.srt',
+      language: 'zh',
+    ),
   ],
 );
 
@@ -353,101 +384,123 @@ void main() {
     expect(api.stopCalls, 1);
   });
 
-  test('an engine error during open is reported and settles the session',
-      () async {
-    final engine = FakePlayerEngine()..emitErrorOnOpen = true;
-    final api = FakePlaybackClient();
-    final c = _controller(engine, api);
-    await c.start();
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(c.error, contains('cannot decode'));
-    expect(api.stopCalls, 1);
-    expect(engine.disposeCalls, 1);
-    expect(c.closed, isTrue);
-    await c.close();
-    expect(api.stopCalls, 1);
-  });
+  test(
+    'an engine error during open is reported and settles the session',
+    () async {
+      final engine = FakePlayerEngine()..emitErrorOnOpen = true;
+      final api = FakePlaybackClient();
+      final c = _controller(engine, api);
+      await c.start();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(c.error, contains('cannot decode'));
+      expect(api.stopCalls, 1);
+      expect(engine.disposeCalls, 1);
+      expect(c.closed, isTrue);
+      await c.close();
+      expect(api.stopCalls, 1);
+    },
+  );
 
-  test('an open that never completes times out and settles the session',
-      () async {
-    final engine = FakePlayerEngine()..openGate = Completer<void>();
-    final api = FakePlaybackClient();
-    final c = _controller(
-      engine,
-      api,
-      openTimeout: const Duration(milliseconds: 10),
-    );
-    unawaited(c.start());
-    await Future<void>.delayed(const Duration(milliseconds: 35));
-    expect(c.error, contains('timed out'));
-    expect(c.loading, isFalse);
-    expect(api.stopCalls, 1);
-    expect(engine.disposeCalls, 1);
-    engine.openGate!.complete();
-  });
-
-  test('manual subtitle mount does not duplicate an existing sidecar', () async {
-    final engine = FakePlayerEngine();
-    final api = FakePlaybackClient()
-      ..mountResult = const ExternalSubtitle(
-        path: '/dir/Movie.zh.srt',
-        cachePath: '/cache/movie.utf8.srt',
-        language: 'zh',
+  test(
+    'an open that never completes times out and settles the session',
+    () async {
+      final engine = FakePlayerEngine()..openGate = Completer<void>();
+      final api = FakePlaybackClient();
+      final c = _controller(
+        engine,
+        api,
+        openTimeout: const Duration(milliseconds: 10),
       );
-    final c = _controller(engine, api, session: _subtitleSession);
-    await c.start();
-    // The session already lists /dir/Movie.zh.srt as a sidecar.
-    await c.mountSubtitle('/dir/Movie.zh.srt');
-    expect(
-      c.allExternalSubtitles.where((s) => s.path == '/dir/Movie.zh.srt').length,
-      1,
-    );
-    expect(c.mountedSubtitles, isEmpty);
-    await c.close();
-  });
+      unawaited(c.start());
+      await Future<void>.delayed(const Duration(milliseconds: 35));
+      expect(c.error, contains('timed out'));
+      expect(c.loading, isFalse);
+      expect(api.stopCalls, 1);
+      expect(engine.disposeCalls, 1);
+      engine.openGate!.complete();
+    },
+  );
 
-  test('manual subtitle mount selects cached file and saves preference',
-      () async {
-    final engine = FakePlayerEngine();
-    final api = FakePlaybackClient()
-      ..mountResult = const ExternalSubtitle(
-        path: '/manual/Movie.zh.srt',
-        cachePath: '/cache/manual.utf8.srt',
-        language: 'zh',
+  test(
+    'manual subtitle mount does not duplicate an existing sidecar',
+    () async {
+      final engine = FakePlayerEngine();
+      final api = FakePlaybackClient()
+        ..mountResult = const ExternalSubtitle(
+          path: '/dir/Movie.zh.srt',
+          cachePath: '/cache/movie.utf8.srt',
+          language: 'zh',
+        );
+      final c = _controller(engine, api, session: _subtitleSession);
+      await c.start();
+      // The session already lists /dir/Movie.zh.srt as a sidecar.
+      await c.mountSubtitle('/dir/Movie.zh.srt');
+      expect(
+        c.allExternalSubtitles
+            .where((s) => s.path == '/dir/Movie.zh.srt')
+            .length,
+        1,
       );
-    final c = _controller(engine, api);
-    await c.start();
-    final ok = await c.mountSubtitle('/manual/Movie.zh.srt');
-    expect(ok, isTrue);
-    expect(engine.externalSubtitle, '/cache/manual.utf8.srt');
-    expect(c.allExternalSubtitles.any((s) => s.path == '/manual/Movie.zh.srt'), isTrue);
-    expect(api.savedSubtitlePrefs.last['kind'], 'external');
-    await c.close();
-  });
+      expect(c.mountedSubtitles, isEmpty);
+      await c.close();
+    },
+  );
 
-  test('subtitle track selection, delay and style update engine and prefs',
-      () async {
-    final engine = FakePlayerEngine();
-    final api = FakePlaybackClient();
-    final c = _controller(engine, api);
-    await c.start();
-    engine.emitSubtitleTracks(const [
-      PlaybackSubtitleTrack(id: '3', title: 'English', language: 'en', codec: 'subrip', selected: true),
-    ]);
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-    await c.selectInternalSubtitle('3');
-    expect(engine.selectedSubtitle, '3');
-    expect(api.savedSubtitlePrefs.last['kind'], 'inner');
-    await c.setSubtitleDelay(0.5);
-    expect(engine.subtitleDelay, 0.5);
-    expect(api.savedSubtitlePrefs.last['delayMs'], 500);
-    await c.applySubtitleStyle(const SubtitleStyle(fontSize: 70, outline: 3));
-    expect(engine.appliedSubtitleStyle?.fontSize, 70);
-    await c.disableSubtitles();
-    expect(engine.subtitleDisabled, isTrue);
-    expect(api.savedSubtitlePrefs.last['kind'], 'off');
-    await c.close();
-  });
+  test(
+    'manual subtitle mount selects cached file and saves preference',
+    () async {
+      final engine = FakePlayerEngine();
+      final api = FakePlaybackClient()
+        ..mountResult = const ExternalSubtitle(
+          path: '/manual/Movie.zh.srt',
+          cachePath: '/cache/manual.utf8.srt',
+          language: 'zh',
+        );
+      final c = _controller(engine, api);
+      await c.start();
+      final ok = await c.mountSubtitle('/manual/Movie.zh.srt');
+      expect(ok, isTrue);
+      expect(engine.externalSubtitle, '/cache/manual.utf8.srt');
+      expect(
+        c.allExternalSubtitles.any((s) => s.path == '/manual/Movie.zh.srt'),
+        isTrue,
+      );
+      expect(api.savedSubtitlePrefs.last['kind'], 'external');
+      await c.close();
+    },
+  );
+
+  test(
+    'subtitle track selection, delay and style update engine and prefs',
+    () async {
+      final engine = FakePlayerEngine();
+      final api = FakePlaybackClient();
+      final c = _controller(engine, api);
+      await c.start();
+      engine.emitSubtitleTracks(const [
+        PlaybackSubtitleTrack(
+          id: '3',
+          title: 'English',
+          language: 'en',
+          codec: 'subrip',
+          selected: true,
+        ),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await c.selectInternalSubtitle('3');
+      expect(engine.selectedSubtitle, '3');
+      expect(api.savedSubtitlePrefs.last['kind'], 'inner');
+      await c.setSubtitleDelay(0.5);
+      expect(engine.subtitleDelay, 0.5);
+      expect(api.savedSubtitlePrefs.last['delayMs'], 500);
+      await c.applySubtitleStyle(const SubtitleStyle(fontSize: 70, outline: 3));
+      expect(engine.appliedSubtitleStyle?.fontSize, 70);
+      await c.disableSubtitles();
+      expect(engine.subtitleDisabled, isTrue);
+      expect(api.savedSubtitlePrefs.last['kind'], 'off');
+      await c.close();
+    },
+  );
 
   test('external subtitle selection uses the cached path', () async {
     final engine = FakePlayerEngine();
@@ -455,11 +508,13 @@ void main() {
     final c = _controller(engine, api, session: _subtitleSession);
     await c.start();
     expect(api.savedSubtitlePrefs, isEmpty);
-    await c.selectExternalSubtitle(const ExternalSubtitle(
-      path: '/dir/Movie.zh.srt',
-      cachePath: '/cache/utf8.srt',
-      language: 'zh',
-    ));
+    await c.selectExternalSubtitle(
+      const ExternalSubtitle(
+        path: '/dir/Movie.zh.srt',
+        cachePath: '/cache/utf8.srt',
+        language: 'zh',
+      ),
+    );
     expect(engine.externalSubtitle, '/cache/utf8.srt');
     expect(api.savedSubtitlePrefs.last['kind'], 'external');
     expect(api.savedSubtitlePrefs.last['key'], '/dir/Movie.zh.srt');
@@ -478,8 +533,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('player page shows an open error and settles the session',
-      (tester) async {
+  testWidgets('player page shows an open error and settles the session', (
+    tester,
+  ) async {
     final failing = FakePlayerEngine()..openFails = true;
     final failingApi = FakePlaybackClient();
     final bad = _controller(failing, failingApi);
@@ -570,8 +626,7 @@ void main() {
     await c.close();
   });
 
-  test('unsupported TrueHD decoder switches to another audio track',
-      () async {
+  test('unsupported TrueHD decoder switches to another audio track', () async {
     final engine = FakePlayerEngine();
     final api = FakePlaybackClient();
     final c = _controller(engine, api);

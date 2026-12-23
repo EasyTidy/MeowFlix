@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 )
@@ -276,4 +277,53 @@ func (d *Daemon) SkipPreRoll(id string) (*ui.PlaybackSession, error) {
 	}
 	d.enterMain(sess)
 	return d.builtinSessionDTO(sess), nil
+}
+
+// CinemaClips implements ui.Backend.
+func (d *Daemon) CinemaClips() ([]scrape.CinemaClip, error) {
+	st := d.local.Load()
+	if st == nil {
+		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	return st.CinemaClips()
+}
+
+// UpdateCinemaClipFlags implements ui.Backend.
+func (d *Daemon) UpdateCinemaClipFlags(id int64, private, adult *bool) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	return st.UpdateCinemaClipFlags(id, private, adult)
+}
+
+// DeleteCinemaClip implements ui.Backend.
+func (d *Daemon) DeleteCinemaClip(id int64) error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	return st.DeleteCinemaClip(id)
+}
+
+// RescanCinemaClips implements ui.Backend: rescans the configured extra clips
+// folder (if any) into the clip pool.
+func (d *Daemon) RescanCinemaClips() error {
+	st := d.local.Load()
+	if st == nil {
+		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
+	}
+	cfg := d.config()
+	if cfg == nil {
+		return nil
+	}
+	folder := strings.TrimSpace(cfg.Playback.Cinema.Folder)
+	if folder == "" {
+		return nil
+	}
+	clips, err := scrape.ScanClipFolder(folder)
+	if err != nil {
+		return err
+	}
+	return st.SyncCinemaClips(0, folder, clips)
 }

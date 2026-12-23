@@ -39,7 +39,9 @@ class PlaybackSkipMarkers {
       pos < introEnd!;
 
   bool outroAt(double pos) =>
-      outroStart != null && pos >= outroStart! && (outroEnd == null || pos < outroEnd!);
+      outroStart != null &&
+      pos >= outroStart! &&
+      (outroEnd == null || pos < outroEnd!);
 
   factory PlaybackSkipMarkers.fromJson(Map<String, dynamic> json) =>
       PlaybackSkipMarkers(
@@ -47,6 +49,58 @@ class PlaybackSkipMarkers {
         introEnd: (json['intro_end'] as num?)?.toDouble(),
         outroStart: (json['outro_start'] as num?)?.toDouble(),
         outroEnd: (json['outro_end'] as num?)?.toDouble(),
+      );
+}
+
+/// The main feature a cinema-mode pre-roll is leading into.
+class PlaybackClip {
+  const PlaybackClip({
+    this.source = '',
+    this.id = '',
+    this.title = '',
+    this.kind = '',
+  });
+
+  final String source;
+  final String id;
+  final String title;
+  final String kind;
+
+  factory PlaybackClip.fromJson(Map<String, dynamic> json) => PlaybackClip(
+    source: json['source'] as String? ?? '',
+    id: json['id'] as String? ?? '',
+    title: json['title'] as String? ?? '',
+    kind: json['kind'] as String? ?? '',
+  );
+}
+
+/// Cinema-mode pre-roll state shown by the player OSD.
+class PlaybackPreRoll {
+  const PlaybackPreRoll({
+    required this.index,
+    required this.total,
+    this.title = '',
+    this.kind = '',
+    this.upcoming,
+  });
+
+  final int index;
+  final int total;
+  final String title;
+  final String kind;
+  final PlaybackClip? upcoming;
+
+  factory PlaybackPreRoll.fromJson(Map<String, dynamic> json) =>
+      PlaybackPreRoll(
+        index: (json['index'] as num?)?.toInt() ?? 0,
+        total: (json['total'] as num?)?.toInt() ?? 0,
+        title: json['title'] as String? ?? '',
+        kind: json['kind'] as String? ?? '',
+        upcoming: json['upcoming'] is Map
+            ? PlaybackClip.fromJson(
+                Map<String, dynamic>.from(json['upcoming'] as Map),
+              )
+            : null,
       );
 }
 
@@ -95,6 +149,8 @@ class PlaybackSession {
     this.skip,
     this.seriesKey = '',
     this.externalSubtitles = const [],
+    this.phase = '',
+    this.preRoll,
   });
 
   final String id;
@@ -125,6 +181,12 @@ class PlaybackSession {
   /// Local sidecar subtitles converted to UTF-8 by the daemon.
   final List<ExternalSubtitle> externalSubtitles;
 
+  /// "preroll" while cinema-mode clips play before the main feature.
+  final String phase;
+  final PlaybackPreRoll? preRoll;
+
+  bool get isPreRoll => phase == 'preroll' && preRoll != null;
+
   factory PlaybackSession.fromJson(Map<String, dynamic> json) {
     return PlaybackSession(
       id: json['id'] as String? ?? '',
@@ -139,12 +201,14 @@ class PlaybackSession {
       queueIndex: (json['queue_index'] as num?)?.toInt() ?? 0,
       chapters: [
         for (final raw in (json['chapters'] as List?) ?? const [])
-          if (raw is Map) PlaybackChapter.fromJson(Map<String, dynamic>.from(raw)),
+          if (raw is Map)
+            PlaybackChapter.fromJson(Map<String, dynamic>.from(raw)),
       ],
       audioTrack: (json['audio_track'] as num?)?.toInt() ?? 0,
       skip: json['skip'] is Map
           ? PlaybackSkipMarkers.fromJson(
-              Map<String, dynamic>.from(json['skip'] as Map))
+              Map<String, dynamic>.from(json['skip'] as Map),
+            )
           : null,
       seriesKey: json['series_key'] as String? ?? '',
       externalSubtitles: [
@@ -152,6 +216,12 @@ class PlaybackSession {
           if (raw is Map)
             ExternalSubtitle.fromJson(Map<String, dynamic>.from(raw)),
       ],
+      phase: json['phase'] as String? ?? '',
+      preRoll: json['pre_roll'] is Map
+          ? PlaybackPreRoll.fromJson(
+              Map<String, dynamic>.from(json['pre_roll'] as Map),
+            )
+          : null,
     );
   }
 }

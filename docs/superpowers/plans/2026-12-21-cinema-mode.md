@@ -243,22 +243,22 @@ git commit -m "feat(cinema): 内置播放器预播队列、跳过与 now_playing
 
 **文件：** 修改 `app/lib/core/player/playback_api.dart`、`playback_session.dart`、`app/lib/features/player/player_page.dart`、`app/lib/features/settings/playback_page.dart`、`app/lib/core/i18n/translations/{zh,en}.dart`；新建 `app/test/cinema_player_test.dart`、`app/test/cinema_settings_test.dart`；本机 HTTP：在 `internal/ui/playback.go` 增加片段列表/删除/标记端点（`GET /api/cinema/clips`、`PATCH /api/cinema/clips/{id}`、`DELETE /api/cinema/clips/{id}`、`POST /api/cinema/clips/rescan` —— 本机路由，不被 LAN 暴露），Backend 增加对应方法与 fake。
 
-- [ ] **步骤 1：写失败 widget 测试**
+- [x] **步骤 1：写失败 widget 测试**
   - 播放器收到 `PlaybackSession.phase == "preroll"` 时 OSD 显示「预告/花絮 1/2」文案与「跳过」按钮；点击按钮调用 skip-preroll 接口并切到正片状态（fake API 断言调用）。
   - 播放页提供本次播放的影院模式快捷开关（临时覆盖，不写配置）。
   - 设置 → 播放页显示影院模式分组：开关（默认关）、片段数 min/max、片段类型多选、附加文件夹、防剧透开关、时长上限、最近不重复数、成人片段开关（默认关且仅在成人刮削启用时可开）；保存写入 `playback.cinema.*` draft。
   - 片段池管理列表展示片段标题/类型/所属条目/时长，可删除与标记成人/私密（调用 HTTP）。
   - 运行 `flutter test test/cinema_player_test.dart test/cinema_settings_test.dart`，预期 FAIL。
 
-- [ ] **步骤 2：实现**
+- [x] **步骤 2：实现**
   - `playback_api.dart`/`playback_session.dart`：解析 `phase`/`pre_roll`，新增 `skipPreRoll(sessionId)` 调用。
   - `player_page.dart`：OSD 在预播阶段显示片段计数与跳过按钮；快捷键/遥控确认映射到跳过；进入正片后隐藏。
   - `playback_page.dart`：影院模式分组与片段池管理（分页或简单列表）；文件夹选择复用现有目录选择器模式。
   - i18n 文案。
 
-- [ ] **步骤 3：运行** `flutter test test/cinema_player_test.dart test/cinema_settings_test.dart`，预期 PASS；`go build ./... && go test ./...`。
+- [x] **步骤 3：运行** `flutter test test/cinema_player_test.dart test/cinema_settings_test.dart`，预期 PASS；`go build ./... && go test ./...`。
 
-- [ ] **步骤 4：Commit**
+- [x] **步骤 4：Commit**
 
 ```bash
 git add app/lib app/test internal/ui

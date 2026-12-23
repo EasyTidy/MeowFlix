@@ -92,3 +92,40 @@ func TestSkipPreRollEndpoint(t *testing.T) {
 		t.Fatalf("LAN skip-preroll route = %d, want 404", lcode)
 	}
 }
+
+func TestCinemaClipEndpoints(t *testing.T) {
+	s, b := startTest(t)
+	b.cinemaClips = []scrape.CinemaClip{
+		{ID: 1, ItemID: 5, Path: "/media/clip.mkv", ClipKind: "trailer", Title: "Trailer", DurationSeconds: 42},
+	}
+	code, body := do(t, "GET", s.URL()+"api/cinema/clips", "", nil)
+	if code != 200 || !strings.Contains(body, "Trailer") || !strings.Contains(body, `"total":1`) {
+		t.Fatalf("list clips: %d %s", code, body)
+	}
+	code, body = do(t, "PATCH", s.URL()+"api/cinema/clips/1", `{"adult":true,"private":false}`, jsonHdr)
+	if code != 200 || len(b.cinemaClipUpdated) != 1 || b.cinemaClipUpdated[0] != 1 ||
+		b.cinemaClipFlags.adult == nil || !*b.cinemaClipFlags.adult ||
+		b.cinemaClipFlags.private == nil || *b.cinemaClipFlags.private {
+		t.Fatalf("patch clip: %d %s flags=%+v", code, body, b.cinemaClipFlags)
+	}
+	code, body = do(t, "DELETE", s.URL()+"api/cinema/clips/1", "", nil)
+	if code != 200 || b.cinemaDeleted != 1 {
+		t.Fatalf("delete clip: %d %s deleted=%d", code, body, b.cinemaDeleted)
+	}
+	b.cinemaClipErr = scrape.ErrCinemaClipNotFound
+	code, body = do(t, "POST", s.URL()+"api/cinema/clips/rescan", `{}`, jsonHdr)
+	if code != 422 {
+		t.Fatalf("rescan error: %d %s", code, body)
+	}
+	b.cinemaClipErr = nil
+	code, body = do(t, "POST", s.URL()+"api/cinema/clips/rescan", `{}`, jsonHdr)
+	if code != 200 || b.cinemaRescans != 1 {
+		t.Fatalf("rescan: %d %s rescans=%d", code, body, b.cinemaRescans)
+	}
+	// LAN listener must not expose the local clip management routes.
+	lan, _ := newStreamLANServer(t, LANOptions{Token: "secret"}, nil)
+	lcode, _, _ := lanStreamRequest(t, lan.URL+"/api/cinema/clips", "GET", "secret", "", "")
+	if lcode != 404 {
+		t.Fatalf("LAN clips route = %d, want 404", lcode)
+	}
+}
