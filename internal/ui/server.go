@@ -528,6 +528,7 @@ func (h *handler) routes() http.Handler {
 	h.skipRoutes(mux)
 	h.traktRoutes(mux)
 	h.agentRoutes(mux)
+	h.externalWatchRoutes(mux)
 	// Revoking stream links is a local settings action, so like the private
 	// API and the skills installer it stays off the LAN listener.
 	mux.HandleFunc("POST /api/agent/stream-revoke", h.agentStreamRevoke)

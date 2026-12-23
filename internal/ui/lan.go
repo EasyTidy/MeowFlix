@@ -55,6 +55,7 @@ func (h *handler) LANHandler(cfg LANOptions, mcpHandler http.Handler) http.Handl
 	// agent handlers; the handlers combine these with the global switches.
 	next = lanPlaybackMarker(cfg.AllowPlayback, next)
 	next = lanStreamMarker(cfg.AllowStream, next)
+	next = lanWatchlogMarker(cfg.AllowWatchlog, next)
 	next = lanRequestMarker(next)
 	next = lanForwardMarker(cfg, next)
 	next = lanLogger(h.log, next)
@@ -247,6 +248,13 @@ func lanStreamMarker(allowed bool, next http.Handler) http.Handler {
 
 // lanRequestMarker marks a request as arriving through the LAN listener so
 // stream links are built from the request's scheme and Host.
+func lanWatchlogMarker(allowed bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), lanWatchlogAllowedKey, allowed)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 func lanRequestMarker(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), lanRequestKey, true)
@@ -264,6 +272,7 @@ func lanForwardMarker(cfg LANOptions, next http.Handler) http.Handler {
 			TLS:           r.TLS != nil,
 			AllowPlayback: cfg.AllowPlayback,
 			AllowStream:   cfg.AllowStream,
+			AllowWatchlog: cfg.AllowWatchlog,
 		}
 		next.ServeHTTP(w, r.WithContext(agent.WithLANContext(r.Context(), lc)))
 	})
@@ -302,6 +311,7 @@ func (h *handler) forwardedLAN(next http.Handler) http.Handler {
 		ctx = context.WithValue(ctx, lanRequestKey, true)
 		ctx = context.WithValue(ctx, lanPlaybackAllowedKey, lc.AllowPlayback)
 		ctx = context.WithValue(ctx, lanStreamAllowedKey, lc.AllowStream)
+		ctx = context.WithValue(ctx, lanWatchlogAllowedKey, lc.AllowWatchlog)
 		ctx = context.WithValue(ctx, lanClientIPKey, lc.ClientIP)
 		ctx = context.WithValue(ctx, lanForwardHostKey, lc.Host)
 		ctx = context.WithValue(ctx, lanForwardTLSKey, lc.TLS)

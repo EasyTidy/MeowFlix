@@ -149,7 +149,7 @@ git commit -m "feat(watchlog): 配置开关、Backend 方法与 TMDB 元数据�
 
 **文件：** 新建 `internal/ui/external_watches.go`、`internal/ui/external_watches_agent.go`、`internal/agent/watchlog.go`；修改 `internal/ui/server.go`、`internal/ui/lan.go`（LANOptions 已有 AllowWatchlog 占位则接通）；新建测试 `internal/ui/external_watches_test.go`、`internal/agent/watchlog_test.go`。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
 ```go
 func TestLocalWatchlogCRUD(t *testing.T) {
@@ -173,18 +173,18 @@ func TestWatchlogValidationErrors(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：运行** `go test ./internal/ui -run 'TestLocalWatchlog|TestAgentWatchlog|TestWatchlogValidation' -v`，预期 FAIL。
+- [x] **步骤 2：运行** `go test ./internal/ui -run 'TestLocalWatchlog|TestAgentWatchlog|TestWatchlogValidation' -v`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `internal/agent/watchlog.go`：`WatchlogInput`（含 `title`, `year`, `kind`, `tmdb_id`, `watched_at`, `venue`, `venue_kind`, `rating`, `favorite`, `note`, `is_adult`, `force`）、`WatchlogPatch`（指针字段区分未提供）、`WatchlogFilter`、`WatchlogRecord`；`ParseWatchlogInput`（title 必填 trim、rating 0..10、日期 `time.Parse("2006-01-02")`、venue_kind 枚举、kind 枚举）返回错误 message 供 400。
   - `internal/ui/external_watches.go`：本机 `routes()` 注册 `GET/POST /api/external-watches`、`PATCH/DELETE /api/external-watches/{id}`；本机 UI 调用 `includeAdult=true` 读，不检查 `agent.watchlog.enabled`。
   - `internal/ui/external_watches_agent.go`：`agentRoutes` 注册同路径 `/api/agent/external-watches*`；GET 读（`include_adult` 来自 `h.b.AgentIncludeAdult()`）；POST/PATCH/DELETE 先校验 `h.agentWatchlogAllowed(r)`（`b.AgentWatchlogEnabled()` 且若 LAN 上下文 marker 存在必须为 true——复用 Plan 3 的 `lanWatchlogMarker`/`lanRequestMarker`，在 `lan.go` 的 `LANOptions` 加 `AllowWatchlog` 并接 `daemon/lan.go` 透传）。
   - 错误映射：`watchlog_disabled` 403、`bad_request` 400、`not_found` 404；`agentclient.CodeExit` 把 `watchlog_disabled` 归 3（权限/状态）。注意 `agentRoutes` 也会挂到 LAN，log/flags 不涉及本机文件即可。
   - 本机 UI 的 `/api/external-watches` 不走 agent 路由表，LAN 404。
 
-- [ ] **步骤 4：运行** `go test ./internal/ui ./internal/agent ./...`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./internal/ui ./internal/agent ./...`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add internal/ui internal/agent

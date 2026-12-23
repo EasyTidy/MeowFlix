@@ -16,6 +16,7 @@ type LANContext struct {
 	TLS           bool   `json:"tls"`
 	AllowPlayback bool   `json:"allow_playback"`
 	AllowStream   bool   `json:"allow_stream"`
+	AllowWatchlog bool   `json:"allow_watchlog"`
 }
 
 type lanContextKey struct{}
