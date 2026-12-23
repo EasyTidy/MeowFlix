@@ -57,6 +57,9 @@ type RunOptions struct {
 	// Adult marks the root as an adult library. Newly inserted items inherit
 	// it (is_adult=1); existing rows keep their stored flag.
 	Adult bool
+	// CinemaFolder is an extra local folder of trailers/featurettes scanned
+	// into cinema_clips (item_id=0). Ignored for remote sources.
+	CinemaFolder string
 	// AdultOptions configures metadata scraping for items marked is_adult=1.
 	// Nil (or Enabled=false) skips adult scraping: the items are still indexed
 	// and their local NFO files are reused, but they are never sent to the
@@ -353,6 +356,9 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	// adult_meta is keyed by item id, which the freshly scanned Item values only
 	// learn once the publish above assigned/kept the row. Save after publishing.
 	if err := e.saveAdultMeta(lib.ID, all); err != nil {
+		return failRun(err)
+	}
+	if err := e.syncCinemaClips(lib.ID, opts, scanRes, renames); err != nil {
 		return failRun(err)
 	}
 
@@ -1855,4 +1861,51 @@ func BackfillYears(ctx context.Context, st *Store, m Matcher, limit int) (int, e
 		}
 	}
 	return done, nil
+}
+
+// syncCinemaClips resolves scanned clip parent keys to item ids, inherits the
+// parent private/adult flags and stores the clip set for the scanned root.
+func (e *Engine) syncCinemaClips(libraryID int64, opts RunOptions, scanRes *ScanResult, renames map[string]string) error {
+	if e.Store == nil || scanRes == nil {
+		return nil
+	}
+	sourceID := opts.SourceID
+	root := opts.Root
+	if opts.Source != nil {
+		root = opts.ScanRoot
+		if root == "" {
+			root = "/"
+		}
+	}
+	clips := append([]CinemaClip(nil), scanRes.Clips...)
+	for i := range clips {
+		key := clips[i].itemKey
+		if newKey, ok := renames[key]; ok && newKey != "" {
+			key = newKey
+		}
+		if key == "" {
+			continue
+		}
+		id, err := e.Store.ItemIDByLibraryKey(libraryID, key)
+		if err != nil {
+			continue
+		}
+		clips[i].ItemID = id
+		if it, ierr := e.Store.GetItem(id); ierr == nil && it != nil {
+			clips[i].Private = clips[i].Private || it.Private
+			clips[i].Adult = clips[i].Adult || it.Adult
+		}
+	}
+	if err := e.Store.SyncCinemaClips(sourceID, root, clips); err != nil {
+		return err
+	}
+	if opts.CinemaFolder != "" && opts.Source == nil {
+		folderClips, ferr := ScanClipFolder(opts.CinemaFolder)
+		if ferr == nil {
+			if err := e.Store.SyncCinemaClips(0, opts.CinemaFolder, folderClips); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

@@ -26,6 +26,10 @@ type CinemaClip struct {
 	Private         bool   `json:"private,omitempty"`
 	Adult           bool   `json:"adult,omitempty"`
 	CreatedAt       int64  `json:"created_at,omitempty"`
+
+	// itemKey links a freshly scanned clip to the item key it belongs to; the
+	// engine resolves it to ItemID after publishing the scan.
+	itemKey string
 }
 
 func escapeLike(s string) string {

@@ -147,7 +147,7 @@ git commit -m "feat(cinema): 预告/花絮片段池随机与过滤逻辑"
 
 **文件：** 修改 `pkg/scrape/scan.go`、`scan_source.go`、`parse.go`（`isJunkFile`/`IsIgnoredDir` 周边）、`engine.go`；新建 `pkg/scrape/clips_scan.go`、`pkg/scrape/clips_scan_test.go`；修改 `internal/daemon/scrape.go`、`internal/daemon/library.go`。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
 ```go
 func TestScanCollectsClips(t *testing.T) {
@@ -165,18 +165,18 @@ func TestScanSourceCollectsClips(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：运行** `go test ./pkg/scrape -run 'TestScanCollectsClips|TestScanClipFolder|TestScanSourceCollectsClips' -v`，预期 FAIL。
+- [x] **步骤 2：运行** `go test ./pkg/scrape -run 'TestScanCollectsClips|TestScanClipFolder|TestScanSourceCollectsClips' -v`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `ScanResult` 增加 `Clips []CinemaClip`；`videoExts`/`IsVideoFile` 判定片段；新增 `IsExtrasDir(name) bool`（`trailers/extras/extra/featurettes/behind the scenes`，大小写不敏感），`clipKindFor(name, dir string) string`（含 trailer → trailer；featurette/behind the scenes/花絮 → featurette；extras/extra → extra）。
   - 两个扫描函数（本地 `ScanWithProgressKind` 与远程 `ScanSource`）：遇到 `IsExtrasDir` 目录不再跳过，而是遍历其内视频文件登记为片段；遇到 `isJunkFile` 的 trailer/featurette 视频文件（原本被跳过）同样登记为片段而非主视频；用既有的目录解析/分组结果把片段 `ItemID` 关联到同目录（或上级目录）解析出的主条目 key（扫描结束后按 key → item id 映射回填；无法关联时 `ItemID=0`）；`Title` 用清理后的文件名；`duration_seconds` 用现有 `ffprobe` 探测函数（失败留 0，不阻塞）；不把片段加入 `videos`/主条目分组。
   - `ScanClipFolder(root string) ([]CinemaClip, error)`：递归遍历本地目录视频文件（无 `IsIgnoredDir` 跳过逻辑之外的过滤），`ItemID=0, SourceID=0`，`clip_kind` 由路径推断默认 `extra`。
   - `Engine.Run`/结果落库：`res.Scan.Clips` 写入 `Store.SyncCinemaClips(sourceID, scanRoot, clips)`；若 `cfg.Playback.Cinema.Folder` 非空且为本地扫描（非远程来源）则调用 `ScanClipFolder` 并 `SyncCinemaClips(0, folder, clips)`；库/条目重新扫描后片段同步刷新。
   - `daemon/scrape.go` / `library.go`：把 `cfg.Playback.Cinema` 的 folder 传入扫描流程；确保 `cinema_clips` 标记 `is_private/is_adult` 从父条目继承（若父条目 Adult/Private → 片段同标记；独立片段默认 false）。
 
-- [ ] **步骤 4：运行** `go test ./pkg/scrape ./internal/daemon ./...`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./pkg/scrape ./internal/daemon ./...`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add pkg/scrape internal/daemon

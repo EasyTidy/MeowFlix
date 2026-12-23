@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"fmt"
+	spath "path"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -29,6 +30,7 @@ func ScanSource(ctx context.Context, src source.Source, root, kind string, progr
 	}
 	res := &ScanResult{}
 	var videos []string
+	var clipCandidates []CinemaClip
 	var scanned, skipped int64
 	var incomplete int32
 	var reportMu sync.Mutex
@@ -46,21 +48,22 @@ func ScanSource(ctx context.Context, src source.Source, root, kind string, progr
 		progress(int(atomic.LoadInt64(&scanned)))
 	}
 
-	frontier := []string{root}
+	frontier := []scanDirJob{{path: root}}
 	for len(frontier) > 0 {
 		workers := scanWorkers
 		if len(frontier) < workers {
 			workers = len(frontier)
 		}
-		jobs := make(chan string)
+		jobs := make(chan scanDirJob)
 		var nextMu sync.Mutex
-		var next []string
+		var next []scanDirJob
 		var wg sync.WaitGroup
 		for i := 0; i < workers; i++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for dir := range jobs {
+				for job := range jobs {
+					dir := job.path
 					if ctx.Err() != nil {
 						return
 					}
@@ -72,21 +75,47 @@ func ScanSource(ctx context.Context, src source.Source, root, kind string, progr
 						report(false)
 						continue
 					}
-					var found, children []string
+					var found []string
+					var children []scanDirJob
 					for _, e := range entries {
 						child := e.Path
 						if child == "" {
-							child = filepath.ToSlash(filepath.Join(dir, e.Name))
+							child = spath.Join(dir, e.Name)
 						}
 						if e.IsDir {
-							if IsIgnoredDir(e.Name) {
+							if IsIgnoredDir(e.Name) && !IsExtrasDir(e.Name) {
 								continue
 							}
-							children = append(children, child)
+							children = append(children, scanDirJob{
+								path:   child,
+								extras: job.extras || IsExtrasDir(e.Name),
+							})
 							continue
 						}
-						if IsVideoFile(e.Name) && !isJunkFile(e.Name) {
+						if !IsVideoFile(e.Name) {
+							atomic.AddInt64(&skipped, 1)
+							continue
+						}
+						if job.extras {
+							kind := clipKindFor(e.Name, spath.Base(dir))
+							if kind == "" {
+								kind = "extra"
+							}
+							clip := CinemaClip{Path: child, ClipKind: kind, Title: clipTitle(child)}
+							reportMu.Lock()
+							clipCandidates = append(clipCandidates, clip)
+							reportMu.Unlock()
+							continue
+						}
+						if !isJunkFile(e.Name) {
 							found = append(found, child)
+							continue
+						}
+						if kind := clipKindFor(e.Name, spath.Base(dir)); kind != "" {
+							clip := CinemaClip{Path: child, ClipKind: kind, Title: clipTitle(child)}
+							reportMu.Lock()
+							clipCandidates = append(clipCandidates, clip)
+							reportMu.Unlock()
 							continue
 						}
 						atomic.AddInt64(&skipped, 1)
@@ -107,9 +136,9 @@ func ScanSource(ctx context.Context, src source.Source, root, kind string, progr
 			}()
 		}
 		cancelled := false
-		for _, dir := range frontier {
+		for _, job := range frontier {
 			select {
-			case jobs <- dir:
+			case jobs <- job:
 			case <-ctx.Done():
 				cancelled = true
 			}
@@ -201,5 +230,8 @@ func ScanSource(ctx context.Context, src source.Source, root, kind string, progr
 			return false
 		})
 	}
+	res.Clips = clipCandidates
+	sort.Slice(res.Clips, func(i, j int) bool { return res.Clips[i].Path < res.Clips[j].Path })
+	assignSourceClipKeys(res.Clips, res.All(), root)
 	return res, nil
 }

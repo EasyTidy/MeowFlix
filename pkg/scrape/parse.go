@@ -85,8 +85,7 @@ func IsVideoFile(name string) bool {
 // IsIgnoredDir reports whether a folder should not be scanned.
 func IsIgnoredDir(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "sample", "samples", "extras", "extra", "featurettes", "behind the scenes", "trailers",
-		"@eadir", "#recycle", "$recycle.bin", "system volume information", "lost+found",
+	case "sample", "samples", "@eadir", "#recycle", "$recycle.bin", "system volume information", "lost+found",
 		".git", ".actors", "node_modules", ".recycle", ".trash", "boot":
 		return true
 	}

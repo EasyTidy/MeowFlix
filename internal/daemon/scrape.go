@@ -13,11 +13,23 @@ import (
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
+	"github.com/EasyTidy/MeowFlix/internal/ffprobe"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 	"github.com/EasyTidy/MeowFlix/pkg/source"
 )
+
+// Wire the scanner's clip duration hook to the shared ffprobe helper.
+func init() {
+	scrape.ClipDurationProbe = func(ctx context.Context, path string) int {
+		secs, err := ffprobe.ProbeDuration(ctx, path)
+		if err != nil {
+			return 0
+		}
+		return secs
+	}
+}
 
 // Scraping controls for the settings page: start/cancel a scan, report
 // progress, search TMDB for manual matches.
@@ -233,6 +245,12 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 			src = resolved
 		}
 		runExporter := exporter
+		cinemaFolder := ""
+		if src == nil {
+			if cfg := d.config(); cfg != nil {
+				cinemaFolder = cfg.Playback.Cinema.Folder
+			}
+		}
 		noNFO := !d.scrapeConfig().ReuseNFO
 		if src != nil {
 			runExporter = nil
@@ -246,6 +264,7 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 			SourceID:      sourceID,
 			Adult:         adultRoot,
 			AdultOptions:  adultOpts,
+			CinemaFolder:  cinemaFolder,
 			GenreLanguage: d.scrapeConfig().TMDB.Language,
 			Progress: func(p scrape.Progress) {
 				d.scrapeMu.Lock()
