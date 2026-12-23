@@ -102,7 +102,7 @@ git commit -m "feat(watchlog): 观影记录存储与去重规则"
 
 **文件：** 修改 `internal/config/config.go`、`internal/ui/server.go`、`internal/ui/server_test.go`；新建 `internal/daemon/watchlog.go`、`internal/daemon/watchlog_test.go`、`internal/config/watchlog_test.go`。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
 ```go
 // internal/config/watchlog_test.go：agent.watchlog.enabled 与 agent.lan.allow_watchlog 默认 false；往返序列化。
@@ -116,9 +116,9 @@ func TestWatchlogEnrichMatched(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：运行** `go test ./internal/config ./internal/daemon -run TestWatchlog -v`，预期 FAIL。
+- [x] **步骤 2：运行** `go test ./internal/config ./internal/daemon -run TestWatchlog -v`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `config.go`：`AgentConfig` 增加 `Watchlog AgentWatchlogConfig \`yaml:"watchlog" json:"watchlog"\``；`AgentLANConfig` 增加 `AllowWatchlog bool \`yaml:"allow_watchlog" json:"allow_watchlog"\``；默认零值满足。
   - `ui.Backend` 增加：
     ```go
@@ -134,9 +134,9 @@ func TestWatchlogEnrichMatched(t *testing.T) {
   - `AgentWatchlogEnabled()` 读当前配置；热重载即时生效。
   - `server_test.go` fakeBackend 补齐这些方法（内存 slice 或真实 temp Store，建议真实 temp Store 以减少重复逻辑）。
 
-- [ ] **步骤 4：运行** `go test ./internal/config ./internal/daemon ./internal/ui ./...`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./internal/config ./internal/daemon ./internal/ui ./...`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add internal/config internal/daemon internal/ui

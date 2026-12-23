@@ -299,6 +299,16 @@ type Backend interface {
 	// AgentStreamEnabled mirrors agent.stream.enabled: temporary stream links
 	// are only handed out while it is true.
 	AgentStreamEnabled() bool
+	// AgentWatchlogEnabled mirrors agent.watchlog.enabled: AI/MCP watchlog
+	// writes are only allowed while it is true. Reads and the local UI are
+	// not gated by it.
+	AgentWatchlogEnabled() bool
+	// External watch records (see internal/daemon/watchlog.go).
+	ExternalWatchCreate(in agent.WatchlogInput) (*agent.WatchlogRecord, bool, error)
+	ExternalWatchList(f agent.WatchlogFilter) ([]agent.WatchlogRecord, int, error)
+	ExternalWatchUpdate(id int64, patch agent.WatchlogPatch, includeAdult bool) (*agent.WatchlogRecord, error)
+	ExternalWatchDelete(id int64) error
+	ExternalWatchLocalMatches(tmdbID int64) ([]int64, error)
 	// AgentStreamConfig returns the live agent.stream section (public base URL,
 	// link TTL, client-IP binding) so a config reload takes effect immediately.
 	AgentStreamConfig() config.AgentStreamConfig

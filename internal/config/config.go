@@ -81,6 +81,7 @@ type AgentConfig struct {
 	Playback AgentPlaybackConfig `yaml:"playback" json:"playback"`
 	LAN      AgentLANConfig      `yaml:"lan" json:"lan"`
 	Stream   AgentStreamConfig   `yaml:"stream" json:"stream"`
+	Watchlog AgentWatchlogConfig `yaml:"watchlog" json:"watchlog"`
 	Skills   AgentSkillsConfig   `yaml:"skills" json:"skills"`
 	// IncludeAdult lets the AI surfaces see adult items. Off by default, so
 	// adult items are invisible to AI until the user opts in explicitly.
@@ -99,6 +100,12 @@ type AgentPlaybackConfig struct {
 	Enabled bool `yaml:"enabled" json:"enabled"`
 }
 
+// AgentWatchlogConfig gates AI/MCP writes to the external watch log. Read
+// tools stay available; the local UI is never gated by this switch.
+type AgentWatchlogConfig struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
+}
+
 // AgentLANConfig configures the optional LAN listener that exposes the same
 // agent handlers plus MCP over streamable HTTP. It is independent of the
 // loopback settings page and uses its own token and Origin allow-list.
@@ -110,6 +117,7 @@ type AgentLANConfig struct {
 	TLSKey         string   `yaml:"tls_key" json:"tls_key"`
 	AllowPlayback  bool     `yaml:"allow_playback" json:"allow_playback"`
 	AllowStream    bool     `yaml:"allow_stream" json:"allow_stream"`
+	AllowWatchlog  bool     `yaml:"allow_watchlog" json:"allow_watchlog"`
 	AllowedOrigins []string `yaml:"allowed_origins" json:"allowed_origins"`
 }
 
