@@ -58,11 +58,7 @@ Map<String, dynamic> _config({
   bool adultScraping = false,
 }) => {
   'players': {'default': 'builtin'},
-  'playback': {
-    'path_check': false,
-    'one_instance': false,
-    if (cinema != null) 'cinema': cinema,
-  },
+  'playback': {'path_check': false, 'one_instance': false, 'cinema': ?cinema},
   'scrape': {
     'adult': {'enabled': adultScraping},
   },
