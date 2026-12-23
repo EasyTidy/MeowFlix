@@ -56,7 +56,7 @@
 
 **文件：** 新建 `pkg/scrape/watchlog.go`、`pkg/scrape/watchlog_test.go`。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
 ```go
 func TestWatchlogDedupe(t *testing.T) {
@@ -78,18 +78,18 @@ func TestWatchlogListFilters(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：运行** `go test ./pkg/scrape -run TestWatchlog -v`，预期 FAIL（未定义）。
+- [x] **步骤 2：运行** `go test ./pkg/scrape -run TestWatchlog -v`，预期 FAIL（未定义）。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `type ExternalWatch struct { ID int64; Title string; Year int; Kind string; TMDBID int64; WatchedAt string; Venue, VenueKind string; Rating float64; Favorite bool; Note string; PosterPath, BackdropPath, Overview string; IsAdult bool; MatchState string; CreatedAt, UpdatedAt int64 }`（json 标签按规格字段名 `tmdb_id`、`watched_at`、`venue_kind`、`poster_path` 等）。
   - `func (s *Store) CreateExternalWatch(w ExternalWatch, force bool) (*ExternalWatch, bool, error)`：校验、去重（SQL：`WHERE (tmdb_id<>0 AND tmdb_id=?) OR (lower(title)=lower(?) AND year=? AND ...) AND watched_at=?` 精确按规格规则）、插入、返回记录与 `duplicate`。
   - `func (s *Store) GetExternalWatch(id int64) (*ExternalWatch, error)`、`UpdateExternalWatch(id int64, patch WatchlogPatch) (*ExternalWatch, error)`（只更新提供的字段）、`DeleteExternalWatch(id int64) error`、`ListExternalWatches(f WatchlogFilter) ([]ExternalWatch, int, error)`（`Query` 关键字 `query` 匹配 title/note；`limit` 默认 50 上限 200；排序 `watched_at|rating|added`）。
   - 所有字段用 SQLite 绑定参数；`is_adult` 过滤由 `WatchlogFilter.IncludeAdult bool` 控制（默认 false 在调用方显式设置；store 默认 `IncludeAdult=false` 时加 `AND is_adult=0`——与媒体库默认隐藏一致）。
   - 匹配本地条目辅助：`func (s *Store) MatchLocalItemsByTMDB(w []ExternalWatch) map[int64][]int64` 或在 UI 展示层现有搜索；此计划先实现 `func (s *Store) LocalItemsByTMDB(tmdbID int64) ([]int64, error)`（查 `items WHERE tmdb_id=? AND is_private=0`），供展示徽标。
 
-- [ ] **步骤 4：运行** `go test ./pkg/scrape -run TestWatchlog -v`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./pkg/scrape -run TestWatchlog -v`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add pkg/scrape/watchlog.go pkg/scrape/watchlog_test.go
