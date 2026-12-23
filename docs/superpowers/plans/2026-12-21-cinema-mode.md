@@ -54,7 +54,7 @@
 
 **文件：** 修改 `internal/config/config.go`、`pkg/scrape/store.go`（如需要）；新建 `internal/config/cinema_test.go`、`pkg/scrape/clips.go`、`pkg/scrape/clips_test.go`。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
 ```go
 // internal/config/cinema_test.go
@@ -78,15 +78,15 @@ func TestCinemaClipFlagsAndDelete(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：运行** `go test ./internal/config ./pkg/scrape -run 'TestCinema' -v`，预期 FAIL。
+- [x] **步骤 2：运行** `go test ./internal/config ./pkg/scrape -run 'TestCinema' -v`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `config.go`：`PlaybackConfig` 增加 `Cinema PlaybackCinemaConfig \`yaml:"cinema" json:"cinema"\``；结构字段按全局约束；`Default()` 设默认值；`Validate()` 校验范围、枚举、`IncludeAdult` 依赖。
   - `pkg/scrape/clips.go`：`type CinemaClip struct{ ID, ItemID, SourceID int64; Path, ClipKind, Title string; DurationSeconds int; Private, Adult bool; CreatedAt int64 }`；`func (s *Store) SyncCinemaClips(sourceID int64, root string, clips []CinemaClip) error`（事务：先删 `source_id=? AND path LIKE root%` 中不在新集合的行，再 upsert）；`func (s *Store) CinemaClips() ([]CinemaClip, error)`；`UpdateCinemaClipFlags(id int64, private, adult *bool) error`；`DeleteCinemaClip(id int64) error`；`UpdateCinemaClipDuration` 如需要。
 
-- [ ] **步骤 4：运行** `go test ./internal/config ./pkg/scrape ./...`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./internal/config ./pkg/scrape ./...`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add internal/config pkg/scrape
