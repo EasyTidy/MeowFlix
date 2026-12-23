@@ -333,6 +333,10 @@ class _WatchlogCard extends StatelessWidget {
                       const SizedBox(width: 8),
                       LumenBadge(i18n.t('watchlog.adult')),
                     ],
+                    if (watch.localMatches.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      LumenBadge(i18n.t('watchlog.inLibrary')),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 6),

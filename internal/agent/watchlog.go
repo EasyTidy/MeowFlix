@@ -78,6 +78,9 @@ type WatchlogRecord struct {
 	CreatedAt    int64   `json:"created_at,omitempty"`
 	UpdatedAt    int64   `json:"updated_at,omitempty"`
 	Duplicate    bool    `json:"duplicate,omitempty"`
+	// LocalMatches lists local item ids carrying the same TMDB id, for the
+	// "already in library" badge. It is computed by the list handler.
+	LocalMatches []int64 `json:"local_matches,omitempty"`
 }
 
 var (

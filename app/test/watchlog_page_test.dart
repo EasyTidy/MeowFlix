@@ -121,6 +121,22 @@ void main() {
     },
   );
 
+  testWidgets('card shows the library badge when local matches exist', (
+    tester,
+  ) async {
+    await _pumpPage(
+      tester,
+      _FakeWatchlogClient(
+        watches: [
+          {
+            ..._dune(),
+            'local_matches': [42],
+          },
+        ],
+      ),
+    );
+    expect(find.text('库内已有'), findsOneWidget);
+  });
   testWidgets('add dialog posts title and date to api/external-watches', (
     tester,
   ) async {

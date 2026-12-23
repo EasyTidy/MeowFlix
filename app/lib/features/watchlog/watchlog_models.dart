@@ -20,6 +20,7 @@ class ExternalWatch {
     this.isAdult = false,
     this.matchState = 'unmatched',
     this.duplicate = false,
+    this.localMatches = const [],
   });
 
   final int id;
@@ -39,6 +40,7 @@ class ExternalWatch {
   final bool isAdult;
   final String matchState;
   final bool duplicate;
+  final List<int> localMatches;
 
   factory ExternalWatch.fromJson(Map<String, dynamic> json) => ExternalWatch(
     id: (json['id'] as num?)?.toInt() ?? 0,
@@ -58,6 +60,12 @@ class ExternalWatch {
     isAdult: json['is_adult'] as bool? ?? false,
     matchState: json['match_state'] as String? ?? 'unmatched',
     duplicate: json['duplicate'] as bool? ?? false,
+    localMatches:
+        (json['local_matches'] as List?)
+            ?.whereType<num>()
+            .map((e) => e.toInt())
+            .toList() ??
+        const [],
   );
 
   Map<String, dynamic> toJson() => {

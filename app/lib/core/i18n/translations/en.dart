@@ -1024,6 +1024,7 @@ const Map<String, String> enMessages = {
   'watchlog.editAction': 'Edit',
   'watchlog.titleRequired': 'Title is required',
   'watchlog.deleteConfirmTitle': 'Delete watch record',
+  'watchlog.inLibrary': 'In library',
   'watchlog.deleteConfirmBody': 'Delete "{title}"?',
   // Watchlog AI write controls.
   'settings.agentWatchlogSection': 'Watchlog',

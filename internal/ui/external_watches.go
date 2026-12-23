@@ -112,6 +112,14 @@ func watchlogList(h *handler, w http.ResponseWriter, r *http.Request, includeAdu
 		writeWatchlogBackendErr(w, err)
 		return
 	}
+	for i := range items {
+		if items[i].TMDBID == 0 {
+			continue
+		}
+		if matches, merr := h.b.ExternalWatchLocalMatches(items[i].TMDBID); merr == nil && len(matches) > 0 {
+			items[i].LocalMatches = matches
+		}
+	}
 	limit, offset := f.Limit, f.Offset
 	if limit <= 0 {
 		limit = 50

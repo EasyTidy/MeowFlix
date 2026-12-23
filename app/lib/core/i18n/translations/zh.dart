@@ -985,6 +985,7 @@ const Map<String, String> zhMessages = {
   'watchlog.editAction': '编辑',
   'watchlog.titleRequired': '请填写标题',
   'watchlog.deleteConfirmTitle': '删除观影记录',
+  'watchlog.inLibrary': '库内已有',
   'watchlog.deleteConfirmBody': '确定删除「{title}」吗？',
   // Watchlog AI write controls.
   'settings.agentWatchlogSection': '观影记录',
