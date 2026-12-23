@@ -269,6 +269,6 @@ git commit -m "feat(cinema): 播放器预告计数/跳过与影院模式设置"
 
 ### Task 6：验收收尾
 
-- [ ] 对照规格 §11 第 15 条逐项验收：默认关、随机 1–2、自动进正片、跳过、空池、续播/剧集不插播、exclude_current、时长上限、最近不重复、类型过滤、include_adult、不写历史/已看/skip、私密/成人排除、片段失败自动跳过、外部播放器与 Emby 投屏不插播。
-- [ ] 本机实例放一组 trailer/featurette 文件实际播一次电影观察 OSD 与跳过；记录到 `STATE.md`。
-- [ ] `go build ./... && go test ./...` 与 `flutter test` 全绿；Commit 文档更新。
+- [x] 对照规格 §11 第 15 条逐项验收：默认关、随机 1–2、自动进正片、跳过、空池、续播/剧集不插播、exclude_current、时长上限、最近不重复、类型过滤、include_adult、不写历史/已看/skip、私密/成人排除、片段失败自动跳过、外部播放器与 Emby 投屏不插播。
+- [x] 本机实例放一组 trailer/featurette 文件实际播一次电影观察 OSD 与跳过；记录到 `STATE.md`。
+- [x] `go build ./... && go test ./...` 与 `flutter test` 全绿；Commit 文档更新。
