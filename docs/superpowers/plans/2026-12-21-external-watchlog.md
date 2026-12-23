@@ -251,6 +251,6 @@ git commit -m "feat(watchlog): 应用内观影记录页面与手动管理"
 
 ### Task 6：验收收尾
 
-- [ ] 对照规格 §11 第 14 条逐项验收：UI/MCP/CLI CRUD、去重与 `force`、TMDB 失败保存、隔离性、写开关与 LAN 开关、成人记录可见性、AI Skill 文案。
-- [ ] 用 MCP/CLI 在本地实例实测：`meowflix lib watch add` 添加一条、`list` 查询、在 UI 页面看到记录；写开关关闭时返回 `watchlog_disabled`；记录到 `STATE.md`。
-- [ ] `go build ./... && go test ./...` 与 `flutter test` 全绿；Commit 文档更新。
+- [x] 对照规格 §11 第 14 条逐项验收：UI/MCP/CLI CRUD、去重与 `force`、TMDB 失败保存、隔离性、写开关与 LAN 开关、成人记录可见性、AI Skill 文案。
+- [x] 用 MCP/CLI 在本地实例实测：`meowflix lib watch add` 添加一条、`list` 查询、在 UI 页面看到记录；写开关关闭时返回 `watchlog_disabled`；记录到 `STATE.md`。
+- [x] `go build ./... && go test ./...` 与 `flutter test` 全绿；Commit 文档更新。
