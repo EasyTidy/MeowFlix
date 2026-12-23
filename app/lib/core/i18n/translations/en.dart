@@ -383,6 +383,35 @@ const Map<String, String> enMessages = {
   'settings.agentOrigins': 'Allowed origins',
   'settings.agentOriginsHint':
       'Comma separated; empty rejects every browser request carrying an Origin',
+  'settings.agentAllowStream': 'Allow LAN streaming',
+  'settings.agentAllowStreamHint':
+      'When on, LAN clients can create stream links for other devices; requires "Enable stream links" and "Enable LAN listener", and is independent of "Allow LAN playback" (off returns stream_disabled)',
+  'settings.agentStreamSection': 'Playback stream links',
+  'settings.agentStreamEnabled': 'Enable stream links',
+  'settings.agentStreamEnabledHint':
+      'When on, AI can hand TV, phone and other devices a temporary direct link to play from; off by default',
+  'settings.agentStreamTtl': 'Link lifetime (minutes)',
+  'settings.agentStreamTtlHint': '1–120 minutes; links expire automatically afterwards',
+  'settings.agentStreamTtlInvalid': 'Enter a whole number between 1 and 120',
+  'settings.agentStreamPublicUrl': 'Public base URL',
+  'settings.agentStreamPublicUrlHint':
+      'The http(s) address devices use to reach this machine, e.g. https://media.example.com; leave empty to derive it from the request',
+  'settings.agentStreamPublicUrlInvalid':
+      'Enter an address starting with http:// or https://',
+  'settings.agentStreamBindIp': 'Bind to client IP',
+  'settings.agentStreamBindIpHint':
+      'When on, a link only opens from the device that requested it; re-request it if that device\'s address changes',
+  'settings.agentStreamLocalOnly':
+      'This link only opens on this machine; to play on a TV, phone or other device, fill in the public base URL',
+  'settings.agentStreamRevoke': 'Revoke stream links',
+  'settings.agentStreamRevokeHint': 'Invalidates every issued stream link immediately',
+  'settings.agentStreamRevokeAction': 'Revoke all stream links',
+  'settings.agentStreamRevokeConfirmTitle': 'Revoke all stream links',
+  'settings.agentStreamRevokeConfirmBody':
+      'Issued stream links stop working immediately; devices that are playing need to request a new link.',
+  'settings.agentStreamRevokeConfirmOk': 'Revoke',
+  'settings.agentStreamRevokeDone': 'Revoked all stream links',
+  'settings.agentStreamRevokeFailed': 'Could not revoke stream links, try again later',
   'settings.agentUsage': 'CLI and MCP usage',
   'settings.agentSkillsSection': 'Connect an AI assistant (Agent Skills)',
   'settings.agentSkills': 'Enable AI features',

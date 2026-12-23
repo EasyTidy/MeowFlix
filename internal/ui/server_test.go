@@ -7,14 +7,17 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/EasyTidy/MeowFlix/internal/agent"
 	"github.com/EasyTidy/MeowFlix/internal/agentskills"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/install"
@@ -38,6 +41,13 @@ type fakeBackend struct {
 	traktErr          error
 	playbackOn        bool
 	includeAdult      bool
+	streamOn          bool
+	streamCfg         config.AgentStreamConfig
+	issueCalls        []streamIssueCall
+	issueErr          error
+	serveCalls        []string
+	revokeCalls       int
+	revokeErr         error
 	localNow          *playback.NowPlaying
 	localCmd          string
 	localPos          float64
@@ -460,8 +470,56 @@ func (f *fakeBackend) TraktHistory(context.Context, int, int, bool) ([]trakt.His
 func (f *fakeBackend) TraktRatings(context.Context, int, int, bool) ([]trakt.RatingItem, error) {
 	return f.traktRates, f.traktErr
 }
-func (f *fakeBackend) AgentPlaybackEnabled() bool            { return f.playbackOn }
-func (f *fakeBackend) AgentIncludeAdult() bool               { return f.includeAdult }
+func (f *fakeBackend) AgentPlaybackEnabled() bool { return f.playbackOn }
+func (f *fakeBackend) AgentIncludeAdult() bool    { return f.includeAdult }
+func (f *fakeBackend) AgentStreamEnabled() bool   { return f.streamOn }
+func (f *fakeBackend) AgentStreamConfig() config.AgentStreamConfig {
+	return f.streamCfg
+}
+
+type streamIssueCall struct {
+	ItemID int64
+	Base   string
+	IP     string
+}
+
+func (f *fakeBackend) IssueAgentStreamLink(itemID int64, base, ip string) (*agent.StreamLink, error) {
+	f.issueCalls = append(f.issueCalls, streamIssueCall{ItemID: itemID, Base: base, IP: ip})
+	if f.issueErr != nil {
+		return nil, f.issueErr
+	}
+	base = strings.TrimRight(base, "/")
+	reachable := "local_only"
+	if pub := strings.TrimRight(strings.TrimSpace(f.streamCfg.PublicBaseURL), "/"); pub != "" && pub == base {
+		reachable = "configured"
+	} else if u, err := url.Parse(base); err == nil {
+		switch h := strings.ToLower(u.Hostname()); {
+		case h == "", h == "localhost", h == "::1", strings.HasPrefix(h, "127."):
+		default:
+			reachable = "lan"
+		}
+	}
+	return &agent.StreamLink{
+		Target:        "device",
+		Item:          agent.Item{Source: "local", ID: strconv.FormatInt(itemID, 10), Kind: "movie", Title: "stream item"},
+		StreamURL:     base + "/api/agent/stream/fake." + strconv.FormatInt(itemID, 10),
+		Subtitles:     []agent.StreamSubtitle{},
+		ExpiresAt:     time.Now().Add(15 * time.Minute).UTC(),
+		DirectPlay:    true,
+		ReachableFrom: reachable,
+	}, nil
+}
+
+func (f *fakeBackend) ServeAgentStream(w http.ResponseWriter, r *http.Request, token string) {
+	f.serveCalls = append(f.serveCalls, token)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("agent-stream:" + token))
+}
+
+func (f *fakeBackend) RevokeAgentStreams() error {
+	f.revokeCalls++
+	return f.revokeErr
+}
 func (f *fakeBackend) LocalNowPlaying() *playback.NowPlaying { return f.localNow }
 func (f *fakeBackend) AgentSkillsEnabled() bool              { return f.skillsOn }
 func (f *fakeBackend) OpenSettingsRoute(route string) error {
@@ -479,8 +537,8 @@ func (f *fakeBackend) InstallAgentSkill(id string) (agentskills.Status, error) {
 func (f *fakeBackend) ScrapeStatus() ScrapeStatus {
 	return ScrapeStatus{AdultUnscraped: f.adultUnscraped}
 }
-func (f *fakeBackend) ScrapeStart(string) error   { return nil }
-func (f *fakeBackend) ScrapeCancel()              {}
+func (f *fakeBackend) ScrapeStart(string) error { return nil }
+func (f *fakeBackend) ScrapeCancel()            {}
 func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit, error) {
 	return nil, nil
 }
@@ -499,7 +557,7 @@ func (f *fakeBackend) SetLocalItemFlags(ids []int64, private, adult *bool) error
 	f.flagPrivate, f.flagAdult = private, adult
 	return f.flagErr
 }
-func (f *fakeBackend) Libraries() ([]scrape.Library, error)            { return nil, nil }
+func (f *fakeBackend) Libraries() ([]scrape.Library, error) { return nil, nil }
 func (f *fakeBackend) AddLibrary(string, string, string) (*scrape.Library, error) {
 	return &scrape.Library{}, nil
 }

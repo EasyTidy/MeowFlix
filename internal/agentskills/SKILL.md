@@ -61,12 +61,16 @@ MeowFlix 通信；输出默认是精简 JSON，`--table` 才是表格。
 | `lib history` | `--page`、`--limit`、`--fresh` | 观看历史 |
 | `lib item` | `--id <id> --source local\|emby` | 单条详情 |
 | `lib now-playing` | — | 当前播放快照 |
-| `lib play` | `--id <id> --source local\|emby` `[--from-start]` `[--replace]` | 起播 |
+| `lib play` | `--id <id> --source local\|emby` `[--target server\|device]` `[--from-start]` `[--replace]` | 起播；`--target device` 只支持本地条目并返回串流链接 JSON，不改变服务端播放状态 |
 | `lib control` | `pause` / `resume` / `play-pause` / `stop` / `seek --position <秒>` | 控制播放 |
 
 取值：`--source` 取 `local|emby|all`（`play`/`item` 只接受 `local|emby`）；`--kind` 取 `movie|series|any`；
 `--sort` 取 `title|year|rating|added|runtime`；`--dir` 取 `asc|desc`；`--limit` 1–50（默认 20）；
-`--offset` ≥ 0；`--watched` 取 `unwatched|watched|all`。
+`--offset` ≥ 0；`--watched` 取 `unwatched|watched|all`；`--target` 取 `server|device`（默认 `server`）。
+
+MCP 工具 `list_play_targets` 返回当前可用的播放目标（`server` 是否可用、`device` 是否可用、`public_base_url`
+是否已配置）；`play_item` 同样支持 `target: "device"`，返回给目标设备打开的直连串流链接（含 `stream_url`、
+`subtitles`、`expires_at`、`reachable_from`）。
 
 `--limit` 按来源分别生效：`--source all` 时最多返回 `2 × limit` 条，`total` 是合并后的命中总数。
 `--genre` 用各来源自己的叫法（本地库多为中文如「科幻」，Emby 可能英文），不确定就先看 `overview` 的 `genres`。
@@ -115,6 +119,7 @@ stderr 是单行 JSON：`{"code":"…","error":"…"}`。
 | 1 | `not_playable` | id 不存在/不是视频/无可播文件；重新取 id |
 | 2 | `daemon_not_running` | 让用户启动 MeowFlix |
 | 3 | `playback_disabled` | 用户在设置里没开「允许 AI 控制播放」；提示去开，别绕过 |
+| 3 | `stream_disabled` | 串流链接未开启（或局域网未开 `allow_stream`）：提示用户在 MeowFlix 设置 → AI 接入里开启「启用串流链接」/「允许局域网串流」，别绕过 |
 | 3 | `skills_disabled` | 「开启 AI 功能」未开启：先向用户确认，把错误里的设置链接做成可点击的 Markdown 链接发给用户，并告知在 MeowFlix 设置 → AI 接入 → 连接 AI 助手（Agent Skills）里打开「开启 AI 功能」→ 确认开启 → 保存；不要绕过 |
 | 3 | `playback_busy` | 有片在播；先问用户，同意才加 `--replace` |
 | 3 | `nothing_playing` | 当前没有播放会话；先 `play` |
@@ -129,7 +134,9 @@ stderr 是单行 JSON：`{"code":"…","error":"…"}`。
 ```
 
 也认 `MEOWFLIX_AGENT_URL` / `MEOWFLIX_AGENT_TOKEN`。局域网写操作要 `agent.playback.enabled` 与
-`agent.lan.allow_playback` 两个开关都开，否则返回 `playback_disabled`。
+`agent.lan.allow_playback` 两个开关都开，否则返回 `playback_disabled`。局域网串流链接要
+`agent.stream.enabled` 与 `agent.lan.allow_stream` 两个开关都开（与 `allow_playback` 相互独立），
+否则返回 `stream_disabled`。
 
 ## 6. 常见错误
 

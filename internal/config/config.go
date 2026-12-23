@@ -80,6 +80,7 @@ func (p PrivateConfig) Validate() error {
 type AgentConfig struct {
 	Playback AgentPlaybackConfig `yaml:"playback" json:"playback"`
 	LAN      AgentLANConfig      `yaml:"lan" json:"lan"`
+	Stream   AgentStreamConfig   `yaml:"stream" json:"stream"`
 	Skills   AgentSkillsConfig   `yaml:"skills" json:"skills"`
 	// IncludeAdult lets the AI surfaces see adult items. Off by default, so
 	// adult items are invisible to AI until the user opts in explicitly.
@@ -108,7 +109,39 @@ type AgentLANConfig struct {
 	TLSCert        string   `yaml:"tls_cert" json:"tls_cert"`
 	TLSKey         string   `yaml:"tls_key" json:"tls_key"`
 	AllowPlayback  bool     `yaml:"allow_playback" json:"allow_playback"`
+	AllowStream    bool     `yaml:"allow_stream" json:"allow_stream"`
 	AllowedOrigins []string `yaml:"allowed_origins" json:"allowed_origins"`
+}
+
+// DefaultStreamTTLMinutes and MaxStreamTTLMinutes bound agent.stream.ttl_minutes.
+const (
+	DefaultStreamTTLMinutes = 15
+	MaxStreamTTLMinutes     = 120
+)
+
+// AgentStreamConfig configures the temporary HTTP stream links handed to AI
+// playback clients. Off by default.
+type AgentStreamConfig struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// PublicBaseURL is the address clients use to reach the daemon (scheme and
+	// host, no trailing slash required). Empty means derive it per request.
+	PublicBaseURL string `yaml:"public_base_url" json:"public_base_url"`
+	// TTLMinutes is how long a signed stream link stays valid (1–120).
+	TTLMinutes int `yaml:"ttl_minutes" json:"ttl_minutes"`
+	// BindClientIP ties each link to the client IP that requested it.
+	BindClientIP bool `yaml:"bind_client_ip" json:"bind_client_ip"`
+}
+
+// Validate checks the stream-link section on its own.
+func (s AgentStreamConfig) Validate() error {
+	if s.TTLMinutes < 1 || s.TTLMinutes > MaxStreamTTLMinutes {
+		return fmt.Errorf("agent.stream.ttl_minutes must be between 1 and %d, got %d", MaxStreamTTLMinutes, s.TTLMinutes)
+	}
+	base := strings.TrimSpace(s.PublicBaseURL)
+	if base != "" && !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
+		return fmt.Errorf("agent.stream.public_base_url must start with http:// or https://")
+	}
+	return nil
 }
 
 // Validate checks listen/token requirements and TLS pairing. Unlike the
@@ -130,7 +163,12 @@ func (a AgentLANConfig) Validate() error {
 }
 
 // Validate checks the agent section on its own.
-func (a AgentConfig) Validate() error { return a.LAN.Validate() }
+func (a AgentConfig) Validate() error {
+	if err := a.LAN.Validate(); err != nil {
+		return err
+	}
+	return a.Stream.Validate()
+}
 
 // LibraryConfig controls how the local library homepage is laid out.
 type LibraryConfig struct {
@@ -830,7 +868,7 @@ func Default() *Config {
 		UI:      UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "dark_gold", Language: "auto", Nav: "top", Backdrop: "off", ImageCache: true, ImageCacheDays: DefaultImageCacheDays},
 		Tray:    TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
 		Library: LibraryConfig{GenreShelves: true, Ambient: "follow", NavGenres: []string{}, TopFade: true},
-		Agent:   AgentConfig{},
+		Agent:   AgentConfig{Stream: AgentStreamConfig{TTLMinutes: DefaultStreamTTLMinutes}},
 		Private: PrivateConfig{Enabled: false, AutoLockMinutes: 10, HideWhenLocked: true},
 		Scrape: ScrapeConfig{Enabled: true, DB: DefaultScrapeDB, WriteNFO: true, DownloadImages: true,
 			ReuseNFO: true, Proxy: ProxyConfig{Mode: "system"}, TMDB: TMDBConfig{
