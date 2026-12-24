@@ -5,6 +5,12 @@ First time using MeowFlix? Follow this guide step by step — **no command line 
 > In a nutshell: click a video on the Emby / Jellyfin web UI → **Play On / Cast** → select your PC,
 > and it opens right in your local player (mpv / PotPlayer / VLC / MPC-HC), with playback progress synced back to the server.
 
+> **Simpler path (v1.9+)**: install and double-click `meowflix.exe`. The first launch generates `meowflix.yaml` automatically and opens the desktop window;
+> open Settings → Server, fill in the address and account, and save — **you do not need to run `1-首次设置.bat` first** (the .bat scripts remain for manual config editing or foreground runs).
+>
+> **Primary path (cast-first, about 3 minutes)**: install & start → connect Emby/Jellyfin in Settings → click Play On in the web UI → pick this PC → picture appears in your local player.
+> Once the server is configured, jump straight to "Step 4: Cast from the Web UI". The local library, media sources, built-in player, private library, cinema mode and AI access (MCP/CLI) are optional and can be enabled in Settings when needed.
+
 ---
 
 ## Prerequisites
@@ -47,6 +53,8 @@ This script does two things:
 
 1. Copies `meowflix.example.yaml` to `meowflix.yaml` (your actual config file). The template ships with Emby casting disabled, so it starts cleanly before you fill anything in.
 2. Opens it in Notepad for you to edit.
+
+> If you double-click `meowflix.exe` directly, the first launch also generates an equivalent `meowflix.yaml` automatically and opens the desktop window; then fill in Settings → Server.
 
 ### To Enable Casting, Change These 4 Settings
 
@@ -161,6 +169,7 @@ Normally the script pauses before closing. If it doesn't:
 
 You haven't run `1-首次设置.bat` yet, or the config file name is wrong.
 The file must be called **`meowflix.yaml`** and placed in the **same folder** as `meowflix.exe`.
+Double-clicking `meowflix.exe` also generates this file automatically on first launch now.
 
 > Tip: Windows hides file extensions by default. What looks like `meowflix.yaml` might actually be `meowflix.yaml.txt`.
 > In File Explorer, go to the "View" tab and check "File name extensions" to verify.
@@ -230,6 +239,10 @@ If using openlist / AList for cloud drives, see the comments in the `openlist:` 
 
 ## Want to Go Further?
 
+- Local library & media sources: Settings → Libraries / Media Sources (local folders, WebDAV, OpenList, SMB); fill a TMDB key in Settings → Scraping to match metadata and write NFO/artwork.
+- Built-in player & cinema mode: choose "Built-in player" in Settings → Players; enable Settings → Playback → Cinema mode for random trailers/featurettes before the feature.
+- Private library: Settings → Private library; enable, then set a password or Windows Hello (off by default).
+- AI access: Settings → AI Access for MCP / CLI, stream links and the watch log (off by default; private items are never visible to AI; adult items are hidden from AI by default).
 - Full config reference: read `meowflix.example.yaml` — every option has inline comments.
 - Windows Service (runs without login, requires admin), Linux / macOS auto-start, or embedding as a shared library:
   see the [README](../README.md).

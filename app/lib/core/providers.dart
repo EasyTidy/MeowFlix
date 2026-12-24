@@ -925,15 +925,42 @@ final stageOverlayProvider = NotifierProvider<StageOverlayNotifier, bool>(
 );
 
 class StageOverlayNotifier extends Notifier<bool> {
+  /// Active stage pages in mount order (home or detail). Keeping a stack
+  /// instead of a single boolean stops an outgoing page's disposal (which can
+  /// finish after the incoming page's init during a route transition) from
+  /// clearing the incoming page's overlay state.
+  final Map<Object, bool> _stages = <Object, bool>{};
+
   @override
   bool build() => false;
 
-  void set(bool value) => state = value;
+  void _sync() {
+    if (!ref.mounted) return;
+    final value = _stages.isEmpty ? false : _stages.values.last;
+    if (state != value) state = value;
+  }
 
-  /// Resets to false, safe to call after the container is gone (tests/hot
-  /// restart) where the notifier is no longer mounted.
-  void reset() {
-    if (ref.mounted && state) state = false;
+  /// Registers [owner] as the topmost stage page and applies its initial
+  /// overlay state. Re-claiming moves the owner to the top.
+  void claim(Object owner, bool over) {
+    _stages.remove(owner);
+    _stages[owner] = over;
+    _sync();
+  }
+
+  /// Updates a mounted stage page's scroll-driven state. Updates from a page
+  /// covered by a newer one are remembered for when it becomes visible again
+  /// without changing the topmost state.
+  void update(Object owner, bool over) {
+    if (!_stages.containsKey(owner)) return;
+    _stages[owner] = over;
+    if (_stages.keys.last == owner) _sync();
+  }
+
+  /// Removes [owner]; the previous stage page (if any) becomes active again.
+  void release(Object owner) {
+    if (_stages.remove(owner) == null) return;
+    _sync();
   }
 }
 

@@ -388,11 +388,19 @@ func (h *handler) featuredItems(st LocalLibrary, vis scrape.Visibility) []localI
 	h.featuredMu.Unlock()
 
 	out := make([]localItem, 0, len(raw))
-	for _, it := range raw {
-		if (!vis.IncludePrivate && it.Private) || (!vis.IncludeAdult && it.Adult) {
+	for _, cached := range raw {
+		// Re-read the row so flags toggled after the billboard was cached take
+		// effect immediately: private and adult items never enter the home
+		// billboard, even when the private library is unlocked or the local UI
+		// shows adult items.
+		it, err := st.GetItem(cached.ID)
+		if err != nil || it == nil {
 			continue
 		}
-		d := h.toLocalItem(it)
+		if it.Private || it.Adult {
+			continue
+		}
+		d := h.toLocalItem(*it)
 		switch it.Kind {
 		case scrape.KindMovie:
 			if pos, dur, ok := st.Progress(it.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {

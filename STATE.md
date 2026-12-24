@@ -1,10 +1,27 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-23 · Claude Code（影院模式实现与验收收尾）
-- 当前分支：`feat/cinema-mode`（基于 `feat/external-watchlog`；观影记录与影院模式 Task 1–5 均已提交，影院模式 Task 6 文档收尾）。
-- 这一棒想达成：按 `docs/superpowers/plans/2026-12-21-cinema-mode.md` 实现规格 §8 / §11 第 15 条影院模式（扫描片段、预播队列、跳过、设置页与 OSD）；观影记录见 `feat/external-watchlog`。
+- 最后更新：2026-12-24 · Claude Code（合并 upstream/main、发版验收资料与发版前准备）
+- 当前分支：`main`（已合并 `upstream/main` `eb713f2`，本地合并提交 `41a0e47`；PR #48 媒体来源 M1、#49 私密媒体库、#50 成人刮削、#51 MCP 串流链接、#52 观影记录、#53 影院模式均已合并）。
+- 这一棒想达成：完成 v1.9.0.20261224 发版前准备（CHANGELOG/Release Notes/README/STATE/Issue 模板），按验收清单完成人工复测后推 tag 发版。
 
 
+
+## 2026-12-24 合并 upstream/main、验收资料与发版前准备
+
+- 同步：`git fetch upstream` 后合并 `upstream/main`（`eb713f2`，含 PR #50–#53；本地合并提交 `41a0e47`）。本地 `main` 领先 `upstream/main` 2 个提交，工作区改动见下。
+- 已合并到 main 的功能线：媒体来源 M1（#48）、私密媒体库（#49）、成人内容刮削（#50）、MCP 播放串流链接（#51）、观影记录（#52）、影院模式（#53）。
+- 验证：`go test -count=1 ./...` 全部通过；`cd app && flutter test --no-pub` 344 项通过；验收 API 脚本 `dist/release-acceptance/scripts/verify_api.py` 52/52 通过（私密锁/AI 可见性/串流 Range 与吊销/TTL 过期/影院规则/远程 WebDAV/观影记录 CRUD）；1 分钟 TTL 到期实测 403。
+- 验收资料包（`dist/release-acceptance/`，gitignored）：合成测试媒体、mock WebDAV、隔离验收实例（18199）、mock Metatube（18188，`dist/adult-test`）、模拟首次安装实例（`dist/first-run-test`，18096）、`acceptance-record.md` 及发版文档草稿。
+- 发版前准备（2026-12-24 已落盘，待提交）：
+  - `CHANGELOG.md`：切分 `v1.8.0.20261219` 历史与 `v1.9.0.20261224`；补充 PR #48–#53 条目、播放器补充与已知限制。
+  - `docs/release-notes/2026-12-24-v1.9.0.20261224.md`：用户版 Release Notes（含升级提示、已知限制、签名/SmartScreen/SHA256 说明）。
+  - `README.zh-CN.md` / `README.md`：定位改为 cast-first + 媒体库/内置播放器 + AI 接入，快速开始按 cast-first 重排，补隐私默认值表与 AI 接入小节。
+  - `.github/ISSUE_TEMPLATE/`：bug_report / feature_request / config 中英双语模板。
+  - 本文件（STATE.md）更新到合并后状态。
+- 人工复测清单（自动置信度 < 90%，详见 `dist/release-acceptance/acceptance-record.md`）：Windows 全新安装与 SmartScreen、cast-first 3 分钟计时、外部播放器、内置播放器真实桌面、Windows Hello/锁屏自动上锁、真实 TMDB/真实 Metatube、影院模式 OSD/快捷键、观影记录真实窗口与 TMDB 补齐、真实设备串流与 LAN 跨设备、成人 NFO 第三方兼容、密码解锁 UI 与退避、P2 项（IPv6/大库/播放列表连播）。
+- 新增：Flutter 详情页「设为私密 / 取消私密」入口（`app/lib/features/detail/detail_page.dart`），与「设为成人」并列，含中英文文案与 widget 测试；已不再列为已知限制。
+- 待拍板：stream token payload 路径可解码是否接受或排期改不透明 ID。
+- 发版动作：`git tag v1.9.0.20261224 && git push origin v1.9.0.20261224` 触发 `.github/workflows/release.yml`（Go/Flutter 测试 → 各平台包 → `SHA256SUMS.txt` → GitHub Release）；需要发版前配置 `TRAKT_CLIENT_ID`、`UPDATE_PUBLIC_KEY`、`UPDATE_SIGNING_KEY`（可选）；发版后补截图并按周观察 issue。
 
 ## 2026-12-23 影院模式（分支 `feat/cinema-mode`，基于 `feat/external-watchlog`）
 
@@ -209,17 +226,15 @@
 
 ## 下一步
 
-0. **Trakt 双向同步上线前（分支 `feat/trakt-two-way-sync`）**：
-   - 已完成：Cloudflare Worker 部署（`auth.meowflix.easytidy.net`，custom domain，含美化失败页/成功页）；Development Client ID 本地构建联调（不写入仓库）；PKCE 授权、首次同步、`<1%` 进度跳过、Check-in 实时观看 + echo 抑制、停止立即同步、重看完成清理；本地回归（Go 全绿、Flutter 244 项通过）。
-   - 还需：注册/通过 Trakt Production 应用 `MeowFlix`（Redirect URI `https://auth.meowflix.easytidy.net/oauth/trakt/callback`），把 Production Client ID 配到 GitHub 仓库变量 `TRAKT_CLIENT_ID` 并用于 release 构建；按 `HANDOFF.md` 完成剩余真实冒烟（双设备进度合并、重看进度并存、剧集补齐三种操作、断开清空/重连预览、关闭双向同步恢复实时 scrobble、429/退避、token refresh、`go test ./internal/trakt -tags traktlive -run TestLiveProbe -v`）。
-   - 冒烟通过后再合并到 `main` 并切版本发版；当前分支还包含未合入 main 的 UI/媒体库修复（见文末）。
-1. **vNext 设计评审**：两份设计稿见 `docs/superpowers/specs/2026-12-19-builtin-player-subtitles-design.md`（内置播放器 + 字幕）与 `docs/superpowers/specs/2026-12-19-media-sources-library-depth-design.md`（直接来源 + 媒体库深度 + OpenList 深度集成/授权策略/STRM），待评审后按分阶段计划实现。
-2. PR #37 已合入 `upstream/main`（`4a44e54`）并发布 `v1.8.0.20261219`；PR 合入后追加的更新错误提示、Windows exe 图标、CLI 输出修复、AI 开关控制 CLI 与扫描刷新修复在 `main`（`73814a9`），PR #38 状态待确认后重新发版。
-3. 切版本发 Release：`CHANGELOG.md` 的 `[Unreleased]` 落成版本号并补日期，推 `v*` tag 触发 `.github/workflows/release.yml`。
-4. 打包/CI 通过后在真实（生产）环境更新并冒烟验证。
-5. 发版后再评估：补高风险包测试、在线字幕、跳过片头增强。
-6. 投屏条目的 ProviderIDs 若只有单集 IMDb（非剧集 IMDb），external 查询可能查不到；可后续用本地库按路径/标题关联，或补充 series IMDb 获取。
-7. 连播结束判定修复（`70b61d5`）、顶部导航开关修复（`088d829`）与扫描后刷新修复（`73814a9`）均已提交并通过验证。
+0. **v1.9.0.20261224 发版前验收与发布**：
+   - 按 `meowflix-release-checklist.md` 与 `dist/release-acceptance/acceptance-record.md` 完成 P0/P1 人工复测（自动置信度 < 90% 项已汇总在 STATE 2026-12-24 小节）；P2 项确认写入 Release Notes。
+   - 复核本轮发版前改动（CHANGELOG / Release Notes / README / STATE / Issue 模板）并提交到 main。
+   - 推 `v1.9.0.20261224` tag → CI 构建与 `SHA256SUMS.txt` → 核对产物 → 发布 GitHub Release（附件、截图、已知限制、SmartScreen/校验说明）→ 一周观察 issue。
+   - 发版前拍板：stream token 路径可见是否接受（或写入已知限制/排期改不透明 ID）。
+1. **vNext 设计评审**：`docs/superpowers/specs/2026-12-19-builtin-player-subtitles-design.md` 与 `docs/superpowers/specs/2026-12-19-media-sources-library-depth-design.md` 待评审后分阶段实现。
+2. 发版后再评估：在线字幕、跳过片头增强、远程影院片段时长探测、stream token 不透明 ID。
+3. 投屏条目的 ProviderIDs 若只有单集 IMDb（非剧集 IMDb），external 查询可能查不到；可后续用本地库按路径/标题关联，或补充 series IMDb 获取。
+4. Trakt 双向同步剩余项：Production 应用 Client ID 配置与 `HANDOFF.md` 中剩余真实冒烟。
 
 ## 悬而未决 / 待验证
 

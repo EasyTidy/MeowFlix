@@ -2,7 +2,85 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范。
 
-## [Unreleased]
+## [1.9.0.20261224] - 2026-12-24
+
+### 媒体来源与本地库深度（M1）
+
+#### Added
+- SQLite schema v19 `media_sources` 与 `pkg/source` VFS：本地、WebDAV / rclone、OpenList、SMB（go-smb2）四类来源；HMAC 签名 Stream Bridge 支持远程播放与 Range 请求。
+- 设置 →「媒体来源」：增删改查、连接测试、目录浏览、本地文件夹选择器、OpenList 配置导入、预设模板、局域网发现（mDNS / SSDP + `/24` 主动端口探测）。
+- 托管 OpenList：一键下载/启动/停止、系统代理与镜像测速、8 线程分片下载、隐藏控制台、管理员初始化、`/api/me` 连接测试与引导弹窗。
+- 扫描器接入媒体来源，刮削页可选来源作为库根目录；远程库支持 NFO/海报导出与播放；`/api/local/items`、搜索、随机播放支持 `source_id` 筛选，浏览筛选新增「媒体来源」。
+- 设置新增「服务与开机启动」分类；托管 OpenList 跟随守护进程启停。
+
+#### Fixed
+- 扫描后图片失败自动重试；NFO 优先读取 `movie.nfo` / 蓝光根目录 NFO；外挂字幕加载失败不中断播放并去重；OpenList 空存储连接测试改用 `/api/me`。
+
+### 私密媒体库
+
+#### Added
+- SQLite schema v20：`items.is_private` / `items.is_adult`、`libraries.adult`、`media_sources.adult`、`adult_meta` 表与 `idx_items_flags` 索引。
+- 私密锁：Argon2id 密码 + Windows Hello 解锁；自动锁定时间可配置（默认 10 分钟，最大 1440）；锁屏 / 切换用户 / 休眠唤醒后自动上锁（30 秒轮询）；锁定不打断正在播放的内容。
+- 统一可见性过滤覆盖首页、列表、搜索、计数、类型、继续观看、合集、随机与 Trakt 映射；锁定状态下私密条目在本地 UI 与 HTTP API 不可见，详情 404、写操作 `private_locked`。
+- AI 面（`/api/agent/*`、MCP、CLI）对私密条目恒不可见；Flutter 设置页新增「私密媒体库」面板与锁屏/解锁流程。
+- Flutter 详情页新增「设为私密 / 取消私密」入口（`POST /api/local/item/flags`），与成人标记并列，失败显示本地化提示。
+
+### 成人内容刮削
+
+#### Added
+- 配置 `scrape.adult.{enabled=false, provider="", api_base, api_key, language="zh-CN", providers, sites, template, timeout_seconds=15, concurrency=1}` 与 `agent.include_adult=false`；来源/根目录 `adult` 标记由新条目继承，重新扫描/重命名/去重保留人工标记。
+- 通用番号解析（标准番号、`FC2-PPV-xxxxxxx`、分隔符与常见发布后缀，避免普通标题/年份/分辨率误报）；成人 NFO 字段写入与读取（`num`/`maker`/`label`/`publisher`/`set`/`uniqueid type=num`/`premiered`/`trailer` 等）。
+- 三种成人 provider：`metatube`（搜索/详情、Bearer、providers 过滤、5 分钟详情缓存、超时与密钥脱敏）、`tmdb`（`include_adult=true`，空值回退 `scrape.tmdb.*`）、`custom`（JSON 模板映射，含路径转义、文件模板回退与公开占位模板）。
+- 引擎：成人条目只走成人分支，关闭/失败不回退普通 TMDB；连续传输/超时/5xx 错误熔断（阈值 2），无候选项不触发。
+- 接口与界面：本机 `POST /api/local/adult-scrape`（LAN 404）、`/api/scrape/status` 新增 `adult_unscraped`；Flutter 设置页成人刮削区块（18+ 确认、关闭即时生效、未刮削计数、「立即刮削成人条目」）与详情页成人标记入口；`agent.include_adult=false` 时所有 agent 面隐藏成人条目。
+
+### MCP 播放串流链接
+
+#### Added
+- `agent.stream.{enabled=false, public_base_url="", ttl_minutes=15, bind_client_ip=false}` 与 `agent.lan.allow_stream=false`；Bridge v2 签名 token（`purpose:"agent-stream"`、source_id、path、item_id、generation、可选 IP 绑定、subtitle、exp）与 v1 token 互拒。
+- `/api/agent/stream` 签发、`/api/agent/stream/{token}` GET/HEAD + 单 Range（过期/吊销/IP 不符/越权统一 403，错误与日志不回显路径）；`POST /api/agent/stream-revoke` 本机吊销全部；`/api/agent/play` 新增 `target=device`。
+- MCP/CLI：新增 `list_play_targets`，`play_item` 支持 `target=server|device`；`meowflix lib play --target device` 输出 StreamLink JSON。
+- Flutter AI 接入页新增「播放串流链接」分组（TTL、public_base_url、bind_client_ip、local_only 提示、吊销全部）与 LAN `allow_stream` 开关；`allow_stream` 与 `allow_playback` 独立门控。
+
+### 观影记录
+
+#### Added
+- 独立 `external_watches` 表与 CRUD（标题必填、评分 0–10、日期 `YYYY-MM-DD`、`venue_kind` 枚举、去重、`force` 可重复），与本地库计数/播放历史/口味画像/Trakt 隔离。
+- 本机 `/api/external-watches*`（始终可读成人记录）与 agent `/api/agent/external-watches*`（读随 `agent.include_adult` 过滤；写受 `agent.watchlog.enabled` 与 LAN `allow_watchlog` 门控）；创建后可选用 TMDB 补齐元数据（失败保留 `unmatched`）。
+- MCP 工具 `add/list/update/remove_external_watch`、CLI `meowflix lib watch ...`、AI Skill 章节；Flutter「观影记录」页面（列表/搜索/筛选/统计/添加编辑/收藏/删除确认/「库内已有」徽标）与设置开关。
+
+### 影院模式
+
+#### Added
+- `playback.cinema.{enabled=false, pre_roll_min=1, pre_roll_max=2, sources=["trailers","featurettes"], folder="", exclude_current=true, max_clip_minutes=5, no_repeat_recent=20, include_adult=false}`；`include_adult` 依赖 `scrape.adult.enabled=true`。
+- 扫描收集 `trailers/featurettes/extras` 目录与 loose trailer/featurette 文件为 `cinema_clips`（不进入主条目/计数），继承父条目私密/成人标记，接入真实 `ffprobe` 时长探测；额外片段文件夹 `ScanClipFolder`。
+- 预播队列：仅本地电影从片头新开始播放时随机插入 1–2 个片段再进正片；`exclude_current` 防剧透、`max_clip_minutes` 过滤、`no_repeat_recent`、私密/成人片段过滤；片段播完自动进正片、打开失败自动跳过、空池直接正片；预播阶段不写播放历史/进度/已看/Trakt。
+- 内置播放器 OSD「预告/花絮 index/total」与跳过按钮/快捷键；`POST /api/playback/sessions/{id}/skip-preroll`；`now_playing` 新增 `phase`/`clip`/`upcoming`（私密 upcoming 遮蔽）；Flutter 设置页影院模式分组与片段池管理。
+
+### 内置播放器界面与字幕补充
+
+#### Added
+- 内置播放器独立播放窗口进程与 Windows 自绘标题栏/窗口控制按钮。
+- 手动挂载本地字幕文件；libass 原生字幕渲染（ASS/SRT、字体回退、字幕选择还原/关闭）。
+
+#### Fixed
+- 默认字幕无背景白字黑边；修复 ASS/SRT 黑底框、`sub-border-style` 非法值、字幕偏好启动未加载、关闭/切换不生效、重复挂载同一字幕、隐藏无意义播放器路径行。
+- 更新 Windows 新版 libmpv（TrueHD 解码）；修复播放器窗口拖拽、点击按钮误暂停、音轨解码、章节点击与退出/全屏图标。
+
+### 界面修复
+
+#### Fixed
+- 首页顶部轮播（billboard）不再抽取私密或成人条目的内容（即使私密库已解锁或本地界面显示成人条目）。
+- 修复从首页进入详情页再返回后，首页顶部导航栏变为实心的问题：首页与详情页共享的阶段遮罩状态改为按页面实例登记/释放，退场页面的清理不再覆盖新进入页面的透明导航状态。
+
+### 已知限制（v1.9.0）
+
+- 成人刮削仅 daemon 入口支持，CLI/FFI 不构造成人刮削器；成人条目暂不同步 Trakt。
+- 串流链接 token payload 可被 base64url 解码看到路径字段。
+- 远程来源影院片段时长为 0；外部播放器与 Emby 投屏路径不插播预告。
+- 观影记录「库内已有」徽标仅按 TMDB ID 精确匹配本地非私密条目；mDNS / 服务发现未实现。
+
+
 
 ### 内置播放器（P2a 字幕）
 
@@ -70,6 +148,8 @@
 
 #### Added
 - Windows 版 `meowflix.exe` 嵌入 MeowFlix 应用图标（windows/amd64 与 windows/arm64），资源管理器、任务管理器与快捷方式不再显示系统默认图标。
+
+## [1.8.0.20261219] - 2026-12-19
 
 ### 播放结束判定与导航设置修复
 

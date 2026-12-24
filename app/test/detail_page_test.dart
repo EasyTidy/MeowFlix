@@ -458,6 +458,77 @@ void main() {
     expect(find.text('设为成人'), findsOneWidget);
   });
 
+  testWidgets('private button marks and unmarks the local item', (
+    tester,
+  ) async {
+    final client = _FlagsClient();
+    await _pump(tester, client: client);
+
+    expect(find.text('设为私密'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('detail-toggle-private')));
+    await tester.pumpAndSettle();
+    expect(client.posts, hasLength(1));
+    expect(client.posts.single.$1, 'api/local/item/flags');
+    expect(client.posts.single.$2, {
+      'ids': [7],
+      'private': true,
+    });
+    expect(find.text('取消私密'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('detail-toggle-private')));
+    await tester.pumpAndSettle();
+    expect(client.posts, hasLength(2));
+    expect(client.posts.last.$2, {
+      'ids': [7],
+      'private': false,
+    });
+    expect(find.text('设为私密'), findsOneWidget);
+  });
+
+  testWidgets('a private item starts with the unmark action', (tester) async {
+    final client = _FlagsClient();
+    await _pump(
+      tester,
+      client: client,
+      detail: const MediaDetail(
+        item: MediaItem(
+          id: '9',
+          title: 'Private Film',
+          type: 'movie',
+          isPrivate: true,
+        ),
+      ),
+      id: '9',
+    );
+
+    expect(find.text('取消私密'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('detail-toggle-private')));
+    await tester.pumpAndSettle();
+    expect(client.posts, hasLength(1));
+    expect(client.posts.single.$2, {
+      'ids': [9],
+      'private': false,
+    });
+    expect(find.text('设为私密'), findsOneWidget);
+  });
+
+  testWidgets('private_locked private toggle shows the localized notice', (
+    tester,
+  ) async {
+    final client = _FlagsClient()
+      ..failure = ApiException(
+        statusCode: 403,
+        code: 'private_locked',
+        message: 'private library is locked',
+      );
+    await _pump(tester, client: client);
+
+    await tester.tap(find.byKey(const Key('detail-toggle-private')));
+    await tester.pumpAndSettle();
+    expect(find.text('私密媒体库已锁定，请先解锁'), findsOneWidget);
+    expect(find.text('设为私密'), findsOneWidget);
+  });
+
   testWidgets('a missing item shows the not-found message', (tester) async {
     final source = _DetailSource(null);
     await tester.pumpWidget(

@@ -206,6 +206,10 @@ const Map<String, String> enMessages = {
   'detail.adultPrivateLocked':
       'The private library is locked. Unlock it first.',
   'detail.adultToggleFailed': 'Action failed: {msg}',
+  'detail.markPrivate': 'Mark as private',
+  'detail.unmarkPrivate': 'Unmark private',
+  'detail.privateLocked': 'The private library is locked. Unlock it first.',
+  'detail.privateToggleFailed': 'Action failed: {msg}',
   'detail.audio': 'Audio',
   'detail.chapters': 'Chapters',
   'detail.episodeShort': 'E{n}',
