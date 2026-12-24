@@ -206,8 +206,8 @@ LAN client: POST the endpoint above with
     };
     stream['ttl_minutes'] =
         ttl != null && ttl >= _minStreamTtl && ttl <= _maxStreamTtl
-            ? ttl
-            : _defaultStreamTtl;
+        ? ttl
+        : _defaultStreamTtl;
     stream['bind_client_ip'] = stream['bind_client_ip'] == true;
     draft.set('agent', 'stream', stream);
   }
@@ -538,6 +538,19 @@ LAN client: POST the endpoint above with
         ],
       ),
       SettingsSection(
+        title: i18n.t('settings.agentWatchlogSection'),
+        children: [
+          SettingsToggle(
+            key: const Key('agent-watchlog'),
+            label: i18n.t('settings.agentWatchlog'),
+            helper: i18n.t('settings.agentWatchlogHint'),
+            value: _read(draft, 'watchlog', 'enabled', false),
+            onChanged: (v) =>
+                setState(() => _put(draft, 'watchlog', 'enabled', v)),
+          ),
+        ],
+      ),
+      SettingsSection(
         title: i18n.t('settings.agentVisibilitySection'),
         children: [
           SettingsToggle(
@@ -609,6 +622,14 @@ LAN client: POST the endpoint above with
             onChanged: (v) =>
                 setState(() => _put(draft, 'lan', 'allow_stream', v)),
           ),
+          SettingsToggle(
+            key: const Key('agent-allow-watchlog'),
+            label: i18n.t('settings.agentAllowWatchlog'),
+            helper: i18n.t('settings.agentAllowWatchlogHint'),
+            value: _read(draft, 'lan', 'allow_watchlog', false),
+            onChanged: (v) =>
+                setState(() => _put(draft, 'lan', 'allow_watchlog', v)),
+          ),
           SettingsField(
             label: i18n.t('settings.agentOrigins'),
             helper: i18n.t('settings.agentOriginsHint'),
@@ -662,8 +683,7 @@ LAN client: POST the endpoint above with
           label: i18n.t('settings.agentStreamEnabled'),
           helper: i18n.t('settings.agentStreamEnabledHint'),
           value: enabled,
-          onChanged: (v) =>
-              setState(() => _put(draft, 'stream', 'enabled', v)),
+          onChanged: (v) => setState(() => _put(draft, 'stream', 'enabled', v)),
         ),
         SettingsField(
           label: i18n.t('settings.agentStreamTtl'),
@@ -684,9 +704,8 @@ LAN client: POST the endpoint above with
             key: const Key('agent-stream-public-url'),
             value: baseUrl,
             invalidText: i18n.t('settings.agentStreamPublicUrlInvalid'),
-            onChanged: (v) => setState(
-              () => _put(draft, 'stream', 'public_base_url', v),
-            ),
+            onChanged: (v) =>
+                setState(() => _put(draft, 'stream', 'public_base_url', v)),
             onValidityChanged: (v) => _urlValid = v,
           ),
         ),
@@ -796,7 +815,8 @@ class _StreamTtlFieldState extends State<_StreamTtlField> {
 
   void _onChanged(String raw) {
     final value = int.tryParse(raw.trim());
-    final valid = value != null && value >= _minStreamTtl && value <= _maxStreamTtl;
+    final valid =
+        value != null && value >= _minStreamTtl && value <= _maxStreamTtl;
     setState(() => _invalid = !valid);
     widget.onValidityChanged(valid);
     if (valid) widget.onChanged(value);

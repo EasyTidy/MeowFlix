@@ -8,8 +8,8 @@ import (
 
 func TestToolsPlayTargetsSchema(t *testing.T) {
 	tools := Tools()
-	if len(tools) != 10 {
-		t.Fatalf("tools = %d, want 10", len(tools))
+	if len(tools) != 14 {
+		t.Fatalf("tools = %d, want 14", len(tools))
 	}
 	byName := map[string]Tool{}
 	for _, tool := range tools {
@@ -79,5 +79,73 @@ func assertNoArgSchema(t *testing.T, tool Tool) {
 	}
 	if s.Type != "object" || len(s.Properties) != 0 || s.AdditionalProperties == nil || *s.AdditionalProperties {
 		t.Fatalf("%s should take no arguments: %s", tool.Name, tool.InputSchema)
+	}
+}
+
+func TestWatchlogToolsSchema(t *testing.T) {
+	tools := Tools()
+	byName := map[string]Tool{}
+	for _, tool := range tools {
+		byName[tool.Name] = tool
+	}
+	for _, name := range []string{
+		"add_external_watch", "list_external_watches",
+		"update_external_watch", "remove_external_watch",
+	} {
+		if _, ok := byName[name]; !ok {
+			t.Fatalf("missing tool %s", name)
+		}
+	}
+	for _, name := range []string{"list_external_watches"} {
+		if !strings.HasPrefix(byName[name].Description, "Read-only.") {
+			t.Fatalf("%s must be marked Read-only: %q", name, byName[name].Description)
+		}
+	}
+	for _, name := range []string{"add_external_watch", "update_external_watch", "remove_external_watch"} {
+		if !strings.HasPrefix(byName[name].Description, "Write operation.") {
+			t.Fatalf("%s must be marked Write operation: %q", name, byName[name].Description)
+		}
+	}
+
+	type schemaDoc struct {
+		Properties           map[string]map[string]any `json:"properties"`
+		Required             []string                  `json:"required"`
+		AdditionalProperties *bool                     `json:"additionalProperties"`
+	}
+	parse := func(name string) schemaDoc {
+		var d schemaDoc
+		if err := json.Unmarshal(byName[name].InputSchema, &d); err != nil {
+			t.Fatalf("%s schema: %v", name, err)
+		}
+		if d.AdditionalProperties == nil || *d.AdditionalProperties {
+			t.Fatalf("%s must forbid additional properties", name)
+		}
+		return d
+	}
+	add := parse("add_external_watch")
+	if strings.Join(add.Required, ",") != "title" {
+		t.Fatalf("add required = %v, want title", add.Required)
+	}
+	for _, prop := range []string{"title", "year", "kind", "tmdb_id", "watched_at", "venue", "venue_kind", "rating", "favorite", "note", "is_adult", "force"} {
+		if _, ok := add.Properties[prop]; !ok {
+			t.Fatalf("add_external_watch missing %q", prop)
+		}
+	}
+	if !strings.Contains(byName["add_external_watch"].Description, "duplicate") {
+		t.Fatalf("add description should mention duplicate: %s", byName["add_external_watch"].Description)
+	}
+	list := parse("list_external_watches")
+	for _, prop := range []string{"query", "year", "venue_kind", "favorite", "from", "to", "limit", "offset"} {
+		if _, ok := list.Properties[prop]; !ok {
+			t.Fatalf("list_external_watches missing %q", prop)
+		}
+	}
+	upd := parse("update_external_watch")
+	if strings.Join(upd.Required, ",") != "id" {
+		t.Fatalf("update required = %v, want id", upd.Required)
+	}
+	rm := parse("remove_external_watch")
+	if strings.Join(rm.Required, ",") != "id" {
+		t.Fatalf("remove required = %v, want id", rm.Required)
 	}
 }

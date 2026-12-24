@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -43,6 +44,9 @@ type fakeBackend struct {
 	includeAdult      bool
 	streamOn          bool
 	streamCfg         config.AgentStreamConfig
+	watchlogOn        bool
+	watchRecs         map[int64]agent.WatchlogRecord
+	watchNextID       int64
 	issueCalls        []streamIssueCall
 	issueErr          error
 	serveCalls        []string
@@ -473,6 +477,156 @@ func (f *fakeBackend) TraktRatings(context.Context, int, int, bool) ([]trakt.Rat
 func (f *fakeBackend) AgentPlaybackEnabled() bool { return f.playbackOn }
 func (f *fakeBackend) AgentIncludeAdult() bool    { return f.includeAdult }
 func (f *fakeBackend) AgentStreamEnabled() bool   { return f.streamOn }
+func (f *fakeBackend) AgentWatchlogEnabled() bool { return f.watchlogOn }
+
+func (f *fakeBackend) ExternalWatchCreate(in agent.WatchlogInput) (*agent.WatchlogRecord, bool, error) {
+	if f.watchRecs == nil {
+		f.watchRecs = map[int64]agent.WatchlogRecord{}
+	}
+	if !in.Force {
+		for _, w := range f.watchRecs {
+			dateEq := w.WatchedAt == in.WatchedAt
+			sameTMDB := in.TMDBID != 0 && w.TMDBID == in.TMDBID
+			sameTitle := strings.EqualFold(w.Title, in.Title) &&
+				(in.Year == 0 || w.Year == 0 || w.Year == in.Year)
+			if dateEq && (sameTMDB || sameTitle) {
+				cp := w
+				return &cp, true, nil
+			}
+		}
+	}
+	f.watchNextID++
+	kind := in.Kind
+	if kind == "" {
+		kind = "movie"
+	}
+	rec := agent.WatchlogRecord{
+		ID: f.watchNextID, Title: in.Title, Year: in.Year, Kind: kind, TMDBID: in.TMDBID,
+		WatchedAt: in.WatchedAt, Venue: in.Venue, VenueKind: in.VenueKind, Rating: in.Rating,
+		Favorite: in.Favorite, Note: in.Note, IsAdult: in.IsAdult, MatchState: "unmatched",
+		CreatedAt: 1, UpdatedAt: 1,
+	}
+	f.watchRecs[rec.ID] = rec
+	cp := rec
+	return &cp, false, nil
+}
+
+func (f *fakeBackend) ExternalWatchList(filter agent.WatchlogFilter) ([]agent.WatchlogRecord, int, error) {
+	out := []agent.WatchlogRecord{}
+	for _, w := range f.watchRecs {
+		if w.IsAdult && !filter.IncludeAdult {
+			continue
+		}
+		if filter.Query != "" && !strings.Contains(strings.ToLower(w.Title), strings.ToLower(filter.Query)) &&
+			!strings.Contains(strings.ToLower(w.Note), strings.ToLower(filter.Query)) {
+			continue
+		}
+		if filter.Year > 0 && w.Year != filter.Year {
+			continue
+		}
+		if filter.VenueKind != "" && w.VenueKind != filter.VenueKind {
+			continue
+		}
+		if filter.Favorite != nil && w.Favorite != *filter.Favorite {
+			continue
+		}
+		if filter.From != "" && (w.WatchedAt == "" || w.WatchedAt < filter.From) {
+			continue
+		}
+		if filter.To != "" && (w.WatchedAt == "" || w.WatchedAt > filter.To) {
+			continue
+		}
+		out = append(out, w)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		switch filter.Sort {
+		case "rating":
+			return out[i].Rating > out[j].Rating
+		case "added":
+			return out[i].ID > out[j].ID
+		default:
+			return out[i].WatchedAt > out[j].WatchedAt
+		}
+	})
+	total := len(out)
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(out) {
+		offset = len(out)
+	}
+	out = out[offset:]
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, total, nil
+}
+
+func (f *fakeBackend) ExternalWatchUpdate(id int64, patch agent.WatchlogPatch, includeAdult bool) (*agent.WatchlogRecord, error) {
+	w, ok := f.watchRecs[id]
+	if !ok || (w.IsAdult && !includeAdult) {
+		return nil, scrape.ErrExternalWatchNotFound
+	}
+	if patch.Title != nil {
+		w.Title = *patch.Title
+	}
+	if patch.Year != nil {
+		w.Year = *patch.Year
+	}
+	if patch.Kind != nil {
+		w.Kind = *patch.Kind
+	}
+	if patch.TMDBID != nil {
+		w.TMDBID = *patch.TMDBID
+	}
+	if patch.WatchedAt != nil {
+		w.WatchedAt = *patch.WatchedAt
+	}
+	if patch.Venue != nil {
+		w.Venue = *patch.Venue
+	}
+	if patch.VenueKind != nil {
+		w.VenueKind = *patch.VenueKind
+	}
+	if patch.Rating != nil {
+		w.Rating = *patch.Rating
+	}
+	if patch.Favorite != nil {
+		w.Favorite = *patch.Favorite
+	}
+	if patch.Note != nil {
+		w.Note = *patch.Note
+	}
+	if patch.IsAdult != nil {
+		w.IsAdult = *patch.IsAdult
+	}
+	if patch.MatchState != nil {
+		w.MatchState = *patch.MatchState
+	}
+	f.watchRecs[id] = w
+	cp := w
+	return &cp, nil
+}
+
+func (f *fakeBackend) ExternalWatchDelete(id int64) error {
+	if _, ok := f.watchRecs[id]; !ok {
+		return scrape.ErrExternalWatchNotFound
+	}
+	delete(f.watchRecs, id)
+	return nil
+}
+
+func (f *fakeBackend) ExternalWatchLocalMatches(tmdbID int64) ([]int64, error) {
+	return nil, nil
+}
 func (f *fakeBackend) AgentStreamConfig() config.AgentStreamConfig {
 	return f.streamCfg
 }

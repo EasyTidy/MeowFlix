@@ -48,6 +48,7 @@ func (h *handler) agentRoutes(mux *http.ServeMux) {
 	// and needs no session; revoke lives on the loopback routes() only.
 	mux.HandleFunc("POST /api/agent/stream", h.agentStream)
 	mux.HandleFunc("GET /api/agent/stream/{token}", h.agentStreamServe)
+	h.agentExternalWatchRoutes(mux)
 }
 
 func writeAgentErr(w http.ResponseWriter, status int, code, msg string) {
@@ -716,6 +717,7 @@ type agentContextKey string
 const (
 	lanPlaybackAllowedKey agentContextKey = "lanPlaybackAllowed"
 	lanStreamAllowedKey   agentContextKey = "lanStreamAllowed"
+	lanWatchlogAllowedKey agentContextKey = "lanWatchlogAllowed"
 	lanRequestKey         agentContextKey = "lanRequest"
 	lanClientIPKey        agentContextKey = "lanClientIP"
 	lanForwardHostKey     agentContextKey = "lanForwardHost"

@@ -114,12 +114,23 @@ type libOptions struct {
 	id                        string
 	target                    string
 	position                  float64
+	watchYear                 int
+	title, query              string
+	watchedAt, venue          string
+	venueKind, note           string
+	from, to                  string
+	tmdbID                    int64
+	rating                    float64
+	favorite, favoriteSet     bool
+	isAdult, isAdultSet       bool
+	force                     bool
+	setFlags                  map[string]bool
 }
 
 func newLibOptions() *libOptions {
 	fs := flag.NewFlagSet("lib", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	o := &libOptions{fs: fs}
+	o := &libOptions{fs: fs, setFlags: map[string]bool{}}
 	fs.StringVar(&o.configPath, "config", "meowflix.yaml", "config file used to find the running daemon")
 	fs.StringVar(&o.remote, "remote", "", "remote agent base URL")
 	fs.StringVar(&o.token, "token", "", "remote agent token")
@@ -145,6 +156,42 @@ func newLibOptions() *libOptions {
 	fs.StringVar(&o.id, "id", "", "library item id")
 	fs.StringVar(&o.target, "target", "server", "playback target: server | device")
 	fs.Float64Var(&o.position, "position", 0, "seek target in seconds")
+	// Watch log (external watches) flags.
+	fs.IntVar(&o.watchYear, "year", 0, "watchlog year")
+	fs.StringVar(&o.title, "title", "", "watchlog title")
+	fs.StringVar(&o.query, "query", "", "watchlog search query")
+	fs.Int64Var(&o.tmdbID, "tmdb-id", 0, "watchlog TMDB id")
+	fs.StringVar(&o.watchedAt, "watched-at", "", "watchlog watched date (YYYY-MM-DD)")
+	fs.StringVar(&o.venue, "venue", "", "watchlog venue or streaming service")
+	fs.StringVar(&o.venueKind, "venue-kind", "", "watchlog venue kind: cinema|streaming|tv|other")
+	fs.Float64Var(&o.rating, "rating", 0, "watchlog rating (0-10)")
+	fs.BoolFunc("favorite", "watchlog favorite flag", func(v string) error {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return err
+		}
+		o.favorite, o.favoriteSet = b, true
+		return nil
+	})
+	fs.StringVar(&o.note, "note", "", "watchlog note")
+	fs.BoolFunc("is-adult", "watchlog adult flag", func(v string) error {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return err
+		}
+		o.isAdult, o.isAdultSet = b, true
+		return nil
+	})
+	fs.BoolFunc("force", "create even when a duplicate exists", func(v string) error {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return err
+		}
+		o.force = b
+		return nil
+	})
+	fs.StringVar(&o.from, "from", "", "watchlog watched_at >= YYYY-MM-DD")
+	fs.StringVar(&o.to, "to", "", "watchlog watched_at <= YYYY-MM-DD")
 	return o
 }
 
@@ -158,6 +205,7 @@ func (o *libOptions) parse(args []string) (cmd string, tail []string, err error)
 		if err := o.fs.Parse(cur); err != nil {
 			return "", nil, err
 		}
+		o.fs.Visit(func(f *flag.Flag) { o.setFlags[f.Name] = true })
 		rest := o.fs.Args()
 		if len(rest) == 0 {
 			break
@@ -179,7 +227,7 @@ func runLib(args []string) int {
 		return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: err.Error()})
 	}
 	if cmd == "" {
-		return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: "usage: meowflix lib <overview|search|candidates|taste|history|item|now-playing|play|control>"})
+		return writeLibError(os.Stderr, &agentclient.Error{Code: "bad_request", Message: "usage: meowflix lib <overview|search|candidates|taste|history|item|now-playing|play|control|watch>"})
 	}
 	c, err := libClient(o.configPath, o.remote, o.token)
 	if err != nil {
@@ -191,6 +239,16 @@ func runLib(args []string) int {
 		if err := gateLocalCLI(c); err != nil {
 			return writeLibError(os.Stderr, err)
 		}
+	}
+	if cmd == "watch" {
+		raw, err := runWatch(c, o, tail)
+		if err != nil {
+			return writeLibError(os.Stderr, err)
+		}
+		if err := printLib(raw, o.table); err != nil {
+			return writeLibError(os.Stderr, err)
+		}
+		return 0
 	}
 	q := url.Values{}
 	add := func(key, value string) {
@@ -288,4 +346,156 @@ func runLib(args []string) int {
 		return writeLibError(os.Stderr, err)
 	}
 	return 0
+}
+
+// runWatch implements `meowflix lib watch list|add|update|remove` through the
+// same agent tool routes the MCP server uses, so CLI and MCP stay identical.
+func runWatch(c *agentclient.Client, o *libOptions, tail []string) ([]byte, error) {
+	if len(tail) == 0 {
+		return nil, &agentclient.Error{Code: "bad_request", Message: "watch requires list|add|update|remove"}
+	}
+	sub := tail[0]
+	rest := tail[1:]
+	if len(rest) > 0 && o.setFlags["favorite"] {
+		if b, err := strconv.ParseBool(rest[0]); err == nil {
+			o.favorite, o.favoriteSet = b, true
+		}
+	}
+	ctx := context.Background()
+	args := map[string]any{}
+	requireID := func() (int64, error) {
+		if strings.TrimSpace(o.id) == "" {
+			return 0, &agentclient.Error{Code: "bad_request", Message: "watch " + sub + " requires --id"}
+		}
+		n, err := strconv.ParseInt(o.id, 10, 64)
+		if err != nil || n <= 0 {
+			return 0, &agentclient.Error{Code: "bad_request", Message: "--id must be a positive integer"}
+		}
+		return n, nil
+	}
+	var tool string
+	switch sub {
+	case "list":
+		tool = "list_external_watches"
+		if o.query != "" {
+			args["query"] = o.query
+		}
+		if o.watchYear > 0 {
+			args["year"] = o.watchYear
+		}
+		if o.venueKind != "" {
+			args["venue_kind"] = o.venueKind
+		}
+		if o.favoriteSet {
+			args["favorite"] = o.favorite
+		}
+		if o.from != "" {
+			args["from"] = o.from
+		}
+		if o.to != "" {
+			args["to"] = o.to
+		}
+		if o.limit > 0 {
+			args["limit"] = o.limit
+		}
+		if o.offset > 0 {
+			args["offset"] = o.offset
+		}
+		if o.setFlags["sort"] {
+			args["sort"] = o.sortKey
+		}
+	case "add":
+		if strings.TrimSpace(o.title) == "" {
+			return nil, &agentclient.Error{Code: "bad_request", Message: "watch add requires --title"}
+		}
+		tool = "add_external_watch"
+		args["title"] = o.title
+		if o.watchYear > 0 {
+			args["year"] = o.watchYear
+		}
+		if o.kind != "" && o.kind != "any" {
+			args["kind"] = o.kind
+		}
+		if o.tmdbID > 0 {
+			args["tmdb_id"] = o.tmdbID
+		}
+		if o.watchedAt != "" {
+			args["watched_at"] = o.watchedAt
+		}
+		if o.venue != "" {
+			args["venue"] = o.venue
+		}
+		if o.venueKind != "" {
+			args["venue_kind"] = o.venueKind
+		}
+		if o.rating != 0 {
+			args["rating"] = o.rating
+		}
+		if o.favorite {
+			args["favorite"] = true
+		}
+		if o.note != "" {
+			args["note"] = o.note
+		}
+		if o.isAdult {
+			args["is_adult"] = true
+		}
+		if o.force {
+			args["force"] = true
+		}
+	case "update":
+		id, err := requireID()
+		if err != nil {
+			return nil, err
+		}
+		tool = "update_external_watch"
+		args["id"] = id
+		if o.setFlags["title"] {
+			args["title"] = o.title
+		}
+		if o.setFlags["year"] {
+			args["year"] = o.watchYear
+		}
+		if o.setFlags["kind"] {
+			args["kind"] = o.kind
+		}
+		if o.setFlags["tmdb-id"] {
+			args["tmdb_id"] = o.tmdbID
+		}
+		if o.setFlags["watched-at"] {
+			args["watched_at"] = o.watchedAt
+		}
+		if o.setFlags["venue"] {
+			args["venue"] = o.venue
+		}
+		if o.setFlags["venue-kind"] {
+			args["venue_kind"] = o.venueKind
+		}
+		if o.setFlags["rating"] {
+			args["rating"] = o.rating
+		}
+		if o.favoriteSet {
+			args["favorite"] = o.favorite
+		}
+		if o.setFlags["note"] {
+			args["note"] = o.note
+		}
+		if o.isAdultSet {
+			args["is_adult"] = o.isAdult
+		}
+	case "remove":
+		id, err := requireID()
+		if err != nil {
+			return nil, err
+		}
+		tool = "remove_external_watch"
+		args["id"] = id
+	default:
+		return nil, &agentclient.Error{Code: "bad_request", Message: "unknown watch command " + sub}
+	}
+	text, err := c.Call(ctx, tool, args)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(text), nil
 }

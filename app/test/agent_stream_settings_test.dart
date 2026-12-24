@@ -77,7 +77,10 @@ Map<String, dynamic> _agent({Map<String, dynamic>? stream}) => {
   'stream': ?stream,
 };
 
-Future<_FakeClient> _pump(WidgetTester tester, {Map<String, dynamic>? agent}) async {
+Future<_FakeClient> _pump(
+  WidgetTester tester, {
+  Map<String, dynamic>? agent,
+}) async {
   tester.view.physicalSize = const Size(1400, 4400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -109,10 +112,8 @@ Future<_FakeClient> _pump(WidgetTester tester, {Map<String, dynamic>? agent}) as
   return client;
 }
 
-Finder _inKey(String key, Type type) => find.descendant(
-  of: find.byKey(Key(key)),
-  matching: find.byType(type),
-);
+Finder _inKey(String key, Type type) =>
+    find.descendant(of: find.byKey(Key(key)), matching: find.byType(type));
 
 SettingsToggle _toggle(WidgetTester tester, String key) =>
     tester.widget<SettingsToggle>(find.byKey(Key(key)));
@@ -166,33 +167,33 @@ const _urlInvalid = '请输入以 http:// 或 https:// 开头的地址';
 const _localOnly = '此链接只能在本机打开；要给电视/手机等设备播放，请填写对外地址';
 
 void main() {
-  testWidgets('stream settings default to off, 15 minutes, no base URL, no IP bind',
-      (tester) async {
-    await _pump(
-      tester,
-      agent: {
-        'skills': {'enabled': false},
-        'playback': {'enabled': false},
-        'lan': {'enabled': false, 'listen': '0.0.0.0:18097', 'token': 'MF_x'},
-      },
-    );
+  testWidgets(
+    'stream settings default to off, 15 minutes, no base URL, no IP bind',
+    (tester) async {
+      await _pump(
+        tester,
+        agent: {
+          'skills': {'enabled': false},
+          'playback': {'enabled': false},
+          'lan': {'enabled': false, 'listen': '0.0.0.0:18097', 'token': 'MF_x'},
+        },
+      );
 
-    expect(_toggle(tester, 'agent-stream-enabled').value, isFalse);
-    expect(_toggle(tester, 'agent-stream-bind-ip').value, isFalse);
-    expect(_toggle(tester, 'agent-allow-stream').value, isFalse);
-    expect(_fieldText(tester, 'agent-stream-ttl'), '15');
-    expect(_fieldText(tester, 'agent-stream-public-url'), '');
-    expect(find.text(_localOnly), findsNothing);
-  });
+      expect(_toggle(tester, 'agent-stream-enabled').value, isFalse);
+      expect(_toggle(tester, 'agent-stream-bind-ip').value, isFalse);
+      expect(_toggle(tester, 'agent-allow-stream').value, isFalse);
+      expect(_fieldText(tester, 'agent-stream-ttl'), '15');
+      expect(_fieldText(tester, 'agent-stream-public-url'), '');
+      expect(find.text(_localOnly), findsNothing);
+    },
+  );
 
-  testWidgets('allow_stream hint reflects independence from allow_playback',
-      (tester) async {
+  testWidgets('allow_stream hint reflects independence from allow_playback', (
+    tester,
+  ) async {
     await _pump(tester, agent: _agent());
 
-    expect(
-      find.textContaining('需同时开启「启用串流链接」与「启用局域网监听」'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('需同时开启「启用串流链接」与「启用局域网监听」'), findsOneWidget);
     expect(find.textContaining('与「允许局域网播放」相互独立'), findsOneWidget);
     expect(find.textContaining('需同时启用「播放串流链接」'), findsNothing);
 
@@ -203,67 +204,78 @@ void main() {
     expect(en, contains('stream_disabled'));
   });
 
-  testWidgets('saved body carries every agent.stream field and keeps the LAN group',
-      (tester) async {
-    // A config whose stream group is still partial: saving must fill in the
-    // defaults instead of sending ttl_minutes: 0 and tripping validation.
-    final client = await _pump(
-      tester,
-      agent: _agent(stream: {'enabled': false}),
-    );
+  testWidgets(
+    'saved body carries every agent.stream field and keeps the LAN group',
+    (tester) async {
+      // A config whose stream group is still partial: saving must fill in the
+      // defaults instead of sending ttl_minutes: 0 and tripping validation.
+      final client = await _pump(
+        tester,
+        agent: _agent(stream: {'enabled': false}),
+      );
 
-    await _tapSwitch(tester, 'agent-stream-enabled');
-    await _enter(tester, 'agent-stream-ttl', '30');
-    await _enter(tester, 'agent-stream-public-url', 'https://media.example.com');
-    await _tapSwitch(tester, 'agent-stream-bind-ip');
-    await _tapSwitch(tester, 'agent-allow-stream');
+      await _tapSwitch(tester, 'agent-stream-enabled');
+      await _enter(tester, 'agent-stream-ttl', '30');
+      await _enter(
+        tester,
+        'agent-stream-public-url',
+        'https://media.example.com',
+      );
+      await _tapSwitch(tester, 'agent-stream-bind-ip');
+      await _tapSwitch(tester, 'agent-allow-stream');
 
-    expect(_toggle(tester, 'agent-stream-enabled').value, isTrue);
-    expect(_fieldText(tester, 'agent-stream-ttl'), '30');
-    expect(_fieldText(tester, 'agent-stream-public-url'), 'https://media.example.com');
-    expect(_toggle(tester, 'agent-stream-bind-ip').value, isTrue);
-    expect(_toggle(tester, 'agent-allow-stream').value, isTrue);
+      expect(_toggle(tester, 'agent-stream-enabled').value, isTrue);
+      expect(_fieldText(tester, 'agent-stream-ttl'), '30');
+      expect(
+        _fieldText(tester, 'agent-stream-public-url'),
+        'https://media.example.com',
+      );
+      expect(_toggle(tester, 'agent-stream-bind-ip').value, isTrue);
+      expect(_toggle(tester, 'agent-allow-stream').value, isTrue);
 
-    await _tapSave(tester);
-    expect(client.puts, hasLength(1));
-    final agent = _lastAgent(client);
+      await _tapSave(tester);
+      expect(client.puts, hasLength(1));
+      final agent = _lastAgent(client);
 
-    expect(agent['stream'], {
-      'enabled': true,
-      'public_base_url': 'https://media.example.com',
-      'ttl_minutes': 30,
-      'bind_client_ip': true,
-    });
-    final lan = agent['lan'] as Map<String, dynamic>;
-    expect(lan['enabled'], isFalse);
-    expect(lan['listen'], '0.0.0.0:18097');
-    expect(lan['token'], 'MF_abcDEF123');
-    expect(lan.containsKey('tls_cert'), isTrue);
-    expect(lan.containsKey('tls_key'), isTrue);
-    expect(lan['allow_playback'], isFalse);
-    expect(lan['allow_stream'], isTrue);
-    expect(lan['allowed_origins'], ['https://example.com']);
-    expect(agent['skills'], {'enabled': false});
-    expect(agent['playback'], {'enabled': false});
-  });
+      expect(agent['stream'], {
+        'enabled': true,
+        'public_base_url': 'https://media.example.com',
+        'ttl_minutes': 30,
+        'bind_client_ip': true,
+      });
+      final lan = agent['lan'] as Map<String, dynamic>;
+      expect(lan['enabled'], isFalse);
+      expect(lan['listen'], '0.0.0.0:18097');
+      expect(lan['token'], 'MF_abcDEF123');
+      expect(lan.containsKey('tls_cert'), isTrue);
+      expect(lan.containsKey('tls_key'), isTrue);
+      expect(lan['allow_playback'], isFalse);
+      expect(lan['allow_stream'], isTrue);
+      expect(lan['allowed_origins'], ['https://example.com']);
+      expect(agent['skills'], {'enabled': false});
+      expect(agent['playback'], {'enabled': false});
+    },
+  );
 
-  testWidgets('saving an unrelated change still sends complete stream defaults',
-      (tester) async {
-    final client = await _pump(tester);
+  testWidgets(
+    'saving an unrelated change still sends complete stream defaults',
+    (tester) async {
+      final client = await _pump(tester);
 
-    expect(_toggle(tester, 'agent-include-adult').value, isFalse);
-    await _tapSwitch(tester, 'agent-include-adult');
-    await _tapSave(tester);
+      expect(_toggle(tester, 'agent-include-adult').value, isFalse);
+      await _tapSwitch(tester, 'agent-include-adult');
+      await _tapSave(tester);
 
-    final agent = _lastAgent(client);
-    expect(agent['include_adult'], isTrue);
-    expect(agent['stream'], {
-      'enabled': false,
-      'public_base_url': '',
-      'ttl_minutes': 15,
-      'bind_client_ip': false,
-    });
-  });
+      final agent = _lastAgent(client);
+      expect(agent['include_adult'], isTrue);
+      expect(agent['stream'], {
+        'enabled': false,
+        'public_base_url': '',
+        'ttl_minutes': 15,
+        'bind_client_ip': false,
+      });
+    },
+  );
 
   testWidgets('TTL must be a whole number between 1 and 120', (tester) async {
     final client = await _pump(tester);
@@ -291,11 +303,15 @@ void main() {
     await _enter(tester, 'agent-stream-ttl', '30');
     await _tapSave(tester);
     expect(client.puts, hasLength(1));
-    expect((_lastAgent(client)['stream'] as Map<String, dynamic>)['ttl_minutes'], 30);
+    expect(
+      (_lastAgent(client)['stream'] as Map<String, dynamic>)['ttl_minutes'],
+      30,
+    );
   });
 
-  testWidgets('public base URL must be http(s) when set and blocks saving',
-      (tester) async {
+  testWidgets('public base URL must be http(s) when set and blocks saving', (
+    tester,
+  ) async {
     final client = await _pump(tester);
 
     await _enter(tester, 'agent-stream-public-url', 'ftp://media.example.com');
@@ -316,7 +332,11 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
 
-    await _enter(tester, 'agent-stream-public-url', 'http://192.168.1.10:18097');
+    await _enter(
+      tester,
+      'agent-stream-public-url',
+      'http://192.168.1.10:18097',
+    );
     expect(find.text(_urlInvalid), findsNothing);
     expect(find.text('有未保存的修改'), findsOneWidget);
     await _tapSave(tester);
@@ -327,69 +347,86 @@ void main() {
     );
   });
 
-  testWidgets('local_only notice shows while enabled with an empty public URL',
-      (tester) async {
-    await _pump(tester);
+  testWidgets(
+    'local_only notice shows while enabled with an empty public URL',
+    (tester) async {
+      await _pump(tester);
 
-    // Off: no hint even though the URL is empty.
-    expect(find.text(_localOnly), findsNothing);
+      // Off: no hint even though the URL is empty.
+      expect(find.text(_localOnly), findsNothing);
 
-    await _tapSwitch(tester, 'agent-stream-enabled');
-    expect(find.text(_localOnly), findsOneWidget);
+      await _tapSwitch(tester, 'agent-stream-enabled');
+      expect(find.text(_localOnly), findsOneWidget);
 
-    await _enter(tester, 'agent-stream-public-url', 'https://media.example.com');
-    expect(find.text(_localOnly), findsNothing);
+      await _enter(
+        tester,
+        'agent-stream-public-url',
+        'https://media.example.com',
+      );
+      expect(find.text(_localOnly), findsNothing);
 
-    await _enter(tester, 'agent-stream-public-url', '');
-    expect(find.text(_localOnly), findsOneWidget);
+      await _enter(tester, 'agent-stream-public-url', '');
+      expect(find.text(_localOnly), findsOneWidget);
 
-    await _tapSwitch(tester, 'agent-stream-enabled');
-    expect(find.text(_localOnly), findsNothing);
-  });
+      await _tapSwitch(tester, 'agent-stream-enabled');
+      expect(find.text(_localOnly), findsNothing);
+    },
+  );
 
-  testWidgets('invalid edits survive sibling rebuilds and keep blocking the save',
-      (tester) async {
-    final client = await _pump(tester);
+  testWidgets(
+    'invalid edits survive sibling rebuilds and keep blocking the save',
+    (tester) async {
+      final client = await _pump(tester);
 
-    await _enter(tester, 'agent-stream-ttl', '0');
-    await _enter(tester, 'agent-stream-public-url', 'ftp://media.example.com');
-    expect(find.text(_ttlInvalid), findsOneWidget);
-    expect(find.text(_urlInvalid), findsOneWidget);
+      await _enter(tester, 'agent-stream-ttl', '0');
+      await _enter(
+        tester,
+        'agent-stream-public-url',
+        'ftp://media.example.com',
+      );
+      expect(find.text(_ttlInvalid), findsOneWidget);
+      expect(find.text(_urlInvalid), findsOneWidget);
 
-    // Unrelated switches rebuild the page; the invalid text and its inline
-    // errors stay, and the save is still refused.
-    await _tapSwitch(tester, 'agent-stream-bind-ip');
-    await _tapSwitch(tester, 'agent-allow-stream');
-    await _tapSwitch(tester, 'agent-include-adult');
-    expect(_fieldText(tester, 'agent-stream-ttl'), '0');
-    expect(
-      _fieldText(tester, 'agent-stream-public-url'),
-      'ftp://media.example.com',
-    );
-    expect(find.text(_ttlInvalid), findsOneWidget);
-    expect(find.text(_urlInvalid), findsOneWidget);
-    expect(find.text('有未保存的修改'), findsOneWidget);
+      // Unrelated switches rebuild the page; the invalid text and its inline
+      // errors stay, and the save is still refused.
+      await _tapSwitch(tester, 'agent-stream-bind-ip');
+      await _tapSwitch(tester, 'agent-allow-stream');
+      await _tapSwitch(tester, 'agent-include-adult');
+      expect(_fieldText(tester, 'agent-stream-ttl'), '0');
+      expect(
+        _fieldText(tester, 'agent-stream-public-url'),
+        'ftp://media.example.com',
+      );
+      expect(find.text(_ttlInvalid), findsOneWidget);
+      expect(find.text(_urlInvalid), findsOneWidget);
+      expect(find.text('有未保存的修改'), findsOneWidget);
 
-    await _tapSave(tester);
-    expect(client.puts, isEmpty);
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pumpAndSettle();
+      await _tapSave(tester);
+      expect(client.puts, isEmpty);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
 
-    await _enter(tester, 'agent-stream-ttl', '20');
-    await _enter(tester, 'agent-stream-public-url', 'https://media.example.com');
-    expect(find.text(_ttlInvalid), findsNothing);
-    expect(find.text(_urlInvalid), findsNothing);
-    await _tapSave(tester);
-    expect(client.puts, hasLength(1));
-    final stream = _lastAgent(client)['stream'] as Map<String, dynamic>;
-    expect(stream['ttl_minutes'], 20);
-    expect(stream['public_base_url'], 'https://media.example.com');
-    expect(stream['bind_client_ip'], isTrue);
-    expect(stream['enabled'], isFalse);
-  });
+      await _enter(tester, 'agent-stream-ttl', '20');
+      await _enter(
+        tester,
+        'agent-stream-public-url',
+        'https://media.example.com',
+      );
+      expect(find.text(_ttlInvalid), findsNothing);
+      expect(find.text(_urlInvalid), findsNothing);
+      await _tapSave(tester);
+      expect(client.puts, hasLength(1));
+      final stream = _lastAgent(client)['stream'] as Map<String, dynamic>;
+      expect(stream['ttl_minutes'], 20);
+      expect(stream['public_base_url'], 'https://media.example.com');
+      expect(stream['bind_client_ip'], isTrue);
+      expect(stream['enabled'], isFalse);
+    },
+  );
 
-  testWidgets('local_only notice toggling does not desync validation state',
-      (tester) async {
+  testWidgets('local_only notice toggling does not desync validation state', (
+    tester,
+  ) async {
     final client = await _pump(tester);
 
     await _tapSwitch(tester, 'agent-stream-enabled');
@@ -404,7 +441,10 @@ void main() {
     // field and its error survive and still block the save.
     await _tapSwitch(tester, 'agent-stream-enabled');
     expect(find.text(_localOnly), findsNothing);
-    expect(_fieldText(tester, 'agent-stream-public-url'), 'ftp://media.example.com');
+    expect(
+      _fieldText(tester, 'agent-stream-public-url'),
+      'ftp://media.example.com',
+    );
     expect(find.text(_urlInvalid), findsOneWidget);
 
     await _tapSave(tester);
@@ -414,7 +454,11 @@ void main() {
     await tester.pumpAndSettle();
 
     // Fixing the URL lets the save through and clears the error.
-    await _enter(tester, 'agent-stream-public-url', 'https://media.example.com');
+    await _enter(
+      tester,
+      'agent-stream-public-url',
+      'https://media.example.com',
+    );
     expect(find.text(_urlInvalid), findsNothing);
     await _tapSave(tester);
     expect(client.puts, hasLength(1));
@@ -425,8 +469,9 @@ void main() {
     expect(agent['include_adult'], isTrue);
   });
 
-  testWidgets('revoke button confirms and calls POST api/agent/stream-revoke',
-      (tester) async {
+  testWidgets('revoke button confirms and calls POST api/agent/stream-revoke', (
+    tester,
+  ) async {
     final client = await _pump(tester);
 
     final revoke = find.byKey(const Key('agent-stream-revoke'));
@@ -460,8 +505,9 @@ void main() {
     expect(find.text('已吊销全部串流链接'), findsOneWidget);
   });
 
-  testWidgets('revoke failure shows localized copy for every error kind',
-      (tester) async {
+  testWidgets('revoke failure shows localized copy for every error kind', (
+    tester,
+  ) async {
     final client = await _pump(tester);
     final revoke = find.byKey(const Key('agent-stream-revoke'));
     await tester.scrollUntilVisible(
@@ -493,7 +539,11 @@ void main() {
       'could not revoke stream links',
     );
     await attempt(
-      ApiException(statusCode: 500, code: 'internal', message: 'unexpected boom'),
+      ApiException(
+        statusCode: 500,
+        code: 'internal',
+        message: 'unexpected boom',
+      ),
       'unexpected boom',
     );
     await attempt(
@@ -501,5 +551,22 @@ void main() {
       'connection reset by peer',
     );
     expect(client.posts, hasLength(3));
+  });
+
+  testWidgets('watchlog switches default off and save both write gates', (
+    tester,
+  ) async {
+    final client = await _pump(tester);
+
+    expect(_toggle(tester, 'agent-watchlog').value, isFalse);
+    expect(_toggle(tester, 'agent-allow-watchlog').value, isFalse);
+
+    await _tapSwitch(tester, 'agent-watchlog');
+    await _tapSwitch(tester, 'agent-allow-watchlog');
+    await _tapSave(tester);
+
+    final agent = _lastAgent(client);
+    expect((agent['watchlog'] as Map<String, dynamic>)['enabled'], isTrue);
+    expect((agent['lan'] as Map<String, dynamic>)['allow_watchlog'], isTrue);
   });
 }

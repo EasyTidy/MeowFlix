@@ -1,6 +1,6 @@
 ---
 name: meowflix-cli
-description: 用 meowflix 命令行查询并控制 MeowFlix 本地媒体库与播放。当用户要求「找部片 / 推荐一部 / 我收藏里有什么 / 播一下某某 / 暂停 / 继续 / 跳到 2 分钟 / 现在在放什么」，或需要诊断 daemon_not_running、skills_disabled、playback_disabled、playback_busy、nothing_playing、not_playable 时使用。命令一律是 meowflix lib <子命令>。
+description: 用 meowflix 命令行查询并控制 MeowFlix 本地媒体库与播放，以及记录/查询观影记录。当用户要求「找部片 / 推荐一部 / 我收藏里有什么 / 播一下某某 / 暂停 / 继续 / 跳到 2 分钟 / 现在在放什么 / 我在影院或平台看了某片 / 帮我记一下看过的片子」，或需要诊断 daemon_not_running、skills_disabled、playback_disabled、playback_busy、nothing_playing、not_playable、watchlog_disabled 时使用。命令一律是 meowflix lib <子命令>。
 version: "1.0.0"
 license: MIT
 metadata:
@@ -63,6 +63,7 @@ MeowFlix 通信；输出默认是精简 JSON，`--table` 才是表格。
 | `lib now-playing` | — | 当前播放快照 |
 | `lib play` | `--id <id> --source local\|emby` `[--target server\|device]` `[--from-start]` `[--replace]` | 起播；`--target device` 只支持本地条目并返回串流链接 JSON，不改变服务端播放状态 |
 | `lib control` | `pause` / `resume` / `play-pause` / `stop` / `seek --position <秒>` | 控制播放 |
+| `lib watch` | `list` / `add` / `update` / `remove`；`--title`、`--year`、`--kind`、`--tmdb-id`、`--watched-at`、`--venue`、`--venue-kind`、`--rating`、`--favorite`、`--note`、`--is-adult`、`--force`、`--id`、`--query`、`--from`、`--to`、`--limit`、`--offset` | 观影记录（外部已看收藏）增删改查 |
 
 取值：`--source` 取 `local|emby|all`（`play`/`item` 只接受 `local|emby`）；`--kind` 取 `movie|series|any`；
 `--sort` 取 `title|year|rating|added|runtime`；`--dir` 取 `asc|desc`；`--limit` 1–50（默认 20）；
@@ -120,12 +121,14 @@ stderr 是单行 JSON：`{"code":"…","error":"…"}`。
 | 2 | `daemon_not_running` | 让用户启动 MeowFlix |
 | 3 | `playback_disabled` | 用户在设置里没开「允许 AI 控制播放」；提示去开，别绕过 |
 | 3 | `stream_disabled` | 串流链接未开启（或局域网未开 `allow_stream`）：提示用户在 MeowFlix 设置 → AI 接入里开启「启用串流链接」/「允许局域网串流」，别绕过 |
+| 3 | `watchlog_disabled` | 观影记录写入未开启（`agent.watchlog.enabled=false` 或局域网未开 `allow_watchlog`）：提示用户在 MeowFlix 设置 → AI 接入 → 观影记录写入里开启；读工具仍可用，别绕过 |
 | 3 | `skills_disabled` | 「开启 AI 功能」未开启：先向用户确认，把错误里的设置链接做成可点击的 Markdown 链接发给用户，并告知在 MeowFlix 设置 → AI 接入 → 连接 AI 助手（Agent Skills）里打开「开启 AI 功能」→ 确认开启 → 保存；不要绕过 |
 | 3 | `playback_busy` | 有片在播；先问用户，同意才加 `--replace` |
 | 3 | `nothing_playing` | 当前没有播放会话；先 `play` |
 | 3 | `unauthorized` / `forbidden_origin` / `rate_limited` | 局域网模式：token 错 / Origin 不允许 / 失败过多限速 30 秒 |
 | 4 | `emby_not_connected` / `local_disabled` / `trakt_not_connected` / `upstream_failed` | 来源不可用；换 `--source local` 或告知用户 |
-| 5 | `not_found` / `internal` | 条目不存在或内部错误；把原始 code 告诉用户 |
+| 1 | `not_found` | 条目/观影记录不存在；把原始 code 告诉用户 |
+| 5 | `internal` | 内部错误；把原始 code 告诉用户 |
 
 ## 5. 局域网 / 远端
 
@@ -136,7 +139,8 @@ stderr 是单行 JSON：`{"code":"…","error":"…"}`。
 也认 `MEOWFLIX_AGENT_URL` / `MEOWFLIX_AGENT_TOKEN`。局域网写操作要 `agent.playback.enabled` 与
 `agent.lan.allow_playback` 两个开关都开，否则返回 `playback_disabled`。局域网串流链接要
 `agent.stream.enabled` 与 `agent.lan.allow_stream` 两个开关都开（与 `allow_playback` 相互独立），
-否则返回 `stream_disabled`。
+否则返回 `stream_disabled`。局域网写入观影记录还要 `agent.watchlog.enabled` 与
+`agent.lan.allow_watchlog` 两个开关都开，否则返回 `watchlog_disabled`。
 
 ## 6. 常见错误
 
@@ -151,3 +155,26 @@ stderr 是单行 JSON：`{"code":"…","error":"…"}`。
 | 在 `pause` 上加 `--position` | 位置只对 `control seek` 有意义 |
 | 想自己改配置或起 daemon「修好」 | 只读失败就报告；开关变更交给用户在设置页操作 |
 | 返回 `skills_disabled` | 不要换其它命令或接口绕过；先向用户确认是否开启 AI 功能，把错误里 `/open-settings/agent` 的链接作为可点击链接发给用户并告知开启路径：设置 → AI 接入 → 连接 AI 助手（Agent Skills）→ 开启 AI 功能 → 确认开启 → 保存 |
+| 返回 `watchlog_disabled` | 观影记录写入开关关闭（`agent.watchlog.enabled` 或局域网 `allow_watchlog`）；提示用户到 MeowFlix 设置 → AI 接入 → 观影记录写入里开启，读工具 `list_external_watches` 不受影响 |
+
+## 7. 观影记录（外部已看收藏）
+
+观影记录记录用户在电影院、电视或其他平台看过的影视，只在 MeowFlix 应用内展示，不要求本地有文件，也不会进入本地媒体库或播放历史。
+
+**何时调用 `add_external_watch`：** 用户说「我在电影院看了《X》」「我在 Netflix/爱奇艺/电视上看了某片」「帮我记一下看过的片子」「把 X 加到收藏」时。参数：`title`（必填）、`year?`、`kind?`（`movie|series|unknown`，默认 `movie`）、`tmdb_id?`、`watched_at?`（`YYYY-MM-DD`）、`venue?`（影院/平台名）、`venue_kind?`（`cinema|streaming|tv|other`）、`rating?`（0–10，0=未评分）、`favorite?`、`note?`、`is_adult?`、`force?`。
+
+- **不要编造**用户没说的年份、日期、地点或评分；可留空或先询问用户。`watched_at` 留空表示未填写。
+- 重复添加同一 `tmdb_id`，或相同 `title`+`year` 且相同 `watched_at`（或都为空）时不会新建，返回已有记录并带 `duplicate: true`；确实要重复记录同一部片时用 `force: true` 或填写不同的 `watched_at`。
+- `list_external_watches` 只读，随时可用；支持 `query`、`year`、`venue_kind`、`favorite`、`from`、`to`、`limit`、`offset`。
+- `update_external_watch` / `remove_external_watch` 按 `id` 操作；**修改或删除前先向用户确认具体记录 id**，先 `list_external_watches` 查到 id 再操作。
+- 写入需要 `agent.watchlog.enabled=true`（局域网还需 `agent.lan.allow_watchlog=true`）；关闭时返回 `watchlog_disabled`（退出码 3），提示用户在 MeowFlix 设置 → AI 接入 → 观影记录写入（`agent.watchlog.enabled`）里开启。`agent.include_adult=false` 时成人记录不会出现在 AI 列表里；AI 仍可添加成人记录并拿到创建结果，但后续列表不返回。
+- CLI 等价命令：
+
+```bash
+"{{EXE}}" lib watch add --title "Dune" --year 2021 --watched-at 2026-12-01 --venue "万达影城" --venue-kind cinema --rating 8 --favorite
+"{{EXE}}" lib watch list --favorite --venue-kind cinema
+"{{EXE}}" lib watch update --id 1 --favorite false
+"{{EXE}}" lib watch remove --id 1
+```
+
+English: when the user says they watched a movie/show at a cinema or on a streaming service, call `add_external_watch` to record it. Do not invent unknown year/date/venue/rating; leave optional fields empty or ask. Use `list_external_watches` to read, and confirm the record id with the user before `update_external_watch` or `remove_external_watch`. If writes are disabled (`watchlog_disabled`), ask the user to enable `agent.watchlog.enabled` in Settings → AI → Watchlog writes; read tools still work.

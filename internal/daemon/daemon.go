@@ -124,6 +124,9 @@ type Daemon struct {
 	privateMu       sync.Mutex
 	privateMgr      *private.Manager
 	agentTraktCache *agentTraktCache // 5-minute single-flight cache for agent reads
+	// watchMetaLookup is the TMDB enrichment seam for external watch records;
+	// nil uses defaultWatchMetaLookup.
+	watchMetaLookup watchMetaLookupFunc
 	// streamGen is the generation stamped into agent stream tokens. It is
 	// random per process start and bumped by RevokeAgentStreams, so tokens die
 	// on restart and on explicit revocation.

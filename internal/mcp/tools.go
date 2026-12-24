@@ -11,7 +11,7 @@ type Tool struct {
 
 func schema(s string) json.RawMessage { return json.RawMessage(s) }
 
-// Tools returns the ten agent tools, shared by stdio and HTTP transports.
+// Tools returns the fourteen agent tools, shared by stdio and HTTP transports.
 // Descriptions are in English, aimed at models, and encode the semantics that
 // prevent misuse (read-only, watched default, write side effects).
 func Tools() []Tool {
@@ -65,6 +65,26 @@ func Tools() []Tool {
 			Name:        "playback_control",
 			Description: "Write operation. Control the active session: pause, resume, play_pause, stop or seek (position in seconds). Returns nothing_playing when no session is active.",
 			InputSchema: schema(`{"type":"object","properties":{"command":{"type":"string","enum":["pause","resume","play_pause","stop","seek"]},"position":{"type":"number","minimum":0,"description":"seconds, required for seek"}},"required":["command"],"additionalProperties":false}`),
+		},
+		{
+			Name:        "add_external_watch",
+			Description: "Write operation. Record a title watched outside the local library (cinema/streaming/TV). title is required. Adding the same title/year/date or tmdb_id again returns the existing record with duplicate:true unless force:true. Do not invent unknown year/date/venue values; leave them empty or ask the user. Requires agent.watchlog.enabled (and allow_watchlog on LAN).",
+			InputSchema: schema(`{"type":"object","properties":{"title":{"type":"string","description":"title (required)"},"year":{"type":"integer","minimum":0},"kind":{"type":"string","enum":["movie","series","unknown"],"default":"movie"},"tmdb_id":{"type":"integer","minimum":0},"watched_at":{"type":"string","description":"YYYY-MM-DD, may be empty"},"venue":{"type":"string","description":"cinema or streaming service name"},"venue_kind":{"type":"string","enum":["cinema","streaming","tv","other"]},"rating":{"type":"number","minimum":0,"maximum":10,"description":"personal rating, 0 = unrated"},"favorite":{"type":"boolean"},"note":{"type":"string"},"is_adult":{"type":"boolean"},"force":{"type":"boolean","default":false,"description":"create even when a duplicate exists"}},"required":["title"],"additionalProperties":false}`),
+		},
+		{
+			Name:        "list_external_watches",
+			Description: "Read-only. List recorded external watches with optional filters. Adult records are hidden unless agent.include_adult is enabled. Read-only tools stay available even when watchlog writes are disabled.",
+			InputSchema: schema(`{"type":"object","properties":{"query":{"type":"string","description":"match title or note"},"year":{"type":"integer","minimum":0},"venue_kind":{"type":"string","enum":["cinema","streaming","tv","other"]},"favorite":{"type":"boolean"},"from":{"type":"string","description":"watched_at >= YYYY-MM-DD"},"to":{"type":"string","description":"watched_at <= YYYY-MM-DD"},"sort":{"type":"string","enum":["watched_at","rating","added"]},"limit":{"type":"integer","minimum":1,"maximum":200},"offset":{"type":"integer","minimum":0}},"additionalProperties":false}`),
+		},
+		{
+			Name:        "update_external_watch",
+			Description: "Write operation. Update fields of an existing watch record identified by id (favorite, rating, date, venue, note, title, etc.). Requires agent.watchlog.enabled (and allow_watchlog on LAN). Confirm the record id with the user before changing it.",
+			InputSchema: schema(`{"type":"object","properties":{"id":{"type":"integer","minimum":1},"title":{"type":"string"},"year":{"type":"integer","minimum":0},"kind":{"type":"string","enum":["movie","series","unknown"]},"tmdb_id":{"type":"integer","minimum":0},"watched_at":{"type":"string","description":"YYYY-MM-DD, empty clears it"},"venue":{"type":"string"},"venue_kind":{"type":"string","enum":["cinema","streaming","tv","other",""]},"rating":{"type":"number","minimum":0,"maximum":10},"favorite":{"type":"boolean"},"note":{"type":"string"},"is_adult":{"type":"boolean"}},"required":["id"],"additionalProperties":false}`),
+		},
+		{
+			Name:        "remove_external_watch",
+			Description: "Write operation. Delete a watch record identified by id. Requires agent.watchlog.enabled (and allow_watchlog on LAN). Confirm the record id with the user before deleting it.",
+			InputSchema: schema(`{"type":"object","properties":{"id":{"type":"integer","minimum":1}},"required":["id"],"additionalProperties":false}`),
 		},
 	}
 }

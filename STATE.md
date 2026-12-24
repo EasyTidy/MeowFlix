@@ -1,8 +1,27 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-22 · Claude Code（MCP 播放串流链接验收收尾）
-- 当前分支：`feat/mcp-stream-links`（worktree `E:/coding/MeowFlixEmby/.cindy-worktrees/mcp-stream-links`，基于 `feat/adult-scraping` 的 `3da6f61`；本地 `main` 已合并为 `1759831`）。Task 1–6 已提交（`3da6f61..4ceea6c`，12 个提交）+ Task 7 文档收尾。
-- 这一棒想达成：按 `docs/superpowers/plans/2026-12-21-mcp-stream-links.md` 实现规格 §6（§11 第 9–13 条）MCP 播放串流链接（配置开关、v2 agent token、daemon 签发/吊销/Range 服务、`/api/agent/stream*` 与 `play_item target=device`、MCP `list_play_targets`/CLI `--target device`、设置页串流区块）。外部观影记录、影院模式（规格 §7–§8）仍未实现，见其余计划。
+- 最后更新：2026-12-23 · Claude Code（观影记录实现与验收收尾）
+- 当前分支：`feat/external-watchlog`（基于 `main` `707a415`；观影记录 Task 1–5 已提交，Task 6 文档收尾）。影院模式将在其后的 `feat/cinema-mode` 分支实现。
+- 这一棒想达成：按 `docs/superpowers/plans/2026-12-21-external-watchlog.md` 实现规格 §7 / §11 第 14 条观影记录（外部已看收藏）。影院模式（规格 §8）见下一份计划。
+
+
+## 2026-12-23 观影记录（分支 `feat/external-watchlog`，基于 `main` `707a415`）
+
+- 计划：`docs/superpowers/plans/2026-12-21-external-watchlog.md`；规格：`docs/superpowers/specs/2026-12-21-private-library-adult-mcp-stream-design.md`（§1、§2、§3、§7、§9、§10、§11 第 14 条）。
+- 已完成（Task 1–5）：
+  - 存储：`pkg/scrape/watchlog.go` 独立 `external_watches` 表 CRUD、标题必填/评分 0–10/日期 `YYYY-MM-DD`/`venue_kind` 枚举校验、去重（同 `tmdb_id` 非 0 或同 `title`+`year`（year=0 仅 title）且同 `watched_at`；`force` 可重复）、列表筛选/排序/分页、`IncludeAdult` 默认隐藏成人、`LocalItemsByTMDB`；与 `items`/`play_history`/Trakt/口味画像完全隔离（无外键、不合并）。
+  - 配置与 daemon：`agent.watchlog.enabled=false`、`agent.lan.allow_watchlog=false`；`Daemon.AgentWatchlogEnabled/ExternalWatchCreate/List/Update/Delete/LocalMatches`；创建成功后可选 TMDB 补齐（未配置/未匹配/网络失败保留 `unmatched`，成人记录无显式 `tmdb_id` 不走普通 TMDB，显式 `tmdb_id` 允许补齐）。
+  - HTTP：本机 `/api/external-watches*`（不受 AI 写开关限制、始终可读成人记录、仅回环路由，LAN 404）；agent `/api/agent/external-watches*`（读随 `agent.include_adult` 过滤成人；写要求 `agent.watchlog.enabled` 且 LAN 上下文 `allow_watchlog`；错误码 `watchlog_disabled` 403 / `not_found` 404 / `bad_request` 400）。新增 `agent.LANContext.AllowWatchlog` 并透传 LAN 监听与 in-process MCP 转发。
+  - MCP/CLI/AI Skill：`add_external_watch`、`list_external_watches`、`update_external_watch`、`remove_external_watch`（工具总数 14）；`agentclient` 支持 PATCH/DELETE + 路径 `{id}`、`watchlog_disabled` 退出码 3、`not_found` 退出码 1；`meowflix lib watch list|add|update|remove`；`internal/agentskills/SKILL.md` 中英文观影记录章节与写开关提示。
+  - Flutter：独立「观影记录」导航入口与 `/watchlog` 路由；列表（标题/年份/日期/地点/评分/收藏星标/库内已有徽标）、搜索/收藏/地点筛选、统计条、添加/编辑表单（日期默认今天）、收藏 PATCH、删除确认、空态/错误态；设置页 AI 接入新增 `agent.watchlog.enabled` 与 `agent.lan.allow_watchlog` 开关；中英文文案。
+- 验证（2026-12-23 Task 6 实测）：
+  - `go build ./...` 通过；`go test ./...` 全量通过（含 `pkg/scrape` watchlog 存储/隔离/去重、`internal/config`、`internal/daemon`、`internal/ui`、`internal/agent`、`internal/mcp`、`internal/agentclient`、`cmd/meowflix`、`internal/agentskills`）。
+  - `cd app && flutter test`：338 项全部通过（含新增 `test/watchlog_page_test.dart` 7 项、`test/agent_stream_settings_test.dart` 新增 watchlog 设置用例）。
+  - §11 第 14 条逐项核对：UI/MCP/CLI CRUD 均有测试；本地实例 CLI 实测 `watch add`（含 `duplicate:true` 第二次）、`watch list --favorite`、`watch update --favorite false --rating 9`、MCP stdio `list_external_watches`、本地 UI 鉴权接口 `GET /api/external-watches` 均返回记录；热重载关闭 `agent.watchlog.enabled` 后 `watch add` 返回 `watchlog_disabled`（exit 3）而 `watch list` 仍 200；LAN `allow_watchlog` 闸门由 `TestLANWatchlogGate` 覆盖；TMDB 失败仍保存 `unmatched`（`TestWatchlogCreateSurvivesTMDBFailure`）、隔离（`TestWatchlogIsolatedFromLibrary`/`TestAgentWatchlogNotInTaste` 对应断言）、成人可见性（`TestAgentWatchlogAdultVisibility`）、AI Skill 文案（`TestBundledSkillCoversWatchlog`）。
+- 未实测 / 未覆盖（如实记录）：
+  - Flutter 观影记录页面与设置开关仅在 widget 测试中验证，未做真实桌面窗口人工点按/截图；`watch remove` CLI 本地冒烟在关闭写开关后执行返回 `watchlog_disabled`（符合门控），删除路径由 Go/Flutter 单测覆盖。
+  - 真实 TMDB 网络补齐未实测（使用注入 resolver 的 daemon 单测）；「库内已有」徽标按 `tmdb_id` 匹配本地非私密条目，未按标题+年份模糊匹配。
+  - `go test` 使用默认缓存/并行，`go build ./...` 与 `python/go` 相关验收均在 minis-lib Linux 沙箱执行；Windows 实机未验证。
 
 ## 2026-12-22 MCP 播放串流链接（分支 `feat/mcp-stream-links`，提交 `3da6f61..4ceea6c` + 文档收尾）
 
