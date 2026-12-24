@@ -84,3 +84,12 @@ func TestDetectPlayerPathsLinux(t *testing.T) {
 		t.Fatalf("detected = %v, want only mpv", got)
 	}
 }
+
+func TestJoinPathUsesTargetOS(t *testing.T) {
+	if got := joinPath("windows", `C:\Program Files`, "VideoLAN", "VLC", "vlc.exe"); got != `C:\Program Files\VideoLAN\VLC\vlc.exe` {
+		t.Fatalf("windows join = %q", got)
+	}
+	if got := joinPath("linux", "/usr", "bin", "mpv"); got != "/usr/bin/mpv" {
+		t.Fatalf("linux join = %q", got)
+	}
+}

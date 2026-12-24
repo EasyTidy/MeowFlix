@@ -3,7 +3,6 @@ package daemon
 import (
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -38,6 +37,22 @@ func firstExisting(env playerDetectEnv, candidates []string) string {
 		}
 	}
 	return ""
+}
+
+// joinPath joins path segments with the separator of the target OS, not the
+// host OS (unit tests run on Linux with goos=windows fixtures).
+func joinPath(goos string, elems ...string) string {
+	sep := "/"
+	if goos == "windows" {
+		sep = `\`
+	}
+	var clean []string
+	for _, e := range elems {
+		if strings.TrimSpace(e) != "" {
+			clean = append(clean, strings.TrimRight(e, `/\`))
+		}
+	}
+	return strings.Join(clean, sep)
 }
 
 // splitPathList splits PATH-like env values; Windows uses ';'.
@@ -88,7 +103,7 @@ func detectPlayerPaths(env playerDetectEnv) map[string]string {
 		pf := env.getenv("ProgramFiles")
 		pf86 := env.getenv("ProgramFiles(x86)")
 		local := env.getenv("LOCALAPPDATA")
-		join := filepath.Join
+		join := func(parts ...string) string { return joinPath("windows", parts...) }
 		static["mpv"] = []string{
 			join(pf, "mpv", "mpv.exe"), join(pf86, "mpv", "mpv.exe"),
 			join(local, "Programs", "mpv", "mpv.exe"),
