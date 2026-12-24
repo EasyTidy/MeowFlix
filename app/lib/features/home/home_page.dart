@@ -78,6 +78,7 @@ class _HomeViewState extends ConsumerState<_HomeView> {
     initialPage: widget.feed.featured.length * 1000,
   );
   final ScrollController _scroll = ScrollController();
+  final Object _overlayOwner = Object();
   StageOverlayNotifier? _overlay;
   Timer? _timer;
   int _index = 0;
@@ -94,15 +95,17 @@ class _HomeViewState extends ConsumerState<_HomeView> {
     _scroll.addListener(_onScroll);
     // The billboard starts at the window top, behind the transparent top bar.
     WidgetsBinding.instance
-        .addPostFrameCallback((_) => _setOverlay(_atTop));
+        .addPostFrameCallback((_) => _claimOverlay(_atTop));
     _schedule();
   }
 
   bool get _atTop => !_scroll.hasClients || _scroll.offset < 4;
 
-  void _onScroll() => _setOverlay(_atTop);
+  void _onScroll() => _updateOverlay(_atTop);
 
-  void _setOverlay(bool over) => _overlay?.set(over);
+  void _claimOverlay(bool over) => _overlay?.claim(_overlayOwner, over);
+
+  void _updateOverlay(bool over) => _overlay?.update(_overlayOwner, over);
 
   /// Hands the artwork's dominant colour to the shell so the top bar and the
   /// stage fades share it. Deferred: build must not write providers.
@@ -118,10 +121,11 @@ class _HomeViewState extends ConsumerState<_HomeView> {
     // Unmount runs inside the build phase, where Riverpod forbids writing a
     // provider. Defer the reset to a microtask, after the tree settles.
     final overlay = _overlay;
+    final owner = _overlayOwner;
     scheduleMicrotask(() {
-      // The container may already be gone (tests, hot restart); reset() is a
-      // no-op in that case.
-      overlay?.reset();
+      // The container may already be gone (tests, hot restart); release() is a
+      // no-op for a missing owner or unmounted notifier.
+      overlay?.release(owner);
     });
     _scroll.removeListener(_onScroll);
     _scroll.dispose();

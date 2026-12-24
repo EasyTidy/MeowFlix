@@ -130,11 +130,13 @@ class _DetailViewState extends ConsumerState<_DetailView> {
   int? _season;
   bool _busy = false;
   final ScrollController _scroll = ScrollController();
+  final Object _overlayOwner = Object();
   StageOverlayNotifier? _overlay;
   bool _flagBusy = false;
   late bool _watched;
   late bool _favorite;
   late bool _adult;
+  late bool _private;
 
   /// File version and audio track chosen on this page. The version is null
   /// until the user picks one; the server then probes the first file.
@@ -148,27 +150,31 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     _watched = widget.detail.item.played;
     _favorite = widget.detail.item.favorite;
     _adult = widget.detail.item.isAdult;
+    _private = widget.detail.item.isPrivate;
     _overlay = ref.read(stageOverlayProvider.notifier);
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance
-        .addPostFrameCallback((_) => _setOverlay(_atTop));
+        .addPostFrameCallback((_) => _claimOverlay(_atTop));
   }
 
   bool get _atTop => !_scroll.hasClients || _scroll.offset < 4;
 
-  void _onScroll() => _setOverlay(_atTop);
+  void _onScroll() => _updateOverlay(_atTop);
 
-  void _setOverlay(bool over) => _overlay?.set(over);
+  void _claimOverlay(bool over) => _overlay?.claim(_overlayOwner, over);
+
+  void _updateOverlay(bool over) => _overlay?.update(_overlayOwner, over);
 
   @override
   void dispose() {
     // Unmount runs inside the build phase, where Riverpod forbids writing a
     // provider. Defer the reset to a microtask, after the tree settles.
     final overlay = _overlay;
+    final owner = _overlayOwner;
     scheduleMicrotask(() {
-      // The container may already be gone (tests, hot restart); reset() is a
-      // no-op in that case.
-      overlay?.reset();
+      // The container may already be gone (tests, hot restart); release() is a
+      // no-op for a missing owner or unmounted notifier.
+      overlay?.release(owner);
     });
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
@@ -192,6 +198,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
       _versionPath = null;
       _audio = 0;
       _adult = widget.detail.item.isAdult;
+      _private = widget.detail.item.isPrivate;
     }
     // Keep the chosen season while it still exists; otherwise pick a fresh one.
     final seasons = widget.detail.seasons;
@@ -213,6 +220,13 @@ class _DetailViewState extends ConsumerState<_DetailView> {
       final serverAdult = item.isAdult;
       if (serverAdult != old.detail.item.isAdult && serverAdult != _adult) {
         setState(() => _adult = serverAdult);
+      }
+      // Same for the private flag: a server refresh wins over a stale local
+      // value, but never over an in-flight optimistic toggle.
+      final serverPrivate = item.isPrivate;
+      if (serverPrivate != old.detail.item.isPrivate &&
+          serverPrivate != _private) {
+        setState(() => _private = serverPrivate);
       }
     }
   }
@@ -294,7 +308,45 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     }
   }
 
-  /// The season holding the first unwatched episode, else the first season.
+  Future<void> _togglePrivate(MediaItem item) async {
+    if (_flagBusy) return;
+    final id = int.tryParse(item.id);
+    if (id == null) return;
+    final i18n = ref.read(i18nProvider);
+    final next = !_private;
+    setState(() {
+      _private = next;
+      _flagBusy = true;
+    });
+    try {
+      await ref.read(apiClientProvider).post<void>(
+        'api/local/item/flags',
+        body: {
+          'ids': [id],
+          'private': next,
+        },
+      );
+      if (!mounted) return;
+      ref.invalidate(detailProvider(item.id));
+      ref.invalidate(homeFeedProvider);
+      final revision = ref.read(libraryRevisionProvider);
+      ref.read(libraryRevisionProvider.notifier).set(revision + 1);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _private = !next);
+        final message = error is ApiException && error.code == 'private_locked'
+            ? i18n.t('detail.privateLocked')
+            : i18n.t(
+                'detail.privateToggleFailed',
+                {'msg': friendlyError(error)},
+              );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      }
+    } finally {
+      if (mounted) setState(() => _flagBusy = false);
+    }
+  }
   static int? _pickSeason(MediaDetail detail) {
     final seasons = detail.seasons;
     if (seasons.isEmpty) return null;
@@ -414,6 +466,8 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                         onToggleFavorite: () => _toggleFavorite(item),
                         adult: _adult,
                         onToggleAdult: () => _toggleAdult(item),
+                        private: _private,
+                        onTogglePrivate: () => _togglePrivate(item),
                         genresClickable: ref.watch(sourceCapsProvider).genres,
                         onEditSkip: item.type == mediaKindEpisode
                             ? null
@@ -539,6 +593,8 @@ class _Info extends StatelessWidget {
     required this.onToggleFavorite,
     required this.adult,
     required this.onToggleAdult,
+    required this.private,
+    required this.onTogglePrivate,
     required this.genresClickable,
     this.onEditSkip,
   });
@@ -555,6 +611,8 @@ class _Info extends StatelessWidget {
   final VoidCallback onToggleFavorite;
   final bool adult;
   final VoidCallback onToggleAdult;
+  final bool private;
+  final VoidCallback onTogglePrivate;
   final bool genresClickable;
   final VoidCallback? onEditSkip;
 
@@ -681,6 +739,16 @@ class _Info extends StatelessWidget {
               variant: LumenButtonVariant.secondary,
               loading: flagBusy,
               onPressed: onToggleAdult,
+            ),
+            LumenButton(
+              key: const Key('detail-toggle-private'),
+              label: i18n.t(
+                private ? 'detail.unmarkPrivate' : 'detail.markPrivate',
+              ),
+              icon: private ? Icons.lock_open_outlined : Icons.lock_outline,
+              variant: LumenButtonVariant.secondary,
+              loading: flagBusy,
+              onPressed: onTogglePrivate,
             ),
             if (onEditSkip != null)
               LumenButton(
