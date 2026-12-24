@@ -2101,13 +2101,16 @@ func (s *Store) IndexSignature() (count int, updated int64, err error) {
 
 // RandomFeatured returns up to limit random movies and series that have both
 // a backdrop and an overview, so the home billboard can change between runs
-// instead of always showing the same highest-rated titles.
+// instead of always showing the same highest-rated titles. Private and adult
+// items are never featured.
 func (s *Store) RandomFeatured(limit int) ([]Item, error) {
 	if limit <= 0 {
 		limit = 10
 	}
 	rows, err := s.db.Query(itemColumns+` WHERE kind IN ('movie','series')
-		AND backdrop != '' AND overview != '' ORDER BY RANDOM() LIMIT ?`, limit)
+		AND backdrop != '' AND overview != ''
+		AND is_private = 0 AND is_adult = 0
+		ORDER BY RANDOM() LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
