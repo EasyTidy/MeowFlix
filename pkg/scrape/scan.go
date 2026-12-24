@@ -29,6 +29,9 @@ type ScanResult struct {
 	// cancelled. Callers must not delete rows that are missing from an
 	// incomplete result.
 	Incomplete bool
+	// Clips are trailers, featurettes and extras found during the scan. They
+	// are registered in cinema_clips and never enter the item lists.
+	Clips []CinemaClip
 }
 
 // All returns movies, series and episodes in a stable order.
@@ -67,6 +70,7 @@ func ScanWithProgressKind(ctx context.Context, root, kind string, progress func(
 	res := &ScanResult{}
 
 	var videos []string
+	var clipCandidates []CinemaClip
 	var scanned, skipped int64
 	var incomplete int32
 	var reportMu sync.Mutex
@@ -95,6 +99,12 @@ func ScanWithProgressKind(ctx context.Context, root, kind string, progress func(
 	if !info.IsDir() {
 		if IsVideoFile(info.Name()) && !isJunkFile(info.Name()) {
 			videos = []string{root}
+		} else if IsVideoFile(info.Name()) {
+			if kind := clipKindFor(info.Name(), filepath.Base(filepath.Dir(root))); kind != "" {
+				clipCandidates = append(clipCandidates, CinemaClip{Path: root, ClipKind: kind, Title: clipTitle(root), DurationSeconds: probeClipDuration(root)})
+			} else {
+				res.Skipped = 1
+			}
 		} else {
 			res.Skipped = 1
 		}
@@ -102,21 +112,22 @@ func ScanWithProgressKind(ctx context.Context, root, kind string, progress func(
 		// Breadth-first traversal in levels: each level is read by a pool of
 		// workers, then the next level is queued. A directory that cannot be
 		// read is skipped; its subtree is not visited.
-		frontier := []string{root}
+		frontier := []scanDirJob{{path: root}}
 		for len(frontier) > 0 {
 			workers := scanWorkers
 			if len(frontier) < workers {
 				workers = len(frontier)
 			}
-			jobs := make(chan string)
+			jobs := make(chan scanDirJob)
 			var nextMu sync.Mutex
-			var next []string
+			var next []scanDirJob
 			var wg sync.WaitGroup
 			for i := 0; i < workers; i++ {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					for dir := range jobs {
+					for job := range jobs {
+						dir := job.path
 						if ctx.Err() != nil {
 							return
 						}
@@ -130,17 +141,44 @@ func ScanWithProgressKind(ctx context.Context, root, kind string, progress func(
 							report(false)
 							continue
 						}
-						var found, children []string
+						var found []string
+						var children []scanDirJob
 						for _, e := range entries {
 							if e.IsDir() {
-								if IsIgnoredDir(e.Name()) {
+								if IsIgnoredDir(e.Name()) && !IsExtrasDir(e.Name()) {
 									continue
 								}
-								children = append(children, filepath.Join(dir, e.Name()))
+								children = append(children, scanDirJob{
+									path:   filepath.Join(dir, e.Name()),
+									extras: job.extras || IsExtrasDir(e.Name()),
+								})
 								continue
 							}
-							if IsVideoFile(e.Name()) && !isJunkFile(e.Name()) {
-								found = append(found, filepath.Join(dir, e.Name()))
+							if !IsVideoFile(e.Name()) {
+								atomic.AddInt64(&skipped, 1)
+								continue
+							}
+							full := filepath.Join(dir, e.Name())
+							if job.extras {
+								kind := clipKindFor(e.Name(), filepath.Base(dir))
+								if kind == "" {
+									kind = "extra"
+								}
+								clip := CinemaClip{Path: full, ClipKind: kind, Title: clipTitle(full), DurationSeconds: probeClipDuration(full)}
+								reportMu.Lock()
+								clipCandidates = append(clipCandidates, clip)
+								reportMu.Unlock()
+								continue
+							}
+							if !isJunkFile(e.Name()) {
+								found = append(found, full)
+								continue
+							}
+							if kind := clipKindFor(e.Name(), filepath.Base(dir)); kind != "" {
+								clip := CinemaClip{Path: full, ClipKind: kind, Title: clipTitle(full), DurationSeconds: probeClipDuration(full)}
+								reportMu.Lock()
+								clipCandidates = append(clipCandidates, clip)
+								reportMu.Unlock()
 								continue
 							}
 							atomic.AddInt64(&skipped, 1)
@@ -161,9 +199,9 @@ func ScanWithProgressKind(ctx context.Context, root, kind string, progress func(
 				}()
 			}
 			cancelled := false
-			for _, dir := range frontier {
+			for _, job := range frontier {
 				select {
-				case jobs <- dir:
+				case jobs <- job:
 				case <-ctx.Done():
 					cancelled = true
 				}
@@ -278,6 +316,9 @@ func ScanWithProgressKind(ctx context.Context, root, kind string, progress func(
 			return false
 		})
 	}
+	res.Clips = clipCandidates
+	sort.Slice(res.Clips, func(i, j int) bool { return res.Clips[i].Path < res.Clips[j].Path })
+	assignLocalClipKeys(res.Clips, res.All(), root)
 	return res, nil
 }
 

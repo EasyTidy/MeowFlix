@@ -52,6 +52,22 @@ type List struct {
 	Sources   map[string]SourceState `json:"sources,omitempty"`
 }
 
+// NowPlayingClip is the current cinema pre-roll clip reported to AI clients.
+type NowPlayingClip struct {
+	Title string `json:"title,omitempty"`
+	Kind  string `json:"kind,omitempty"`
+	Index int    `json:"index"`
+	Total int    `json:"total"`
+}
+
+// NowPlayingUpcoming names the main feature a pre-roll is leading into.
+type NowPlayingUpcoming struct {
+	Source string `json:"source,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+}
+
 // NowPlaying is the playback snapshot. Private marks a masked private item:
 // ID and Title are then empty and must not be inferred.
 type NowPlaying struct {
@@ -64,6 +80,12 @@ type NowPlaying struct {
 	Duration float64 `json:"duration,omitempty"`
 	Paused   bool    `json:"paused,omitempty"`
 	Player   string  `json:"player,omitempty"`
+	// Cinema-mode pre-roll: Phase is "preroll", Clip is the current clip and
+	// Upcoming is the main feature. A private/hidden upcoming masks the whole
+	// snapshot to {playing:true, private:true}.
+	Phase    string              `json:"phase,omitempty"`
+	Clip     *NowPlayingClip     `json:"clip,omitempty"`
+	Upcoming *NowPlayingUpcoming `json:"upcoming,omitempty"`
 }
 
 // Truncate cuts s to at most n runes.

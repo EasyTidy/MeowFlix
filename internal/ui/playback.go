@@ -68,6 +68,27 @@ type PlaybackSession struct {
 	ExternalSubtitles []ExternalSubtitle `json:"external_subtitles,omitempty"`
 	QueueLen          int                `json:"queue_len,omitempty"`
 	QueueIndex        int                `json:"queue_index,omitempty"`
+	// Phase is "preroll" while cinema-mode clips are playing before the main
+	// feature; empty (or "feature") once the feature starts.
+	Phase   string           `json:"phase,omitempty"`
+	PreRoll *PlaybackPreRoll `json:"pre_roll,omitempty"`
+}
+
+// PlaybackClip describes the main feature an upcoming pre-roll is leading into.
+type PlaybackClip struct {
+	Source string `json:"source,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+}
+
+// PlaybackPreRoll is the cinema-mode pre-roll state shown by the OSD.
+type PlaybackPreRoll struct {
+	Index    int           `json:"index"`
+	Total    int           `json:"total"`
+	Title    string        `json:"title,omitempty"`
+	Kind     string        `json:"kind,omitempty"`
+	Upcoming *PlaybackClip `json:"upcoming,omitempty"`
 }
 
 // PlaybackProgressRequest is one tick from the embedded player.
@@ -99,6 +120,7 @@ func (h *handler) playbackRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/playback/sessions/{id}/next", h.playbackSessionAdvance(1))
 	mux.HandleFunc("POST /api/playback/sessions/{id}/previous", h.playbackSessionAdvance(-1))
 	mux.HandleFunc("POST /api/playback/sessions/{id}/skip", h.playbackSessionSkip)
+	mux.HandleFunc("POST /api/playback/sessions/{id}/skip-preroll", h.playbackSessionSkipPreRoll)
 }
 
 func writePlaybackErr(w http.ResponseWriter, r *http.Request, err error) {
@@ -207,6 +229,20 @@ func (h *handler) playbackSessionAdvance(delta int) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, next)
 	}
+}
+
+func (h *handler) playbackSessionSkipPreRoll(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("missing session id"))
+		return
+	}
+	sess, err := h.b.SkipPreRoll(id)
+	if err != nil {
+		writePlaybackErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, sess)
 }
 
 func (h *handler) playbackSessionSkip(w http.ResponseWriter, r *http.Request) {

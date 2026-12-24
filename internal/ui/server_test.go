@@ -47,6 +47,12 @@ type fakeBackend struct {
 	watchlogOn        bool
 	watchRecs         map[int64]agent.WatchlogRecord
 	watchNextID       int64
+	cinemaClips       []scrape.CinemaClip
+	cinemaClipErr     error
+	cinemaClipUpdated []int64
+	cinemaClipFlags   struct{ private, adult *bool }
+	cinemaDeleted     int64
+	cinemaRescans     int
 	issueCalls        []streamIssueCall
 	issueErr          error
 	serveCalls        []string
@@ -147,14 +153,16 @@ type fakeBackend struct {
 		delta    int
 		pos, dur float64
 	}
-	playAdvanceRes *PlaybackSession
-	playAdvanceErr error
-	playSkipID     string
-	playSkipKind   string
-	playSkipRes    PlaybackSkipAction
-	playSkipErr    error
-	subtitlePref   *scrape.SubtitlePref
-	seriesPref     *scrape.SeriesSubtitlePref
+	playAdvanceRes     *PlaybackSession
+	playAdvanceErr     error
+	playSkipID         string
+	playSkipKind       string
+	playSkipRes        PlaybackSkipAction
+	playSkipErr        error
+	playSkipPreRollID  string
+	playSkipPreRollErr error
+	subtitlePref       *scrape.SubtitlePref
+	seriesPref         *scrape.SeriesSubtitlePref
 }
 
 func (f *fakeBackend) Status(string) Status {
@@ -330,6 +338,13 @@ func (f *fakeBackend) AdvancePlaybackSession(id string, delta int, position, dur
 func (f *fakeBackend) SkipPlaybackSession(id, kind string) (PlaybackSkipAction, error) {
 	f.playSkipID, f.playSkipKind = id, kind
 	return f.playSkipRes, f.playSkipErr
+}
+func (f *fakeBackend) SkipPreRoll(id string) (*PlaybackSession, error) {
+	f.playSkipPreRollID = id
+	if f.playSkipPreRollErr != nil {
+		return nil, f.playSkipPreRollErr
+	}
+	return f.playSessionRes, nil
 }
 func (f *fakeBackend) LocalSubtitlePref(int64) (*scrape.SubtitlePref, error) {
 	return f.subtitlePref, nil
@@ -626,6 +641,45 @@ func (f *fakeBackend) ExternalWatchDelete(id int64) error {
 
 func (f *fakeBackend) ExternalWatchLocalMatches(tmdbID int64) ([]int64, error) {
 	return nil, nil
+}
+
+func (f *fakeBackend) CinemaClips() ([]scrape.CinemaClip, error) {
+	if f.cinemaClipErr != nil {
+		return nil, f.cinemaClipErr
+	}
+	return f.cinemaClips, nil
+}
+func (f *fakeBackend) UpdateCinemaClipFlags(id int64, private, adult *bool) error {
+	if f.cinemaClipErr != nil {
+		return f.cinemaClipErr
+	}
+	f.cinemaClipUpdated = append(f.cinemaClipUpdated, id)
+	f.cinemaClipFlags.private, f.cinemaClipFlags.adult = private, adult
+	for i := range f.cinemaClips {
+		if f.cinemaClips[i].ID == id {
+			if private != nil {
+				f.cinemaClips[i].Private = *private
+			}
+			if adult != nil {
+				f.cinemaClips[i].Adult = *adult
+			}
+		}
+	}
+	return nil
+}
+func (f *fakeBackend) DeleteCinemaClip(id int64) error {
+	if f.cinemaClipErr != nil {
+		return f.cinemaClipErr
+	}
+	f.cinemaDeleted = id
+	return nil
+}
+func (f *fakeBackend) RescanCinemaClips() error {
+	if f.cinemaClipErr != nil {
+		return f.cinemaClipErr
+	}
+	f.cinemaRescans++
+	return nil
 }
 func (f *fakeBackend) AgentStreamConfig() config.AgentStreamConfig {
 	return f.streamCfg

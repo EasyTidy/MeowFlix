@@ -54,7 +54,7 @@
 
 **文件：** 修改 `internal/config/config.go`、`pkg/scrape/store.go`（如需要）；新建 `internal/config/cinema_test.go`、`pkg/scrape/clips.go`、`pkg/scrape/clips_test.go`。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
 ```go
 // internal/config/cinema_test.go
@@ -78,15 +78,15 @@ func TestCinemaClipFlagsAndDelete(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：运行** `go test ./internal/config ./pkg/scrape -run 'TestCinema' -v`，预期 FAIL。
+- [x] **步骤 2：运行** `go test ./internal/config ./pkg/scrape -run 'TestCinema' -v`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `config.go`：`PlaybackConfig` 增加 `Cinema PlaybackCinemaConfig \`yaml:"cinema" json:"cinema"\``；结构字段按全局约束；`Default()` 设默认值；`Validate()` 校验范围、枚举、`IncludeAdult` 依赖。
   - `pkg/scrape/clips.go`：`type CinemaClip struct{ ID, ItemID, SourceID int64; Path, ClipKind, Title string; DurationSeconds int; Private, Adult bool; CreatedAt int64 }`；`func (s *Store) SyncCinemaClips(sourceID int64, root string, clips []CinemaClip) error`（事务：先删 `source_id=? AND path LIKE root%` 中不在新集合的行，再 upsert）；`func (s *Store) CinemaClips() ([]CinemaClip, error)`；`UpdateCinemaClipFlags(id int64, private, adult *bool) error`；`DeleteCinemaClip(id int64) error`；`UpdateCinemaClipDuration` 如需要。
 
-- [ ] **步骤 4：运行** `go test ./internal/config ./pkg/scrape ./...`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./internal/config ./pkg/scrape ./...`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add internal/config pkg/scrape
@@ -99,7 +99,7 @@ git commit -m "feat(cinema): 影院模式配置与片段存取"
 
 **文件：** 新建 `pkg/scrape/cinema_pool.go`、`pkg/scrape/cinema_pool_test.go`；修改 `pkg/scrape/recent.go`（或 `store.go`）：`CinemaRecentIDs()` / `SetCinemaRecentIDs(ids []int64) error`（`settings` 表 key `cinema_recent`，JSON 数组）。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
 ```go
 func TestSelectPreRollPool(t *testing.T) {
@@ -126,15 +126,15 @@ func TestSelectPreRollClipKindMapping(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：运行** `go test ./pkg/scrape -run 'TestSelectPreRoll' -v`，预期 FAIL。
+- [x] **步骤 2：运行** `go test ./pkg/scrape -run 'TestSelectPreRoll' -v`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `PreRollOptions{Sources map[string]bool; CurrentItemID int64; ExcludeCurrent bool; MaxClipMinutes int; Unlocked bool; IncludeAdult bool; RecentIDs []int64; Count int; Rand *rand.Rand}`；`SelectPreRollClips(clips []CinemaClip, opts PreRollOptions) []CinemaClip`：过滤源类型（处理单复数映射）、时长（0 未知放行；`> MaxClipMinutes*60` 排除）、`Private`（`!Unlocked` 排除）、`Adult`（`!IncludeAdult` 排除）、`ExcludeCurrent` 时排除 `ItemID==CurrentItemID && ClipKind!="trailer"`；过滤 `RecentIDs`（不足时按最近列表顺序从旧到新补回）；随机洗牌取前 `Count` 个。
   - `recent.go`：`Cursor` 辅助或 `Store.CinemaRecent() ([]int64, error)` / `Store.SetCinemaRecent(ids []int64) error`（读写 `settings` key，最多保留 `no_repeat_recent` 长度由调用方截断）。
 
-- [ ] **步骤 4：运行** `go test ./pkg/scrape -run 'TestSelectPreRoll|TestCinemaRecent' -v`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./pkg/scrape -run 'TestSelectPreRoll|TestCinemaRecent' -v`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add pkg/scrape
@@ -147,7 +147,7 @@ git commit -m "feat(cinema): 预告/花絮片段池随机与过滤逻辑"
 
 **文件：** 修改 `pkg/scrape/scan.go`、`scan_source.go`、`parse.go`（`isJunkFile`/`IsIgnoredDir` 周边）、`engine.go`；新建 `pkg/scrape/clips_scan.go`、`pkg/scrape/clips_scan_test.go`；修改 `internal/daemon/scrape.go`、`internal/daemon/library.go`。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
 ```go
 func TestScanCollectsClips(t *testing.T) {
@@ -165,18 +165,18 @@ func TestScanSourceCollectsClips(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：运行** `go test ./pkg/scrape -run 'TestScanCollectsClips|TestScanClipFolder|TestScanSourceCollectsClips' -v`，预期 FAIL。
+- [x] **步骤 2：运行** `go test ./pkg/scrape -run 'TestScanCollectsClips|TestScanClipFolder|TestScanSourceCollectsClips' -v`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `ScanResult` 增加 `Clips []CinemaClip`；`videoExts`/`IsVideoFile` 判定片段；新增 `IsExtrasDir(name) bool`（`trailers/extras/extra/featurettes/behind the scenes`，大小写不敏感），`clipKindFor(name, dir string) string`（含 trailer → trailer；featurette/behind the scenes/花絮 → featurette；extras/extra → extra）。
   - 两个扫描函数（本地 `ScanWithProgressKind` 与远程 `ScanSource`）：遇到 `IsExtrasDir` 目录不再跳过，而是遍历其内视频文件登记为片段；遇到 `isJunkFile` 的 trailer/featurette 视频文件（原本被跳过）同样登记为片段而非主视频；用既有的目录解析/分组结果把片段 `ItemID` 关联到同目录（或上级目录）解析出的主条目 key（扫描结束后按 key → item id 映射回填；无法关联时 `ItemID=0`）；`Title` 用清理后的文件名；`duration_seconds` 用现有 `ffprobe` 探测函数（失败留 0，不阻塞）；不把片段加入 `videos`/主条目分组。
   - `ScanClipFolder(root string) ([]CinemaClip, error)`：递归遍历本地目录视频文件（无 `IsIgnoredDir` 跳过逻辑之外的过滤），`ItemID=0, SourceID=0`，`clip_kind` 由路径推断默认 `extra`。
   - `Engine.Run`/结果落库：`res.Scan.Clips` 写入 `Store.SyncCinemaClips(sourceID, scanRoot, clips)`；若 `cfg.Playback.Cinema.Folder` 非空且为本地扫描（非远程来源）则调用 `ScanClipFolder` 并 `SyncCinemaClips(0, folder, clips)`；库/条目重新扫描后片段同步刷新。
   - `daemon/scrape.go` / `library.go`：把 `cfg.Playback.Cinema` 的 folder 传入扫描流程；确保 `cinema_clips` 标记 `is_private/is_adult` 从父条目继承（若父条目 Adult/Private → 片段同标记；独立片段默认 false）。
 
-- [ ] **步骤 4：运行** `go test ./pkg/scrape ./internal/daemon ./...`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./pkg/scrape ./internal/daemon ./...`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add pkg/scrape internal/daemon
@@ -189,7 +189,7 @@ git commit -m "feat(cinema): 扫描收集预告片/花絮并同步片段库"
 
 **文件：** 修改 `internal/daemon/builtin_session.go`、`internal/daemon/daemon.go`、`internal/daemon/playback_queue_test.go` 周边、`internal/ui/playback.go`、`internal/ui/server.go`、`internal/ui/server_test.go`；新建 `internal/daemon/cinema.go`、`internal/daemon/cinema_test.go`、`internal/ui/cinema_test.go`；修改 `internal/agent/dto.go`、`internal/ui/agent.go`。
 
-- [ ] **步骤 1：写失败测试**
+- [x] **步骤 1：写失败测试**
 
 ```go
 // internal/daemon/cinema_test.go
@@ -217,9 +217,9 @@ func TestPreRollNowPlayingMasksPrivateUpcoming(t *testing.T) {
 }
 ```
 
-- [ ] **步骤 2：运行** `go test ./internal/daemon -run 'TestPreRoll|TestSkipPreRoll' -v`，预期 FAIL。
+- [x] **步骤 2：运行** `go test ./internal/daemon -run 'TestPreRoll|TestSkipPreRoll' -v`，预期 FAIL。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
   - `ui.PlaybackSession` 增加：`Phase string \`json:"phase,omitempty"\``（`"preroll"` 仅预播阶段出现，正片省略或 `"feature"`）、`PreRoll *PlaybackPreRoll \`json:"pre_roll,omitempty"\``（`{Index, Total int; Title, Kind string; Upcoming *PlaybackClip}`）、`PlaybackPreRoll`/`PlaybackClip` 类型；`PlaybackProgressResult` 不变。
   - `builtinSession` 增加 `preroll []scrape.CinemaClip`、`prerollIdx int`、`phase string`；`CreatePlaybackSession` 在 `localPlayQueue` 前判断资格（电影、非 playlist/from_here、`!req.FromStart` 时检查是否续播：有既有进度则不插播；无进度/FromStart 插播）并调用 `d.buildPreRoll(st, item, cfg)`（读 config + `SelectPreRollClips` + 过滤：私密片段要求 `PrivateUnlocked()`、成人片段要求 `cfg.Scrape.Adult.Enabled && cfg.Playback.Cinema.IncludeAdult`，最近列表 `Store.CinemaRecent` 传入，选中后把 id 追加写回最近列表截断到 `no_repeat_recent`）。
   - 预播阶段准备：`prepareLocalItem` 目前接收 item ID；为片段构造临时 `scrape.Item` 或 refactor 准备函数接受路径——建议新增 `prepareClip(path, title)` 返回 `target`/`title`/`paths`/`start=0`/`audio=0`，不需要 skip tracker（tracker nil）、不登记 seriesKey/Trakt/scrobble/presence；会话 `ids` 仍只保留正片队列，`index` 推进逻辑复用；进入正片前清理 preroll 状态并执行原有正片初始化（tracker、Trakt scrobble/presence、进度同步）。
@@ -228,9 +228,9 @@ func TestPreRollNowPlayingMasksPrivateUpcoming(t *testing.T) {
   - `LocalNowPlaying()`：预播阶段返回 `playback.NowPlaying` 扩展 `Phase string`、`ClipTitle/Kind/Index/Total`、`Upcoming` 信息（私有字段供 UI 用）；`agent.NowPlaying` 在锁定/私密时遮蔽 upcoming（复用私密计划的 `now_playing` 遮蔽逻辑：如果 upcoming 条目 `is_private` 或未解锁 → `private:true` 占位、不含标题/id）。
   - 错误处理：预播准备失败 → 记录日志（clip id）并跳到下一个片段/正片。
 
-- [ ] **步骤 4：运行** `go test ./internal/daemon ./internal/ui ./internal/agent ./...`，预期 PASS。
+- [x] **步骤 4：运行** `go test ./internal/daemon ./internal/ui ./internal/agent ./...`，预期 PASS。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
 ```bash
 git add internal/daemon internal/ui internal/agent
@@ -243,22 +243,22 @@ git commit -m "feat(cinema): 内置播放器预播队列、跳过与 now_playing
 
 **文件：** 修改 `app/lib/core/player/playback_api.dart`、`playback_session.dart`、`app/lib/features/player/player_page.dart`、`app/lib/features/settings/playback_page.dart`、`app/lib/core/i18n/translations/{zh,en}.dart`；新建 `app/test/cinema_player_test.dart`、`app/test/cinema_settings_test.dart`；本机 HTTP：在 `internal/ui/playback.go` 增加片段列表/删除/标记端点（`GET /api/cinema/clips`、`PATCH /api/cinema/clips/{id}`、`DELETE /api/cinema/clips/{id}`、`POST /api/cinema/clips/rescan` —— 本机路由，不被 LAN 暴露），Backend 增加对应方法与 fake。
 
-- [ ] **步骤 1：写失败 widget 测试**
+- [x] **步骤 1：写失败 widget 测试**
   - 播放器收到 `PlaybackSession.phase == "preroll"` 时 OSD 显示「预告/花絮 1/2」文案与「跳过」按钮；点击按钮调用 skip-preroll 接口并切到正片状态（fake API 断言调用）。
   - 播放页提供本次播放的影院模式快捷开关（临时覆盖，不写配置）。
   - 设置 → 播放页显示影院模式分组：开关（默认关）、片段数 min/max、片段类型多选、附加文件夹、防剧透开关、时长上限、最近不重复数、成人片段开关（默认关且仅在成人刮削启用时可开）；保存写入 `playback.cinema.*` draft。
   - 片段池管理列表展示片段标题/类型/所属条目/时长，可删除与标记成人/私密（调用 HTTP）。
   - 运行 `flutter test test/cinema_player_test.dart test/cinema_settings_test.dart`，预期 FAIL。
 
-- [ ] **步骤 2：实现**
+- [x] **步骤 2：实现**
   - `playback_api.dart`/`playback_session.dart`：解析 `phase`/`pre_roll`，新增 `skipPreRoll(sessionId)` 调用。
   - `player_page.dart`：OSD 在预播阶段显示片段计数与跳过按钮；快捷键/遥控确认映射到跳过；进入正片后隐藏。
   - `playback_page.dart`：影院模式分组与片段池管理（分页或简单列表）；文件夹选择复用现有目录选择器模式。
   - i18n 文案。
 
-- [ ] **步骤 3：运行** `flutter test test/cinema_player_test.dart test/cinema_settings_test.dart`，预期 PASS；`go build ./... && go test ./...`。
+- [x] **步骤 3：运行** `flutter test test/cinema_player_test.dart test/cinema_settings_test.dart`，预期 PASS；`go build ./... && go test ./...`。
 
-- [ ] **步骤 4：Commit**
+- [x] **步骤 4：Commit**
 
 ```bash
 git add app/lib app/test internal/ui
@@ -269,6 +269,6 @@ git commit -m "feat(cinema): 播放器预告计数/跳过与影院模式设置"
 
 ### Task 6：验收收尾
 
-- [ ] 对照规格 §11 第 15 条逐项验收：默认关、随机 1–2、自动进正片、跳过、空池、续播/剧集不插播、exclude_current、时长上限、最近不重复、类型过滤、include_adult、不写历史/已看/skip、私密/成人排除、片段失败自动跳过、外部播放器与 Emby 投屏不插播。
-- [ ] 本机实例放一组 trailer/featurette 文件实际播一次电影观察 OSD 与跳过；记录到 `STATE.md`。
-- [ ] `go build ./... && go test ./...` 与 `flutter test` 全绿；Commit 文档更新。
+- [x] 对照规格 §11 第 15 条逐项验收：默认关、随机 1–2、自动进正片、跳过、空池、续播/剧集不插播、exclude_current、时长上限、最近不重复、类型过滤、include_adult、不写历史/已看/skip、私密/成人排除、片段失败自动跳过、外部播放器与 Emby 投屏不插播。
+- [x] 本机实例放一组 trailer/featurette 文件实际播一次电影观察 OSD 与跳过；记录到 `STATE.md`。
+- [x] `go build ./... && go test ./...` 与 `flutter test` 全绿；Commit 文档更新。

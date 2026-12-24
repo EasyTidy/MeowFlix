@@ -13,11 +13,7 @@ abstract class PlaybackSessionClient {
     String state = 'playing',
   });
 
-  Future<void> stop(
-    String id, {
-    double position = 0,
-    double duration = 0,
-  });
+  Future<void> stop(String id, {double position = 0, double duration = 0});
 
   /// Moves within the queue; returns the new session or null when the queue
   /// is exhausted (the daemon settles the session).
@@ -30,6 +26,9 @@ abstract class PlaybackSessionClient {
 
   /// Manual intro/outro skip; null when there is no marker at this position.
   Future<PlaybackSkipAction?> skip(String id, String kind);
+
+  /// Jumps from cinema-mode pre-roll clips straight to the main feature.
+  Future<PlaybackSession> skipPreRoll(String id);
 
   Future<SubtitlePref?> subtitlePref(int itemId);
   Future<void> saveSubtitlePref(
@@ -63,11 +62,11 @@ class SubtitlePref {
   final String styleJson;
 
   factory SubtitlePref.fromJson(Map<String, dynamic> json) => SubtitlePref(
-        kind: json['track_kind'] as String? ?? '',
-        key: json['track_key'] as String? ?? '',
-        delayMs: (json['delay_ms'] as num?)?.toInt() ?? 0,
-        styleJson: json['style_json'] as String? ?? '{}',
-      );
+    kind: json['track_kind'] as String? ?? '',
+    key: json['track_key'] as String? ?? '',
+    delayMs: (json['delay_ms'] as num?)?.toInt() ?? 0,
+    styleJson: json['style_json'] as String? ?? '{}',
+  );
 }
 
 class SeriesSubtitlePref {
@@ -258,6 +257,15 @@ class PlaybackApi implements PlaybackSessionClient {
     } on Object {
       return null;
     }
+  }
+
+  @override
+  Future<PlaybackSession> skipPreRoll(String id) async {
+    final json = await _client.post<Map<String, dynamic>>(
+      'api/playback/sessions/$id/skip-preroll',
+      body: const <String, dynamic>{},
+    );
+    return PlaybackSession.fromJson(json);
   }
 
   @override

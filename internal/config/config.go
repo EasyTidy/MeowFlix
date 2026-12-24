@@ -705,12 +705,64 @@ type PathMap struct {
 
 // PlaybackConfig controls how a media source is turned into a playable target.
 type PlaybackConfig struct {
-	PathMaps          []PathMap  `yaml:"path_maps" json:"path_maps"`
-	ForceDiskPrefixes []string   `yaml:"force_disk_prefixes" json:"force_disk_prefixes"`
-	DirectURLHosts    []string   `yaml:"direct_url_hosts" json:"direct_url_hosts"`
-	PathCheck         bool       `yaml:"path_check" json:"path_check"`
-	OneInstance       bool       `yaml:"one_instance" json:"one_instance"`
-	Skip              SkipConfig `yaml:"skip" json:"skip"`
+	PathMaps          []PathMap            `yaml:"path_maps" json:"path_maps"`
+	ForceDiskPrefixes []string             `yaml:"force_disk_prefixes" json:"force_disk_prefixes"`
+	DirectURLHosts    []string             `yaml:"direct_url_hosts" json:"direct_url_hosts"`
+	PathCheck         bool                 `yaml:"path_check" json:"path_check"`
+	OneInstance       bool                 `yaml:"one_instance" json:"one_instance"`
+	Skip              SkipConfig           `yaml:"skip" json:"skip"`
+	Cinema            PlaybackCinemaConfig `yaml:"cinema" json:"cinema"`
+}
+
+// PlaybackCinemaConfig controls the cinema pre-roll: shuffle a few local
+// trailers/featurettes before a movie that starts from the beginning.
+type PlaybackCinemaConfig struct {
+	Enabled        bool     `yaml:"enabled" json:"enabled"`
+	PreRollMin     int      `yaml:"pre_roll_min" json:"pre_roll_min"`
+	PreRollMax     int      `yaml:"pre_roll_max" json:"pre_roll_max"`
+	Sources        []string `yaml:"sources" json:"sources"`
+	Folder         string   `yaml:"folder" json:"folder"`
+	ExcludeCurrent bool     `yaml:"exclude_current" json:"exclude_current"`
+	MaxClipMinutes int      `yaml:"max_clip_minutes" json:"max_clip_minutes"`
+	NoRepeatRecent int      `yaml:"no_repeat_recent" json:"no_repeat_recent"`
+	IncludeAdult   bool     `yaml:"include_adult" json:"include_adult"`
+}
+
+// Validate checks the cinema section. adultEnabled is scrape.adult.enabled;
+// when omitted IncludeAdult is treated as unsupported.
+func (c PlaybackCinemaConfig) Validate(adultEnabled ...bool) error {
+	if c.PreRollMin < 0 || c.PreRollMin > 5 {
+		return fmt.Errorf("playback.cinema.pre_roll_min must be between 0 and 5, got %d", c.PreRollMin)
+	}
+	if c.PreRollMax < 0 || c.PreRollMax > 5 {
+		return fmt.Errorf("playback.cinema.pre_roll_max must be between 0 and 5, got %d", c.PreRollMax)
+	}
+	if c.PreRollMin > c.PreRollMax {
+		return fmt.Errorf("playback.cinema.pre_roll_min must be <= pre_roll_max (%d > %d)", c.PreRollMin, c.PreRollMax)
+	}
+	if c.MaxClipMinutes < 0 {
+		return fmt.Errorf("playback.cinema.max_clip_minutes must be >= 0, got %d", c.MaxClipMinutes)
+	}
+	if c.NoRepeatRecent < 0 {
+		return fmt.Errorf("playback.cinema.no_repeat_recent must be >= 0, got %d", c.NoRepeatRecent)
+	}
+	for _, src := range c.Sources {
+		switch src {
+		case "trailers", "featurettes", "extras":
+		default:
+			return fmt.Errorf("playback.cinema.sources contains unsupported value %q (use trailers|featurettes|extras)", src)
+		}
+	}
+	if c.Folder != "" && strings.TrimSpace(c.Folder) == "" {
+		return fmt.Errorf("playback.cinema.folder must not be blank")
+	}
+	if c.IncludeAdult {
+		on := len(adultEnabled) > 0 && adultEnabled[0]
+		if !on {
+			return fmt.Errorf("playback.cinema.include_adult requires scrape.adult.enabled=true")
+		}
+	}
+	return nil
 }
 
 func boolPtr(b bool) *bool { return &b }
@@ -870,6 +922,10 @@ func Default() *Config {
 		},
 		Playback: PlaybackConfig{PathCheck: false, OneInstance: false, Skip: SkipConfig{
 			AutoIntro: boolPtr(true), AutoOutro: boolPtr(true), ExternalLookup: boolPtr(true),
+		}, Cinema: PlaybackCinemaConfig{
+			Enabled: false, PreRollMin: 1, PreRollMax: 2,
+			Sources:        []string{"trailers", "featurettes"},
+			ExcludeCurrent: true, MaxClipMinutes: 5, NoRepeatRecent: 20,
 		}},
 		Players: PlayersConfig{Default: "mpv", Exe: map[string]string{}},
 		Log:     LogConfig{Level: "info", MaskSensitive: true},
@@ -1003,6 +1059,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Playback.Skip.Validate(); err != nil {
+		return err
+	}
+	if err := c.Playback.Cinema.Validate(c.Scrape.Adult.Enabled); err != nil {
 		return err
 	}
 	return c.Update.Validate()

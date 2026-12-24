@@ -1,7 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/i18n/i18n.dart';
 import '../../core/providers.dart';
+import '../../core/theme/lumen.dart';
+import '../../core/widgets/lumen.dart';
+import '../../core/window/window_dialogs.dart';
 import 'settings_draft.dart';
 import 'settings_tab.dart';
 import 'settings_widgets.dart';
@@ -14,6 +18,10 @@ class PlaybackSettingsPage extends SettingsTab {
 }
 
 class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
+  List<Map<String, dynamic>> _clips = const [];
+  bool _clipsLoading = true;
+  String? _clipsError;
+
   static const _players = [
     ('builtin', 'option.builtin'),
     ('mpv', 'option.mpv'),
@@ -25,6 +33,158 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
 
   @override
   List<String> get sectionNames => const ['players', 'playback'];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadClips());
+  }
+
+  Future<void> _loadClips() async {
+    if (!mounted) return;
+    setState(() {
+      _clipsLoading = true;
+      _clipsError = null;
+    });
+    try {
+      final json = await ref
+          .read(apiClientProvider)
+          .get<Map<String, dynamic>>('api/cinema/clips');
+      final raw = json['items'];
+      final clips = raw is List
+          ? raw
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
+          : <Map<String, dynamic>>[];
+      if (!mounted) return;
+      setState(() {
+        _clips = clips;
+        _clipsLoading = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _clipsLoading = false;
+        _clipsError = '$error';
+      });
+    }
+  }
+
+  Future<void> _patchClip(int id, Map<String, dynamic> patch) async {
+    try {
+      await ref
+          .read(apiClientProvider)
+          .request<void>('PATCH', 'api/cinema/clips/$id', body: patch);
+    } on Object catch (error) {
+      _toast('$error');
+    }
+    await _loadClips();
+  }
+
+  Future<void> _deleteClip(int id) async {
+    try {
+      await ref.read(apiClientProvider).delete<void>('api/cinema/clips/$id');
+    } on Object catch (error) {
+      _toast('$error');
+    }
+    await _loadClips();
+  }
+
+  Future<void> _rescanClips() async {
+    try {
+      await ref
+          .read(apiClientProvider)
+          .post<Map<String, dynamic>>(
+            'api/cinema/clips/rescan',
+            body: const <String, dynamic>{},
+          );
+    } on Object catch (error) {
+      _toast('$error');
+    }
+    await _loadClips();
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _pickCinemaFolder(SettingsDraft draft) async {
+    final path = await pickFolder();
+    if (path == null || !mounted) return;
+    setState(() => _setCinema(draft, 'folder', path));
+  }
+
+  Map<String, dynamic> _cinema(SettingsDraft draft) {
+    final raw = draft.section('playback')['cinema'];
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : <String, dynamic>{};
+    map['enabled'] = map['enabled'] == true;
+    map['pre_roll_min'] = map['pre_roll_min'] is num
+        ? (map['pre_roll_min'] as num).toInt()
+        : int.tryParse('${map['pre_roll_min']}') ?? 1;
+    map['pre_roll_max'] = map['pre_roll_max'] is num
+        ? (map['pre_roll_max'] as num).toInt()
+        : int.tryParse('${map['pre_roll_max']}') ?? 2;
+    final rawSources = map['sources'];
+    map['sources'] = rawSources is List
+        ? rawSources.whereType<String>().toList()
+        : <String>['trailers', 'featurettes'];
+    map['folder'] = switch (map['folder']) {
+      final String s => s,
+      _ => '',
+    };
+    map['exclude_current'] = map['exclude_current'] is bool
+        ? map['exclude_current']
+        : true;
+    map['max_clip_minutes'] = map['max_clip_minutes'] is num
+        ? (map['max_clip_minutes'] as num).toInt()
+        : int.tryParse('${map['max_clip_minutes']}') ?? 5;
+    map['no_repeat_recent'] = map['no_repeat_recent'] is num
+        ? (map['no_repeat_recent'] as num).toInt()
+        : int.tryParse('${map['no_repeat_recent']}') ?? 20;
+    map['include_adult'] = map['include_adult'] == true;
+    return map;
+  }
+
+  void _setCinema(SettingsDraft draft, String key, Object? value) {
+    final map = _cinema(draft);
+    map[key] = value;
+    draft.set('playback', 'cinema', map);
+  }
+
+  bool _adultScrapingEnabled(SettingsDraft draft) {
+    final raw = draft.document.section('scrape')['adult'];
+    return raw is Map && raw['enabled'] == true;
+  }
+
+  void _setCinemaSources(SettingsDraft draft, List<String> sources) {
+    setState(() => _setCinema(draft, 'sources', sources));
+  }
+
+  void _toggleCinemaSource(SettingsDraft draft, String source, bool on) {
+    final map = _cinema(draft);
+    final list = (map['sources'] as List<String>).toList();
+    if (on && !list.contains(source)) list.add(source);
+    if (!on) list.remove(source);
+    _setCinemaSources(draft, list);
+  }
+
+  void _setCinemaNumber(SettingsDraft draft, String key, String text) {
+    final n = int.tryParse(text.trim());
+    if (n == null || n < 0) return;
+    setState(() => _setCinema(draft, key, n));
+  }
+
+  @override
+  void beforeSave(SettingsDraft draft) {
+    final map = _cinema(draft);
+    if (!_adultScrapingEnabled(draft)) map['include_adult'] = false;
+    draft.set('playback', 'cinema', map);
+  }
 
   Map<String, String> _exe(SettingsDraft draft) {
     final raw = draft.section('players')['exe'];
@@ -72,9 +232,7 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
             label: i18n.t('settings.player'),
             child: SettingsSelect<String>(
               value: current,
-              options: [
-                for (final v in playerValues) (v, playerLabel(v)),
-              ],
+              options: [for (final v in playerValues) (v, playerLabel(v))],
               onChanged: (v) =>
                   setState(() => draft.set('players', 'default', v)),
             ),
@@ -139,6 +297,245 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
           ),
         ],
       ),
+      ..._cinemaSections(i18n, draft),
     ];
+  }
+
+  List<Widget> _cinemaSections(I18n i18n, SettingsDraft draft) {
+    final cinema = _cinema(draft);
+    final sources = (cinema['sources'] as List<String>);
+    final adultOn = _adultScrapingEnabled(draft);
+    final clipCount = _clips.length;
+    return [
+      SettingsSection(
+        title: i18n.t('settings.cinemaSection'),
+        children: [
+          SettingsToggle(
+            key: const Key('cinema-enabled'),
+            label: i18n.t('settings.cinemaEnabled'),
+            helper: i18n.t('settings.cinemaEnabledHint'),
+            value: cinema['enabled'] == true,
+            onChanged: (v) => setState(() => _setCinema(draft, 'enabled', v)),
+          ),
+          SettingsField(
+            label: i18n.t('settings.cinemaPreRollMin'),
+            child: SettingsTextField(
+              key: const Key('cinema-pre-roll-min'),
+              value: '${cinema['pre_roll_min']}',
+              onChanged: (v) => _setCinemaNumber(draft, 'pre_roll_min', v),
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.cinemaPreRollMax'),
+            child: SettingsTextField(
+              key: const Key('cinema-pre-roll-max'),
+              value: '${cinema['pre_roll_max']}',
+              onChanged: (v) => _setCinemaNumber(draft, 'pre_roll_max', v),
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.cinemaSources'),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (value, labelKey) in const [
+                  ('trailers', 'settings.cinemaSourceTrailers'),
+                  ('featurettes', 'settings.cinemaSourceFeaturettes'),
+                  ('extras', 'settings.cinemaSourceExtras'),
+                ])
+                  FilterChip(
+                    key: Key('cinema-source-$value'),
+                    label: Text(i18n.t(labelKey)),
+                    selected: sources.contains(value),
+                    onSelected: (on) => _toggleCinemaSource(draft, value, on),
+                  ),
+              ],
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.cinemaFolder'),
+            helper: i18n.t('settings.cinemaFolderHint'),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SettingsTextField(
+                    key: const Key('cinema-folder'),
+                    value: cinema['folder'] as String,
+                    onChanged: (v) =>
+                        setState(() => _setCinema(draft, 'folder', v)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                LumenButton(
+                  label: i18n.t('settings.browse'),
+                  variant: LumenButtonVariant.secondary,
+                  size: LumenButtonSize.compact,
+                  onPressed: () => _pickCinemaFolder(draft),
+                ),
+              ],
+            ),
+          ),
+          SettingsToggle(
+            key: const Key('cinema-exclude-current'),
+            label: i18n.t('settings.cinemaExcludeCurrent'),
+            helper: i18n.t('settings.cinemaExcludeCurrentHint'),
+            value: cinema['exclude_current'] == true,
+            onChanged: (v) =>
+                setState(() => _setCinema(draft, 'exclude_current', v)),
+          ),
+          SettingsField(
+            label: i18n.t('settings.cinemaMaxClipMinutes'),
+            child: SettingsTextField(
+              key: const Key('cinema-max-clip-minutes'),
+              value: '${cinema['max_clip_minutes']}',
+              onChanged: (v) => _setCinemaNumber(draft, 'max_clip_minutes', v),
+            ),
+          ),
+          SettingsField(
+            label: i18n.t('settings.cinemaNoRepeatRecent'),
+            child: SettingsTextField(
+              key: const Key('cinema-no-repeat-recent'),
+              value: '${cinema['no_repeat_recent']}',
+              onChanged: (v) => _setCinemaNumber(draft, 'no_repeat_recent', v),
+            ),
+          ),
+          SettingsToggle(
+            key: const Key('cinema-include-adult'),
+            label: i18n.t('settings.cinemaIncludeAdult'),
+            helper: i18n.t('settings.cinemaIncludeAdultHint'),
+            value: adultOn && cinema['include_adult'] == true,
+            onChanged: adultOn
+                ? (v) => setState(() => _setCinema(draft, 'include_adult', v))
+                : (_) {},
+          ),
+        ],
+      ),
+      SettingsSection(
+        title: i18n.t('settings.cinemaClipsSection'),
+        body: Padding(
+          padding: const EdgeInsets.all(LumenSpace.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      i18n.t('settings.cinemaClipsCount', {'n': clipCount}),
+                      style: SettingsText.secondary(context),
+                    ),
+                  ),
+                  LumenButton(
+                    key: const Key('cinema-clips-rescan'),
+                    label: i18n.t('settings.cinemaClipsRescan'),
+                    variant: LumenButtonVariant.secondary,
+                    size: LumenButtonSize.compact,
+                    onPressed: _rescanClips,
+                  ),
+                ],
+              ),
+              const SizedBox(height: LumenSpace.sm),
+              if (_clipsLoading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: LumenSpace.md),
+                  child: Center(
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                )
+              else if (_clipsError != null)
+                Text(
+                  i18n.t('common.loadFailed'),
+                  style: SettingsText.secondary(context)
+                      .copyWith(color: LumenPalette.of(context).danger),
+                )
+              else if (_clips.isEmpty)
+                Text(
+                  i18n.t('settings.cinemaClipsEmpty'),
+                  style: SettingsText.secondary(context),
+                )
+              else
+                for (final clip in _clips) _clipRow(i18n, clip),
+            ],
+          ),
+        ),
+      ),
+    ];
+  }
+
+  Widget _clipRow(I18n i18n, Map<String, dynamic> clip) {
+    final id = (clip['id'] as num?)?.toInt() ?? 0;
+    final title = clip['title'] as String? ?? '';
+    final kind = clip['clip_kind'] as String? ?? 'trailer';
+    final itemId = (clip['item_id'] as num?)?.toInt() ?? 0;
+    final duration = (clip['duration_seconds'] as num?)?.toInt() ?? 0;
+    final private = clip['private'] == true;
+    final adult = clip['adult'] == true;
+    final kindLabel = switch (kind) {
+      'trailer' => i18n.t('settings.cinemaSourceTrailers'),
+      'featurette' => i18n.t('settings.cinemaSourceFeaturettes'),
+      _ => i18n.t('settings.cinemaSourceExtras'),
+    };
+    final owner = itemId > 0
+        ? i18n.t('settings.cinemaClipItem', {'id': itemId})
+        : i18n.t('settings.cinemaClipIndependent');
+    final meta = [
+      kindLabel,
+      owner,
+      if (duration > 0) '${duration}s',
+    ].join(' · ');
+    final p = LumenPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title.isEmpty ? '${clip['path'] ?? ''}' : title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: SettingsText.label(context),
+                ),
+                const SizedBox(height: 2),
+                Text(meta, style: SettingsText.secondary(context)),
+              ],
+            ),
+          ),
+          IconButton(
+            key: Key('cinema-clip-private-$id'),
+            tooltip: i18n.t('settings.cinemaClipPrivate'),
+            onPressed: () => _patchClip(id, {'private': !private}),
+            icon: Icon(
+              private ? Icons.lock : Icons.lock_open_outlined,
+              size: 18,
+              color: private ? p.accent : p.textSecondary,
+            ),
+          ),
+          IconButton(
+            key: Key('cinema-clip-adult-$id'),
+            tooltip: i18n.t('settings.cinemaClipAdult'),
+            onPressed: () => _patchClip(id, {'adult': !adult}),
+            icon: Icon(
+              Icons.explicit_outlined,
+              size: 18,
+              color: adult ? p.danger : p.textSecondary,
+            ),
+          ),
+          IconButton(
+            key: Key('cinema-clip-delete-$id'),
+            tooltip: i18n.t('settings.cinemaClipDelete'),
+            onPressed: () => _deleteClip(id),
+            icon: Icon(Icons.delete_outline, size: 18, color: p.textSecondary),
+          ),
+        ],
+      ),
+    );
   }
 }

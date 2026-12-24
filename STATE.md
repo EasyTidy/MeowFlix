@@ -1,9 +1,33 @@
 # MeowFlix · 当前状态（STATE）
 
-- 最后更新：2026-12-23 · Claude Code（观影记录实现与验收收尾）
-- 当前分支：`feat/external-watchlog`（基于 `main` `707a415`；观影记录 Task 1–5 已提交，Task 6 文档收尾）。影院模式将在其后的 `feat/cinema-mode` 分支实现。
-- 这一棒想达成：按 `docs/superpowers/plans/2026-12-21-external-watchlog.md` 实现规格 §7 / §11 第 14 条观影记录（外部已看收藏）。影院模式（规格 §8）见下一份计划。
+- 最后更新：2026-12-23 · Claude Code（影院模式实现与验收收尾）
+- 当前分支：`feat/cinema-mode`（基于 `feat/external-watchlog`；观影记录与影院模式 Task 1–5 均已提交，影院模式 Task 6 文档收尾）。
+- 这一棒想达成：按 `docs/superpowers/plans/2026-12-21-cinema-mode.md` 实现规格 §8 / §11 第 15 条影院模式（扫描片段、预播队列、跳过、设置页与 OSD）；观影记录见 `feat/external-watchlog`。
 
+
+
+## 2026-12-23 影院模式（分支 `feat/cinema-mode`，基于 `feat/external-watchlog`）
+
+- 计划：`docs/superpowers/plans/2026-12-21-cinema-mode.md`；规格：`docs/superpowers/specs/2026-12-21-private-library-adult-mcp-stream-design.md`（§1、§2、§3、§8、§9、§10、§11 第 15 条）。
+- 已完成（Task 1–5）：
+  - 配置：`playback.cinema.{enabled=false, pre_roll_min=1, pre_roll_max=2, sources=["trailers","featurettes"], folder="", exclude_current=true, max_clip_minutes=5, no_repeat_recent=20, include_adult=false}`；`Config.Validate` 校验范围/枚举/folder 非空白/`include_adult` 依赖 `scrape.adult.enabled`。
+  - 片段存取：`pkg/scrape/clips.go` 的 `CinemaClip` 与 `Store.SyncCinemaClips`（按 source+root 前缀增删改、保留手动 private/adult 标记）、`CinemaClips`、`UpdateCinemaClipFlags`、`DeleteCinemaClip`（NotFound 错误）。
+  - 片段池：`pkg/scrape/cinema_pool.go` `SelectPreRollClips` 纯逻辑（sources 单复数映射、时长上限、私密/成人过滤、`exclude_current` 只排除当前片非 trailer 片段、最近不重复不足时按最旧补回、随机洗牌/数量上限）；`cinema_recent` settings 读写（重启保留）。
+  - 扫描：本地/远程扫描器把 extras/trailers/featurettes 目录及 trailer/featurette 垃圾文件收集为 `ScanResult.Clips`（不进入主条目/计数），独立 `ScanClipFolder` 扫描额外文件夹；`Engine.Run` 发布条目后解析父条目 id、继承父条目 private/adult 并同步 `cinema_clips`，额外文件夹同时同步；daemon 把 `scrape.ClipDurationProbe` 接到 `ffprobe.ProbeDuration`，失败留 0 不阻塞扫描。
+  - 预播队列：`CreatePlaybackSession` 仅对启用影院模式的本地电影新开始（非续播、非 playlist/from_here、单条目）构建 `[片段…, 正片]`；预播阶段 `builtinSession` 不启动 Tracker/Trakt scrobble/presence、不写播放历史/进度/已看；片段播完（advance/state=ended）自动进下一片段或正片；片段不可用时跳过并记录 `clip_id` 日志，全部不可用直接正片；`SkipPreRoll` + `POST /api/playback/sessions/{id}/skip-preroll` 直接切正片。
+  - `now_playing`/DTO：`ui.PlaybackSession` 增加 `phase`/`pre_roll`（含 index/total/title/kind/upcoming）；`playback.NowPlaying` 与 `agent.NowPlaying` 增加预播 phase/clip/upcoming；agent 在 upcoming 为私密/隐藏成人（或不可解析）时只返回 `{playing:true, private:true}` 占位，本机 PlaybackSession 仍保留真实 upcoming。
+  - Flutter：播放器解析 `phase`/`pre_roll`，OSD 显示「预告/花絮 index/total」与「跳过」按钮（调用 `skip-preroll`，Enter/Select 快捷键跳过），顶部提供本次播放影院模式临时快捷开关；设置 → 播放新增影院模式分组（enabled/min/max/片段类型多选/附加文件夹选择/防剧透/时长上限/最近不重复/成人开关受成人刮削约束）与片段池列表（删除/标记私密成人/重新扫描，调用本机 `/api/cinema/clips*`；LAN 404）。
+- 验证（2026-12-23 Task 6 实测）：
+  - `go build ./...` 通过；`go test ./...` 全量通过（新增 `TestSelectPreRoll*`、扫描/片段同步、预播资格/空池/历史隔离/跳过推进/不可播放片段跳过/now_playing 阶段与私密 upcoming 遮蔽、片段 HTTP 等测试；`internal/ffprobe` 编译通过）。
+  - `cd app && flutter analyze --no-pub`：No issues found；`flutter test`：344 项全部通过（含新增 `test/cinema_player_test.dart` 2 项、`test/cinema_settings_test.dart` 3 项）。
+  - §11 第 15 条逐项核对：默认关（配置默认+禁用会话测试）；开启后从片头电影取 1–2 随机片段（配置校验/随机范围，确定性 min=max 测试覆盖队列）；自动进正片与跳过（daemon 测试+本机实测）；空池直接正片（测试）；续播/剧集/playlist/from_here 不插播（测试）；`exclude_current` 保留当前片 trailer（pool 测试）；`max_clip_minutes` 过滤（pool 测试）；`no_repeat_recent`（pool 测试+落库）；`sources` 映射（pool 测试）；`include_adult`（配置校验+pool 测试）；片段不写历史/不标已看/无 Trakt/skip（`TestPreRollDoesNotTouchHistory` 等）；私密/成人片段过滤（pool 测试）；片段打开失败自动跳过（`TestPreRollSkipsUnplayableClip`）；外部播放器/Emby 投屏路径未插入预播（仅内置 `CreatePlaybackSession` 构造预播）。
+  - 本机实例冒烟（临时目录/db/独立端口，`meowflix scrape -no-match` 索引真实模拟文件 `Dune.2021.mkv`、`Dune.2021.trailer.mkv`、`extras/bonus.mkv`，DB 显示 1 条目 + 2 片段且 item_id 关联正确）：启动 daemon 后 `POST /api/playback/sessions {item_id:1, from_start:true}` 返回 `phase:"preroll"`、`pre_roll:{index:1,total:1,upcoming:...}` 且 `media_url` 指向 trailer；预播 progress 后 `play_history` 仍为 0、`GET /api/agent/now_playing` 返回 phase/clip/upcoming；`POST .../skip-preroll` 切到正片路径且 `phase` 消失；正片 progress 后 `play_history` 保存 `(1, 15, 100, watched=0)`；进程按 PID 停止并清理临时目录。
+- 未实测 / 未覆盖（如实记录）：
+  - 真实桌面播放器播放预告片/正片与人工观察 OSD/快捷键未做（沙箱无桌面；通过 daemon HTTP 冒烟 + Flutter widget 测试覆盖 DTO/OSD/跳过逻辑）。
+  - 真实 ffprobe 时长探测未在含真实视频文件的场景验证（本机冒烟用占位文件；Hook 失败返回 0 不阻塞扫描）。
+  - 远程来源（WebDAV/SMB/OpenList）片段登记与播放走 Stream Bridge 仅有代码路径与既有 source 测试，未做真实远程片段播放实测。
+  - 片段池「重新扫描」接口只重扫配置的额外片段文件夹；库内片段在正常库扫描时同步（`Engine.Run`）。
+  - Windows 实机与真实影片 GUI 验收未做；`go test` 在 minis-lib Linux 沙箱运行。
 
 ## 2026-12-23 观影记录（分支 `feat/external-watchlog`，基于 `main` `707a415`）
 
