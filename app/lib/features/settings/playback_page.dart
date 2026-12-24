@@ -21,6 +21,7 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
   List<Map<String, dynamic>> _clips = const [];
   bool _clipsLoading = true;
   String? _clipsError;
+  bool _detectingPlayers = false;
 
   static const _players = [
     ('builtin', 'option.builtin'),
@@ -109,6 +110,52 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
     if (!mounted) return;
     ScaffoldMessenger.maybeOf(context)
         ?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _playerLabel(I18n i18n, String value) {
+    for (final (name, labelKey) in _players) {
+      if (name == value) return i18n.t(labelKey);
+    }
+    return value;
+  }
+
+  Future<void> _detectPlayers(SettingsDraft draft) async {
+    if (_detectingPlayers) return;
+    setState(() => _detectingPlayers = true);
+    final i18n = ref.read(i18nProvider);
+    try {
+      final json = await ref
+          .read(apiClientProvider)
+          .get<Map<String, dynamic>>('api/players/detect');
+      final raw = json['paths'];
+      final detected = raw is Map
+          ? raw.map((k, v) => MapEntry('$k', '$v'))
+          : <String, String>{};
+      final existing = _exe(draft);
+      final updated = <String, String>{...existing};
+      final filled = <String>[];
+      for (final entry in detected.entries) {
+        final current = (updated[entry.key] ?? '').trim();
+        if (current.isEmpty && entry.value.trim().isNotEmpty) {
+          updated[entry.key] = entry.value;
+          filled.add(entry.key);
+        }
+      }
+      if (!mounted) return;
+      if (filled.isNotEmpty) {
+        setState(() => draft.set('players', 'exe', updated));
+        final list = filled.map((k) => _playerLabel(i18n, k)).join('、');
+        _toast(i18n.t('settings.playerAutoDetectFilled', {'list': list}));
+      } else if (detected.isEmpty) {
+        _toast(i18n.t('settings.playerAutoDetectNone'));
+      } else {
+        _toast(i18n.t('settings.playerAutoDetectAllSet'));
+      }
+    } on Object catch (error) {
+      _toast('$error');
+    } finally {
+      if (mounted) setState(() => _detectingPlayers = false);
+    }
   }
 
   void _pickCinemaFolder(SettingsDraft draft) async {
@@ -217,12 +264,7 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
     final current = draft.get('players', 'default', 'mpv');
     final playerValues = _players.map((p) => p.$1).toList();
     if (!playerValues.contains(current)) playerValues.add(current);
-    String playerLabel(String value) {
-      for (final (name, labelKey) in _players) {
-        if (name == value) return i18n.t(labelKey);
-      }
-      return value;
-    }
+    String playerLabel(String value) => _playerLabel(i18n, value);
 
     return [
       SettingsSection(
@@ -255,6 +297,19 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
                   onChanged: (v) => setState(() => _setExe(draft, name, v)),
                 ),
               ),
+          SettingsRow(
+            label: i18n.t('settings.playerAutoDetect'),
+            helper: i18n.t('settings.playerAutoDetectHint'),
+            child: LumenButton(
+              key: const Key('detect-players'),
+              label: i18n.t('settings.playerAutoDetect'),
+              icon: Icons.auto_fix_high_outlined,
+              variant: LumenButtonVariant.secondary,
+              size: LumenButtonSize.compact,
+              loading: _detectingPlayers,
+              onPressed: _detectingPlayers ? null : () => _detectPlayers(draft),
+            ),
+          ),
         ],
       ),
       SettingsSection(
