@@ -5,6 +5,12 @@
 > 只想快速了解它是做什么的：在 Emby / Jellyfin 网页上点视频 → **Play On / 投放** → 选你的电脑，
 > 视频就在你本机的播放器（mpv / PotPlayer / VLC / MPC-HC）里打开，进度还会回传给服务器。
 
+> **更简单的方式（v1.9+）**：安装后直接双击 `meowflix.exe` 即可。首次启动会自动生成 `meowflix.yaml` 并打开桌面窗口；
+> 在窗口里「设置 → 服务器」填地址和账号并保存就能用，**不需要先跑 `1-首次设置.bat`**（下面的 bat 仍可用于手工编辑配置或前台运行）。
+>
+> **主路径（cast-first，约 3 分钟）**：安装启动 → 设置连接 Emby/Jellyfin → 网页点 Play On 选本机 → 本地播放器出画。
+> 填好服务器后可直接跳到「第 4 步：在网页上投放」。本地媒体库、媒体来源、内置播放器、私密库、影院模式与 AI 接入（MCP/CLI）都是可选的，在设置里按需开启。
+
 ---
 
 ## 你需要准备的东西
@@ -47,6 +53,8 @@ deploy\                 高级用法脚本
 
 1. 帮你把 `meowflix.example.yaml` 复制成 `meowflix.yaml`（你的正式配置文件）。模板默认关闭 Emby 投放，复制出来就能正常启动，不会一上来就报配置错误。
 2. 自动用记事本打开这个配置文件，等你改完。
+
+> 如果直接双击 `meowflix.exe`，首次启动也会自动生成同样可用的 `meowflix.yaml` 并打开桌面窗口，然后在「设置 → 服务器」里填写即可。
 
 ### 要用投放，至少改这 4 处
 
@@ -160,7 +168,7 @@ level=INFO msg=authenticated device_id=xxxxxxxx
 ### 报错：`load config: read config "...meowflix.yaml": The system cannot find the file specified`
 
 你还没跑「1-首次设置.bat」，或者配置文件名字不对。文件必须叫 **`meowflix.yaml`**，
-和 `meowflix.exe` 放在**同一个文件夹**里。
+和 `meowflix.exe` 放在**同一个文件夹**里。现在直接双击 `meowflix.exe` 首次启动会自动生成该文件。
 
 > 小提示：Windows 默认隐藏扩展名，你看到的 `meowflix.yaml` 有可能实际叫 `meowflix.yaml.txt`。
 > 在资源管理器「查看」里勾上「文件扩展名」确认一下。
@@ -229,6 +237,10 @@ playback:
 
 ## 想更进一步
 
+- 本地媒体库与媒体来源：设置 → 媒体库 / 媒体来源，支持本地目录、WebDAV、OpenList、SMB；设置 → 刮削填 TMDB Key 后可自动匹配并写 NFO/海报。
+- 内置播放器与影院模式：设置 → 播放器选「内置播放器」；设置 → 播放 → 影院模式可开启正片前随机预告/花絮。
+- 私密媒体库：设置 → 私密媒体库，启用后设置密码或 Windows Hello；默认关闭。
+- AI 接入：设置 → AI 接入，可按页面说明开启 MCP / CLI、播放串流链接与观影记录（默认关闭，私密条目对 AI 恒不可见，成人条目默认对 AI 不可见）。
 - 配置项的完整说明：看 `meowflix.example.yaml`，每一行都有中文注释。
 - 想装成 Windows 服务（不登录也运行、需要管理员权限）、Linux / macOS 自启、
   或作为共享库嵌入自己的程序：见 [README](../../README.zh-CN.md)。

@@ -13,7 +13,8 @@ autostart entry and service are now <b>MeowFlix</b>: the installer moves an exis
 settings page (needs administrator rights).</sub></p>
 
 <p align="center">
-  <strong>An Emby / Jellyfin casting bridge with a local media library companion.</strong>
+  <strong>Cast-first local playback for Emby / Jellyfin<br>
+  Chinese-friendly media library companion · built-in player · AI access layer</strong>
 </p>
 
 <p align="center">
@@ -24,9 +25,10 @@ settings page (needs administrator rights).</sub></p>
 </p>
 
 <p align="center">
-  <sub>Cast Emby / Jellyfin web playback to a local player,<br>
-  and browse the same folders in a built-in library: scan local or mounted cloud storage,
-  scrape TMDB metadata, write NFO/artwork, play locally.<br>
+  <sub>Click Play On in the web client and the local player starts right away;<br>
+  also manage your own library: local / WebDAV / OpenList / SMB sources, TMDB scraping,
+  subtitles and a built-in player, private library and cinema mode;<br>
+  and connect AI assistants via MCP / CLI / signed stream links.<br>
   Smart routing · no userscript · no server changes · mpv / VLC / MPC-HC / PotPlayer</sub>
 </p>
 
@@ -69,26 +71,33 @@ settings page (needs administrator rights).</sub></p>
 
 ## How It Works
 
-MeowFlix is a local daemon with two cooperating paths:
+MeowFlix is a local daemon built around three cooperating paths: **web casting (cast-first)**, a **built-in media library and player**, and **AI access**.
 
 ```
-① Web casting
+① Web casting (cast-first)
 ┌─────────────────┐     WebSocket      ┌──────────────┐     IPC / CLI      ┌───────────┐
 │  Emby / Jellyfin │ ◄────────────────► │   MeowFlix   │ ─────────────────► │   mpv /   │
 │    (web client)  │   PlayOn + remote  │  (this PC)   │   launch + control │   VLC …   │
 └─────────────────┘                    └──────┬───────┘                    └───────────┘
-                                              │ ② built-in media library (SQLite)
+                                              │ ② built-in library + player (SQLite)
                                               ▼
-                                    scan folders → TMDB match → index/NFO/artwork
-                                    browse locally → play here → keep progress
+                          local / WebDAV / OpenList / SMB → scan → scrape → browse → play
+                                              ▲
+                                              │ ③ AI access (MCP / CLI / stream links / watch log)
+                                     AI assistant → search / recommend / play → signed direct links
 ```
 
-1. **Web casting**: registers itself as a castable session over WebSocket. Click **Play On** in the
+1. **Web casting (primary path)**: registers itself as a castable session over WebSocket. Click **Play On** in the
    web client and the server pushes playback here; the local player launches, and pause/seek/next
-   plus progress reports stay in sync.
-2. **Local media library**: scans mounted folders (local disks, NAS, cloud-drive mounts) directly,
+   plus progress reports stay in sync. The first-run goal is under 3 minutes from install to picture.
+2. **Built-in library & player**: scans local folders or WebDAV / OpenList / SMB media sources,
    matches metadata with TMDB, stores an SQLite index plus NFO/artwork, and lets you browse, search,
-   resume and play on this PC without streaming through the server.
+   resume and play here without streaming through the server. Supports multi-audio tracks, embedded /
+   external / manually mounted subtitles, chapters, intro/outro skipping and cinema mode.
+3. **AI access**: an MCP server, `meowflix lib` CLI, local `/api/agent/*` endpoints and short-lived signed
+   stream links let AI assistants search, recommend and play library items; the external watch log
+   records titles watched elsewhere. **Private items are never visible to AI; adult items stay hidden
+   from AI by default** (opt in with `agent.include_adult`).
 
 ### Smart Routing
 
@@ -100,17 +109,29 @@ MeowFlix is a local daemon with two cooperating paths:
 
 ## Features
 
+**AI access**
+- **MCP server & CLI** — `meowflix mcp` / `meowflix lib` let AI assistants search, recommend and play library items
+- **Stream links** (off by default) — short-lived signed URLs issued by AI for phones, TVs or local players; revocable, optional client-IP binding, with sidecar subtitle tracks
+- **Watch log** — record titles watched in cinemas or on other platforms; managed in-app, writable via AI/MCP/CLI, optional TMDB metadata fill-in
+- **Visibility controls** — private items are never visible to AI; adult items are hidden from AI unless `agent.include_adult=true`; AI watch-log writes are off by default
+
 **Casting & playback**
-- **Remote cast** — "Play On" in the web client launches the local player; remote control and progress sync
+- **Remote cast (cast-first)** — "Play On" in the web client launches the local player; remote control and progress sync
 - **Smart routing** — local disk → cloud direct → DirectURL → server stream
-- **Players** — mpv (full control), VLC, MPC-HC, PotPlayer, any executable
+- **Players** — mpv (full control), VLC, MPC-HC, PotPlayer, any executable; built-in player (standalone window, subtitles, audio tracks, chapters, TrueHD)
 - **Auto-next** — next episode at ≥90% completion
+- **Cinema mode** (off by default) — inserts 1–2 random trailers/featurettes before the feature, skippable, spoiler-safe, with duration limit and recent-repeat avoidance
 
 **Built-in media library**
+- **Media sources** — local / WebDAV / OpenList / SMB; remote sources support direct scan, playback and Range seeking, plus LAN discovery and managed OpenList
 - **Library UI** — home, movies, TV, detail, search; continue watching, optional genre shelves, poster wall
 - **TMDB scraping** — recognises movies, shows, seasons and episodes (including Chinese naming); title+year matching; manual re-match when unsure
 - **NFO / artwork** — Emby / Jellyfin / Kodi compatible `.nfo`, posters, fanart and episode stills
-- **Local playback & progress** — click an item to play here; progress is stored in SQLite and powers "Continue watching"
+- **Subtitles & built-in player** — embedded/external subtitle discovery and transcoding (UTF-8 / UTF-16 / GB18030 / Big5), ASS styling, manually mounted local subtitles, delay/font preferences, audio track switching, chapters and intro/outro skipping
+- **Private library** (off by default) — password / Windows Hello unlock, auto-lock (screen lock / user switch / resume; never interrupts playback); while locked, private items are invisible to both UI and AI APIs
+- **Adult scraping** (off by default, 18+ confirmation) — configurable Metatube / TMDB / custom-template providers, generic release-number parsing and adult NFO; hidden from AI by default
+- **Local playback & progress** — click an item to play in the built-in or external player; progress is stored in SQLite and powers "Continue watching"
+- **Trakt two-way sync** — PKCE login, watched status / progress / personal ratings, conflict resolution and series history backfill
 - **Library management** — add/edit/delete folders, folder picker, per-library scan, live progress
 
 **Experience**
@@ -171,11 +192,30 @@ registry entry or data of the installed release.
 
 ## Quick Start
 
-1. **Prepare the config**. The template ships with Emby casting disabled, so it starts cleanly as-is. To enable casting, fill in the server address, username and password, then set `server.enabled` to `true`:
+### 1. Install and connect Emby / Jellyfin (primary path, about 3 minutes)
 
-```bash
-cp configs/meowflix.example.yaml meowflix.yaml
-```
+1. Download, install and start MeowFlix. **The first launch generates `meowflix.yaml` automatically and opens the window** — no manual config editing needed.
+2. Settings → Server: enter the Emby / Jellyfin address, username and password, enable casting and save.
+3. Open the Emby / Jellyfin web player → click **Play On** → pick this PC → the local player starts.
+4. Pause, seek and next are controlled from the web client; progress reports back automatically.
+
+> Casting requires **username + password**; an API key alone cannot browse the library or cast.
+
+### 2. Optional: local library & built-in player
+
+- Settings → Libraries / Media Sources: add local folders or configure WebDAV / OpenList / SMB sources and LAN discovery.
+- Settings → Scraping: enter a TMDB key (or mirror), toggle NFO and artwork output, then scan.
+- Settings → Players: choose the **built-in player**, mpv, VLC, MPC-HC or PotPlayer; the built-in player supports subtitle switching, audio tracks, chapters, intro/outro skipping and cinema mode.
+
+### 3. Optional: AI access
+
+- Settings → AI Access: enable Agent Skills or the LAN listener and follow the on-screen instructions for **MCP**, the `meowflix lib` CLI and remote MCP.
+- To let AI return directly playable URLs, enable "Stream links" (off by default; configurable TTL, optional client-IP binding, revoke anytime).
+- The Watch Log page is managed manually and can also be written by AI (write switch off by default).
+
+### First-run config & privacy defaults
+
+The generated first-run config only needs the values you want to change, for example casting and the default player:
 
 ```yaml
 server:
@@ -185,26 +225,19 @@ server:
   username: your-user
   password: "your-password"
 players:
-  default: mpv
-  exe:
-    mpv: C:\Green\mpv\mpv.exe
+  default: builtin           # builtin | mpv | vlc | mpc-hc | potplayer
 ```
 
-2. **Start it**: double-click `meowflix.exe` (or run `meowflix -config meowflix.yaml`). A second
-   double-click only opens the settings page of the running instance.
+You can also copy the full template `configs/meowflix.example.yaml` as `meowflix.yaml` and edit it by hand. New features stay off by default:
 
-3. **Open the settings page** (double-click or tray → Open settings):
-   - **Settings**: server, players, path mapping, openlist, theme/language, tray, updates, log
-   - **Libraries**: folders, TMDB key/mirror/language, NFO and artwork toggles
-   - **Scraping**: scan progress, match list, manual re-match
-   - **YAML editor** (advanced): raw config file
-
-4. **Create a library**: Libraries → Add library → pick folder and kind → enter a TMDB key →
-   Save → Scan.
-
-5. **Use it**:
-   - Web client: play → **Play On** → this PC
-   - Or browse the built-in library and click play
+| Feature | Default | Where to enable |
+|---|---|---|
+| Private library | off | Settings → Private Library |
+| Adult scraping | off (18+ confirmation) | Settings → Scraping → Adult scraping |
+| Adult items visible to AI | off | Settings → AI Access |
+| MCP stream links | off | Settings → AI Access → Stream links |
+| Cinema mode | off | Settings → Playback → Cinema mode |
+| AI watch-log writes | off | Settings → AI Access |
 
 > For Emby to pick up the generated NFO/artwork, enable "prefer NFO / local images" in the
 > library settings and refresh metadata.
@@ -225,7 +258,9 @@ All library data lives in an **SQLite** database next to the config (default `me
 
 On first start, `scrape.roots`, TMDB settings and NFO/artwork toggles from the config file are
 imported as initial values; afterwards SQLite is authoritative. The database path and the scraper
-master switch stay in the config (`scrape.db`, `scrape.enabled`).
+master switch stay in the config (`scrape.db`, `scrape.enabled`). Newer versions also use
+`media_sources` (media sources), `adult_meta` (adult metadata), `cinema_clips` (cinema clips) and
+`external_watches` (watch log), plus per-item private / adult flags.
 
 ### Scraper flow
 
@@ -359,6 +394,13 @@ See [deploy/systemd/meowflix.service](deploy/systemd/meowflix.service) and
 The settings page is a loopback HTTP service (default `127.0.0.1:18096`, `ui.listen`) that only
 accepts local sessions. Main endpoints: `/api/status`, `/api/local/*` (browse/play the local
 library), `/api/scrape/*` (scan/match), `/api/libraries` (library management).
+
+### AI Access (MCP / CLI / Agent HTTP)
+
+- **MCP server**: `meowflix mcp` serves MCP over stdio; Settings → AI Access can enable LAN MCP/HTTP.
+- **CLI**: `meowflix lib search|play|watch ...` for scripts and AI assistants (returns `skills_disabled`, exit 3, while "AI features" is off).
+- **Agent HTTP**: `/api/agent/*` provides read-only queries, playback, `/api/agent/stream` short-TTL stream issuing and watch-log CRUD.
+- **Privacy defaults**: private items are never visible to AI; adult items are visible only when `agent.include_adult=true`; adult scraping and stream links are off by default.
 
 ### FFI Embedding
 

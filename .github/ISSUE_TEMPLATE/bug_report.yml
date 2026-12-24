@@ -1,0 +1,76 @@
+name: Bug 反馈 / Bug report
+description: 安装、播放、刮削、私密库、AI 接入等功能异常 / Installation, playback, scraping, private library, AI access or other issues
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先搜索已有 issue。 / Thanks for reporting! Please search existing issues first.
+
+        **请勿粘贴 API Key、密码、Token、Cookie 或含敏感路径的完整配置；日志请先用 `log.mask_sensitive: true`（默认）并自行打码。**
+        **Do NOT paste API keys, passwords, tokens, cookies or full configs with sensitive paths. Keep `log.mask_sensitive: true` (default) and redact anything personal in logs/screenshots.**
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题范围 / Area
+      options:
+        - 安装 / 首次启动 / 自动更新 · Install / first run / auto-update
+        - Emby / Jellyfin 网页投放（Play On）· Web casting (Play On)
+        - 本地媒体库 / 扫描 / TMDB 刮削 · Local library / scan / TMDB scraping
+        - 媒体来源（WebDAV / OpenList / SMB）· Media sources (WebDAV / OpenList / SMB)
+        - 内置播放器 / 字幕 / 音轨 · Built-in player / subtitles / audio
+        - 私密媒体库 / Windows Hello / 锁定 · Private library / Windows Hello / lock
+        - 成人内容刮削（默认关闭）· Adult scraping (off by default)
+        - MCP / CLI / 播放串流链接 / 观影记录 · MCP / CLI / stream links / watch log
+        - 影院模式 · Cinema mode
+        - 界面 / 设置 / 托盘 · UI / settings / tray
+        - 其他 · Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MeowFlix 版本 / Version
+      placeholder: 例如 v1.9.0.20261224（设置 → 关于 可复制）· e.g. v1.9.0.20261224 (Settings → About)
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 系统 / OS
+      options: ["Windows 11", "Windows 10", "Linux", "macOS", "其他 / Other"]
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么 / What happened
+      description: 尽量给出可复现步骤、期望结果与实际结果 / Describe reproduction steps, expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      placeholder: |
+        1. 打开设置 → ... / Open Settings → ...
+        2. 点击 ... / Click ...
+        3. 出现 ... / Observed ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志（已打码） / Relevant logs (redacted)
+      description: 设置 → 日志，或配置里的 log.file；请删除密钥/密码/Token/个人路径 / Settings → Log or log.file; remove keys/passwords/tokens/personal paths
+      render: text
+  - type: input
+    id: player
+    attributes:
+      label: 涉及的播放器 / 服务（如适用）· Player / server involved (if any)
+      placeholder: 内置播放器 / mpv / PotPlayer；Emby 4.9.x / Jellyfin 10.x · Built-in player / mpv / PotPlayer; Emby 4.9.x / Jellyfin 10.x
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认 / Confirmation
+      options:
+        - label: 我已确认日志与截图不含 API Key、密码、Token 或隐私路径 / I confirm logs and screenshots contain no API keys, passwords, tokens or private paths
+          required: true

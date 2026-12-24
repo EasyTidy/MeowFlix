@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 配置与使用文档 / Docs
+    url: https://github.com/EasyTidy/MeowFlix/blob/main/README.zh-CN.md
+    about: 安装、配置与新手入门指南 / Installation, configuration and getting started (English README: README.md)
+  - name: 隐私政策 / Privacy Policy
+    url: https://github.com/EasyTidy/MeowFlix/blob/main/PRIVACY.md
+    about: 本地数据与第三方服务的隐私说明 / How local data and third-party services are handled
