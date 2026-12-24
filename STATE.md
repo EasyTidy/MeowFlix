@@ -2,7 +2,7 @@
 
 - 最后更新：2026-12-24 · Claude Code（合并 upstream/main、发版验收资料与发版前准备）
 - 当前分支：`main`（已合并 `upstream/main` `eb713f2`，本地合并提交 `41a0e47`；PR #48 媒体来源 M1、#49 私密媒体库、#50 成人刮削、#51 MCP 串流链接、#52 观影记录、#53 影院模式均已合并）。
-- 这一棒想达成：完成 v1.9.0.20261224 发版前准备（CHANGELOG/Release Notes/README/STATE/Issue 模板），按验收清单完成人工复测后推 tag 发版。
+- 这一棒想达成：完成 v1.9.1.20261224 发版前准备（CHANGELOG/Release Notes/README/STATE/Issue 模板），按验收清单完成人工复测后推 tag 发版。
 
 
 
@@ -13,15 +13,15 @@
 - 验证：`go test -count=1 ./...` 全部通过；`cd app && flutter test --no-pub` 344 项通过；验收 API 脚本 `dist/release-acceptance/scripts/verify_api.py` 52/52 通过（私密锁/AI 可见性/串流 Range 与吊销/TTL 过期/影院规则/远程 WebDAV/观影记录 CRUD）；1 分钟 TTL 到期实测 403。
 - 验收资料包（`dist/release-acceptance/`，gitignored）：合成测试媒体、mock WebDAV、隔离验收实例（18199）、mock Metatube（18188，`dist/adult-test`）、模拟首次安装实例（`dist/first-run-test`，18096）、`acceptance-record.md` 及发版文档草稿。
 - 发版前准备（2026-12-24 已落盘，待提交）：
-  - `CHANGELOG.md`：切分 `v1.8.0.20261219` 历史与 `v1.9.0.20261224`；补充 PR #48–#53 条目、播放器补充与已知限制。
-  - `docs/release-notes/2026-12-24-v1.9.0.20261224.md`：用户版 Release Notes（含升级提示、已知限制、签名/SmartScreen/SHA256 说明）。
+  - `CHANGELOG.md`：切分 `v1.8.0.20261219` 历史与 `v1.9.1.20261224`；补充 PR #48–#53 条目、播放器补充与已知限制。
+  - `docs/release-notes/2026-12-24-v1.9.1.20261224.md`：用户版 Release Notes（含升级提示、已知限制、签名/SmartScreen/SHA256 说明）。
   - `README.zh-CN.md` / `README.md`：定位改为 cast-first + 媒体库/内置播放器 + AI 接入，快速开始按 cast-first 重排，补隐私默认值表与 AI 接入小节。
   - `.github/ISSUE_TEMPLATE/`：bug_report / feature_request / config 中英双语模板。
   - 本文件（STATE.md）更新到合并后状态。
 - 人工复测清单（自动置信度 < 90%，详见 `dist/release-acceptance/acceptance-record.md`）：Windows 全新安装与 SmartScreen、cast-first 3 分钟计时、外部播放器、内置播放器真实桌面、Windows Hello/锁屏自动上锁、真实 TMDB/真实 Metatube、影院模式 OSD/快捷键、观影记录真实窗口与 TMDB 补齐、真实设备串流与 LAN 跨设备、成人 NFO 第三方兼容、密码解锁 UI 与退避、P2 项（IPv6/大库/播放列表连播）。
 - 新增：Flutter 详情页「设为私密 / 取消私密」入口（`app/lib/features/detail/detail_page.dart`），与「设为成人」并列，含中英文文案与 widget 测试；已不再列为已知限制。
 - 待拍板：stream token payload 路径可解码是否接受或排期改不透明 ID。
-- 发版动作：`git tag v1.9.0.20261224 && git push origin v1.9.0.20261224` 触发 `.github/workflows/release.yml`（Go/Flutter 测试 → 各平台包 → `SHA256SUMS.txt` → GitHub Release）；需要发版前配置 `TRAKT_CLIENT_ID`、`UPDATE_PUBLIC_KEY`、`UPDATE_SIGNING_KEY`（可选）；发版后补截图并按周观察 issue。
+- 发版动作：`git tag v1.9.1.20261224 && git push origin v1.9.1.20261224` 触发 `.github/workflows/release.yml`（Go/Flutter 测试 → 各平台包 → `SHA256SUMS.txt` → GitHub Release）；需要发版前配置 `TRAKT_CLIENT_ID`、`UPDATE_PUBLIC_KEY`、`UPDATE_SIGNING_KEY`（可选）；发版后补截图并按周观察 issue。
 
 ## 2026-12-23 影院模式（分支 `feat/cinema-mode`，基于 `feat/external-watchlog`）
 
@@ -226,10 +226,10 @@
 
 ## 下一步
 
-0. **v1.9.0.20261224 发版前验收与发布**：
+0. **v1.9.1.20261224 发版前验收与发布**：
    - 按 `meowflix-release-checklist.md` 与 `dist/release-acceptance/acceptance-record.md` 完成 P0/P1 人工复测（自动置信度 < 90% 项已汇总在 STATE 2026-12-24 小节）；P2 项确认写入 Release Notes。
    - 复核本轮发版前改动（CHANGELOG / Release Notes / README / STATE / Issue 模板）并提交到 main。
-   - 推 `v1.9.0.20261224` tag → CI 构建与 `SHA256SUMS.txt` → 核对产物 → 发布 GitHub Release（附件、截图、已知限制、SmartScreen/校验说明）→ 一周观察 issue。
+   - 推 `v1.9.1.20261224` tag → CI 构建与 `SHA256SUMS.txt` → 核对产物 → 发布 GitHub Release（附件、截图、已知限制、SmartScreen/校验说明）→ 一周观察 issue。
    - 发版前拍板：stream token 路径可见是否接受（或写入已知限制/排期改不透明 ID）。
 1. **vNext 设计评审**：`docs/superpowers/specs/2026-12-19-builtin-player-subtitles-design.md` 与 `docs/superpowers/specs/2026-12-19-media-sources-library-depth-design.md` 待评审后分阶段实现。
 2. 发版后再评估：在线字幕、跳过片头增强、远程影院片段时长探测、stream token 不透明 ID。

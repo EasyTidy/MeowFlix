@@ -517,6 +517,7 @@ func (h *handler) routes() http.Handler {
 	static, _ := fs.Sub(webFS, "web")
 	mux.Handle("GET /", noCachePage(http.FileServerFS(static)))
 	mux.HandleFunc("GET /api/status", h.status)
+	mux.HandleFunc("GET /api/players/detect", h.playersDetect)
 	h.embyRoutes(mux)
 	mux.HandleFunc("GET /api/config", h.getConfig)
 	mux.HandleFunc("PUT /api/config", h.putConfig)

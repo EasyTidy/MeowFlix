@@ -27,16 +27,21 @@ description: |
   (mpv / VLC / MPC-HC / PotPlayer) and reports progress back to the server.
   No userscript and no server changes needed.
 
-# The Flutter shell needs GTK 3 at run time; without it the daemon silently
-# falls back to the embedded page. Package names differ between dpkg and rpm.
+# The Flutter shell needs GTK 3 and libmpv at run time; without them the
+# daemon silently falls back to the embedded page or the built-in player cannot
+# open. Package names differ between dpkg and rpm.
 depends:
   - libgtk-3-0
   - liblzma5
+  - libmpv2
+  - libepoxy0
 overrides:
   rpm:
     depends:
       - gtk3
       - xz-libs
+      - mpv-libs
+      - libepoxy
 
 contents:
   - src: dist/nfpm/meowflix

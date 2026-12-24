@@ -2,7 +2,7 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范。
 
-## [1.9.0.20261224] - 2026-12-24
+## [1.9.1.20261224] - 2026-12-24
 
 ### 媒体来源与本地库深度（M1）
 
@@ -67,13 +67,24 @@
 - 默认字幕无背景白字黑边；修复 ASS/SRT 黑底框、`sub-border-style` 非法值、字幕偏好启动未加载、关闭/切换不生效、重复挂载同一字幕、隐藏无意义播放器路径行。
 - 更新 Windows 新版 libmpv（TrueHD 解码）；修复播放器窗口拖拽、点击按钮误暂停、音轨解码、章节点击与退出/全屏图标。
 
+### 播放器路径自动检测
+
+#### Added
+- 设置 → 播放新增「自动检测播放器路径」按钮（`GET /api/players/detect`）：扫描 `PATH`、Windows 常见安装目录（mpv / VLC / MPC-HC / PotPlayer）与 macOS `/Applications`，自动填入空白的播放器路径，不覆盖已有配置。
+
+### 构建与打包修复
+
+#### Fixed
+- Linux Flutter 构建依赖补充 `libmpv-dev` / `libepoxy-dev`；Linux deb/rpm 声明运行时依赖 `libmpv2` / `libepoxy0`（rpm：`mpv-libs` / `libepoxy`），修复 Linux 构建 `PkgConfig::mpv` 找不到。
+- 升级 `golang.org/x/net`、`golang.org/x/crypto`（及 `x/sys`、`x/text`），修复 macOS FFI `c-shared` 构建 `link: golang.org/x/net/internal/socket: invalid reference to syscall.recvmsg`。
+
 ### 界面修复
 
 #### Fixed
 - 首页顶部轮播（billboard）不再抽取私密或成人条目的内容（即使私密库已解锁或本地界面显示成人条目）。
 - 修复从首页进入详情页再返回后，首页顶部导航栏变为实心的问题：首页与详情页共享的阶段遮罩状态改为按页面实例登记/释放，退场页面的清理不再覆盖新进入页面的透明导航状态。
 
-### 已知限制（v1.9.0）
+### 已知限制（v1.9.1）
 
 - 成人刮削仅 daemon 入口支持，CLI/FFI 不构造成人刮削器；成人条目暂不同步 Trakt。
 - 串流链接 token payload 可被 base64url 解码看到路径字段。
