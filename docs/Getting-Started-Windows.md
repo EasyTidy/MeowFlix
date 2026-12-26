@@ -95,7 +95,7 @@ Scroll down to the `players:` section:
 
 ```yaml
 players:
-  default: mpv                            # Default player
+  default: builtin                        # Default player (built-in)
   exe:
     mpv: C:\Green\mpv\mpv.exe             # ← Change to the actual path of mpv.exe on your PC
     potplayer: C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe

@@ -261,7 +261,7 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
   @override
   List<Widget> buildFields(BuildContext context, SettingsDraft draft) {
     final i18n = ref.watch(i18nProvider);
-    final current = draft.get('players', 'default', 'mpv');
+    final current = draft.get('players', 'default', 'builtin');
     final playerValues = _players.map((p) => p.$1).toList();
     if (!playerValues.contains(current)) playerValues.add(current);
     String playerLabel(String value) => _playerLabel(i18n, value);

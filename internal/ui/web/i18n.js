@@ -257,6 +257,8 @@ Object.assign(window.meowLang.EN, {
   "默认播放器": "Default player",
   "mpv 支持全部遥控；vlc / mpc-hc 支持大部分；potplayer / generic 仅启动+停止":
     "mpv supports every remote control; vlc / mpc-hc most of them; potplayer / generic only start + stop",
+  "builtin 为内置播放器（桌面壳使用，默认）；mpv 支持全部遥控；vlc / mpc-hc 支持大部分；potplayer / generic 仅启动+停止":
+    "builtin is the embedded player (used by the desktop shell, default); mpv supports every remote control; vlc / mpc-hc most of them; potplayer / generic only start + stop",
   "全屏启动": "Start fullscreen", "可执行文件路径": "Player executables",
   "完整路径，例如 C:\\Green\\mpv\\mpv.exe": "Full path, e.g. C:\\Green\\mpv\\mpv.exe",
   "按路径选择播放器": "Player by path",

@@ -55,13 +55,14 @@ openlist:
 
 players:
   # 遥控能力对照：
+  #   builtin  —— 内置播放器（默认）：Flutter 桌面壳内嵌 libmpv，无需配置路径
   #   mpv      —— 全支持（暂停/快进/Seek/音量/静音/字幕·音轨切换/消息/连播），首选
   #   vlc      —— 大部分（HTTP 接口：暂停/Seek/音量/音轨·字幕/停止；DisplayMessage 无接口，静默忽略）
   #   mpc-hc   —— 大部分（Web 接口：暂停/Seek/音量/静音/停止/上下集；需在 MPC 选项里开启 Web 界面，
   #               否则自动降级为“仅启动+停止”）
   #   potplayer—— 仅启动播放 + 停止（无运行时遥控/进度回传）
   #   generic  —— 任意可执行文件，仅启动 + 停止（配置了 exe.generic 才启用）
-  default: mpv
+  default: builtin
   fullscreen: false                       # 播放器默认全屏：mpv(--fs) / VLC(-f) / MPC-HC·PotPlayer(/fullscreen)
   by_path:                                # 按媒体路径关键字选择播放器
     - player: vlc

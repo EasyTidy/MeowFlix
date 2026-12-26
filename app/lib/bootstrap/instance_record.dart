@@ -12,6 +12,9 @@ class InstanceRecord {
     required this.key,
     required this.config,
     this.uiError,
+    this.version = '',
+    this.shell = '',
+    this.exe = '',
   });
 
   /// File name, in the config file's directory.
@@ -22,6 +25,14 @@ class InstanceRecord {
   final String key;
   final String config;
   final String? uiError;
+
+  /// Daemon build version and shell choice, used to locate the current
+  /// versioned shell directory for player windows.
+  final String version;
+  final String shell;
+
+  /// Daemon executable path, used to locate the `ui-<version>/` directory.
+  final String exe;
 
   bool get hasEndpoint => url.isNotEmpty && key.isNotEmpty;
 
@@ -40,6 +51,9 @@ class InstanceRecord {
         key: json['key'] as String? ?? '',
         config: json['config'] as String? ?? configPath,
         uiError: json['ui_error'] as String?,
+        version: json['version'] as String? ?? '',
+        shell: json['shell'] as String? ?? '',
+        exe: json['exe'] as String? ?? '',
       );
     } on Object {
       return null;

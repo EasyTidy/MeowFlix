@@ -73,7 +73,15 @@ func PruneShellDirs(exePath, keepVersion string) int {
 		target := filepath.Join(dir, e.Name())
 		// Only touch directories that really are shell builds. A user may
 		// unzip the daemon next to an unrelated ui-assets/ or ui-old/.
-		if _, ok := uidir.ExecutableInDir(target); !ok {
+		uiExe, ok := uidir.ExecutableInDir(target)
+		if !ok {
+			continue
+		}
+		// Remove the shell binary first. On Windows a running shell keeps its
+		// executable locked, so failing here leaves the directory intact
+		// instead of deleting app.so/assets first and then failing on the exe
+		// (which broke new player windows spawned from that old shell).
+		if err := os.Remove(uiExe); err != nil {
 			continue
 		}
 		if err := os.RemoveAll(target); err == nil {
