@@ -348,6 +348,7 @@ void main() {
         'allow_reset': false,
         'series_backfill': 'sync',
         'realtime_status': false,
+        'emby_watch_sync': true,
       });
       expect(settings.enabled, isFalse);
       expect(settings.intervalMinutes, 0);
@@ -357,6 +358,7 @@ void main() {
       expect(settings.allowReset, isFalse);
       expect(settings.seriesBackfill, 'sync');
       expect(settings.realtimeStatus, isFalse);
+      expect(settings.embyWatchSync, isTrue);
       expect(settings.toJson(), {
         'enabled': false,
         'interval_minutes': 0,
@@ -366,6 +368,7 @@ void main() {
         'allow_reset': false,
         'series_backfill': 'sync',
         'realtime_status': false,
+        'emby_watch_sync': true,
       });
       expect(const TraktSyncSettings().toJson(), {
         'enabled': true,
@@ -376,6 +379,7 @@ void main() {
         'allow_reset': true,
         'series_backfill': 'ask',
         'realtime_status': true,
+        'emby_watch_sync': false,
       });
     });
 
@@ -463,6 +467,14 @@ void main() {
       ),
     );
     expect(realtime.value, isTrue);
+    expect(find.text('同步 Emby 媒体库观看记录'), findsOneWidget);
+    final embyWatch = tester.widget<LumenSwitch>(
+      find.descendant(
+        of: find.byKey(const Key('traktSyncEmbyWatchSync')),
+        matching: find.byType(LumenSwitch),
+      ),
+    );
+    expect(embyWatch.value, isFalse);
     expect(find.text('剧集历史集补齐'), findsOneWidget);
     expect(find.text('询问'), findsOneWidget);
     // Data came from the sync endpoints.
@@ -497,6 +509,31 @@ void main() {
     expect(body['allow_reset'], isTrue);
     expect(body['series_backfill'], 'ask');
     expect(body['realtime_status'], isTrue);
+  });
+
+  testWidgets('TestEmbyWatchSyncToggleSaves: enabling puts emby_watch_sync=true', (
+    tester,
+  ) async {
+    final status = _connectedStatus();
+    final client = _FakeSyncClient(status: status);
+    await _pump(tester, status, client);
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const Key('traktSyncEmbyWatchSync')),
+        matching: find.byType(LumenSwitch),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('traktSyncSave')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final put = client.puts.single;
+    expect(put.$1, 'api/trakt/sync');
+    final body = Map<String, dynamic>.from(put.$2 as Map);
+    expect(body['emby_watch_sync'], isTrue);
   });
 
   testWidgets(

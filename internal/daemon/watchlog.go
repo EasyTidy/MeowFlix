@@ -118,19 +118,14 @@ func strPtr(s string) *string { return &s }
 // never sent to ordinary TMDB by title).
 func (d *Daemon) defaultWatchMetaLookup(ctx context.Context, title string, year int, kind string, tmdbID int64, adult bool) (*watchMeta, error) {
 	cfg := d.scrapeConfig()
-	if strings.TrimSpace(cfg.TMDB.APIKey) == "" {
+	opts, ok := tmdbOptions(cfg)
+	if !ok {
 		return nil, nil
 	}
 	if adult && tmdbID == 0 {
 		return nil, nil
 	}
-	tmdb, err := scrape.NewTMDB(scrape.TMDBOptions{
-		APIKey:    cfg.TMDB.APIKey,
-		APIBase:   cfg.TMDB.APIBase,
-		ImageBase: cfg.TMDB.ImageBase,
-		Language:  cfg.TMDB.Language,
-		Proxy:     scrape.ProxyConfig{Mode: cfg.Proxy.Mode, URL: cfg.Proxy.URL},
-	})
+	tmdb, err := scrape.NewTMDB(opts)
 	if err != nil {
 		return nil, err
 	}

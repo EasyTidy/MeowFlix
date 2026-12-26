@@ -69,6 +69,7 @@ type ScrapeStatus struct {
 type ScrapeSettings struct {
 	TMDBKey        string `json:"tmdb_key,omitempty"` // only sent when replacing
 	KeySet         bool   `json:"key_set"`
+	BuiltinProxy   bool   `json:"builtin_proxy,omitempty"`
 	TMDBAPI        string `json:"tmdb_api"`
 	TMDBImage      string `json:"tmdb_image"`
 	TMDBLanguage   string `json:"tmdb_language"`

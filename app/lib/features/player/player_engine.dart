@@ -93,6 +93,8 @@ abstract class PlayerEngine {
   Future<void> disableSubtitle();
   Future<void> setSubtitleDelay(double seconds);
   Future<void> applySubtitleStyle(SubtitleStyle style);
+  /// Enables or disables HDR passthrough where the device/display supports it.
+  Future<void> setHdrPassthrough(bool enabled);
   Future<void> dispose();
 }
 
@@ -106,11 +108,21 @@ class MediaKitPlayerEngine implements PlayerEngine {
     _player = Player(
       configuration: const PlayerConfiguration(libass: true),
     );
-    _videoController = VideoController(_player);
+    // Use the copy-safe hardware decoder like a desktop mpv setup: Dolby
+    // Vision/HDR 10-bit frames need to reach libmpv's renderer intact instead
+    // of staying in a decoder-only surface.
+    _videoController = VideoController(
+      _player,
+      configuration: const VideoControllerConfiguration(
+        vo: 'libmpv',
+        hwdec: 'auto-copy-safe',
+      ),
+    );
   }
 
   late final Player _player;
   late final VideoController _videoController;
+  bool _hdrPassthrough = false;
 
   @override
   Stream<Duration> get positionStream => _player.stream.position;
@@ -171,6 +183,7 @@ class MediaKitPlayerEngine implements PlayerEngine {
 
   @override
   Future<void> open(String path, {double start = 0}) async {
+    await _applyVideoOutputDefaults();
     await _applyDefaultSubtitleStyle();
     final media = Media(
       path,
@@ -183,6 +196,41 @@ class MediaKitPlayerEngine implements PlayerEngine {
 
   /// Default look like the external mpv: white text, black outline, no
   /// background box, bottom-centered.
+  Future<void> _applyVideoOutputDefaults() async {
+    final native = _native;
+    if (native == null) return;
+    // Renderer defaults for Dolby Vision/HDR sources: let libmpv apply the
+    // Dolby Vision RPU metadata. By default we output SDR (tone-mapped) to the
+    // embedded Flutter texture; the HDR passthrough button switches the
+    // colorspace hint when the device/display supports HDR. Best-effort so
+    // older libmpv builds still play.
+    for (final entry in {
+      'apply-dolbyvision': 'yes',
+      'target-colorspace-hint': _hdrPassthrough ? 'yes' : 'no',
+    }.entries) {
+      try {
+        await native.setProperty(entry.key, entry.value);
+      } on Object {
+        // Older libmpv builds may not expose this option.
+      }
+    }
+  }
+
+  @override
+  Future<void> setHdrPassthrough(bool enabled) async {
+    _hdrPassthrough = enabled;
+    final native = _native;
+    if (native == null) return;
+    try {
+      await native.setProperty(
+        'target-colorspace-hint',
+        enabled ? 'yes' : 'no',
+      );
+    } on Object {
+      // Older libmpv builds may not expose this option.
+    }
+  }
+
   Future<void> _applyDefaultSubtitleStyle() async {
     final native = _native;
     if (native == null) return;

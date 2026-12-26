@@ -1,0 +1,29 @@
+name = "meowflix-tmdb-proxy"
+main = "tmdb-proxy-worker.js"
+compatibility_date = "2026-12-26"
+workers_dev = false
+
+routes = [
+  { pattern = "tmdb.meowflix.easytidy.net", custom_domain = true },
+]
+
+[vars]
+POW_DIFFICULTY = "16"
+TOKEN_TTL_SECONDS = "900"
+CHALLENGE_TTL_SECONDS = "120"
+
+# Secrets (set with `wrangler secret put ... -c wrangler.tmdb-proxy.toml`):
+#   TMDB_V4_TOKEN         TMDB API Read Access Token (v4 Bearer token)
+#   PROXY_SIGNING_SECRET  long random string (>= 16 chars)
+#
+# Optional Cloudflare Rate Limiting bindings (recommended; create matching
+# namespaces in Cloudflare if your plan supports the Rate Limiting binding):
+# [[ratelimits]]
+# name = "TMDB_AUTH_LIMIT"
+# namespace_id = "2001"
+# simple = { limit = 20, period = 60 }
+#
+# [[ratelimits]]
+# name = "TMDB_API_LIMIT"
+# namespace_id = "2002"
+# simple = { limit = 600, period = 60 }

@@ -63,6 +63,10 @@ type Settings struct {
 	// RealtimeStatus publishes a best-effort Trakt Check-in while local
 	// playback is active (watching-now only; no progress is written).
 	RealtimeStatus bool `json:"realtime_status"`
+	// EmbyWatchSync pushes Emby library watch progress/history recorded by
+	// MeowFlix one-way to Trakt. Default off because an Emby-side Trakt plugin
+	// would double-report.
+	EmbyWatchSync bool `json:"emby_watch_sync"`
 }
 
 // Baseline is the last synchronized state of one entity.

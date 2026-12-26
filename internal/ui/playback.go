@@ -68,10 +68,31 @@ type PlaybackSession struct {
 	ExternalSubtitles []ExternalSubtitle `json:"external_subtitles,omitempty"`
 	QueueLen          int                `json:"queue_len,omitempty"`
 	QueueIndex        int                `json:"queue_index,omitempty"`
+	Season            int                `json:"season,omitempty"`
+	Episode           int                `json:"episode,omitempty"`
+	// AutoNext and Next describe the built-in player's end-of-episode behavior
+	// and the next playable queue item (for the "up next" prompt/notice).
+	AutoNext bool              `json:"auto_next,omitempty"`
+	Next     *PlaybackNextItem `json:"next,omitempty"`
+	// HdrPassthrough remembers the external-mpv HDR preference across sessions.
+	HdrPassthrough bool `json:"hdr_passthrough,omitempty"`
+	// MpvConfigured reports whether an external mpv path is configured, so the
+	// player only offers the HDR handoff button when it can actually work.
+	MpvConfigured bool `json:"mpv_configured,omitempty"`
 	// Phase is "preroll" while cinema-mode clips are playing before the main
 	// feature; empty (or "feature") once the feature starts.
 	Phase   string           `json:"phase,omitempty"`
 	PreRoll *PlaybackPreRoll `json:"pre_roll,omitempty"`
+}
+
+// PlaybackNextItem is the next playable queue item, if any.
+type PlaybackNextItem struct {
+	ItemID  int64  `json:"item_id"`
+	Title   string `json:"title,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+	Season  int    `json:"season,omitempty"`
+	Episode int    `json:"episode,omitempty"`
+	Poster  string `json:"poster,omitempty"`
 }
 
 // PlaybackClip describes the main feature an upcoming pre-roll is leading into.
@@ -121,6 +142,7 @@ func (h *handler) playbackRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/playback/sessions/{id}/previous", h.playbackSessionAdvance(-1))
 	mux.HandleFunc("POST /api/playback/sessions/{id}/skip", h.playbackSessionSkip)
 	mux.HandleFunc("POST /api/playback/sessions/{id}/skip-preroll", h.playbackSessionSkipPreRoll)
+	mux.HandleFunc("POST /api/playback/sessions/{id}/external-hdr", h.playbackSessionExternalHdr)
 }
 
 func writePlaybackErr(w http.ResponseWriter, r *http.Request, err error) {
@@ -243,6 +265,23 @@ func (h *handler) playbackSessionSkipPreRoll(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusOK, sess)
+}
+
+func (h *handler) playbackSessionExternalHdr(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Position float64 `json:"position"`
+		Duration float64 `json:"duration"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
+		return
+	}
+	if err := h.b.HandoffPlaybackSession(id, req.Position, req.Duration); err != nil {
+		writePlaybackErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"handoff": true})
 }
 
 func (h *handler) playbackSessionSkip(w http.ResponseWriter, r *http.Request) {

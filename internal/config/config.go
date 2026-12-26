@@ -712,6 +712,9 @@ type PlaybackConfig struct {
 	OneInstance       bool                 `yaml:"one_instance" json:"one_instance"`
 	Skip              SkipConfig           `yaml:"skip" json:"skip"`
 	Cinema            PlaybackCinemaConfig `yaml:"cinema" json:"cinema"`
+	// AutoNext enables automatic next-episode playback in the built-in player.
+	// Default off: the player asks at the end of an episode instead.
+	AutoNext bool `yaml:"auto_next" json:"auto_next"`
 }
 
 // PlaybackCinemaConfig controls the cinema pre-roll: shuffle a few local

@@ -130,6 +130,37 @@ class ExternalSubtitle {
       );
 }
 
+/// The next playable queue item, used for the built-in up-next prompt.
+class PlaybackNextItem {
+  const PlaybackNextItem({
+    required this.itemId,
+    this.title = '',
+    this.kind = '',
+    this.season = 0,
+    this.episode = 0,
+    this.poster = '',
+  });
+
+  final int itemId;
+  final String title;
+  final String kind;
+  final int season;
+  final int episode;
+  final String poster;
+
+  bool get isEpisode => kind == 'episode' || episode > 0;
+
+  factory PlaybackNextItem.fromJson(Map<String, dynamic> json) =>
+      PlaybackNextItem(
+        itemId: (json['item_id'] as num?)?.toInt() ?? 0,
+        title: json['title'] as String? ?? '',
+        kind: json['kind'] as String? ?? '',
+        season: (json['season'] as num?)?.toInt() ?? 0,
+        episode: (json['episode'] as num?)?.toInt() ?? 0,
+        poster: json['poster'] as String? ?? '',
+      );
+}
+
 /// A built-in playback session owned by the daemon and rendered by the
 /// Flutter shell (`POST /api/playback/sessions`).
 class PlaybackSession {
@@ -151,6 +182,12 @@ class PlaybackSession {
     this.externalSubtitles = const [],
     this.phase = '',
     this.preRoll,
+    this.autoNext = false,
+    this.next,
+    this.season = 0,
+    this.episode = 0,
+    this.hdrPassthrough = false,
+    this.mpvConfigured = false,
   });
 
   final String id;
@@ -184,6 +221,24 @@ class PlaybackSession {
   /// "preroll" while cinema-mode clips play before the main feature.
   final String phase;
   final PlaybackPreRoll? preRoll;
+
+  /// Whether the built-in player should switch to the next episode without
+  /// asking. Defaults off; the daemon supplies the configured value.
+  final bool autoNext;
+
+  /// The next playable queue item, when the queue has one.
+  final PlaybackNextItem? next;
+
+  /// Season/episode number of the current item (relevant for series).
+  final int season;
+  final int episode;
+
+  /// Persisted HDR passthrough preference for the built-in player.
+  final bool hdrPassthrough;
+
+  /// True when players.exe.mpv is configured; the HDR handoff button is only
+  /// shown when an external mpv can actually be launched.
+  final bool mpvConfigured;
 
   bool get isPreRoll => phase == 'preroll' && preRoll != null;
 
@@ -222,6 +277,16 @@ class PlaybackSession {
               Map<String, dynamic>.from(json['pre_roll'] as Map),
             )
           : null,
+      autoNext: json['auto_next'] as bool? ?? false,
+      next: json['next'] is Map
+          ? PlaybackNextItem.fromJson(
+              Map<String, dynamic>.from(json['next'] as Map),
+            )
+          : null,
+      season: (json['season'] as num?)?.toInt() ?? 0,
+      episode: (json['episode'] as num?)?.toInt() ?? 0,
+      hdrPassthrough: json['hdr_passthrough'] as bool? ?? false,
+      mpvConfigured: json['mpv_configured'] as bool? ?? false,
     );
   }
 }

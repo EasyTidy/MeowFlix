@@ -80,6 +80,7 @@ func (d *Daemon) TraktSaveSyncSettings(s traktsync.Settings) error {
 		d.stopPresence()
 	}
 	d.configureTraktSync()
+	d.wakeEmbyWatch()
 	d.publishTrakt()
 	return nil
 }
@@ -653,6 +654,7 @@ func (d *Daemon) reconnectTraktSync() {
 	d.cancelTraktSyncScheduler()
 	d.invalidateTraktSyncEngine()
 	d.configureTraktSyncLocked()
+	d.wakeEmbyWatch()
 }
 
 // resetTraktSyncState stops the scheduler and clears every piece of Trakt sync
@@ -666,6 +668,12 @@ func (d *Daemon) resetTraktSyncState(st *scrape.Store) error {
 	// requests inherit traktOpCtx and stop promptly instead of blocking the
 	// reset until a slow network timeout.
 	d.cancelTraktOperations()
+	d.cancelEmbyWatchOp()
+	if st != nil {
+		if err := st.ClearEmbyWatchPushes(); err != nil && d.log != nil {
+			d.log.Warn("clear emby watch push queue failed", slog.String("err", err.Error()))
+		}
+	}
 	ctx, cancel := context.WithTimeout(d.syncBaseContext(), traktResetWaitTimeout)
 	defer cancel()
 	if err := d.cancelTraktSyncSchedulerCtx(ctx); err != nil {

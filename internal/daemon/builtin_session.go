@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"strings"
@@ -172,6 +174,53 @@ func (d *Daemon) prepareLocalItem(st *scrape.Store, itemID int64, first bool, op
 	}, nil
 }
 
+// builtinHdrPassthrough reads the persisted HDR passthrough player preference.
+func builtinHdrPassthrough(st *scrape.Store) bool {
+	if st == nil {
+		return false
+	}
+	kv, err := st.Settings()
+	return err == nil && kv["playback.hdr_passthrough"] == "true"
+}
+
+// builtinMpvConfigured reports whether an external mpv executable is set in
+// players.exe.mpv; the HDR handoff button is only offered in that case.
+func (d *Daemon) builtinMpvConfigured() bool {
+	cfg := d.config()
+	return cfg != nil && strings.TrimSpace(cfg.Players.Exe["mpv"]) != ""
+}
+
+// builtinAutoNext reports the configured built-in auto-next setting.
+func (d *Daemon) builtinAutoNext() bool {
+	cfg := d.config()
+	return cfg != nil && cfg.Playback.AutoNext
+}
+
+// builtinNextItemLocked finds the next visible queue item for the built-in
+// player's up-next prompt. Caller holds sess.mu.
+func (d *Daemon) builtinNextItemLocked(sess *builtinSession) *ui.PlaybackNextItem {
+	if sess.st == nil {
+		return nil
+	}
+	for i := sess.index + 1; i < len(sess.ids); i++ {
+		it, err := sess.st.GetItem(sess.ids[i])
+		if err != nil || it == nil || !itemVisible(it, sess.vis) {
+			continue
+		}
+		poster := it.Poster
+		if it.Kind == scrape.KindEpisode && it.SeriesKey != "" {
+			if ser, serr := sess.st.ItemByKey(scrape.KindSeries, it.SeriesKey); serr == nil && ser != nil && ser.Poster != "" {
+				poster = ser.Poster
+			}
+		}
+		return &ui.PlaybackNextItem{
+			ItemID: it.ID, Title: it.Title, Kind: string(it.Kind),
+			Season: it.Season, Episode: it.Episode, Poster: poster,
+		}
+	}
+	return nil
+}
+
 func (d *Daemon) builtinSessionDTO(sess *builtinSession) *ui.PlaybackSession {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
@@ -186,6 +235,12 @@ func (d *Daemon) builtinSessionDTO(sess *builtinSession) *ui.PlaybackSession {
 		Player:            "builtin",
 		QueueLen:          len(sess.ids),
 		QueueIndex:        sess.index,
+		Season:            sess.target.Season,
+		Episode:           sess.target.Episode,
+		AutoNext:          d.builtinAutoNext(),
+		Next:              d.builtinNextItemLocked(sess),
+		HdrPassthrough:    builtinHdrPassthrough(sess.st),
+		MpvConfigured:     d.builtinMpvConfigured(),
 		AudioTrack:        sess.audio,
 		Chapters:          append([]ui.PlaybackChapter(nil), sess.chapters...),
 		SeriesKey:         sess.seriesKey,
@@ -296,7 +351,7 @@ func (d *Daemon) CreatePlaybackSession(req ui.PlaybackSessionRequest) (*ui.Playb
 		PlaylistID: req.PlaylistID, Path: req.Path, Audio: req.Audio,
 	}
 	vis := d.localVisibility()
-	ids, start, err := localPlayQueueWithVisibility(st, req.ItemID, opts, vis)
+	ids, start, err := localBuiltinPlayQueue(st, req.ItemID, opts, vis)
 	if err != nil {
 		return nil, err
 	}
@@ -508,6 +563,42 @@ func (d *Daemon) stopBuiltinCurrent() {
 	if sess != nil {
 		d.finishBuiltinSession(sess, 0, 0)
 	}
+}
+
+// HandoffPlaybackSession settles the built-in session at the given position
+// and continues the same item in external mpv with HDR passthrough flags.
+// Only available when players.exe.mpv is configured.
+func (d *Daemon) HandoffPlaybackSession(id string, position, duration float64) error {
+	if !d.builtinMpvConfigured() {
+		return errors.New("mpv is not configured in players.exe.mpv")
+	}
+	d.builtinMu.Lock()
+	sess := d.builtinSess
+	d.builtinMu.Unlock()
+	if sess == nil || sess.id != id {
+		return ui.ErrPlaybackSessionNotFound
+	}
+	if sess.finished {
+		return ui.ErrPlaybackSessionStale
+	}
+	sess.mu.Lock()
+	targetID := sess.target.ID
+	opts := sess.opts
+	sess.mu.Unlock()
+	if position < 0 {
+		position = 0
+	}
+	opts.FromStart = false
+	d.finishBuiltinSession(sess, position, duration)
+	if err := d.localPlayWithHdr(targetID, opts, true); err != nil {
+		return err
+	}
+	if st := d.local.Load(); st != nil {
+		if err := st.SetSettings(map[string]string{"playback.hdr_passthrough": "true"}); err != nil && d.log != nil {
+			d.log.Warn("save hdr passthrough preference failed", slog.String("err", err.Error()))
+		}
+	}
+	return nil
 }
 
 // finishBuiltinSession saves the final position and clears the active

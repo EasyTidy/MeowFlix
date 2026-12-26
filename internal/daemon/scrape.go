@@ -18,6 +18,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 	"github.com/EasyTidy/MeowFlix/pkg/source"
+	"github.com/EasyTidy/MeowFlix/pkg/tmdbproxy"
 )
 
 // Wire the scanner's clip duration hook to the shared ffprobe helper.
@@ -41,18 +42,29 @@ func (d *Daemon) scrapeConfig() config.ScrapeConfig {
 	return config.ScrapeConfig{}
 }
 
-func (d *Daemon) newMatcher() (scrape.Matcher, error) {
-	c := d.scrapeConfig()
-	if c.TMDB.APIKey == "" {
-		return nil, nil
-	}
-	return scrape.NewTMDB(scrape.TMDBOptions{
+func tmdbAvailable(c config.ScrapeConfig) bool {
+	return tmdbproxy.Available(c.TMDB.APIKey, c.TMDB.APIBase)
+}
+
+func tmdbOptions(c config.ScrapeConfig) (scrape.TMDBOptions, bool) {
+	base, useProxy := tmdbproxy.Resolve(c.TMDB.APIKey, c.TMDB.APIBase)
+	ok := strings.TrimSpace(c.TMDB.APIKey) != "" || useProxy
+	return scrape.TMDBOptions{
 		APIKey:    c.TMDB.APIKey,
-		APIBase:   c.TMDB.APIBase,
+		APIBase:   base,
 		ImageBase: c.TMDB.ImageBase,
 		Language:  c.TMDB.Language,
 		Proxy:     scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
-	})
+		UseProxy:  useProxy,
+	}, ok
+}
+
+func (d *Daemon) newMatcher() (scrape.Matcher, error) {
+	opts, ok := tmdbOptions(d.scrapeConfig())
+	if !ok {
+		return nil, nil
+	}
+	return scrape.NewTMDB(opts)
 }
 
 // adultOptionsFromConfig converts the adult scraping configuration into
@@ -92,6 +104,9 @@ func adultOptionsFromConfig(c config.ScrapeConfig) *scrape.AdultOptions {
 		if opts.APIBase == "" {
 			opts.APIBase = c.TMDB.APIBase
 		}
+		base, useProxy := tmdbproxy.Resolve(opts.APIKey, opts.APIBase)
+		opts.APIBase = base
+		opts.UseProxy = useProxy
 		if opts.ImageBase == "" {
 			opts.ImageBase = c.TMDB.ImageBase
 		}
@@ -131,7 +146,7 @@ func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 		Total: d.scrapeTotal, Done: d.scrapeDone, Matched: d.scrapeMatched,
 		Failed: d.scrapeFailed, Current: d.scrapeCurrent, Error: d.scrapeErr,
 		Dirs: d.scrapeDirs, EmptyDirs: d.scrapeEmpty,
-		TMDB: c.TMDB.APIKey != "", DB: c.DB, AdultUnscraped: adultUnscraped,
+		TMDB: tmdbAvailable(c), DB: c.DB, AdultUnscraped: adultUnscraped,
 	}
 	d.scrapeMu.Unlock()
 	d.identifyMu.Lock()

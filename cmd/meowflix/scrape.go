@@ -23,6 +23,7 @@ import (
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/tmdbproxy"
 )
 
 type multiFlag []string
@@ -194,12 +195,13 @@ func runScrape(args []string) {
 
 	var matcher scrape.Matcher
 	if !*noMatch {
-		if tmdbKeyVal == "" {
+		apiBase, useProxy := tmdbproxy.Resolve(tmdbKeyVal, tmdbAPIVal)
+		if tmdbKeyVal == "" && !useProxy {
 			fmt.Fprintln(os.Stderr, "note: no TMDB API key configured; indexing without matching")
 		} else {
 			t, err := scrape.NewTMDB(scrape.TMDBOptions{
-				APIKey: tmdbKeyVal, APIBase: tmdbAPIVal, ImageBase: tmdbImageVal, Language: tmdbLangVal,
-				Proxy: proxyCfg,
+				APIKey: tmdbKeyVal, APIBase: apiBase, ImageBase: tmdbImageVal, Language: tmdbLangVal,
+				Proxy: proxyCfg, UseProxy: useProxy,
 			})
 			if err != nil {
 				fail(err)

@@ -32,6 +32,8 @@ const SECTIONS = [
     { path: "playback.force_disk_prefixes", label: t("强制本地磁盘前缀"), type: "lines", hint: t("每行一个") },
     { path: "playback.direct_url_hosts", label: t("直连 URL 域名"), type: "lines", hint: t("strm/http 源命中这些关键字时，播放器直连该 URL。每行一个") },
     { path: "playback.one_instance", label: t("播放器单实例"), type: "bool" },
+    { path: "playback.auto_next", label: t("自动播放下一集"), type: "bool",
+      hint: t("仅内置播放器生效；默认关闭，播完剧集时提示是否继续") },
   ]},
   { title: t("跳过片头片尾"), tab: "playback", fields: [
     { path: "playback.skip.auto_intro", label: t("自动跳过片头"), type: "bool", hint: t("关闭后仍可在播放条手动跳过") },

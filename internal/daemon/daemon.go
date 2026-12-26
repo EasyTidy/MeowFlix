@@ -224,6 +224,12 @@ type Daemon struct {
 	traktSyncAfterRun func(traktsync.Summary, error)
 	traktSyncDebounce time.Duration // 0 = defaultTraktSyncDebounce
 
+	// Emby library local watch recorder and one-way Trakt push worker.
+	embyWatchMu     sync.Mutex
+	embyWatchWake   chan struct{}
+	embyWatchOp     *embyWatchOp
+	embyWatchClient func(*scrape.Store) embyWatchTrakt // test seam
+
 	// Owned by the Run goroutine.
 	cfg        *config.Config                // last valid config (env applied)
 	cfgAtomic  atomic.Pointer[config.Config] // same value, readable from HTTP handlers
@@ -295,6 +301,7 @@ func New(opts Options) *Daemon {
 		agentTraktCache: newAgentTraktCache(),
 		reloadCh:        make(chan chan struct{}),
 		quitCh:          make(chan struct{}),
+		embyWatchWake:   make(chan struct{}, 1),
 	}
 	d.log = slog.New(slog.NewTextHandler(d.sink, &slog.HandlerOptions{Level: d.level}))
 	d.streamGen.Store(newAgentStreamGen())
@@ -367,6 +374,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.log.Warn("cannot write the default config", slog.String("err", err.Error()))
 	}
 	d.reload(true)
+	go d.runEmbyWatchWorker(ctx)
 	if !d.opts.Headless {
 		d.cleanupShellDirs()
 		d.maybeHealShell()
@@ -800,6 +808,7 @@ func (d *Daemon) startApp() {
 	}
 	a := app.New(&cfg, d.log, filepath.Dir(d.opts.ConfigPath))
 	a.SetSkipResolver(daemonSkipResolver{d})
+	a.SetPlaybackObserver(d.newEmbyWatchObserver(cfg.Server.Address))
 	ctx, cancel := context.WithCancel(d.ctx)
 	r := &appRun{app: a, cancel: cancel, done: make(chan error, 1), started: time.Now()}
 	go func() {
@@ -1113,8 +1122,9 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 		}
 	})
 	d.log.Info("local library ready", slog.String("db", db))
+	d.wakeEmbyWatch()
 	d.normalizeStoredGenres(st, c.TMDB.Language)
-	if c.TMDB.APIKey != "" {
+	if tmdbAvailable(c) {
 		d.logoOnce.Do(func() { d.safeGo("artwork backfill", func() { d.backfillLogos(st) }) })
 	}
 }
@@ -1220,6 +1230,7 @@ type localPlaySession struct {
 	// in this queue keep using it even if the private library locks midway.
 	vis     scrape.Visibility
 	stopped bool
+	hdr     bool
 }
 
 // localPlayQueue resolves which ordered item ids LocalPlay should run. A
@@ -1228,6 +1239,82 @@ type localPlaySession struct {
 // item (or plays just the item).
 func (d *Daemon) localPlayQueue(st *scrape.Store, itemID int64, opts ui.LocalPlayOptions) ([]int64, int, error) {
 	return localPlayQueueWithVisibility(st, itemID, opts, d.localVisibility())
+}
+
+// localBuiltinPlayQueue builds the built-in player queue. A plain play on an
+// episode or series queues the following episodes (like "play from here") so
+// the built-in next/previous controls and auto-next work; playlists and an
+// explicit from_here request still win.
+func localBuiltinPlayQueue(st *scrape.Store, itemID int64, opts ui.LocalPlayOptions, vis scrape.Visibility) ([]int64, int, error) {
+	if opts.FromHere || opts.PlaylistID > 0 {
+		return localPlayQueueWithVisibility(st, itemID, opts, vis)
+	}
+	it, err := st.GetItem(itemID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !itemVisible(it, vis) {
+		return nil, 0, i18n.Errorf(i18n.KeyLibraryNotFound)
+	}
+	if pid, perr := st.LatestPlaylistContaining(itemID); perr == nil && pid > 0 {
+		return localPlayQueueWithVisibility(st, itemID, opts, vis)
+	}
+	if it.Kind == scrape.KindSeries {
+		eps, _, lerr := st.ListItems(scrape.Query{
+			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key,
+			Sort: scrape.SortSeasonEp, Limit: 500, Visibility: vis,
+		})
+		if lerr != nil {
+			return nil, 0, lerr
+		}
+		if len(eps) == 0 {
+			return nil, 0, i18n.Errorf(i18n.KeyLibrarySeriesNoEpisodes)
+		}
+		start := seriesPlayStartIndex(st, it.LibraryID, it.Key, eps, vis, opts.FromStart)
+		ids := make([]int64, 0, len(eps)-start)
+		for _, ep := range eps[start:] {
+			ids = append(ids, ep.ID)
+		}
+		return ids, 0, nil
+	}
+	if it.Kind == scrape.KindEpisode {
+		ids, ferr := localFromHereQueue(st, itemID, vis)
+		return ids, 0, ferr
+	}
+	return []int64{itemID}, 0, nil
+}
+
+// seriesPlayStartIndex picks where a series playback starts: the first
+// episode when restarting, an in-progress episode when resuming, otherwise
+// the first unwatched episode. A fully watched series starts over at the first
+// episode.
+func seriesPlayStartIndex(st *scrape.Store, libraryID int64, seriesKey string, eps []scrape.Item, vis scrape.Visibility, fromStart bool) int {
+	if fromStart || len(eps) == 0 {
+		return 0
+	}
+	if ep, _, _, ok, err := st.ResumeEpisode(libraryID, seriesKey); err == nil && ok && itemVisible(&ep, vis) {
+		for i := range eps {
+			if eps[i].ID == ep.ID {
+				return i
+			}
+		}
+	}
+	ids := make([]int64, 0, len(eps))
+	for i := range eps {
+		ids = append(ids, eps[i].ID)
+	}
+	progress, err := st.ProgressBatch(ids)
+	if err == nil {
+		for i := range eps {
+			if !itemVisible(&eps[i], vis) {
+				continue
+			}
+			if w, ok := progress[eps[i].ID]; !ok || !w.Played() {
+				return i
+			}
+		}
+	}
+	return 0
 }
 
 func localPlayQueueWithVisibility(st *scrape.Store, itemID int64, opts ui.LocalPlayOptions, vis scrape.Visibility) ([]int64, int, error) {
@@ -1321,15 +1408,7 @@ func localFromHereQueue(st *scrape.Store, itemID int64, vis scrape.Visibility) (
 		if len(eps) == 0 {
 			return nil, i18n.Errorf(i18n.KeyLibrarySeriesNoEpisodes)
 		}
-		start := 0
-		if ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok && itemVisible(&ep, vis) {
-			for i := range eps {
-				if eps[i].ID == ep.ID {
-					start = i
-					break
-				}
-			}
-		}
+		start := seriesPlayStartIndex(st, it.LibraryID, it.Key, eps, vis, false)
 		ids := make([]int64, 0, len(eps)-start)
 		for _, ep := range eps[start:] {
 			ids = append(ids, ep.ID)
@@ -1364,10 +1443,8 @@ func resolveLocalPlayTarget(st *scrape.Store, itemID int64, vis scrape.Visibilit
 		if len(eps) == 0 {
 			return nil, "", i18n.Errorf(i18n.KeyLibrarySeriesNoEpisodes)
 		}
-		target = &eps[0]
-		if ep, _, _, ok, err := st.ResumeEpisode(it.LibraryID, it.Key); err == nil && ok && itemVisible(&ep, vis) {
-			target = &ep
-		}
+		start := seriesPlayStartIndex(st, it.LibraryID, it.Key, eps, vis, false)
+		target = &eps[start]
 		if target.Title != "" {
 			title = it.Title + " · " + target.Title
 		}
@@ -1397,7 +1474,7 @@ func (d *Daemon) startLocalQueueItem(sess *localPlaySession, index int) error {
 	d.setScrobble(scr)
 	pres := d.startTraktPresence(st, target)
 	d.setPresence(pres)
-	playOpts := app.PlayOptions{Tracker: prep.tracker}
+	playOpts := app.PlayOptions{Tracker: prep.tracker, HdrPassthrough: sess.hdr}
 	last := time.Now()
 	progressPublished := false
 	// An explicit "play from start" records a reset intent that the first
@@ -1505,6 +1582,10 @@ func (d *Daemon) advanceLocalQueue(sess *localPlaySession, next int) {
 // record its progress in SQLite. A playlist or "play from here" queues the
 // following items and auto-advances when one finishes.
 func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
+	return d.localPlayWithHdr(itemID, opts, false)
+}
+
+func (d *Daemon) localPlayWithHdr(itemID int64, opts ui.LocalPlayOptions, hdr bool) error {
 	st := d.local.Load()
 	if st == nil {
 		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
@@ -1512,11 +1593,11 @@ func (d *Daemon) LocalPlay(itemID int64, opts ui.LocalPlayOptions) error {
 	// Switching to the external player replaces an active built-in session.
 	d.stopBuiltinCurrent()
 	vis := d.localVisibility()
-	ids, start, err := localPlayQueueWithVisibility(st, itemID, opts, vis)
+	ids, start, err := localBuiltinPlayQueue(st, itemID, opts, vis)
 	if err != nil {
 		return err
 	}
-	sess := &localPlaySession{ids: ids, startIndex: start, index: start, opts: opts, vis: vis}
+	sess := &localPlaySession{ids: ids, startIndex: start, index: start, opts: opts, vis: vis, hdr: hdr}
 	d.localPlayMu.Lock()
 	d.localPlaySess = sess
 	d.localPlayMu.Unlock()

@@ -104,7 +104,7 @@ scrape:
   enabled: true
   db: ./meowflix.db                       # 索引数据库（相对配置文件所在目录）
   tmdb:
-    api_key: ""                           # TMDB v3 key 或 v4 token（eyJ 开头）
+    api_key: ""                           # 留空且构建内置代理时自动使用内置代理；填写自己的 v3 key / v4 token 可替换
     api_base: https://api.themoviedb.org/3
     image_base: https://image.tmdb.org/t/p
     language: zh-CN

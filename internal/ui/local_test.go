@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -529,5 +530,91 @@ func TestConfigDocIncludesResolvedLegacyShelves(t *testing.T) {
 	raw, err := os.ReadFile(path)
 	if err != nil || strings.Contains(string(raw), "\n  shelves:") {
 		t.Fatalf("config file changed by GET: %q (%v)", raw, err)
+	}
+}
+
+func TestLocalDetailEpisodesIncludePlayedAndProgress(t *testing.T) {
+	st, err := scrape.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	lib, err := st.AddLibrary("/media/tv", "tv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*scrape.Item{
+		{Key: "s:show", Kind: scrape.KindSeries, Title: "Show", SeriesKey: "s:show", Paths: []string{"/show"}},
+		{Key: "e1", Kind: scrape.KindEpisode, Title: "E1", SeriesKey: "s:show", Season: 1, Episode: 1, Paths: []string{"/show/e1.mkv"}},
+		{Key: "e2", Kind: scrape.KindEpisode, Title: "E2", SeriesKey: "s:show", Season: 1, Episode: 2, Paths: []string{"/show/e2.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all, _, err := st.ListItems(scrape.Query{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]int64{}
+	for _, it := range all {
+		ids[it.Key] = it.ID
+	}
+	if err := st.SetProgress(ids["e1"], 30, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetItemWatched(ids["e2"], true); err != nil {
+		t.Fatal(err)
+	}
+	s, b := startTest(t)
+	b.local = st
+	code, body := do(t, "GET", s.URL()+"api/local/item/"+itoaTest(ids["s:show"]), "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("detail status %d: %s", code, body)
+	}
+	var doc struct {
+		Episodes []localItem `json:"episodes"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("detail JSON: %v (%s)", err, body)
+	}
+	if len(doc.Episodes) != 2 {
+		t.Fatalf("episodes = %+v", doc.Episodes)
+	}
+	if ep := doc.Episodes[0]; ep.Played || ep.Position != 30 || ep.Duration != 100 || ep.Progress != 30 {
+		t.Fatalf("progress episode = %+v", ep)
+	}
+	if ep := doc.Episodes[1]; !ep.Played {
+		t.Fatalf("watched episode missing played flag: %+v", ep)
+	}
+}
+
+func itoaTest(v int64) string {
+	return strconv.FormatInt(v, 10)
+}
+
+func TestLocalPrefsHdrPassthroughPersists(t *testing.T) {
+	st, err := scrape.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	s, b := startTest(t)
+	b.local = st
+	hdr := map[string]string{"Content-Type": "application/json"}
+	code, body := do(t, "PUT", s.URL()+"api/local/prefs", `{"hdr_passthrough":true}`, hdr)
+	if code != http.StatusOK || !strings.Contains(body, `"hdr_passthrough":true`) {
+		t.Fatalf("set hdr: %d %s", code, body)
+	}
+	code, body = do(t, "GET", s.URL()+"api/local/prefs", "", nil)
+	if code != http.StatusOK || !strings.Contains(body, `"hdr_passthrough":true`) {
+		t.Fatalf("get hdr: %d %s", code, body)
+	}
+	// Updating only the sort must not clear the HDR preference.
+	code, body = do(t, "PUT", s.URL()+"api/local/prefs", `{"sort":"runtime"}`, hdr)
+	if code != http.StatusOK || !strings.Contains(body, `"hdr_passthrough":true`) || !strings.Contains(body, `"sort":"runtime"`) {
+		t.Fatalf("sort update: %d %s", code, body)
+	}
+	code, body = do(t, "PUT", s.URL()+"api/local/prefs", `{"hdr_passthrough":false}`, hdr)
+	if code != http.StatusOK || !strings.Contains(body, `"hdr_passthrough":false`) {
+		t.Fatalf("clear hdr: %d %s", code, body)
 	}
 }

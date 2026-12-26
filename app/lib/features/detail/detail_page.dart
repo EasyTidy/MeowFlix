@@ -411,6 +411,16 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     _publishTint(tint);
     final episodes =
         _season == null ? const <MediaItem>[] : detail.episodesOf(_season!);
+    final seriesFinished = item.isSeries &&
+        detail.episodes.isNotEmpty &&
+        detail.episodes.every((e) => e.played);
+    final seriesStarted = item.isSeries &&
+        (item.played ||
+            item.resumable ||
+            detail.episodes.any(
+              (e) => e.played || e.resumable || e.progress > 0,
+            ));
+    final showResumeAndRestart = seriesStarted && !seriesFinished;
 
     return Stack(
       children: [
@@ -458,7 +468,17 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                         flagBusy: _flagBusy,
                         onPlay: () => _play(
                           item,
-                          fromStart: !item.resumable,
+                          fromStart: showResumeAndRestart
+                              ? false
+                              : item.isSeries
+                                  ? true
+                                  : !item.resumable,
+                          useChoice: true,
+                        ),
+                        showResumeAndRestart: showResumeAndRestart,
+                        onPlayFromStart: () => _play(
+                          item,
+                          fromStart: true,
                           useChoice: true,
                         ),
                         onMediaChoice: _onMediaChoice,
@@ -588,6 +608,8 @@ class _Info extends StatelessWidget {
     required this.favorite,
     required this.flagBusy,
     required this.onPlay,
+    required this.showResumeAndRestart,
+    required this.onPlayFromStart,
     required this.onMediaChoice,
     required this.onToggleWatched,
     required this.onToggleFavorite,
@@ -606,6 +628,8 @@ class _Info extends StatelessWidget {
   final bool favorite;
   final bool flagBusy;
   final VoidCallback onPlay;
+  final bool showResumeAndRestart;
+  final VoidCallback onPlayFromStart;
   final void Function(String? path, int audio) onMediaChoice;
   final VoidCallback onToggleWatched;
   final VoidCallback onToggleFavorite;
@@ -708,13 +732,25 @@ class _Info extends StatelessWidget {
           runSpacing: LumenSpace.xs,
           children: [
             LumenButton(
-              label: item.resumable
-                  ? i18n.t('common.resume')
-                  : i18n.t('common.play'),
+              key: const Key('detail-play'),
+              label: showResumeAndRestart
+                  ? i18n.t('detail.resumePlay')
+                  : item.resumable
+                      ? i18n.t('common.resume')
+                      : i18n.t('common.play'),
               icon: Icons.play_arrow_rounded,
               loading: busy,
               onPressed: onPlay,
             ),
+            if (showResumeAndRestart)
+              LumenButton(
+                key: const Key('detail-play-from-start'),
+                label: i18n.t('detail.playFromStart'),
+                icon: Icons.replay_rounded,
+                variant: LumenButtonVariant.secondary,
+                loading: busy,
+                onPressed: onPlayFromStart,
+              ),
             LumenButton(
               label: i18n.t(
                 watched ? 'detail.markUnwatched' : 'detail.markWatched',
@@ -1397,6 +1433,29 @@ class _EpisodeTileState extends ConsumerState<_EpisodeTile> {
                           ),
                         ),
                       ),
+                      if (episode.played)
+                        Positioned(
+                          left: 6,
+                          bottom: 6,
+                          child: Container(
+                            key: Key('episode-played-${episode.id}'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xCC000000),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              i18n.t('detail.playedBadge'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),

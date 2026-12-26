@@ -32,6 +32,7 @@ playback:
   direct_url_hosts: []
   path_check: false                       # 路径转换后校验文件存在 + NFC/NFD
   one_instance: false                     # 是否限制播放器单实例
+  auto_next: false                        # 内置播放器自动播放下一集（关闭时播完提示是否继续）
   # 片头 / 片尾自动跳过（缺省开启；关闭后仍可在播放条手动跳过）
   skip:
     auto_intro: true                      # 自动跳过片头
@@ -106,7 +107,7 @@ scrape:
   enabled: true
   db: ./meowflix.db                       # 索引数据库（相对配置文件所在目录）
   tmdb:
-    api_key: ""                           # TMDB v3 key 或 v4 token（eyJ 开头）
+    api_key: ""                           # 留空且构建内置代理时自动使用内置代理；填写自己的 v3 key / v4 token 可替换
     api_base: https://api.themoviedb.org/3
     image_base: https://image.tmdb.org/t/p
     language: zh-CN

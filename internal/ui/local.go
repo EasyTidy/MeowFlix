@@ -1457,15 +1457,25 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out := make([]localItem, 0, len(eps))
+		epIDs := make([]int64, 0, len(eps))
 		for _, ep := range eps {
-			e := h.toLocalItem(ep)
-			if pos, dur, ok := st.Progress(ep.ID); ok && pos > 0 && (dur <= 0 || pos < dur*0.95) {
-				e.Position, e.Duration = pos, dur
-				if dur > 0 {
-					e.Progress = pos / dur * 100
+			out = append(out, h.toLocalItem(ep))
+			epIDs = append(epIDs, ep.ID)
+		}
+		if progress, perr := st.ProgressBatch(epIDs); perr == nil {
+			for i := range out {
+				w, ok := progress[out[i].ID]
+				if !ok {
+					continue
 				}
+				if w.Position > 0 && (w.Duration <= 0 || w.Position < w.Duration*0.95) {
+					out[i].Position, out[i].Duration = w.Position, w.Duration
+					if w.Duration > 0 {
+						out[i].Progress = w.Position / w.Duration * 100
+					}
+				}
+				out[i].Played = w.Played()
 			}
-			out = append(out, e)
 		}
 		doc["episodes"] = h.decorateUserRatings(st, out)
 	}
@@ -1808,6 +1818,7 @@ func (h *handler) localItemImagesSave(w http.ResponseWriter, r *http.Request) {
 // browsePrefsKey stores the listing sort in the SQLite settings table so it
 // survives daemon and UI restarts.
 const browsePrefsKey = "browse.sort"
+const hdrPassthroughPrefKey = "playback.hdr_passthrough"
 
 func validBrowseSort(sort string) bool {
 	switch sort {
@@ -1833,7 +1844,10 @@ func (h *handler) localPrefs(w http.ResponseWriter, r *http.Request) {
 	if !validBrowseSort(sort) {
 		sort = "title"
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"sort": sort})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sort":            sort,
+		"hdr_passthrough": settings[hdrPassthroughPrefKey] == "true",
+	})
 }
 
 // localPrefsSave persists the movie/TV list sort.
@@ -1844,17 +1858,41 @@ func (h *handler) localPrefsSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Sort string `json:"sort"`
+		Sort           string `json:"sort"`
+		HdrPassthrough *bool  `json:"hdr_passthrough"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !validBrowseSort(req.Sort) {
-		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid sort %q", req.Sort))
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
 		return
 	}
-	if err := st.SetSettings(map[string]string{browsePrefsKey: req.Sort}); err != nil {
+	updates := map[string]string{}
+	if req.Sort != "" {
+		if !validBrowseSort(req.Sort) {
+			writeErr(w, r, http.StatusBadRequest, fmt.Errorf("invalid sort %q", req.Sort))
+			return
+		}
+		updates[browsePrefsKey] = req.Sort
+	}
+	if req.HdrPassthrough != nil {
+		updates[hdrPassthroughPrefKey] = strconv.FormatBool(*req.HdrPassthrough)
+	}
+	if len(updates) == 0 {
+		writeErr(w, r, http.StatusBadRequest, fmt.Errorf("no preference supplied"))
+		return
+	}
+	if err := st.SetSettings(updates); err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"sort": req.Sort})
+	settings, _ := st.Settings()
+	sort := settings[browsePrefsKey]
+	if !validBrowseSort(sort) {
+		sort = "title"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sort":            sort,
+		"hdr_passthrough": settings[hdrPassthroughPrefKey] == "true",
+	})
 }
 
 // localRandom returns one item matching the current filters, for shuffle.

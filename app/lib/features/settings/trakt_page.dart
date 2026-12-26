@@ -915,6 +915,15 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
           ),
         ),
         SettingsToggle(
+          key: const Key('traktSyncEmbyWatchSync'),
+          label: i18n.t('settings.traktEmbyWatchSync'),
+          helper: i18n.t('settings.traktEmbyWatchSyncHint'),
+          value: settings.embyWatchSync,
+          onChanged: (v) => setState(
+            () => _settings = settings.copyWith(embyWatchSync: v),
+          ),
+        ),
+        SettingsToggle(
           key: const Key('traktSyncAllowReset'),
           label: i18n.t('settings.traktSyncAllowReset'),
           value: settings.allowReset,

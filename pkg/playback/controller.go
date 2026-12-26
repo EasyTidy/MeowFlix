@@ -41,6 +41,9 @@ type Options struct {
 	SkipResolver  SkipResolver
 	SkipAutoIntro bool
 	SkipAutoOutro bool
+	// Observer receives lifecycle events for local watch recording. Optional;
+	// nil preserves the original media-server-only reporting.
+	Observer PlaybackObserver
 }
 
 // SkipResolver resolves the merged skip markers for a playback target.

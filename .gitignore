@@ -35,3 +35,6 @@ meowflix.*.yaml
 # local scratch dirs (builds, browser profiles)
 .tmp-*/
 /.local-run/
+
+# Wrangler local cache/config
+.wrangler/

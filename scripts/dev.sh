@@ -45,6 +45,8 @@ LDFLAGS="-s -w -X main.version=$VERSION -X main.commit=$COMMIT -X main.buildDate
 # Optional: embed the public Client ID of the bundled Trakt application.
 if [ -n "${TRAKT_CLIENT_ID:-}" ]; then
   LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=${TRAKT_CLIENT_ID}"
+fiif [ -n "${TMDB_PROXY_URL:-}" ]; then
+  LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/pkg/tmdbproxy.DefaultURL=${TMDB_PROXY_URL}"
 fi
 # GUI subsystem: shortcut/double-click starts must never open a console window.
 if [ "$(go env GOOS)" = "windows" ]; then

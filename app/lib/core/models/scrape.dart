@@ -105,6 +105,7 @@ class ScrapeStatus {
 class ScrapeSettings {
   const ScrapeSettings({
     this.keySet = false,
+    this.builtinProxy = false,
     this.tmdbApi = '',
     this.tmdbImage = '',
     this.tmdbLanguage = '',
@@ -116,6 +117,7 @@ class ScrapeSettings {
   });
 
   final bool keySet;
+  final bool builtinProxy;
   final String tmdbApi;
   final String tmdbImage;
   final String tmdbLanguage;
@@ -127,6 +129,7 @@ class ScrapeSettings {
 
   factory ScrapeSettings.fromJson(Map<String, dynamic> json) => ScrapeSettings(
     keySet: json['key_set'] as bool? ?? false,
+    builtinProxy: json['builtin_proxy'] as bool? ?? false,
     tmdbApi: json['tmdb_api'] as String? ?? '',
     tmdbImage: json['tmdb_image'] as String? ?? '',
     tmdbLanguage: json['tmdb_language'] as String? ?? '',

@@ -18,6 +18,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 	"github.com/EasyTidy/MeowFlix/pkg/source"
+	"github.com/EasyTidy/MeowFlix/pkg/tmdbproxy"
 )
 
 const (
@@ -276,7 +277,8 @@ func (d *Daemon) ScrapeSettings() ui.ScrapeSettings {
 	c := d.scrapeConfig()
 	return ui.ScrapeSettings{
 		TMDBAPI: c.TMDB.APIBase, TMDBImage: c.TMDB.ImageBase, TMDBLanguage: c.TMDB.Language,
-		WriteNFO: c.WriteNFO, DownloadImages: c.DownloadImages,
+		BuiltinProxy: tmdbproxy.Enabled(),
+		WriteNFO:     c.WriteNFO, DownloadImages: c.DownloadImages,
 		ProxyMode: c.Proxy.Mode, ProxyURL: c.Proxy.URL, ReuseNFO: c.ReuseNFO,
 	}
 }

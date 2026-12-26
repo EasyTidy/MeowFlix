@@ -412,17 +412,20 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
 
   Widget _tmdbSection(I18n i18n, ScrapeSettings settings) {
     final p = LumenPalette.of(context);
-    // 已有 Key 时把状态并进那行说明，不再单独占一行。
+    // 已有 Key 时把状态并进那行说明；未填 Key 但内置代理可用时也视为可用。
+    final usingBuiltin = !settings.keySet && settings.builtinProxy;
     final keyHint = settings.keySet
         ? '${i18n.t('settings.keySet')} · ${i18n.t('settings.tmdbKeyHint')}'
-        : i18n.t('settings.keyUnset');
+        : usingBuiltin
+            ? i18n.t('settings.tmdbBuiltinProxy')
+            : i18n.t('settings.keyUnset');
     return SettingsSection(
       title: i18n.t('settings.tmdb'),
       children: [
         SettingsField(
           label: i18n.t('settings.tmdbKey'),
           helper: keyHint,
-          helperColor: settings.keySet ? p.success : p.warning,
+          helperColor: settings.keySet || usingBuiltin ? p.success : p.warning,
           child: SettingsTextField(
             value: _tmdbKey,
             obscure: true,

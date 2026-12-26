@@ -101,14 +101,14 @@ type AdultOptions struct {
 	// Enabled gates adult scraping during an Engine scan: false (the zero
 	// value) means adult items are only indexed and never sent to a scraper.
 	// NewAdultScraper ignores it.
-	Enabled    bool
-	Provider   string            // "metatube" | "tmdb" | "custom"
-	APIBase    string            // service base URL; optional for tmdb
-	APIKey     string            // Bearer token (metatube/custom) or TMDB key
-	Providers  []string          // metatube provider allow-list; empty = all
-	Language   string            // e.g. zh-CN
-	Sites      map[string]string // reserved per-site overrides
-	Timeout    time.Duration     // per-request timeout; zero = 15s
+	Enabled   bool
+	Provider  string            // "metatube" | "tmdb" | "custom"
+	APIBase   string            // service base URL; optional for tmdb
+	APIKey    string            // Bearer token (metatube/custom) or TMDB key
+	Providers []string          // metatube provider allow-list; empty = all
+	Language  string            // e.g. zh-CN
+	Sites     map[string]string // reserved per-site overrides
+	Timeout   time.Duration     // per-request timeout; zero = 15s
 	// Concurrency caps parallel adult requests during a scan; zero = 1.
 	Concurrency int
 	HTTPClient  *http.Client // optional; when nil a client with Timeout is built
@@ -119,6 +119,8 @@ type AdultOptions struct {
 	// ImageBase overrides the TMDB image host for provider "tmdb"; empty uses
 	// DefaultTMDBImages.
 	ImageBase string
+	// UseProxy uses the built-in authenticated TMDB proxy for provider "tmdb".
+	UseProxy bool
 	// Proxy selects the outbound proxy for adult provider requests. It mirrors
 	// scrape.ProxyConfig: zero value follows the system proxy; Mode "none"
 	// connects directly and ignores environment proxies. Ignored when

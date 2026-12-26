@@ -165,3 +165,55 @@ func TestErrorStatusPropagates(t *testing.T) {
 		t.Error("expected error on 401")
 	}
 }
+
+func TestResolveItemEnrichesEpisodeSeriesProviders(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Items/ep1/PlaybackInfo":
+			_ = json.NewEncoder(w).Encode(playbackInfoResponse{
+				PlaySessionID: "ps-ep",
+				MediaSources:  []mediaSourceInfo{{ID: "ms1", Path: "/media/e1.mkv", Protocol: "File", RunTimeTicks: 1000}},
+			})
+		case "/Users/u1/Items/ep1":
+			_, _ = w.Write([]byte(`{"Id":"ep1","Name":"Pilot","Type":"Episode","SeriesId":"ser1","SeriesName":"Show","ParentIndexNumber":1,"IndexNumber":2,"ProviderIds":{"Tmdb":"999"}}`))
+		case "/Users/u1/Items/ser1":
+			_, _ = w.Write([]byte(`{"Id":"ser1","Name":"Show","Type":"Series","ProviderIds":{"Tmdb":"1399","Imdb":"tt0944947"}}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	c.token = "tok"
+	c.userID = "u1"
+	item, err := c.ResolveItem(context.Background(), "ep1")
+	if err != nil {
+		t.Fatalf("ResolveItem: %v", err)
+	}
+	if item.SeriesID != "ser1" || item.SeriesProviderIDs["tmdb"] != "1399" || item.SeriesProviderIDs["imdb"] != "tt0944947" {
+		t.Fatalf("series enrichment = %+v", item)
+	}
+}
+
+func TestResolveItemSeriesLookupFailureIsBestEffort(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Items/ep1/PlaybackInfo":
+			_ = json.NewEncoder(w).Encode(playbackInfoResponse{PlaySessionID: "ps-ep"})
+		case "/Users/u1/Items/ep1":
+			_, _ = w.Write([]byte(`{"Id":"ep1","Name":"Pilot","Type":"Episode","SeriesId":"ser1","ProviderIds":{"Tmdb":"999"}}`))
+		case "/Users/u1/Items/ser1":
+			http.Error(w, "boom", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	c.token = "tok"
+	c.userID = "u1"
+	item, err := c.ResolveItem(context.Background(), "ep1")
+	if err != nil || item == nil || item.Name != "Pilot" {
+		t.Fatalf("ResolveItem = %+v %v", item, err)
+	}
+	if item.SeriesProviderIDs["tmdb"] != "" {
+		t.Fatalf("unexpected series provider IDs: %+v", item.SeriesProviderIDs)
+	}
+}

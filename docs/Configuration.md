@@ -342,6 +342,9 @@ scrape:
       kind: auto             # auto | movies | tv
 ```
 
+- TMDB configuration:
+  - **Own key**: fill in your TMDB v3 key or v4 token (`api_key`); point `api_base` at the official endpoint or your own mirror (your key + address, as before).
+  - **Built-in proxy**: release builds may inject an authenticated TMDB proxy URL via the `TMDB_PROXY_URL` GitHub Actions variable. With no `api_key` and an empty/official `api_base`, the client uses the built-in proxy automatically. The URL alone is not a credential: the client exchanges a small proof-of-work challenge for a short-lived signed token; the Worker only allows the read endpoints the scraper needs and applies caching/rate limits.
 The scanner recognises movie folders, series/season folders and episode files
 (Chinese titles, years, `S01E02`, `第01集`, `1x02`), merges multi-version files
 (2160p/1080p) into one item, and skips samples, extras and recycle bins. TMDB

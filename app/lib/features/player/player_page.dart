@@ -8,6 +8,8 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../core/player/playback_api.dart';
 import '../../core/player/playback_session.dart';
+import '../../core/image/image_cache.dart';
+import '../../core/models/media.dart';
 import '../../core/player/player_session_provider.dart';
 import '../../core/providers.dart';
 import '../../core/window/window_shell_impl.dart';
@@ -647,6 +649,16 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final sliderMax = durSec > 0 ? durSec : 1.0;
     final sliderValue = posSec.clamp(0.0, sliderMax).toDouble();
     final skip = c.session.skip;
+    final next = c.session.next;
+    final nextIsEpisode = next?.isEpisode ?? false;
+    final nextIsNewSeason = c.nextStartsNewSeason;
+    String nextText() {
+      if (next == null) return '';
+      if (next.isEpisode && next.episode > 0) {
+        return i18n.t('player.upNextEpisode', {'episode': '${next.episode}'});
+      }
+      return i18n.t('player.upNextItem', {'title': next.title});
+    }
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -751,6 +763,18 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                             ),
                           ),
                         ),
+                        if (c.session.mpvConfigured)
+                          Tooltip(
+                            message: i18n.t('player.hdrHandoff'),
+                            child: IconButton(
+                              key: const Key('player-hdr-toggle'),
+                              onPressed: c.handoffHdr,
+                              icon: const Icon(
+                                Icons.hdr_on,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ),
                         Tooltip(
                           message: i18n.t(
                             _cinemaMode
@@ -794,6 +818,131 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                         c.notice,
                         style: const TextStyle(color: Colors.white),
                       ),
+                    ),
+                  ),
+                ),
+              if (c.showingNextPrompt || c.showUpNextNotice)
+                Positioned(
+                  right: 20,
+                  bottom: 128,
+                  child: Container(
+                    key: const Key('player-next-prompt'),
+                    width: 340,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xEE1A1A1A),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: SizedBox(
+                            width: 54,
+                            height: 78,
+                            child: next?.poster.isNotEmpty == true
+                                ? MeowImage(
+                                    ref: ImageRef(path: next!.poster),
+                                    width: 54,
+                                    height: 78,
+                                  )
+                                : const ColoredBox(
+                                    color: Color(0xFF2A2A2A),
+                                    child: Icon(
+                                      Icons.movie_outlined,
+                                      color: Colors.white38,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                c.showingNextPrompt
+                                    ? nextIsNewSeason
+                                        ? i18n.t('player.nextPromptSeason')
+                                        : nextIsEpisode
+                                            ? i18n.t('player.nextPromptEpisode')
+                                            : i18n.t('player.nextPromptItem')
+                                    : nextText(),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (next != null && next.title.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  nextIsNewSeason && c.showingNextPrompt
+                                      ? i18n.t('player.nextSeasonInfo', {
+                                          'season': '${next.season}',
+                                          'episode': '${next.episode}',
+                                        })
+                                      : nextText(),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                              if (c.showingNextPrompt) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TextButton(
+                                      key: const Key('player-next-decline'),
+                                      onPressed: c.declineNext,
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
+                                        minimumSize: const Size(0, 30),
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      child: Text(
+                                        i18n.t('player.nextDecline'),
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    FilledButton(
+                                      key: const Key('player-next-continue'),
+                                      onPressed: c.continueNext,
+                                      style: FilledButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                        ),
+                                        minimumSize: const Size(0, 30),
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      child: Text(
+                                        i18n.t('player.nextContinue'),
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -974,10 +1123,26 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                 icon: Icon(
                                   c.volume <= 0
                                       ? Icons.volume_off
-                                      : Icons.volume_up,
+                                      : c.volume < 50
+                                          ? Icons.volume_down
+                                          : Icons.volume_up,
                                   color: Colors.white,
                                 ),
-                                tooltip: i18n.t('player.mute'),
+                                tooltip: i18n.t(
+                                  c.volume <= 0
+                                      ? 'player.unmute'
+                                      : 'player.mute',
+                                ),
+                              ),
+                              SizedBox(
+                                width: 96,
+                                child: Slider(
+                                  key: const Key('player-volume-slider'),
+                                  value: c.volume.clamp(0, 100).toDouble(),
+                                  min: 0,
+                                  max: 100,
+                                  onChanged: (v) => c.setVolume(v),
+                                ),
                               ),
                               IconButton(
                                 onPressed: _toggleFullscreen,
