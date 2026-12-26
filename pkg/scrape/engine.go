@@ -211,13 +211,9 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	// Reuse metadata from local NFO files unless disabled. Manual matches in
 	// the database are the user's explicit decision and are left untouched.
 	if !opts.NoNFOReuse && opts.Source == nil {
-		for _, it := range all {
-			if it.State == MatchManual {
-				continue
-			}
-			applyNFO(it)
-			it.Genres = NormalizeGenreNames(it.Genres, opts.GenreLanguage)
-		}
+		reuseNFO(ctx, all, opts.GenreLanguage, func(done int, current string) {
+			progress(Progress{LibraryID: lib.ID, Phase: "nfo", Total: total, Done: done, Current: current})
+		})
 	}
 	if complete && len(all) == 0 && hadItems && scanned == 0 {
 		return failRun(fmt.Errorf("scrape: scan found no media files; kept the existing library (delete it explicitly if the folder is really empty)"))

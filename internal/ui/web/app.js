@@ -1300,7 +1300,7 @@ let repairFinishedSeen = -1;
 let repairWatchUntil = 0;
 let lastScrapeStatus = null;
 
-const SCAN_PHASES = { scan: "扫描目录", match: "匹配 TMDB", write: "写入元数据" };
+const SCAN_PHASES = { scan: "扫描目录", nfo: "读取本地 NFO", match: "匹配 TMDB", write: "写入元数据" };
 
 async function fetchScrapeStatus() {
   if (scanStatusBusy) return;
@@ -1333,6 +1333,9 @@ function scanPhaseText(s) {
   }
   if (s.phase === "scan") {
     return t("已找到 {0} 个条目，跳过 {1} 个无视频目录", s.total, s.empty_dirs || 0);
+  }
+  if (s.phase === "nfo") {
+    return t("正在读取本地 NFO：{0}/{1}", s.done, s.total) + (s.current ? "  " + s.current : "");
   }
   if (s.phase === "write") {
     return t("正在写入元数据：{0}/{1}", s.done, s.total) + (s.current ? "  " + s.current : "");

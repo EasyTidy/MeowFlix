@@ -52,6 +52,7 @@ class ScanBubble extends ConsumerWidget {
         'match' => i18n.t('settings.phase.match'),
         'write' => i18n.t('settings.phase.write'),
         'scan' => i18n.t('settings.phase.scan'),
+        'nfo' => i18n.t('settings.phase.nfo'),
         _ => i18n.t('settings.scanRunning'),
       };
       detail = status.phase == 'scan' && status.total == 0

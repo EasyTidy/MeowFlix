@@ -763,6 +763,7 @@ const Map<String, String> zhMessages = {
   'settings.series': '剧集',
   'settings.episodes': '分集',
   'settings.phase.scan': '扫描目录',
+  'settings.phase.nfo': '读取本地 NFO',
   'settings.phase.match': '匹配元数据',
   'settings.phase.write': '写入文件',
   'settings.scanHint': '首次扫描耗时较长，可在后台运行',
