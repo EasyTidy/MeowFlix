@@ -1800,7 +1800,14 @@ async function loadLibAppearance() {
   const ambient = $("#lib-ambient");
   if (ambient) ambient.value = lib.ambient || "follow";
   const genres = $("#lib-genres");
-  if (genres) genres.checked = lib.genre_shelves !== false;
+  const shelves = Array.isArray(lib.shelves) ? lib.shelves : [];
+  if (genres) {
+    // An explicit shelf list wins over the legacy switch; show whether that
+    // list actually contains genre rows.
+    genres.checked = shelves.length
+      ? shelves.some((s) => s && s.kind === "genre")
+      : lib.genre_shelves !== false;
+  }
   const topFade = $("#lib-top-fade");
   if (topFade) topFade.checked = lib.top_fade !== false;
 
@@ -1953,7 +1960,25 @@ $("#lib-appearance-save").addEventListener("click", async (ev) => {
     if (!loaded) await loadConfig();
     const cfg = structuredClone(loaded);
     const navGenres = [...document.querySelectorAll("#lib-nav-genres-list input:checked")].map((x) => x.value);
-    cfg.library = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, top_fade: $("#lib-top-fade").checked };
+    const lib = { ...(cfg.library || {}), ambient: $("#lib-ambient").value, genre_shelves: $("#lib-genres").checked, top_fade: $("#lib-top-fade").checked };
+    // Explicit shelves take precedence when the config resolves the home
+    // shelves, so keep the legacy "type shelves" switch in sync with them.
+    if (Array.isArray(lib.shelves) && lib.shelves.length) {
+      if (!lib.genre_shelves) {
+        lib.shelves = lib.shelves.filter((s) => !(s && s.kind === "genre"));
+      } else if (!lib.shelves.some((s) => s && s.kind === "genre")) {
+        let picks = [];
+        try {
+          const all = (await api("GET", "api/local/genres")).genres || [];
+          picks = all.slice(0, 2);
+        } catch { /* keep the fixed shelves when genres cannot be read */ }
+        const added = picks.map((g) => ({ kind: "genre", genre: g }));
+        const top = lib.shelves.findIndex((s) => s && s.kind === "top");
+        if (top >= 0) lib.shelves.splice(top, 0, ...added);
+        else lib.shelves.push(...added);
+      }
+    }
+    cfg.library = lib;
     // The nav page in the desktop shell owns this key too; both write nav.genres
     // so the two interfaces never disagree about which genres the rail shows.
     // The old library.nav_genres is no longer written.

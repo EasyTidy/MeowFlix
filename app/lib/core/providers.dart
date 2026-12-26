@@ -309,6 +309,10 @@ class EventStreamController {
           _ref.read(configDocProvider.notifier).apply(null);
         }
         _ref.invalidate(configProvider);
+        // library.* (shelves, order, limits, ambient/top_fade) shapes the
+        // home feed even when no media item changed; refresh it with config.
+        _ref.invalidate(homeFeedProvider);
+        _ref.invalidate(localShelvesProvider);
       case 'library':
         // The server owns the revision. Adopt it when it changes (including a
         // reset to 0 after a daemon restart, which still triggers listeners).

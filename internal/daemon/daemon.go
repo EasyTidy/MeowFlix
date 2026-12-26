@@ -658,6 +658,12 @@ func (d *Daemon) applyShell(cfg *config.Config) {
 	}
 	if old == nil || !reflect.DeepEqual(old.Library, cfg.Library) {
 		d.libCfg.Store(cfg.Library)
+		// Shelves, order, limits and the home appearance live in library.*:
+		// tell connected shells that the home feed is stale even though no
+		// media item changed.
+		if old != nil {
+			d.publishLibrary()
+		}
 	}
 	if old == nil || old.Private != cfg.Private {
 		d.configurePrivate(cfg.Private)
