@@ -8,7 +8,7 @@ playback:
   one_instance: false
 
 players:
-  default: mpv
+  default: builtin
   # 留空则从 PATH 找播放器；也可以填本机路径，例如
   #   exe:
   #     mpv: C:\Green\mpv\mpv.exe

@@ -95,7 +95,7 @@ server:
 
 ```yaml
 players:
-  default: mpv                            # 默认用哪个播放器
+  default: builtin                        # 默认用哪个播放器（内置播放器）
   exe:
     mpv: C:\Green\mpv\mpv.exe             # ← 改成你电脑上 mpv.exe 的真实路径
     potplayer: C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe

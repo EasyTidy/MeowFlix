@@ -32,8 +32,8 @@ func TestEnsureFileCreatesValidFirstRunConfig(t *testing.T) {
 		t.Error("library.top_fade must default to true")
 	}
 	// Everything the file omits comes from Default().
-	if cfg.Players.Default != "mpv" {
-		t.Errorf("players.default = %q, want mpv", cfg.Players.Default)
+	if cfg.Players.Default != "builtin" {
+		t.Errorf("players.default = %q, want builtin", cfg.Players.Default)
 	}
 }
 

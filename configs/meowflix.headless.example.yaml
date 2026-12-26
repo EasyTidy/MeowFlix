@@ -60,7 +60,7 @@ players:
   #               否则自动降级为“仅启动+停止”）
   #   potplayer—— 仅启动播放 + 停止（无运行时遥控/进度回传）
   #   generic  —— 任意可执行文件，仅启动 + 停止（配置了 exe.generic 才启用）
-  default: mpv
+  default: mpv                            # 无桌面壳版没有内置播放器，本地播放走外置播放器（CLI/MCP 调用时 builtin 也会回退 mpv）
   fullscreen: false                       # 播放器默认全屏：mpv(--fs) / VLC(-f) / MPC-HC·PotPlayer(/fullscreen)
   by_path:                                # 按媒体路径关键字选择播放器
     - player: vlc

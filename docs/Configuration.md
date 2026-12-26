@@ -80,7 +80,7 @@ playback:
 
 ```yaml
 players:
-  default: mpv                  # Default player key
+  default: builtin              # builtin (embedded player, default) | mpv | vlc | mpc-hc | potplayer
   fullscreen: false             # Launch players in fullscreen mode
 
   # Route specific media to a different player based on path keywords
@@ -99,6 +99,7 @@ players:
 
 | Player | Remote Control | Notes |
 |:---|:---|:---|
+| **builtin** | Built-in player (default) | Embedded in the Flutter desktop shell via libmpv; no executable path needed |
 | **mpv** | Full (pause, seek, volume, mute, subtitle/audio track, message, auto-next) | Recommended |
 | VLC | Mostly (HTTP interface: pause, seek, volume, tracks, stop) | DisplayMessage silently ignored |
 | MPC-HC | Mostly (Web interface: pause, seek, volume, mute, stop, prev/next) | Must enable Web UI in MPC options |

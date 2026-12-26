@@ -20,8 +20,8 @@ const SECTIONS = [
     { path: "server.skip_tls_verify", label: t("跳过证书校验"), type: "bool", hint: t("仅自签名证书时开启") },
   ]},
   { title: t("播放器"), tab: "playback", fields: [
-    { path: "players.default", label: t("默认播放器"), type: "select", options: ["mpv", "vlc", "mpc-hc", "potplayer", "generic"],
-      hint: t("mpv 支持全部遥控；vlc / mpc-hc 支持大部分；potplayer / generic 仅启动+停止") },
+    { path: "players.default", label: t("默认播放器"), type: "select", options: ["builtin", "mpv", "vlc", "mpc-hc", "potplayer", "generic"],
+      hint: t("builtin 为内置播放器（桌面壳使用，默认）；mpv 支持全部遥控；vlc / mpc-hc 支持大部分；potplayer / generic 仅启动+停止") },
     { path: "players.fullscreen", label: t("全屏启动"), type: "bool" },
     { path: "players.exe", label: t("可执行文件路径"), type: "exe", keys: ["mpv", "vlc", "mpc-hc", "potplayer", "generic"] },
     { path: "players.by_path", label: t("按路径选择播放器"), type: "bypath", hint: t("媒体路径包含任一关键字时使用指定播放器，关键字用逗号分隔") },

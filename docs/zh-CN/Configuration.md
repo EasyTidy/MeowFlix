@@ -78,7 +78,7 @@ playback:
 
 ```yaml
 players:
-  default: mpv                  # 默认播放器
+  default: builtin              # 默认播放器：builtin 内置播放器 | mpv | vlc | mpc-hc | potplayer
   fullscreen: false             # 启动时全屏播放
 
   # 按路径关键字路由到不同播放器
@@ -97,6 +97,7 @@ players:
 
 | 播放器 | 遥控支持 | 备注 |
 |:---|:---|:---|
+| **builtin** | 内置播放器（默认） | 内嵌于 Flutter 桌面壳（libmpv），无需配置播放器路径 |
 | **mpv** | 全支持（暂停、快进、音量、静音、字幕/音轨、消息、连播） | 推荐 |
 | VLC | 大部分（HTTP 接口：暂停、快进、音量、音轨、停止） | DisplayMessage 无声忽略 |
 | MPC-HC | 大部分（Web 接口：暂停、快进、音量、静音、停止、上一集/下一集） | 需在 MPC 选项里启用 Web 界面 |

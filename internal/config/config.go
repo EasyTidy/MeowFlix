@@ -927,7 +927,7 @@ func Default() *Config {
 			Sources:        []string{"trailers", "featurettes"},
 			ExcludeCurrent: true, MaxClipMinutes: 5, NoRepeatRecent: 20,
 		}},
-		Players: PlayersConfig{Default: "mpv", Exe: map[string]string{}},
+		Players: PlayersConfig{Default: "builtin", Exe: map[string]string{}},
 		Log:     LogConfig{Level: "info", MaskSensitive: true},
 		UI:      UIConfig{Enabled: true, Listen: DefaultUIListen, Theme: "dark_gold", Language: "auto", Nav: "top", Backdrop: "off", ImageCache: true, ImageCacheDays: DefaultImageCacheDays},
 		Tray:    TrayConfig{Enabled: false, Icon: DefaultIconStyle}, // off: same as before the tray existed
