@@ -181,7 +181,10 @@ func ParseName(name string) Parsed {
 	// like 2005-2015) are handled by chooseReleaseYear.
 	if ms := findYearTokens(s); len(ms) > 0 {
 		m := chooseReleaseYear(s, ms)
-		prefix := strings.TrimRight(s[:m[0]], " ._-()[]【】（")
+		// Keep closing brackets: a title like "寻秦记[版本].2025..." has a
+		// complete bracket group before the year that cleanTitle removes as a
+		// whole. Only strip trailing separators/opening delimiters.
+		prefix := strings.TrimRight(s[:m[0]], " ._-([【（{")
 		if strings.TrimSpace(cleanTitle(prefix)) != "" {
 			p.Year, _ = strconv.Atoi(s[m[0]:m[1]])
 			s = prefix
@@ -445,6 +448,69 @@ func TMDBHint(name string) int64 {
 		return 0
 	}
 	return id
+}
+
+// LooksLikeReleaseName reports whether s still looks like a raw release or
+// folder name rather than a clean title. It is deliberately conservative:
+// only technical release tokens (resolution/codec/audio tags) and bracketed
+// release annotations trigger it, so titles such as "Blade Runner 2049",
+// "1917" or "The Darjeeling Limited" stay untouched.
+func LooksLikeReleaseName(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	for _, m := range reBrackets.FindAllString(s, -1) {
+		inner := strings.Trim(m, "[]()【】（）{} ")
+		if inner == "" {
+			continue
+		}
+		if releaseTags[strings.ToLower(inner)] || isReleasePhrase(inner) {
+			return true
+		}
+	}
+	fields := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		switch r {
+		case '.', '_', ' ', '-', '[', ']', '(', ')', '【', '】', '（', '）', '{', '}':
+			return true
+		}
+		return false
+	})
+	for _, f := range fields {
+		if strongReleaseToken(f) {
+			return true
+		}
+	}
+	return false
+}
+
+// strongReleaseToken recognises only unambiguous technical release tokens;
+// words that can be part of a real title (english, extended, limited, uncut,
+// uncut...) are intentionally excluded.
+func strongReleaseToken(t string) bool {
+	switch t {
+	case "2160p", "1080p", "720p", "480p", "4k", "uhd",
+		"bluray", "blu-ray", "bdrip", "brrip", "web-dl", "webdl", "webrip", "hdtv", "dvdrip", "hdrip", "remux",
+		"x264", "x265", "h264", "h265", "hevc", "avc", "av1",
+		"10bit", "8bit", "hdr", "hdr10", "hdr10+", "dv", "dovi", "sdr",
+		"truehd", "atmos", "dts", "dtshd", "dts-hd", "eac3", "ac3", "aac", "flac", "ddp", "ddp5", "ddp2", "dd5", "dd2":
+		return true
+	}
+	return releaseTokenRe.MatchString(t)
+}
+
+// CleanTitleForDisplay cleans a stored title only when it is still a raw
+// release/folder name. Clean titles are returned unchanged.
+func CleanTitleForDisplay(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" || !LooksLikeReleaseName(trimmed) {
+		return trimmed
+	}
+	p := ParseName(trimmed)
+	if p.Title != "" {
+		return p.Title
+	}
+	return trimmed
 }
 
 // cleanTitle removes separators, bracketed tags and the trailing release tags.
