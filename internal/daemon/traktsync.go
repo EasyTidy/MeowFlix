@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
@@ -409,6 +410,7 @@ func (d *Daemon) saveLocalProgress(st *scrape.Store, it *scrape.Item, pos, dur f
 const (
 	defaultTraktSyncDebounce = 4 * time.Second
 	traktSyncRunTimeout      = 5 * time.Minute
+	traktResetWaitTimeout    = 10 * time.Second
 )
 
 // traktSyncScheduler is one running sync scheduler goroutine. The goroutine
@@ -562,10 +564,25 @@ func (d *Daemon) stopTraktSyncScheduler() {
 // credential change, shutdown): it cancels an in-flight round's context and
 // waits for the goroutine to exit.
 func (d *Daemon) cancelTraktSyncScheduler() {
+	_ = d.cancelTraktSyncSchedulerCtx(context.Background())
+}
+
+// cancelTraktSyncSchedulerCtx is cancelTraktSyncScheduler with a bounded wait,
+// so disconnect cannot hang behind a wedged sync round.
+func (d *Daemon) cancelTraktSyncSchedulerCtx(ctx context.Context) error {
 	s := d.takeTraktSyncScheduler()
-	if s != nil {
-		s.cancelHard()
-		waitSchedulerStop(s)
+	if s == nil {
+		return nil
+	}
+	s.cancelHard()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case <-s.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -632,6 +649,7 @@ func (d *Daemon) invalidateTraktSyncEngine() {
 func (d *Daemon) reconnectTraktSync() {
 	d.traktSyncOpsMu.Lock()
 	defer d.traktSyncOpsMu.Unlock()
+	d.cancelTraktOperations()
 	d.cancelTraktSyncScheduler()
 	d.invalidateTraktSyncEngine()
 	d.configureTraktSyncLocked()
@@ -644,14 +662,22 @@ func (d *Daemon) reconnectTraktSync() {
 func (d *Daemon) resetTraktSyncState(st *scrape.Store) error {
 	d.traktSyncOpsMu.Lock()
 	defer d.traktSyncOpsMu.Unlock()
-	d.cancelTraktSyncScheduler()
+	// Cancel in-flight manual sync / preview / confirm requests first; their
+	// requests inherit traktOpCtx and stop promptly instead of blocking the
+	// reset until a slow network timeout.
+	d.cancelTraktOperations()
+	ctx, cancel := context.WithTimeout(d.syncBaseContext(), traktResetWaitTimeout)
+	defer cancel()
+	if err := d.cancelTraktSyncSchedulerCtx(ctx); err != nil {
+		return err
+	}
 	d.traktSyncMu.Lock()
 	engine := d.traktSyncEngine
 	d.traktSyncEngine = nil
 	d.traktSyncEngineStore = nil
 	d.traktSyncMu.Unlock()
 	if engine != nil {
-		return engine.ResetAll()
+		return engine.ResetAllContext(ctx)
 	}
 	if st != nil {
 		return st.ResetTraktSyncState()
@@ -870,7 +896,7 @@ func (d *Daemon) requireTraktSyncEngine() (*traktsync.Engine, *scrape.Store, err
 	}
 	engine := d.syncEngineFor(st)
 	if engine == nil {
-		return nil, nil, errors.New("trakt sync: engine not configured")
+		return nil, nil, traktsync.ErrEngineNotConfigured
 	}
 	return engine, st, nil
 }
@@ -886,16 +912,16 @@ func (d *Daemon) TraktSyncRun() error {
 	}
 	settings := d.syncSettings(st)
 	if !settings.Enabled {
-		return errors.New("trakt sync: two-way sync is disabled")
+		return traktsync.ErrSyncDisabled
 	}
 	if !d.traktConnected(st) {
-		return errors.New("trakt sync: Trakt is not connected")
+		return trakt.ErrNotConnected
 	}
 	engine := d.syncEngineFor(st)
 	if engine == nil {
-		return errors.New("trakt sync: engine not configured")
+		return traktsync.ErrEngineNotConfigured
 	}
-	ctx, cancel := context.WithTimeout(d.syncBaseContext(), traktSyncRunTimeout)
+	ctx, cancel := d.traktOpContext(d.syncBaseContext(), traktSyncRunTimeout)
 	defer cancel()
 	sum, err := engine.RunOnceWait(ctx, settings)
 	if err == nil {
@@ -916,16 +942,16 @@ func (d *Daemon) TraktSyncPreview(ctx context.Context) (*traktsync.Preview, erro
 		return nil, i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	if !d.traktConnected(st) {
-		return nil, errors.New("trakt sync: Trakt is not connected")
+		return nil, trakt.ErrNotConnected
 	}
 	engine := d.syncEngineFor(st)
 	if engine == nil {
-		return nil, errors.New("trakt sync: engine not configured")
+		return nil, traktsync.ErrEngineNotConfigured
 	}
 	if ctx == nil {
 		ctx = d.syncBaseContext()
 	}
-	ctx, cancel := context.WithTimeout(ctx, traktSyncRunTimeout)
+	ctx, cancel := d.traktOpContext(ctx, traktSyncRunTimeout)
 	defer cancel()
 	pv, err := engine.Preview(ctx, d.syncSettings(st))
 	d.publishTrakt()
@@ -939,16 +965,16 @@ func (d *Daemon) TraktConfirmInitialSync(ctx context.Context) error {
 		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	if !d.traktConnected(st) {
-		return errors.New("trakt sync: Trakt is not connected")
+		return trakt.ErrNotConnected
 	}
 	engine := d.syncEngineFor(st)
 	if engine == nil {
-		return errors.New("trakt sync: engine not configured")
+		return traktsync.ErrEngineNotConfigured
 	}
 	if ctx == nil {
 		ctx = d.syncBaseContext()
 	}
-	ctx, cancel := context.WithTimeout(ctx, traktSyncRunTimeout)
+	ctx, cancel := d.traktOpContext(ctx, traktSyncRunTimeout)
 	defer cancel()
 	err := engine.ConfirmInitial(ctx, d.syncSettings(st))
 	if err == nil {
@@ -985,7 +1011,7 @@ func (d *Daemon) ResolveTraktSyncConflict(id int64, choice string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(d.syncBaseContext(), traktSyncRunTimeout)
+	ctx, cancel := d.traktOpContext(d.syncBaseContext(), traktSyncRunTimeout)
 	defer cancel()
 	err = engine.ResolveConflict(ctx, id, choice)
 	if err == nil {
@@ -1021,7 +1047,7 @@ func (d *Daemon) ResolveTraktBackfill(libraryID int64, seriesKey, choice string)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(d.syncBaseContext(), traktSyncRunTimeout)
+	ctx, cancel := d.traktOpContext(d.syncBaseContext(), traktSyncRunTimeout)
 	defer cancel()
 	err = engine.ResolveBackfill(ctx, libraryID, seriesKey, choice)
 	if err == nil {

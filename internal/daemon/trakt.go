@@ -10,6 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,7 +67,71 @@ func (d *Daemon) traktClient(st *scrape.Store) *trakt.Client {
 	if d.traktAuthBase != "" {
 		c.SetAuthBase(d.traktAuthBase)
 	}
+	if pf := d.traktProxyFunc(); pf != nil {
+		c.SetProxy(pf)
+	}
 	return c
+}
+
+// traktProxyFunc follows scrape.proxy (default: OS system proxy) so Trakt
+// requests use the same proxy as TMDB scraping. Loopback endpoints stay direct
+// for local test servers.
+func (d *Daemon) traktProxyFunc() func(*http.Request) (*url.URL, error) {
+	sc := d.scrapeConfig()
+	fn, err := scrape.NewProxyFunc(scrape.ProxyConfig{Mode: sc.Proxy.Mode, URL: sc.Proxy.URL})
+	if err != nil {
+		fn, err = scrape.NewProxyFunc(scrape.ProxyConfig{Mode: scrape.ProxyModeSystem})
+		if err != nil {
+			return nil
+		}
+	}
+	return func(req *http.Request) (*url.URL, error) {
+		host := req.URL.Hostname()
+		if strings.EqualFold(host, "localhost") {
+			return nil, nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil, nil
+		}
+		return fn(req)
+	}
+}
+
+// traktOpContext returns a timeout context tied to the daemon plus a root
+// canceled by cancelTraktOperations (disconnect / credential change).
+func (d *Daemon) traktOpContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	d.traktOpMu.Lock()
+	root := d.traktOpCtx
+	if root == nil || root.Err() != nil {
+		root, d.traktOpCancel = context.WithCancel(d.syncBaseContext())
+		d.traktOpCtx = root
+	}
+	d.traktOpMu.Unlock()
+	if parent == nil {
+		parent = d.syncBaseContext()
+	}
+	if timeout <= 0 {
+		timeout = traktSyncRunTimeout
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	stop := context.AfterFunc(root, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+// cancelTraktOperations aborts every in-flight Trakt operation and resets the
+// root so the next operation starts fresh.
+func (d *Daemon) cancelTraktOperations() {
+	d.traktOpMu.Lock()
+	cancel := d.traktOpCancel
+	d.traktOpCtx = nil
+	d.traktOpCancel = nil
+	d.traktOpMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // TraktStatus implements ui.Backend.
@@ -272,17 +339,20 @@ func (d *Daemon) TraktDisconnect() error {
 		return i18n.Errorf(i18n.KeyLibraryLocalDisabled)
 	}
 	d.stopScrobble()
-	if err := st.SetSettings(map[string]string{
+	d.cancelTraktOperations()
+	clearErr := st.SetSettings(map[string]string{
 		keyTraktAccess: "", keyTraktRefresh: "", keyTraktExpires: "",
 		keyTraktAccountID: "",
-	}); err != nil {
-		return err
-	}
+	})
 	// Disconnect stops the scheduler and clears all sync metadata (outbox,
 	// conflicts, baselines, backfill) while keeping local media and ratings.
-	if err := d.resetTraktSyncState(st); err != nil {
-		return err
+	var resetErr error
+	if clearErr == nil {
+		resetErr = d.resetTraktSyncState(st)
 	}
+	// Always clear in-memory auth state and publish the disconnected status,
+	// even when clearing sync metadata failed, so the settings page never
+	// stays stuck on "connected".
 	d.traktMu.Lock()
 	d.traktDevice = nil
 	d.traktPending = nil
@@ -291,7 +361,10 @@ func (d *Daemon) TraktDisconnect() error {
 	d.traktMu.Unlock()
 	d.configureTraktSync()
 	d.publishTrakt()
-	return nil
+	if clearErr != nil {
+		return clearErr
+	}
+	return resetErr
 }
 
 func (d *Daemon) setTraktError(err error) {

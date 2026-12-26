@@ -203,6 +203,12 @@ type Daemon struct {
 	backfillSkipped atomic.Int64
 
 	// Two-way Trakt sync scheduler and engine (see internal/daemon/traktsync.go).
+	// traktOpCtx is the root context of in-flight Trakt operations (manual
+	// sync, preview, confirm); disconnect cancels it so reset never waits on a
+	// slow network call.
+	traktOpMu              sync.Mutex
+	traktOpCtx             context.Context
+	traktOpCancel          context.CancelFunc
 	traktSyncOpsMu         sync.Mutex // serializes configure / reconnect / reset
 	traktSyncMu            sync.Mutex // guards the fields below
 	traktSyncEngine        *traktsync.Engine

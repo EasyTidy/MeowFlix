@@ -167,10 +167,25 @@ const (
 	KeyScrapeProxyURLInvalid  Key = "scrape.proxyURLInvalid"
 )
 
-// Trakt device authorisation.
+// Trakt device authorisation and two-way sync errors.
 const (
 	KeyTraktMissingCredentials Key = "trakt.missingCredentials"
 	KeyTraktSaveCredentials    Key = "trakt.saveCredentials"
+
+	KeyTraktSyncNotConnected      Key = "trakt.sync.notConnected"
+	KeyTraktSyncDisabled          Key = "trakt.sync.disabled"
+	KeyTraktSyncInitialPending    Key = "trakt.sync.initialPending"
+	KeyTraktSyncBackoff           Key = "trakt.sync.backoff"
+	KeyTraktSyncConflictStale     Key = "trakt.sync.conflictStale"
+	KeyTraktSyncBusy              Key = "trakt.sync.busy"
+	KeyTraktSyncEngineUnavailable Key = "trakt.sync.engineUnavailable"
+	KeyTraktSyncTimeout           Key = "trakt.sync.timeout"
+	KeyTraktSyncCanceled          Key = "trakt.sync.canceled"
+	KeyTraktSyncAuth              Key = "trakt.sync.auth"
+	KeyTraktSyncRateLimited       Key = "trakt.sync.rateLimited"
+	KeyTraktSyncHTTPStatus        Key = "trakt.sync.httpStatus"
+	KeyTraktSyncNetwork           Key = "trakt.sync.network"
+	KeyTraktSyncFailed            Key = "trakt.sync.failed"
 )
 
 // Skip intro/outro.
