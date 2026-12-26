@@ -19,7 +19,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 20
+const schemaVersion = 21
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -239,6 +239,39 @@ CREATE TABLE IF NOT EXISTS trakt_series_backfill (
 	state             TEXT NOT NULL DEFAULT 'pending',
 	updated_at        INTEGER NOT NULL,
 	PRIMARY KEY (library_id, series_key)
+);
+CREATE TABLE IF NOT EXISTS emby_watch_history (
+	server_key   TEXT NOT NULL,
+	item_id      TEXT NOT NULL,
+	item_type    TEXT NOT NULL,
+	title        TEXT NOT NULL DEFAULT '',
+	series_title TEXT NOT NULL DEFAULT '',
+	season       INTEGER NOT NULL DEFAULT 0,
+	episode      INTEGER NOT NULL DEFAULT 0,
+	tmdb_id      INTEGER NOT NULL DEFAULT 0,
+	imdb_id      TEXT NOT NULL DEFAULT '',
+	position     REAL NOT NULL DEFAULT 0,
+	duration     REAL NOT NULL DEFAULT 0,
+	watched      INTEGER NOT NULL DEFAULT 0,
+	watched_at   INTEGER NOT NULL DEFAULT 0,
+	updated_at   INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (server_key, item_id)
+);
+CREATE TABLE IF NOT EXISTS emby_watch_push (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	server_key    TEXT NOT NULL,
+	item_id       TEXT NOT NULL,
+	entity_key    TEXT NOT NULL,
+	item_type     TEXT NOT NULL,
+	tmdb_id       INTEGER NOT NULL DEFAULT 0,
+	season        INTEGER NOT NULL DEFAULT 0,
+	episode       INTEGER NOT NULL DEFAULT 0,
+	field         TEXT NOT NULL,
+	value         REAL NOT NULL DEFAULT 0,
+	changed_at    INTEGER NOT NULL DEFAULT 0,
+	attempts      INTEGER NOT NULL DEFAULT 0,
+	next_retry_at INTEGER NOT NULL DEFAULT 0,
+	UNIQUE (entity_key, field)
 );
 `
 
@@ -620,6 +653,47 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("scrape: migrate v20: %w", err)
 		}
 	}
+	// v21: Emby library local watch history and one-way Trakt push queue.
+	for _, stmt := range []string{
+		`CREATE TABLE IF NOT EXISTS emby_watch_history (
+			server_key   TEXT NOT NULL,
+			item_id      TEXT NOT NULL,
+			item_type    TEXT NOT NULL,
+			title        TEXT NOT NULL DEFAULT '',
+			series_title TEXT NOT NULL DEFAULT '',
+			season       INTEGER NOT NULL DEFAULT 0,
+			episode      INTEGER NOT NULL DEFAULT 0,
+			tmdb_id      INTEGER NOT NULL DEFAULT 0,
+			imdb_id      TEXT NOT NULL DEFAULT '',
+			position     REAL NOT NULL DEFAULT 0,
+			duration     REAL NOT NULL DEFAULT 0,
+			watched      INTEGER NOT NULL DEFAULT 0,
+			watched_at   INTEGER NOT NULL DEFAULT 0,
+			updated_at   INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (server_key, item_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS emby_watch_push (
+			id            INTEGER PRIMARY KEY AUTOINCREMENT,
+			server_key    TEXT NOT NULL,
+			item_id       TEXT NOT NULL,
+			entity_key    TEXT NOT NULL,
+			item_type     TEXT NOT NULL,
+			tmdb_id       INTEGER NOT NULL DEFAULT 0,
+			season        INTEGER NOT NULL DEFAULT 0,
+			episode       INTEGER NOT NULL DEFAULT 0,
+			field         TEXT NOT NULL,
+			value         REAL NOT NULL DEFAULT 0,
+			changed_at    INTEGER NOT NULL DEFAULT 0,
+			attempts      INTEGER NOT NULL DEFAULT 0,
+			next_retry_at INTEGER NOT NULL DEFAULT 0,
+			UNIQUE (entity_key, field)
+		)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("scrape: migrate v21: %w", err)
+		}
+	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("scrape: set schema version: %w", err)
@@ -916,6 +990,10 @@ func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
 		if _, ok := keep[key]; !ok {
 			stale = append(stale, key)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
 	}
 	if err := rows.Close(); err != nil {
 		return err

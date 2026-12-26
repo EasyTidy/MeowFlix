@@ -22,6 +22,9 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
   bool _clipsLoading = true;
   String? _clipsError;
   bool _detectingPlayers = false;
+  bool _hdrPref = false;
+  bool _hdrPrefLoaded = false;
+  bool _hdrSaving = false;
 
   static const _players = [
     ('builtin', 'option.builtin'),
@@ -38,7 +41,45 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadClips());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadClips();
+      _loadHdrPref();
+    });
+  }
+
+  Future<void> _loadHdrPref() async {
+    try {
+      final json = await ref
+          .read(apiClientProvider)
+          .get<Map<String, dynamic>>('api/local/prefs');
+      if (!mounted) return;
+      setState(() {
+        _hdrPref = json['hdr_passthrough'] as bool? ?? false;
+        _hdrPrefLoaded = true;
+      });
+    } on Object {
+      if (mounted) setState(() => _hdrPrefLoaded = true);
+    }
+  }
+
+  Future<void> _setHdrPref(bool value) async {
+    if (_hdrSaving) return;
+    setState(() {
+      _hdrPref = value;
+      _hdrSaving = true;
+    });
+    try {
+      await ref
+          .read(apiClientProvider)
+          .put<void>('api/local/prefs', body: {'hdr_passthrough': value});
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() => _hdrPref = !value);
+        _toast('$error');
+      }
+    } finally {
+      if (mounted) setState(() => _hdrSaving = false);
+    }
   }
 
   Future<void> _loadClips() async {
@@ -327,6 +368,22 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
             onChanged: (v) =>
                 setState(() => draft.set('playback', 'one_instance', v)),
           ),
+          SettingsToggle(
+            key: const Key('autoNext'),
+            label: i18n.t('settings.autoNext'),
+            helper: i18n.t('settings.autoNextHint'),
+            value: draft.get('playback', 'auto_next', false),
+            onChanged: (v) =>
+                setState(() => draft.set('playback', 'auto_next', v)),
+          ),
+          if (_hdrPrefLoaded && (_exe(draft)['mpv'] ?? '').trim().isNotEmpty)
+            SettingsToggle(
+              key: const Key('hdrPassthrough'),
+              label: i18n.t('settings.hdrPassthrough'),
+              helper: i18n.t('settings.hdrPassthroughHint'),
+              value: _hdrPref,
+              onChanged: _setHdrPref,
+            ),
         ],
       ),
       SettingsSection(

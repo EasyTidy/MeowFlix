@@ -135,6 +135,7 @@ func (s *session) playItem(itemID string, startTick int64) int {
 	s.mu.Unlock()
 	s.setHandle(handle)
 	s.signalStart(nil)
+	s.observe(PlaybackStart, item, req.StartSec, ticksToSec(item.RunTimeTicks), false)
 	return s.reportUntilExit(item, dec, handle, req.StartSec)
 }
 
@@ -219,6 +220,7 @@ func (s *session) reportUntilExit(item *mediaserver.MediaItem, dec resolver.Deci
 					lastDur = dur
 				}
 			}
+			s.observe(PlaybackStopped, item, lastPos, lastDur, s.isPaused())
 			s.reportStop(base, lastPos)
 			return 0
 		case <-ticker.C:
@@ -226,8 +228,10 @@ func (s *session) reportUntilExit(item *mediaserver.MediaItem, dec resolver.Deci
 				lastPos, lastDur = pos, dur
 				st := base
 				st.PositionTicks = secToTicks(pos)
-				st.IsPaused = s.isPaused()
+				paused := s.isPaused()
+				st.IsPaused = paused
 				_ = srv.ReportProgress(s.ctx, st)
+				s.observe(PlaybackProgress, item, pos, dur, paused)
 				if tracker != nil {
 					if d := tracker.Observe(pos, dur); d.Kind != "" {
 						applySkipDecision(h, d)
@@ -253,6 +257,7 @@ func (s *session) reportUntilExit(item *mediaserver.MediaItem, dec resolver.Deci
 			if pos > 0 {
 				lastPos = pos
 			}
+			s.observe(PlaybackStopped, item, lastPos, lastDur, s.isPaused())
 			s.reportStop(base, lastPos)
 			return s.nextStep(lastPos, lastDur)
 		}
@@ -299,6 +304,23 @@ func (s *session) baseState(item *mediaserver.MediaItem, dec resolver.Decision) 
 		PlayMethod:          dec.PlayMethod,
 		SubtitleStreamIndex: subIdx,
 	}
+}
+
+// observe delivers one lifecycle event to the configured observer. A panic in
+// an observer must never break playback or media-server reporting.
+func (s *session) observe(phase PlaybackPhase, item *mediaserver.MediaItem, pos, dur float64, paused bool) {
+	obs := s.ctrl.opts.Observer
+	if obs == nil || item == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			s.ctrl.log.Error("playback observer panicked", slog.Any("panic", r))
+		}
+	}()
+	obs.ObservePlayback(PlaybackEvent{
+		Phase: phase, Item: item, Position: pos, Duration: dur, Paused: paused,
+	})
 }
 
 func (s *session) reportStop(base mediaserver.PlaybackState, pos float64) {

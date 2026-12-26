@@ -272,6 +272,8 @@ Object.assign(window.meowLang.EN, {
   "每行一个": "One per line", "直连 URL 域名": "Direct URL hosts",
   "strm/http 源命中这些关键字时，播放器直连该 URL。每行一个": "For strm/http sources matching these keywords, the player opens the URL directly. One per line",
   "播放器单实例": "Single player instance",
+  "自动播放下一集": "Auto-play next episode",
+  "仅内置播放器生效；默认关闭，播完剧集时提示是否继续": "Built-in player only; off by default — asks whether to continue when an episode ends",
   "openlist 地址": "openlist address", "留空关闭。例：http://192.168.31.10:5255": "Leave empty to disable. e.g. http://192.168.31.10:5255",
   "openlist 路径前缀（可空）": "openlist path prefix (may be empty)",
   "字幕关键字优先级": "Subtitle keyword priority", "多版本关键字优先级": "Version keyword priority",

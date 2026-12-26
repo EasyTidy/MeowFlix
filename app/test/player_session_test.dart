@@ -112,6 +112,17 @@ void main() {
       'player': 'builtin',
       'queue_len': 2,
       'queue_index': 1,
+      'auto_next': true,
+      'mpv_configured': true,
+      'season': 1,
+      'episode': 2,
+      'next': {
+        'item_id': 8,
+        'title': 'Next',
+        'kind': 'episode',
+        'season': 2,
+        'episode': 1,
+      },
     });
     expect(s.id, 's1');
     expect(s.itemId, 7);
@@ -123,6 +134,14 @@ void main() {
     expect(s.player, 'builtin');
     expect(s.queueLen, 2);
     expect(s.queueIndex, 1);
+    expect(s.autoNext, isTrue);
+    expect(s.mpvConfigured, isTrue);
+    expect(s.season, 1);
+    expect(s.episode, 2);
+    expect(s.next?.itemId, 8);
+    expect(s.next?.isEpisode, isTrue);
+    expect(s.next?.season, 2);
+    expect(s.next?.episode, 1);
   });
 
   test('builtin mode creates a playback session and hands it to the host',

@@ -36,6 +36,7 @@ func newTMDBAdultScraper(opts AdultOptions) (*tmdbAdultScraper, error) {
 		APIBase:   opts.APIBase,
 		ImageBase: opts.ImageBase,
 		Language:  opts.Language,
+		UseProxy:  opts.UseProxy,
 		Client:    hc,
 		// Always keep the TMDB client's polite pacing (about 10 req/s),
 		// regardless of whether the caller injected an HTTPClient.

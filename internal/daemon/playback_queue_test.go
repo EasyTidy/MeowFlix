@@ -89,3 +89,52 @@ func TestLocalPlayQueueEmptyPlaylist(t *testing.T) {
 		t.Fatal("empty playlist must not start playback")
 	}
 }
+
+func TestLocalBuiltinPlayQueueSeriesResumeFirstUnwatchedAndRestart(t *testing.T) {
+	st, ids := queueTestStore(t)
+	vis := scrape.Visibility{}
+	list := func(opts ui.LocalPlayOptions) []int64 {
+		t.Helper()
+		got, start, err := localBuiltinPlayQueue(st, ids["s:show"], opts, vis)
+		if err != nil || start != 0 {
+			t.Fatalf("queue = %v start=%d err=%v", got, start, err)
+		}
+		return got
+	}
+	equal := func(got []int64, want ...string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("queue = %v, want %v", got, want)
+		}
+		for i := range want {
+			if got[i] != ids[want[i]] {
+				t.Fatalf("queue = %v, want %v", got, want)
+			}
+		}
+	}
+
+	equal(list(ui.LocalPlayOptions{}), "e1", "e2", "e3")
+
+	// One finished episode resumes at the first unwatched one.
+	if err := st.SetItemWatched(ids["e1"], true); err != nil {
+		t.Fatal(err)
+	}
+	equal(list(ui.LocalPlayOptions{}), "e2", "e3")
+
+	// An in-progress episode has priority over the next unwatched one.
+	if err := st.SetProgress(ids["e2"], 30, 100); err != nil {
+		t.Fatal(err)
+	}
+	equal(list(ui.LocalPlayOptions{}), "e2", "e3")
+
+	// Play from start always restarts at the first episode.
+	equal(list(ui.LocalPlayOptions{FromStart: true}), "e1", "e2", "e3")
+
+	// A fully watched series also restarts at the first episode.
+	for _, key := range []string{"e2", "e3"} {
+		if err := st.SetItemWatched(ids[key], true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	equal(list(ui.LocalPlayOptions{}), "e1", "e2", "e3")
+}

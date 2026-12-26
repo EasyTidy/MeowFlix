@@ -47,6 +47,16 @@ abstract class PlaybackSessionClient {
 
   /// Mounts an arbitrary local subtitle file; returns the UTF-8 cached copy.
   Future<ExternalSubtitle?> mountSubtitle(String path);
+
+  /// Persists the HDR passthrough toggle for future playback sessions.
+  Future<void> setHdrPassthrough(bool enabled);
+
+  /// Continues the current session in external mpv with HDR passthrough.
+  Future<void> handoffHdr(
+    String id, {
+    required double position,
+    required double duration,
+  });
 }
 
 class SubtitlePref {
@@ -242,6 +252,30 @@ class PlaybackApi implements PlaybackSessionClient {
       );
     } on Object {
       // Preference saves are best-effort.
+    }
+  }
+
+  @override
+  Future<void> handoffHdr(
+    String id, {
+    required double position,
+    required double duration,
+  }) async {
+    await _client.post<Map<String, dynamic>>(
+      'api/playback/sessions/$id/external-hdr',
+      body: {'position': position, 'duration': duration},
+    );
+  }
+
+  @override
+  Future<void> setHdrPassthrough(bool enabled) async {
+    try {
+      await _client.put<void>(
+        'api/local/prefs',
+        body: {'hdr_passthrough': enabled},
+      );
+    } on Object {
+      // Persisting the toggle is best-effort; it still applies this session.
     }
   }
 

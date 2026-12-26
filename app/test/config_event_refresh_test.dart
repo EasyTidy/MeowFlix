@@ -9,7 +9,13 @@ import 'package:meowflix_ui/core/source/media_source.dart';
 
 final _eventControllerProvider = Provider<EventStreamController>(
   (ref) => EventStreamController(ref, ref.watch(sessionProvider)),
-  dependencies: [sessionProvider],
+  dependencies: [
+    sessionProvider,
+    configProvider,
+    homeFeedProvider,
+    localShelvesProvider,
+    detailProvider,
+  ],
 );
 
 /// Counts how often the home feed is refetched after a config event.

@@ -55,7 +55,7 @@ func (s *Store) RenameCollection(id int64, name string) error {
 	if err != nil {
 		return err
 	}
-	return expectRow(res, id)
+	return expectRow(res)
 }
 
 // DeleteCollection drops a manual collection and its membership rows.
@@ -68,7 +68,7 @@ func (s *Store) DeleteCollection(id int64) error {
 	if err != nil {
 		return err
 	}
-	return expectRow(res, id)
+	return expectRow(res)
 }
 
 // AddToCollection puts one item into a manual collection. Re-adding is a
@@ -229,7 +229,7 @@ func manualID(id int64) (int64, error) {
 	return id - CollectionManualBase, nil
 }
 
-func expectRow(res sql.Result, id int64) error {
+func expectRow(res sql.Result) error {
 	n, err := res.RowsAffected()
 	if err != nil {
 		return err

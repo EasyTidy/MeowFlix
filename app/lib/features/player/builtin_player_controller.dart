@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 
@@ -28,6 +29,8 @@ class BuiltinPlayerController extends ChangeNotifier {
   Duration position = Duration.zero;
   Duration duration = Duration.zero;
   bool paused = false;
+  bool hdrPassthrough = false;
+  bool _handingOff = false;
   double volume = 100;
   bool showOsd = true;
   bool loading = true;
@@ -70,6 +73,9 @@ class BuiltinPlayerController extends ChangeNotifier {
   bool _disposed = false;
   bool _closed = false;
   bool _ending = false;
+  bool _awaitingNext = false;
+  bool _nextDeclined = false;
+  bool _mediaCompleted = false;
   bool _reporting = false;
   double _preMuteVolume = 100;
   Timer? _ticker;
@@ -92,6 +98,9 @@ class BuiltinPlayerController extends ChangeNotifier {
   Future<void> start() async {
     if (_started) return;
     _started = true;
+    _mediaCompleted = false;
+    _nextDeclined = false;
+    hdrPassthrough = session.hdrPassthrough;
     loading = true;
     _notify();
     // media_kit reports open failures asynchronously on the error stream, so
@@ -571,10 +580,33 @@ class BuiltinPlayerController extends ChangeNotifier {
   }
 
   Future<void> _onCompleted() async {
-    if (_closed || _ending) return;
+    if (_closed || _ending || _awaitingNext || _mediaCompleted) return;
+    _mediaCompleted = true;
     _ending = true;
     _ticker?.cancel();
     final atEnd = durationSeconds > 0 ? durationSeconds : positionSeconds;
+    // Ask before switching when auto-next is off, and always at a season
+    // boundary. Cinema pre-roll clips advance through their own sequence.
+    final askNext = !session.isPreRoll &&
+        hasNext &&
+        (!session.autoNext || nextStartsNewSeason);
+    if (askNext) {
+      _ending = false;
+      if (_nextDeclined) {
+        ended = true;
+        await _finish();
+        return;
+      }
+      _awaitingNext = true;
+      _notify();
+      return;
+    }
+    if (!session.autoNext && !session.isPreRoll) {
+      _ending = false;
+      ended = true;
+      await _finish();
+      return;
+    }
     PlaybackSession? next;
     try {
       next = await api.advance(
@@ -600,13 +632,77 @@ class BuiltinPlayerController extends ChangeNotifier {
       session.queueLen > 0 && session.queueIndex + 1 < session.queueLen;
   bool get hasPrevious => session.queueIndex > 0;
 
+  /// True in the last 30 seconds (or last 10% for short clips) of the item.
+  bool get isNearEnd {
+    if (durationSeconds <= 0) return false;
+    final remaining = durationSeconds - positionSeconds;
+    final window = math.min(30.0, durationSeconds * 0.1);
+    return remaining <= window;
+  }
+
+  /// True when the "continue next episode?" prompt should be visible: either
+  /// near the end of the current item or once it has completed.
+  bool get showingNextPrompt {
+    if (_closed || _nextDeclined) return false;
+    if (_awaitingNext) return true;
+    return !session.isPreRoll &&
+        hasNext &&
+        session.next != null &&
+        isNearEnd &&
+        (!session.autoNext || nextStartsNewSeason);
+  }
+
+  /// True when the next queue item begins a later season; the player asks
+  /// before crossing that boundary even when auto-next is enabled.
+  bool get nextStartsNewSeason {
+    final n = session.next;
+    return n != null &&
+        n.isEpisode &&
+        n.season > 0 &&
+        n.season > session.season;
+  }
+
+  /// True near the end of the current item when auto-next will switch.
+  bool get showUpNextNotice =>
+      session.autoNext &&
+      hasNext &&
+      session.next != null &&
+      !nextStartsNewSeason &&
+      !session.isPreRoll &&
+      !_awaitingNext &&
+      isNearEnd;
+
   Future<void> next() => _advance(1);
   Future<void> previous() => _advance(-1);
+
+  /// Confirms the end-of-episode prompt and starts the next queue item.
+  Future<void> continueNext() async {
+    if (_closed) return;
+    await _advance(1);
+  }
+
+  /// Declines the end-of-episode prompt. If the current item is still
+  /// playing, let it finish; once it has ended, close the playback session.
+  Future<void> declineNext() async {
+    if (_closed) return;
+    _nextDeclined = true;
+    _awaitingNext = false;
+    if (_mediaCompleted) {
+      ended = true;
+      _notify();
+      await _finish();
+      return;
+    }
+    _notify();
+  }
 
   Future<void> _advance(int delta) async {
     if (_closed || _ending) return;
     if (delta > 0 && !hasNext) return;
     if (delta < 0 && !hasPrevious) return;
+    _awaitingNext = false;
+    _nextDeclined = false;
+    _mediaCompleted = false;
     _ending = true;
     PlaybackSession? next;
     try {
@@ -633,6 +729,9 @@ class BuiltinPlayerController extends ChangeNotifier {
 
   Future<void> _switchTo(PlaybackSession next) async {
     session = next;
+    _awaitingNext = false;
+    _nextDeclined = false;
+    _mediaCompleted = false;
     _appliedInitialAudio = false;
     _failedCodec = null;
     _tracksReady = false;
@@ -769,8 +868,32 @@ class BuiltinPlayerController extends ChangeNotifier {
   /// Settles the session and releases the engine (idempotent).
   Future<void> close() => _finish();
 
+  /// Hands the current position to external mpv with HDR passthrough and
+  /// closes the embedded player once the external process takes over.
+  Future<void> handoffHdr() async {
+    if (_closed || _handingOff) return;
+    _handingOff = true;
+    try {
+      await api.handoffHdr(
+        session.id,
+        position: positionSeconds,
+        duration: durationSeconds,
+      );
+    } on Object catch (error) {
+      _handingOff = false;
+      _showNotice('启动 HDR 播放失败：$error');
+      _notify();
+      return;
+    }
+    _handingOff = false;
+    hdrPassthrough = true;
+    ended = true;
+    _notify();
+    await _finish();
+  }
+
   Future<void> togglePlay() async {
-    if (_closed) return;
+    if (_closed || _awaitingNext) return;
     if (paused) {
       await engine.play();
       paused = false;

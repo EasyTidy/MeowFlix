@@ -105,6 +105,7 @@ class ScrapeStatus {
 class ScrapeSettings {
   const ScrapeSettings({
     this.keySet = false,
+    this.builtinProxy = false,
     this.tmdbApi = '',
     this.tmdbImage = '',
     this.tmdbLanguage = '',
@@ -113,9 +114,11 @@ class ScrapeSettings {
     this.reuseNfo = true,
     this.writeNfo = false,
     this.downloadImages = false,
+    this.watchEnabled = false,
   });
 
   final bool keySet;
+  final bool builtinProxy;
   final String tmdbApi;
   final String tmdbImage;
   final String tmdbLanguage;
@@ -124,9 +127,11 @@ class ScrapeSettings {
   final bool reuseNfo;
   final bool writeNfo;
   final bool downloadImages;
+  final bool watchEnabled;
 
   factory ScrapeSettings.fromJson(Map<String, dynamic> json) => ScrapeSettings(
     keySet: json['key_set'] as bool? ?? false,
+    builtinProxy: json['builtin_proxy'] as bool? ?? false,
     tmdbApi: json['tmdb_api'] as String? ?? '',
     tmdbImage: json['tmdb_image'] as String? ?? '',
     tmdbLanguage: json['tmdb_language'] as String? ?? '',
@@ -135,6 +140,7 @@ class ScrapeSettings {
     reuseNfo: json['reuse_nfo'] as bool? ?? true,
     writeNfo: json['write_nfo'] as bool? ?? false,
     downloadImages: json['download_images'] as bool? ?? false,
+    watchEnabled: json['watch_enabled'] as bool? ?? false,
   );
 
   Map<String, dynamic> toJson({String tmdbKey = ''}) => {
@@ -147,6 +153,7 @@ class ScrapeSettings {
     'reuse_nfo': reuseNfo,
     'write_nfo': writeNfo,
     'download_images': downloadImages,
+    'watch_enabled': watchEnabled,
   };
 }
 

@@ -173,6 +173,9 @@ jobs:
           # secret). When the variable is empty the build has no built-in app;
           # users can still enter their own Client ID in settings.
           TRAKT_CLIENT_ID: ${{ vars.TRAKT_CLIENT_ID }}
+          # Built-in authenticated TMDB proxy base URL (public endpoint; the
+          # client authenticates with short-lived Worker-issued tokens).
+          TMDB_PROXY_URL: ${{ vars.TMDB_PROXY_URL }}
         run: |
           # Reuse the one build script so release builds carry the same flags
           # as local ones (notably -H=windowsgui for the console-less daemon).
@@ -302,8 +305,12 @@ jobs:
         env:
           CGO_ENABLED: "1"
           VERSION: ${{ github.ref_name }}
+          TMDB_PROXY_URL: ${{ vars.TMDB_PROXY_URL }}
         run: |
           LDFLAGS="-s -w -X main.version=${VERSION}"
+          if [ -n "${TMDB_PROXY_URL:-}" ]; then
+            LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/pkg/tmdbproxy.DefaultURL=${TMDB_PROXY_URL}"
+          fi
           go build -buildmode=c-shared -trimpath -ldflags "$LDFLAGS" -o "${{ matrix.lib }}" ./api/ffi
 
       - name: Package

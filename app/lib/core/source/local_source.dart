@@ -238,6 +238,14 @@ class LocalSource implements MediaSource {
         session = null;
       }
       if (session != null) {
+        if (session.hdrPassthrough && session.mpvConfigured) {
+          await PlaybackApi(_client).handoffHdr(
+            session.id,
+            position: session.position,
+            duration: session.duration,
+          );
+          return;
+        }
         onBuiltinSession!(session);
         return;
       }

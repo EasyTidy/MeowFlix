@@ -48,6 +48,8 @@ type PlayRequest struct {
 	SubIndex   int    // internal subtitle track index, 0 = none/auto
 	AudioIndex int    // 1-based audio track ordinal, 0 = player default
 	Title      string
+	// HdrPassthrough asks mpv to output HDR to the display instead of SDR.
+	HdrPassthrough bool
 	// Playlist holds the up-next queue (for players with native playlists).
 	Playlist []QueueItem
 }

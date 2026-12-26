@@ -207,14 +207,59 @@ void main() {
     expect(find.text('试播集'), findsNothing);
   });
 
-  testWidgets('the play button asks the source to play the series',
+  testWidgets('a started series shows resume and play-from-start',
       (tester) async {
     final source = await _pump(tester);
 
-    await tester.tap(find.text('播放'));
+    expect(find.text('继续播放'), findsOneWidget);
+    expect(find.text('从头播放'), findsOneWidget);
+    await tester.tap(find.text('继续播放'));
     await tester.pumpAndSettle();
+    expect(source.played, ['7/false']);
 
+    await tester.tap(find.byKey(const Key('detail-play-from-start')));
+    await tester.pumpAndSettle();
+    expect(source.played, ['7/false', '7/true']);
+  });
+
+  testWidgets('a fully watched series shows Play and starts from episode 1',
+      (tester) async {
+    const finished = MediaDetail(
+      item: MediaItem(id: '7', title: '示例剧', type: 'series'),
+      episodes: [
+        MediaItem(
+          id: '11',
+          title: '试播集',
+          type: 'episode',
+          season: 1,
+          episode: 1,
+          played: true,
+        ),
+        MediaItem(
+          id: '12',
+          title: '第二集',
+          type: 'episode',
+          season: 1,
+          episode: 2,
+          played: true,
+        ),
+      ],
+    );
+    final source = await _pump(tester, detail: finished);
+
+    expect(find.byKey(const Key('detail-play')), findsOneWidget);
+    expect(find.text('继续播放'), findsNothing);
+    expect(find.text('从头播放'), findsNothing);
+    await tester.tap(find.byKey(const Key('detail-play')));
+    await tester.pumpAndSettle();
     expect(source.played, ['7/true']);
+  });
+
+  testWidgets('watched episodes show the Played badge', (tester) async {
+    await _pump(tester);
+    expect(find.byKey(const Key('episode-played-12')), findsOneWidget);
+    expect(find.byKey(const Key('episode-played-11')), findsNothing);
+    expect(find.text('已播放'), findsOneWidget);
   });
 
   testWidgets('tapping an episode row opens that episode detail page', (
@@ -368,7 +413,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('E01 1080p'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('播放'));
+    await tester.tap(find.text('继续播放'));
     await tester.pumpAndSettle();
 
     expect(source.choices.last, 'D:\\Shows\\Demo\\E01.1080p.mkv/0');

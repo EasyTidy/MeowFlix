@@ -40,6 +40,13 @@ if [ -n "${TRAKT_CLIENT_ID:-}" ]; then
   LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=${TRAKT_CLIENT_ID}"
 fi
 
+# Optional: embed the built-in authenticated TMDB proxy base URL (e.g.
+# https://tmdb.example.net/3). The URL alone is not a credential: the client
+# obtains short-lived tokens from the Worker.
+if [ -n "${TMDB_PROXY_URL:-}" ]; then
+  LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/pkg/tmdbproxy.DefaultURL=${TMDB_PROXY_URL}"
+fi
+
 TAGS=""
 OUT_SUFFIX=""
 if [ "${HEADLESS:-0}" = "1" ]; then

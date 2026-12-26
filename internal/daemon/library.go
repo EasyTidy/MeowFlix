@@ -18,6 +18,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/ui"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 	"github.com/EasyTidy/MeowFlix/pkg/source"
+	"github.com/EasyTidy/MeowFlix/pkg/tmdbproxy"
 )
 
 const (
@@ -34,6 +35,7 @@ const (
 	setProxyMode     = "proxy.mode"
 	setProxyURL      = "proxy.url"
 	setReuseNFO      = "scrape.reuse_nfo"
+	setWatchEnabled  = "scrape.watch_enabled"
 )
 
 // mergeScrapeSettings overlays the SQLite settings on the config (seeding the
@@ -65,6 +67,9 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 	}
 	if _, ok := kv[setReuseNFO]; !ok {
 		seed[setReuseNFO] = strconv.FormatBool(c.ReuseNFO)
+	}
+	if _, ok := kv[setWatchEnabled]; !ok {
+		seed[setWatchEnabled] = strconv.FormatBool(c.Watch.Enabled)
 	}
 	if _, ok := kv[setProxyMode]; !ok && c.Proxy.Mode != "" {
 		seed[setProxyMode] = c.Proxy.Mode
@@ -103,6 +108,9 @@ func (d *Daemon) mergeScrapeSettings(st *scrape.Store, c config.ScrapeConfig) co
 	}
 	if v, ok := kv[setReuseNFO]; ok {
 		c.ReuseNFO, _ = strconv.ParseBool(v)
+	}
+	if v, ok := kv[setWatchEnabled]; ok {
+		c.Watch.Enabled, _ = strconv.ParseBool(v)
 	}
 	if v, ok := kv[setProxyMode]; ok && v != "" {
 		c.Proxy.Mode = v
@@ -212,6 +220,7 @@ func (d *Daemon) AddLibrary(name, path, kind string) (*scrape.Library, error) {
 		return nil, err
 	}
 	d.refreshScrapeConfig()
+	d.reconfigureMediaWatch()
 	d.publishLibrary()
 	return lib, nil
 }
@@ -239,6 +248,7 @@ func (d *Daemon) AddLibraryWithSource(name, path, kind string, sourceID int64) (
 		return nil, err
 	}
 	d.refreshScrapeConfig()
+	d.reconfigureMediaWatch()
 	d.publishLibrary()
 	return lib, nil
 }
@@ -253,6 +263,7 @@ func (d *Daemon) UpdateLibrary(id int64, name, path, kind string, enabled bool) 
 		return err
 	}
 	d.refreshScrapeConfig()
+	d.reconfigureMediaWatch()
 	d.publishLibrary()
 	return nil
 }
@@ -267,6 +278,7 @@ func (d *Daemon) DeleteLibrary(id int64) error {
 		return err
 	}
 	d.refreshScrapeConfig()
+	d.reconfigureMediaWatch()
 	d.publishLibrary()
 	return nil
 }
@@ -276,8 +288,10 @@ func (d *Daemon) ScrapeSettings() ui.ScrapeSettings {
 	c := d.scrapeConfig()
 	return ui.ScrapeSettings{
 		TMDBAPI: c.TMDB.APIBase, TMDBImage: c.TMDB.ImageBase, TMDBLanguage: c.TMDB.Language,
-		WriteNFO: c.WriteNFO, DownloadImages: c.DownloadImages,
+		BuiltinProxy: tmdbproxy.Enabled(),
+		WriteNFO:     c.WriteNFO, DownloadImages: c.DownloadImages,
 		ProxyMode: c.Proxy.Mode, ProxyURL: c.Proxy.URL, ReuseNFO: c.ReuseNFO,
+		WatchEnabled: c.Watch.Enabled,
 	}
 }
 
@@ -313,6 +327,7 @@ func (d *Daemon) SaveScrapeSettings(s ui.ScrapeSettings) error {
 		setProxyMode:    mode,
 		setProxyURL:     strings.TrimSpace(s.ProxyURL),
 		setReuseNFO:     strconv.FormatBool(s.ReuseNFO),
+		setWatchEnabled: strconv.FormatBool(s.WatchEnabled),
 	}
 	if s.TMDBKey != "" {
 		kv[setTMDBKey] = s.TMDBKey
@@ -321,6 +336,7 @@ func (d *Daemon) SaveScrapeSettings(s ui.ScrapeSettings) error {
 		return err
 	}
 	d.refreshScrapeConfig()
+	d.reconfigureMediaWatch()
 	return nil
 }
 

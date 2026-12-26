@@ -113,6 +113,13 @@ func (p *Player) startArgs(req player.PlayRequest, ipcArg string) []string {
 		// ends; the app decides when playback is over, so override it.
 		"--idle=no",
 	}
+	if req.HdrPassthrough {
+		args = append(args,
+			"--vo=gpu-next",
+			"--hwdec=auto-copy-safe",
+			"--target-colorspace-hint=yes",
+		)
+	}
 	if req.StartSec > 0 {
 		args = append(args, "--start="+strconv.FormatFloat(req.StartSec, 'f', 3, 64))
 	}

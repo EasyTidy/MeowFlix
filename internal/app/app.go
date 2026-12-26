@@ -46,6 +46,8 @@ type App struct {
 
 	// skipResolver is injected by the daemon to resolve cast skip markers.
 	skipResolver playback.SkipResolver
+	// observer is injected by the daemon for Emby library local watch history.
+	observer playback.PlaybackObserver
 }
 
 // pluginStatus is the state of the optional Emby casting plugin, shown in
@@ -74,6 +76,8 @@ type localSession struct {
 // PlayOptions carries optional per-playback features such as skip markers.
 type PlayOptions struct {
 	Tracker *skip.Tracker
+	// HdrPassthrough plays with the external mpv HDR flags.
+	HdrPassthrough bool
 }
 
 // PlayLocal plays a file from the local scraped library on this machine's
@@ -94,7 +98,14 @@ func (a *App) PlayLocalWithOptions(itemID string, paths []string, title string, 
 	if reg == nil {
 		return ErrNotConnected
 	}
-	pl, ok := reg.Select(paths[0])
+	var pl player.Player
+	var ok bool
+	if opts.HdrPassthrough {
+		pl, ok = reg.Get("mpv")
+	}
+	if !ok {
+		pl, ok = reg.Select(paths[0])
+	}
 	if !ok {
 		return fmt.Errorf("no player configured for %s", paths[0])
 	}
@@ -102,6 +113,7 @@ func (a *App) PlayLocalWithOptions(itemID string, paths []string, title string, 
 	ctx, cancel := context.WithCancel(context.Background())
 	h, err := pl.Start(ctx, player.PlayRequest{
 		MediaPath: paths[0], StartSec: startSec, AudioIndex: audioTrack, Title: title,
+		HdrPassthrough: opts.HdrPassthrough,
 	})
 	if err != nil {
 		cancel()
@@ -420,6 +432,10 @@ func (a *App) Playing() bool {
 // before Run.
 func (a *App) SetSkipResolver(r playback.SkipResolver) { a.skipResolver = r }
 
+// SetPlaybackObserver installs the optional local-watch observer used for
+// Emby library playback. Call before Run.
+func (a *App) SetPlaybackObserver(o playback.PlaybackObserver) { a.observer = o }
+
 // SkipActive performs a manual skip on whichever playback is active (local
 // library playback first, then cast).
 func (a *App) SkipActive(kind skip.Kind) error {
@@ -587,6 +603,7 @@ func (a *App) runRemote(ctx context.Context) error {
 		SkipResolver:  a.skipResolver,
 		SkipAutoIntro: a.cfg.Playback.Skip.AutoIntroOn(),
 		SkipAutoOutro: a.cfg.Playback.Skip.AutoOutroOn(),
+		Observer:      a.observer,
 	})
 	a.ctrl.Store(controller)
 	defer a.ctrl.Store(nil)

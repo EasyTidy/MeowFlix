@@ -104,6 +104,12 @@ class FakePlayerEngine implements PlayerEngine {
   @override
   Future<void> applySubtitleStyle(SubtitleStyle style) async =>
       appliedSubtitleStyle = style;
+  bool? hdrPassthrough;
+  @override
+  Future<void> setHdrPassthrough(bool enabled) async {
+    hdrPassthrough = enabled;
+  }
+
   @override
   Future<void> dispose() async {
     disposeCalls++;
@@ -217,6 +223,26 @@ class FakePlaybackClient implements PlaybackSessionClient {
   }
 
   ExternalSubtitle? mountResult;
+  final hdrCalls = <bool>[];
+  final handoffCalls = <Map<String, Object>>[];
+  @override
+  Future<void> setHdrPassthrough(bool enabled) async {
+    hdrCalls.add(enabled);
+  }
+
+  @override
+  Future<void> handoffHdr(
+    String id, {
+    required double position,
+    required double duration,
+  }) async {
+    handoffCalls.add({
+      'id': id,
+      'position': position,
+      'duration': duration,
+    });
+  }
+
   @override
   Future<ExternalSubtitle?> mountSubtitle(String path) async => mountResult;
 }
@@ -245,6 +271,20 @@ BuiltinPlayerController _controller(
   session: session,
   tick: const Duration(milliseconds: 10),
   openTimeout: openTimeout,
+);
+
+const _hdrSession = PlaybackSession(
+  id: 's1',
+  itemId: 7,
+  title: 'HDR 测试',
+  mediaUrl: '/hdr.mkv',
+  position: 0,
+  duration: 100,
+  paused: false,
+  player: 'builtin',
+  queueLen: 1,
+  queueIndex: 0,
+  mpvConfigured: true,
 );
 
 const _subtitleSession = PlaybackSession(
@@ -279,6 +319,61 @@ const _queueSession = PlaybackSession(
   player: 'builtin',
   queueLen: 2,
   queueIndex: 0,
+  season: 1,
+  episode: 1,
+  next: PlaybackNextItem(
+    itemId: 8,
+    title: '下一集',
+    kind: 'episode',
+    season: 1,
+    episode: 2,
+  ),
+);
+
+const _autoNextQueueSession = PlaybackSession(
+  id: 's1',
+  itemId: 7,
+  title: '测试剧集',
+  mediaUrl: '/m.mkv',
+  position: 0,
+  duration: 100,
+  paused: false,
+  player: 'builtin',
+  queueLen: 2,
+  queueIndex: 0,
+  season: 1,
+  episode: 1,
+  autoNext: true,
+  next: PlaybackNextItem(
+    itemId: 8,
+    title: '下一集',
+    kind: 'episode',
+    season: 1,
+    episode: 2,
+  ),
+);
+
+const _seasonOneSession = PlaybackSession(
+  id: 's1',
+  itemId: 7,
+  title: '第一季第二集',
+  mediaUrl: '/s1e2.mkv',
+  position: 0,
+  duration: 100,
+  paused: false,
+  player: 'builtin',
+  queueLen: 2,
+  queueIndex: 0,
+  season: 1,
+  episode: 2,
+  autoNext: true,
+  next: PlaybackNextItem(
+    itemId: 8,
+    title: '第二季首集',
+    kind: 'episode',
+    season: 2,
+    episode: 1,
+  ),
 );
 
 const _nextSession = PlaybackSession(
@@ -360,7 +455,7 @@ void main() {
   test('completion advances then closes when the queue is done', () async {
     final engine = FakePlayerEngine();
     final api = FakePlaybackClient();
-    final c = _controller(engine, api);
+    final c = _controller(engine, api, session: _autoNextQueueSession);
     await c.start();
     engine.emitPosition(const Duration(seconds: 99));
     engine.emitDuration(const Duration(seconds: 100));
@@ -529,8 +624,46 @@ void main() {
     await tester.pumpWidget(_app(PlayerPage(controller: c)));
     await tester.pump();
     expect(find.byKey(const Key('fake-video')), findsOneWidget);
+    expect(find.byKey(const Key('player-hdr-toggle')), findsNothing);
+    expect(find.byKey(const Key('player-volume-slider')), findsOneWidget);
     expect(find.text('测试电影'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('player page shows the continue prompt without auto-next', (
+    tester,
+  ) async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()..nextSession = _nextSession;
+    final c = _controller(engine, api, session: _queueSession);
+    await tester.pumpWidget(_app(PlayerPage(controller: c)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    engine.emitPosition(const Duration(seconds: 99));
+    engine.emitDuration(const Duration(seconds: 100));
+    engine.emitCompleted();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byKey(const Key('player-next-prompt')), findsOneWidget);
+    expect(api.advanceCalls, isEmpty);
+    await tester.tap(find.byKey(const Key('player-next-continue')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(api.advanceCalls.single['delta'], 1);
+    expect(engine.openedPath, '/n.mkv');
+    await tester.pumpWidget(const SizedBox());
+    await c.close();
+  });
+
+  testWidgets('HDR button is shown only with mpv configured', (tester) async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient();
+    final c = _controller(engine, api, session: _hdrSession);
+    await tester.pumpWidget(_app(PlayerPage(controller: c)));
+    await tester.pump();
+    expect(find.byKey(const Key('player-hdr-toggle')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await c.close();
   });
 
   testWidgets('player page shows an open error and settles the session', (
@@ -548,10 +681,10 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  test('completion advances to the next queue item', () async {
+  test('completion advances to the next queue item when auto-next is on', () async {
     final engine = FakePlayerEngine();
     final api = FakePlaybackClient()..nextSession = _nextSession;
-    final c = _controller(engine, api);
+    final c = _controller(engine, api, session: _autoNextQueueSession);
     await c.start();
     engine.emitPosition(const Duration(seconds: 99));
     engine.emitDuration(const Duration(seconds: 100));
@@ -566,6 +699,153 @@ void main() {
     expect(c.hasPrevious, isTrue);
     expect(c.closed, isFalse);
     await c.close();
+  });
+
+  test('HDR handoff continues in external mpv and settles built-in', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient();
+    final c = _controller(engine, api, session: _hdrSession);
+    await c.start();
+    engine.emitPosition(const Duration(seconds: 42));
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await c.handoffHdr();
+    expect(api.handoffCalls.single['id'], 's1');
+    expect(api.handoffCalls.single['position'], 42.0);
+    expect(c.ended, isTrue);
+    expect(c.closed, isTrue);
+    expect(engine.disposeCalls, 1);
+  });
+
+  test('HDR handoff is hidden when mpv is not configured', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient();
+    final c = _controller(engine, api);
+    await c.start();
+    expect(c.session.mpvConfigured, isFalse);
+    await c.close();
+  });
+
+  test('auto-next shows the up-next notice near the end', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient();
+    final c = _controller(engine, api, session: _autoNextQueueSession);
+    await c.start();
+    engine.emitDuration(const Duration(seconds: 100));
+    engine.emitPosition(const Duration(seconds: 10));
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    expect(c.showUpNextNotice, isFalse);
+    engine.emitPosition(const Duration(seconds: 91));
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    expect(c.showUpNextNotice, isTrue);
+    await c.close();
+  });
+
+  test('a season boundary asks before continuing even with auto-next on', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()..nextSession = _nextSession;
+    final c = _controller(engine, api, session: _seasonOneSession);
+    await c.start();
+    engine.emitPosition(const Duration(seconds: 91));
+    engine.emitDuration(const Duration(seconds: 100));
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    expect(c.nextStartsNewSeason, isTrue);
+    expect(c.showUpNextNotice, isFalse);
+    engine.emitCompleted();
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    expect(api.advanceCalls, isEmpty);
+    expect(c.showingNextPrompt, isTrue);
+    await c.continueNext();
+    expect(api.advanceCalls.single['delta'], 1);
+    await c.close();
+  });
+
+  testWidgets('player page asks whether to continue the next season', (
+    tester,
+  ) async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()..nextSession = _nextSession;
+    final c = _controller(engine, api, session: _seasonOneSession);
+    await tester.pumpWidget(_app(PlayerPage(controller: c)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    engine.emitPosition(const Duration(seconds: 99));
+    engine.emitDuration(const Duration(seconds: 100));
+    engine.emitCompleted();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('是否继续播放下一季？'), findsOneWidget);
+    expect(find.textContaining('第 2 季'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await c.close();
+  });
+
+  test('without auto-next the next prompt appears near the end', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()..nextSession = _nextSession;
+    final c = _controller(engine, api, session: _queueSession);
+    await c.start();
+    engine.emitDuration(const Duration(seconds: 100));
+    engine.emitPosition(const Duration(seconds: 96));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(c.showingNextPrompt, isTrue);
+    expect(api.advanceCalls, isEmpty);
+    expect(c.ended, isFalse);
+    await c.continueNext();
+    expect(api.advanceCalls.single['delta'], 1);
+    await c.close();
+  });
+
+  test('declining the near-end prompt keeps the current item playing', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()..nextSession = _nextSession;
+    final c = _controller(engine, api, session: _queueSession);
+    await c.start();
+    engine.emitDuration(const Duration(seconds: 100));
+    engine.emitPosition(const Duration(seconds: 96));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(c.showingNextPrompt, isTrue);
+    await c.declineNext();
+    expect(c.showingNextPrompt, isFalse);
+    expect(c.ended, isFalse);
+    expect(c.closed, isFalse);
+    await c.close();
+  });
+
+  test('completion without auto-next prompts before advancing', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()..nextSession = _nextSession;
+    final c = _controller(engine, api, session: _queueSession);
+    await c.start();
+    engine.emitPosition(const Duration(seconds: 99));
+    engine.emitDuration(const Duration(seconds: 100));
+    engine.emitCompleted();
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    expect(api.advanceCalls, isEmpty);
+    expect(c.showingNextPrompt, isTrue);
+    expect(c.ended, isFalse);
+    await c.continueNext();
+    expect(api.advanceCalls.single['delta'], 1);
+    expect(c.session.queueIndex, 1);
+    expect(c.showingNextPrompt, isFalse);
+    await c.close();
+  });
+
+  test('declining the next prompt settles the session', () async {
+    final engine = FakePlayerEngine();
+    final api = FakePlaybackClient()..nextSession = _nextSession;
+    final c = _controller(engine, api, session: _queueSession);
+    await c.start();
+    engine.emitPosition(const Duration(seconds: 99));
+    engine.emitDuration(const Duration(seconds: 100));
+    engine.emitCompleted();
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    expect(c.showingNextPrompt, isTrue);
+    await c.declineNext();
+    expect(api.advanceCalls, isEmpty);
+    expect(c.ended, isTrue);
+    expect(c.closed, isTrue);
+    expect(api.stopCalls, 1);
+    expect(engine.disposeCalls, 1);
   });
 
   test('completion at the last item closes the session', () async {

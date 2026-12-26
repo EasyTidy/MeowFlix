@@ -65,6 +65,11 @@ type RunOptions struct {
 	// and their local NFO files are reused, but they are never sent to the
 	// regular Matcher.
 	AdultOptions *AdultOptions
+	// Incremental scans only Paths (newly detected files) and upserts them
+	// without deleting anything from the library. Root and Kind still identify
+	// the library the files belong to.
+	Incremental bool
+	Paths       []string
 }
 
 // Result is what a pass produced.
@@ -111,7 +116,10 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	}
 
 	var scanRes *ScanResult
-	if opts.Source != nil {
+	if opts.Incremental {
+		scanRes, err = ScanPaths(opts.Root, opts.Kind, opts.Paths)
+		progress(Progress{LibraryID: lib.ID, Phase: "scan", Total: len(scanRes.All())})
+	} else if opts.Source != nil {
 		scanRes, err = ScanSource(ctx, opts.Source, opts.ScanRoot, opts.Kind, func(dirs int) {
 			progress(Progress{LibraryID: lib.ID, Phase: "scan", Dirs: dirs})
 		})
@@ -192,7 +200,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	// A scan that could not read everything (cancelled, offline disk, an
 	// unreadable subtree) must never delete rows: the missing items are
 	// unknown, not gone.
-	complete := !scanRes.Incomplete && ctx.Err() == nil
+	complete := !opts.Incremental && !scanRes.Incomplete && ctx.Err() == nil
 
 	// Carry match state and metadata over from the previous index. Without
 	// this an upsert of the freshly parsed (unmatched) items would wipe every
@@ -208,6 +216,25 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		it.searchTitle, it.searchYear, it.searchSet = it.Title, it.Year, true
 	}
 	renames := applyPreviousMatchesAdult(all, prev, adultRoot)
+	if opts.Incremental {
+		// A newly added version of an existing movie/episode shares its key;
+		// keep the previously indexed files alongside the new one.
+		for _, it := range all {
+			old := prev[it.Key]
+			if old == nil || old.Kind != it.Kind {
+				continue
+			}
+			seen := make(map[string]struct{}, len(it.Paths))
+			for _, p := range it.Paths {
+				seen[p] = struct{}{}
+			}
+			for _, p := range old.Paths {
+				if _, ok := seen[p]; !ok {
+					it.Paths = append(it.Paths, p)
+				}
+			}
+		}
+	}
 	// Reuse metadata from local NFO files unless disabled. Manual matches in
 	// the database are the user's explicit decision and are left untouched.
 	if !opts.NoNFOReuse && opts.Source == nil {
@@ -354,8 +381,10 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	if err := e.saveAdultMeta(lib.ID, all); err != nil {
 		return failRun(err)
 	}
-	if err := e.syncCinemaClips(lib.ID, opts, scanRes, renames); err != nil {
-		return failRun(err)
+	if !opts.Incremental {
+		if err := e.syncCinemaClips(lib.ID, opts, scanRes, renames); err != nil {
+			return failRun(err)
+		}
 	}
 
 	var exportStats ExportStats

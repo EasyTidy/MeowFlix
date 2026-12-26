@@ -142,6 +142,7 @@ class TraktSyncSettings {
     this.allowReset = true,
     this.seriesBackfill = 'ask',
     this.realtimeStatus = true,
+    this.embyWatchSync = false,
   });
 
   final bool enabled;
@@ -152,6 +153,7 @@ class TraktSyncSettings {
   final bool allowReset;
   final String seriesBackfill;
   final bool realtimeStatus;
+  final bool embyWatchSync;
 
   factory TraktSyncSettings.fromJson(Map<String, dynamic> json) =>
       TraktSyncSettings(
@@ -163,6 +165,7 @@ class TraktSyncSettings {
         allowReset: json['allow_reset'] as bool? ?? true,
         seriesBackfill: json['series_backfill'] as String? ?? 'ask',
         realtimeStatus: json['realtime_status'] as bool? ?? true,
+        embyWatchSync: json['emby_watch_sync'] as bool? ?? false,
       );
 
   Map<String, dynamic> toJson() => {
@@ -174,6 +177,7 @@ class TraktSyncSettings {
         'allow_reset': allowReset,
         'series_backfill': seriesBackfill,
         'realtime_status': realtimeStatus,
+        'emby_watch_sync': embyWatchSync,
       };
 
   TraktSyncSettings copyWith({
@@ -185,6 +189,7 @@ class TraktSyncSettings {
     bool? allowReset,
     String? seriesBackfill,
     bool? realtimeStatus,
+    bool? embyWatchSync,
   }) =>
       TraktSyncSettings(
         enabled: enabled ?? this.enabled,
@@ -195,6 +200,7 @@ class TraktSyncSettings {
         allowReset: allowReset ?? this.allowReset,
         seriesBackfill: seriesBackfill ?? this.seriesBackfill,
         realtimeStatus: realtimeStatus ?? this.realtimeStatus,
+        embyWatchSync: embyWatchSync ?? this.embyWatchSync,
       );
 }
 

@@ -59,6 +59,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   bool _reuseNfo = true;
   bool _writeNfo = false;
   bool _downloadImages = false;
+  bool _watchEnabled = false;
 
   final _libName = TextEditingController();
   final _libPath = TextEditingController();
@@ -76,6 +77,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     _reuseNfo = settings.reuseNfo;
     _writeNfo = settings.writeNfo;
     _downloadImages = settings.downloadImages;
+    _watchEnabled = settings.watchEnabled;
   }
 
   @override
@@ -108,6 +110,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
         reuseNfo: _reuseNfo,
         writeNfo: _writeNfo,
         downloadImages: _downloadImages,
+        watchEnabled: _watchEnabled,
       );
       await ref
           .read(apiClientProvider)
@@ -412,17 +415,20 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
 
   Widget _tmdbSection(I18n i18n, ScrapeSettings settings) {
     final p = LumenPalette.of(context);
-    // 已有 Key 时把状态并进那行说明，不再单独占一行。
+    // 已有 Key 时把状态并进那行说明；未填 Key 但内置代理可用时也视为可用。
+    final usingBuiltin = !settings.keySet && settings.builtinProxy;
     final keyHint = settings.keySet
         ? '${i18n.t('settings.keySet')} · ${i18n.t('settings.tmdbKeyHint')}'
-        : i18n.t('settings.keyUnset');
+        : usingBuiltin
+            ? i18n.t('settings.tmdbBuiltinProxy')
+            : i18n.t('settings.keyUnset');
     return SettingsSection(
       title: i18n.t('settings.tmdb'),
       children: [
         SettingsField(
           label: i18n.t('settings.tmdbKey'),
           helper: keyHint,
-          helperColor: settings.keySet ? p.success : p.warning,
+          helperColor: settings.keySet || usingBuiltin ? p.success : p.warning,
           child: SettingsTextField(
             value: _tmdbKey,
             obscure: true,
@@ -501,6 +507,13 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
           label: i18n.t('settings.downloadImages'),
           value: _downloadImages,
           onChanged: (v) => setState(() => _downloadImages = v),
+        ),
+        SettingsToggle(
+          key: const Key('watchEnabled'),
+          label: i18n.t('settings.watchEnabled'),
+          helper: i18n.t('settings.watchEnabledHint'),
+          value: _watchEnabled,
+          onChanged: (v) => setState(() => _watchEnabled = v),
         ),
         SettingsActions(
           children: [

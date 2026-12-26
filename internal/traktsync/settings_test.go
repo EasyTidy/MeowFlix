@@ -15,6 +15,7 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 		AllowReset:      true,
 		SeriesBackfill:  BackfillAsk,
 		RealtimeStatus:  true,
+		EmbyWatchSync:   false,
 	}
 	if got := DefaultSettings(); got != wantDefault {
 		t.Fatalf("DefaultSettings() = %+v, want %+v", got, wantDefault)
@@ -29,6 +30,7 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 		"trakt.sync.allow_reset":      "true",
 		"trakt.sync.series_backfill":  "ask",
 		"trakt.sync.realtime_status":  "true",
+		"trakt.sync.emby_watch_sync":  "false",
 	}
 	if got := FormatSettings(wantDefault); !reflect.DeepEqual(got, wantMap) {
 		t.Fatalf("FormatSettings(default) = %v, want %v", got, wantMap)
@@ -56,6 +58,7 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 			"trakt.sync.allow_reset":      "false",
 			"trakt.sync.series_backfill":  "sync",
 			"trakt.sync.realtime_status":  "false",
+			"trakt.sync.emby_watch_sync":  "true",
 		}
 		got, err := ParseSettings(kv)
 		if err != nil {
@@ -70,6 +73,7 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 			AllowReset:      false,
 			SeriesBackfill:  BackfillSync,
 			RealtimeStatus:  false,
+			EmbyWatchSync:   true,
 		}
 		if got != want {
 			t.Fatalf("ParseSettings = %+v, want %+v", got, want)
@@ -115,6 +119,7 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 				AllowReset:      true,
 				SeriesBackfill:  BackfillAsk,
 				RealtimeStatus:  true,
+				EmbyWatchSync:   true,
 			},
 		}
 		for _, s := range tests {
@@ -147,6 +152,7 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 			{"invalid rating", map[string]string{"trakt.sync.rating_policy": "watched_wins"}},
 			{"invalid allow_reset", map[string]string{"trakt.sync.allow_reset": "yes"}},
 			{"invalid backfill", map[string]string{"trakt.sync.series_backfill": "latest"}},
+			{"invalid emby watch sync", map[string]string{"trakt.sync.emby_watch_sync": "yes"}},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {

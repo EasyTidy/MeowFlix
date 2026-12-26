@@ -318,6 +318,8 @@ scrape:
   write_nfo: true            # 写 Emby/Jellyfin/Kodi 兼容的 .nfo
   download_images: true      # 下载 poster / fanart / 剧照
   reuse_nfo: true            # 本地已有 .nfo 时直接复用其中的信息（默认开启）
+  watch:
+    enabled: false           # 监控本地媒体目录，新增视频文件时自动增量识别扫描（仅本地目录）
   proxy:
     mode: system             # system 跟随系统代理 | none 直连 | http 手动 HTTP 代理 | socks5 手动 SOCKS5 代理
     url: ""                  # http / socks5 模式下的代理地址，如 127.0.0.1:7890
@@ -326,6 +328,9 @@ scrape:
       kind: auto             # auto | movies | tv
 ```
 
+- TMDB 支持两种配置方式：
+  - **自己填写 Key**：填写自己的 TMDB v3 key 或 v4 token（`api_key`），`api_base` 可指向官方地址或自己的镜像服务（镜像服务按现有方式自带 key 和地址）。
+  - **内置代理**：发布构建可通过 GitHub Actions 变量 `TMDB_PROXY_URL` 注入内置 TMDB 代理地址；未填写 `api_key` 且 `api_base` 为空/官方默认地址时，客户端自动改用内置代理。代理地址本身不是凭据：客户端先完成证明工作量的握手，获取有效期很短的签名 token 后再调用代理；代理只开放刮削所需的白名单只读接口，并做缓存与限流。
 - 扫描会递归识别电影、剧集目录/季目录和单集文件，解析中文片名、年份、`S01E02`、
   `第01集`、`1x02`，多版本（2160p/1080p）合并为同一部，跳过 sample/花絮/回收站。
 - 匹配用 TMDB：片名相似度 + 年份打分，低于阈值标记为 `failed`，不会写入错误信息。

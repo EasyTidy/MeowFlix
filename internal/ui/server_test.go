@@ -161,6 +161,10 @@ type fakeBackend struct {
 	playSkipErr        error
 	playSkipPreRollID  string
 	playSkipPreRollErr error
+	playHandoffID      string
+	playHandoffPos     float64
+	playHandoffDur     float64
+	playHandoffErr     error
 	subtitlePref       *scrape.SubtitlePref
 	seriesPref         *scrape.SeriesSubtitlePref
 }
@@ -345,6 +349,10 @@ func (f *fakeBackend) SkipPreRoll(id string) (*PlaybackSession, error) {
 		return nil, f.playSkipPreRollErr
 	}
 	return f.playSessionRes, nil
+}
+func (f *fakeBackend) HandoffPlaybackSession(id string, position, duration float64) error {
+	f.playHandoffID, f.playHandoffPos, f.playHandoffDur = id, position, duration
+	return f.playHandoffErr
 }
 func (f *fakeBackend) LocalSubtitlePref(int64) (*scrape.SubtitlePref, error) {
 	return f.subtitlePref, nil

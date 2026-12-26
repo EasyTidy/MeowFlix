@@ -15,11 +15,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
+	"github.com/EasyTidy/MeowFlix/pkg/tmdbproxy"
 )
 
 type scrapeProgress struct {
@@ -121,7 +123,10 @@ func buildTMDB(cfg *config.Config, kv map[string]string, ov tmdbOverride) (scrap
 	if ov.language != "" {
 		o.Language = ov.language
 	}
-	return o, o.APIKey != ""
+	base, useProxy := tmdbproxy.Resolve(o.APIKey, o.APIBase)
+	o.APIBase = base
+	o.UseProxy = useProxy
+	return o, strings.TrimSpace(o.APIKey) != "" || useProxy
 }
 
 // MeowflixScrapeStart starts a scan of the libraries stored in SQLite (or the

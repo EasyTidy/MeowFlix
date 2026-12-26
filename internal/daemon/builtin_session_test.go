@@ -443,3 +443,45 @@ func TestBuiltinSessionManualSkip(t *testing.T) {
 		t.Fatalf("skip outro err = %v, want no skip", err)
 	}
 }
+
+func TestBuiltinSessionEpisodeQueuesNextAndReportsAutoNext(t *testing.T) {
+	d, _, ids := newBuiltinTestDaemon(t)
+	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["e2"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.QueueLen != 2 || sess.QueueIndex != 0 || sess.AutoNext {
+		t.Fatalf("episode session queue=%d index=%d autoNext=%v", sess.QueueLen, sess.QueueIndex, sess.AutoNext)
+	}
+	if sess.Next == nil || sess.Next.ItemID != ids["e3"] || sess.Next.Season != 2 || sess.Next.Episode != 1 {
+		t.Fatalf("next item = %+v", sess.Next)
+	}
+	next, err := d.AdvancePlaybackSession(sess.ID, 1, 90, 100)
+	if err != nil || next == nil || next.ItemID != ids["e3"] || next.QueueIndex != 1 || next.Next != nil {
+		t.Fatalf("advance next = %+v err=%v", next, err)
+	}
+	if next.Season != 2 || next.Episode != 1 {
+		t.Fatalf("next season/episode = %d/%d", next.Season, next.Episode)
+	}
+
+	// A series plays its whole episode list starting at the resume episode.
+	d2, _, ids2 := newBuiltinTestDaemon(t)
+	series, err := d2.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids2["s:show"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if series.QueueLen != 3 || series.QueueIndex != 0 || series.Next == nil || series.Next.ItemID != ids2["e2"] {
+		t.Fatalf("series session = %+v next=%+v", series, series.Next)
+	}
+
+	cfg := d.config()
+	cfg.Playback.AutoNext = true
+	d.cfgAtomic.Store(cfg)
+	enabled, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["e2"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !enabled.AutoNext {
+		t.Fatalf("auto_next setting not reflected: %+v", enabled)
+	}
+}

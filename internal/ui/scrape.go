@@ -69,6 +69,7 @@ type ScrapeStatus struct {
 type ScrapeSettings struct {
 	TMDBKey        string `json:"tmdb_key,omitempty"` // only sent when replacing
 	KeySet         bool   `json:"key_set"`
+	BuiltinProxy   bool   `json:"builtin_proxy,omitempty"`
 	TMDBAPI        string `json:"tmdb_api"`
 	TMDBImage      string `json:"tmdb_image"`
 	TMDBLanguage   string `json:"tmdb_language"`
@@ -77,6 +78,7 @@ type ScrapeSettings struct {
 	ProxyMode      string `json:"proxy_mode"`
 	ProxyURL       string `json:"proxy_url"`
 	ReuseNFO       bool   `json:"reuse_nfo"`
+	WatchEnabled   bool   `json:"watch_enabled"`
 }
 
 // DirEntry is one folder in the library folder picker.
@@ -404,6 +406,9 @@ func (h *handler) putScrapeSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, ok := present["reuse_nfo"]; !ok {
 		s.ReuseNFO = cur.ReuseNFO
+	}
+	if _, ok := present["watch_enabled"]; !ok {
+		s.WatchEnabled = cur.WatchEnabled
 	}
 	if err := h.b.SaveScrapeSettings(s); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err)

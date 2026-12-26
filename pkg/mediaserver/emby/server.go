@@ -84,8 +84,16 @@ func (c *Client) ResolveItem(ctx context.Context, itemID string) (*mediaserver.M
 		item.SeriesName = strings.TrimSpace(li.SeriesName)
 		item.Type = li.Type
 		item.ProviderIDs = li.ProviderIDs
+		item.SeriesID = li.SeriesID
 		item.SeasonNumber = li.SeasonNumber
 		item.EpisodeNumber = li.EpisodeNumber
+		if li.Type == "Episode" && li.SeriesID != "" {
+			// Best effort: an episode's own ProviderIDs carry the episode's
+			// external ids, not the show TMDB id needed by Trakt.
+			if ser, serr := c.Item(ctx, li.SeriesID); serr == nil && ser != nil {
+				item.SeriesProviderIDs = ser.ProviderIDs
+			}
+		}
 	}
 	return item, nil
 }

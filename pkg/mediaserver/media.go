@@ -47,7 +47,12 @@ type MediaItem struct {
 	Sources       []MediaSource
 	// ProviderIDs are external ids (tmdb, imdb, ...) with lower-cased keys,
 	// used to resolve skip markers for cast playback.
-	ProviderIDs   map[string]string
-	SeasonNumber  int
-	EpisodeNumber int
+	ProviderIDs map[string]string
+	// SeriesID and SeriesProviderIDs identify the parent series of an Episode.
+	// SeriesProviderIDs (lower-cased keys) never fall back to the episode's own
+	// ProviderIDs for Trakt ShowTMDB resolution.
+	SeriesID          string
+	SeriesProviderIDs map[string]string
+	SeasonNumber      int
+	EpisodeNumber     int
 }

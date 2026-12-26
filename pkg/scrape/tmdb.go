@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/EasyTidy/MeowFlix/pkg/tmdbproxy"
 )
 
 // DefaultTMDBBase is the public TMDB API; APIBase can point at a mirror.
@@ -31,6 +33,9 @@ type TMDBOptions struct {
 	Delay time.Duration
 	// Proxy selects the outbound proxy; zero value follows the system proxy.
 	Proxy ProxyConfig
+	// UseProxy authenticates against the built-in TMDB proxy with a
+	// short-lived token instead of sending a user API key.
+	UseProxy bool
 }
 
 // TMDB is a small TMDB v3 client (search, details, seasons, images).
@@ -40,27 +45,44 @@ type TMDB struct {
 	delay                       time.Duration
 	mu                          sync.Mutex
 	last                        time.Time
+	proxy                       *tmdbproxy.Auth
 }
 
 // NewTMDB builds a client; it returns an error when the key is missing.
 func NewTMDB(o TMDBOptions) (*TMDB, error) {
-	if strings.TrimSpace(o.APIKey) == "" {
+	key := strings.TrimSpace(o.APIKey)
+	if !o.UseProxy && key == "" {
 		return nil, fmt.Errorf("scrape: TMDB API key is empty")
 	}
-	t := &TMDB{
-		key:      strings.TrimSpace(o.APIKey),
-		base:     strings.TrimRight(orDefault(o.APIBase, DefaultTMDBBase), "/"),
-		images:   strings.TrimRight(orDefault(o.ImageBase, DefaultTMDBImages), "/"),
-		language: orDefault(o.Language, "en-US"),
-		hc:       o.Client,
-		delay:    o.Delay,
+	base := strings.TrimRight(strings.TrimSpace(o.APIBase), "/")
+	if o.UseProxy && base == "" {
+		base = strings.TrimRight(strings.TrimSpace(tmdbproxy.DefaultURL), "/")
 	}
-	if t.hc == nil {
+	if o.UseProxy && base == "" {
+		return nil, fmt.Errorf("scrape: built-in TMDB proxy is not configured")
+	}
+	hc := o.Client
+	if hc == nil {
 		pf, err := NewProxyFunc(o.Proxy)
 		if err != nil {
 			return nil, err
 		}
-		t.hc = newHTTPClient(12*time.Second, pf)
+		hc = newHTTPClient(12*time.Second, pf)
+	}
+	t := &TMDB{
+		key:      key,
+		base:     orDefault(base, DefaultTMDBBase),
+		images:   strings.TrimRight(orDefault(o.ImageBase, DefaultTMDBImages), "/"),
+		language: orDefault(o.Language, "en-US"),
+		hc:       hc,
+		delay:    o.Delay,
+	}
+	if o.UseProxy {
+		auth, err := tmdbproxy.NewAuth(t.base, hc)
+		if err != nil {
+			return nil, err
+		}
+		t.proxy = auth
 	}
 	if t.delay <= 0 {
 		t.delay = 100 * time.Millisecond
@@ -440,7 +462,7 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 		q = url.Values{}
 	}
 	v4 := strings.HasPrefix(t.key, "eyJ")
-	if !v4 {
+	if !v4 && t.proxy == nil {
 		q.Set("api_key", t.key)
 	}
 	endpoint := t.base + path
@@ -450,9 +472,17 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 
 	var lastErr error
 	netFails := 0
-	for attempt := 1; attempt <= 3; attempt++ {
+	for attempt := 1; attempt <= 4; attempt++ {
 		if err := t.wait(ctx); err != nil {
 			return err
+		}
+		var proxyToken string
+		if t.proxy != nil {
+			tok, err := t.proxy.Token(ctx)
+			if err != nil {
+				return t.safeErr(err, path)
+			}
+			proxyToken = tok
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
@@ -460,7 +490,10 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "MeowFlix-scraper")
-		if v4 {
+		if t.proxy != nil {
+			req.Header.Set("Authorization", "Bearer "+proxyToken)
+			req.Header.Set("X-MeowFlix-Client", "1")
+		} else if v4 {
 			req.Header.Set("Authorization", "Bearer "+t.key)
 		}
 		resp, err := t.hc.Do(req)
@@ -507,6 +540,11 @@ func (t *TMDB) get(ctx context.Context, path string, q url.Values, out any) erro
 			case <-time.After(wait):
 			}
 		default:
+			if t.proxy != nil && resp.StatusCode == http.StatusUnauthorized && attempt < 4 {
+				t.proxy.Invalidate(proxyToken)
+				lastErr = &tmdbStatusError{code: resp.StatusCode, msg: fmt.Sprintf("scrape: TMDB proxy auth %s: %s", path, resp.Status)}
+				continue
+			}
 			snippet := strings.TrimSpace(string(body))
 			if len(snippet) > 200 {
 				snippet = snippet[:200]

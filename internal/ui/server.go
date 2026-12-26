@@ -234,6 +234,9 @@ type Backend interface {
 	// queue is exhausted and the session ended.
 	AdvancePlaybackSession(id string, delta int, position, duration float64) (*PlaybackSession, error)
 	SkipPlaybackSession(id, kind string) (PlaybackSkipAction, error)
+	// HandoffPlaybackSession settles the built-in session and continues the
+	// current item in external mpv with HDR passthrough enabled.
+	HandoffPlaybackSession(id string, position, duration float64) error
 	// SkipPreRoll jumps from cinema-mode pre-roll clips straight to the feature.
 	SkipPreRoll(id string) (*PlaybackSession, error)
 	// Cinema-mode clip pool management (local settings routes only).

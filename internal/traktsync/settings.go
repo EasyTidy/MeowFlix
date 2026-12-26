@@ -15,6 +15,7 @@ const (
 	keySyncAllowReset      = "trakt.sync.allow_reset"
 	keySyncSeriesBackfill  = "trakt.sync.series_backfill"
 	keySyncRealtimeStatus  = "trakt.sync.realtime_status"
+	keySyncEmbyWatch       = "trakt.sync.emby_watch_sync"
 )
 
 // DefaultSettings returns the default two-way sync settings from design §4.4.
@@ -28,6 +29,7 @@ func DefaultSettings() Settings {
 		AllowReset:      true,
 		SeriesBackfill:  BackfillAsk,
 		RealtimeStatus:  true,
+		EmbyWatchSync:   false,
 	}
 }
 
@@ -158,6 +160,13 @@ func ParseSettings(kv map[string]string) (Settings, error) {
 		}
 		s.RealtimeStatus = b
 	}
+	if v, ok := kv[keySyncEmbyWatch]; ok {
+		b, err := parseStrictBool(keySyncEmbyWatch, v)
+		if err != nil {
+			return Settings{}, err
+		}
+		s.EmbyWatchSync = b
+	}
 	return s, nil
 }
 
@@ -173,6 +182,7 @@ func FormatSettings(s Settings) map[string]string {
 		keySyncAllowReset:      strconv.FormatBool(s.AllowReset),
 		keySyncSeriesBackfill:  string(s.SeriesBackfill),
 		keySyncRealtimeStatus:  strconv.FormatBool(s.RealtimeStatus),
+		keySyncEmbyWatch:       strconv.FormatBool(s.EmbyWatchSync),
 	}
 }
 
