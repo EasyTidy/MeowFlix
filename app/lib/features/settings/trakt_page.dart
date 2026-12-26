@@ -206,6 +206,64 @@ String _recordText(I18n i18n, TraktConflict c) {
 /// so the auth area only opens the browser authorization URL and waits for the
 /// `trakt` event. The sync section below reads `GET /api/trakt/sync` and its
 /// conflicts/backfill lists once the account is connected.
+String _localizedTraktError(I18n i18n, String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  final lower = trimmed.toLowerCase();
+  if (lower.contains('not connected')) {
+    return i18n.t('settings.traktSyncErrorNotConnected');
+  }
+  if (lower.contains('two-way sync is disabled') ||
+      lower.contains('sync disabled')) {
+    return i18n.t('settings.traktSyncErrorDisabled');
+  }
+  if (lower.contains('initial sync')) {
+    return i18n.t('settings.traktSyncErrorInitialPending');
+  }
+  if (lower.contains('backing off') || lower.contains('backoff')) {
+    return i18n.t('settings.traktSyncErrorBackoff');
+  }
+  if (lower.contains('conflict superseded') ||
+      lower.contains('conflict stale')) {
+    return i18n.t('settings.traktSyncErrorConflictStale');
+  }
+  if (lower.contains('already in progress') || lower.contains('sync busy')) {
+    return i18n.t('settings.traktSyncErrorBusy');
+  }
+  if (lower.contains('deadline exceeded') ||
+      lower.contains('timeout') ||
+      lower.contains('timed out')) {
+    return i18n.t('settings.traktSyncErrorTimeout');
+  }
+  if (lower.contains('context canceled') ||
+      lower.contains('context cancelled') ||
+      lower.contains('cancelled')) {
+    return i18n.t('settings.traktSyncErrorCanceled');
+  }
+  if (lower.contains('http 401') ||
+      lower.contains('http 403') ||
+      lower.contains('unauthorized')) {
+    return i18n.t('settings.traktSyncErrorAuth');
+  }
+  if (lower.contains('http 429')) {
+    return i18n.t('settings.traktSyncErrorRateLimited');
+  }
+  if (lower.contains('dial tcp') ||
+      lower.contains('no such host') ||
+      lower.contains('connection refused') ||
+      lower.contains('connection reset') ||
+      lower.contains('tls handshake') ||
+      lower.contains('network is unreachable') ||
+      lower.contains('unexpected eof') ||
+      lower.contains('eof')) {
+    return i18n.t('settings.traktSyncErrorNetwork');
+  }
+  if (lower.startsWith('trakt:') || lower.startsWith('trakt sync:')) {
+    return i18n.t('settings.traktSyncErrorFailed');
+  }
+  return trimmed;
+}
+
 class TraktSettingsPage extends ConsumerStatefulWidget {
   const TraktSettingsPage({super.key});
 
@@ -219,6 +277,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
   bool _starting = false;
   bool _useCustom = false;
   bool _waiting = false;
+  bool _disconnecting = false;
   String _clientId = '';
   String _clientSecret = '';
   String _error = '';
@@ -383,7 +442,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
               });
             } on Object catch (error) {
               if (mounted) {
-                final message = friendlyError(error);
+                final message = _errorText(error);
                 setState(() => _syncError = message);
                 _toast(message);
               }
@@ -432,7 +491,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
       await _refreshLists();
     } on Object catch (error) {
       if (!mounted) return;
-      final message = friendlyError(error);
+      final message = _errorText(error);
       setState(() => _syncError = message);
       _toast(message);
     }
@@ -459,7 +518,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
       return true;
     } on Object catch (error) {
       if (mounted) {
-        final message = friendlyError(error);
+        final message = _errorText(error);
         setState(() => _syncError = message);
         _toast(message);
       }
@@ -501,9 +560,10 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
       await _refreshLists();
     } on Object catch (error) {
       if (!mounted) return;
-      final message = friendlyError(error);
+      final message = _errorText(error);
       setState(() => _syncError = message);
       _toast(message);
+      await _refreshStatus();
     } finally {
       if (mounted) setState(() => _runningSync = false);
     }
@@ -526,7 +586,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
       await _refreshStatus();
     } on Object catch (error) {
       if (!mounted) return;
-      final message = friendlyError(error);
+      final message = _errorText(error);
       setState(() => _syncError = message);
       _toast(message);
     } finally {
@@ -555,7 +615,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
       await _refreshStatus();
     } on Object catch (error) {
       if (!mounted) return;
-      final message = friendlyError(error);
+      final message = _errorText(error);
       setState(() => _syncError = message);
       _toast(message);
     } finally {
@@ -574,6 +634,9 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
+
+  String _errorText(Object error) =>
+      _localizedTraktError(ref.read(i18nProvider), friendlyError(error));
 
   bool _customSelected(TraktStatus? status) =>
       status == null ? _useCustom : (!status.builtinAvailable || _useCustom);
@@ -654,6 +717,12 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
   }
 
   Future<void> _disconnect() async {
+    if (_disconnecting) return;
+    setState(() {
+      _disconnecting = true;
+      _error = '';
+      _syncError = '';
+    });
     try {
       final json = await ref
           .read(apiClientProvider)
@@ -666,7 +735,12 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
       });
       ref.read(traktStatusProvider.notifier).apply(TraktStatus.fromJson(json));
     } on Object catch (error) {
-      _toast('$error');
+      // The daemon may have cleared the tokens before the sync metadata
+      // reset failed; refresh so the page reflects the real connection state.
+      await _refreshStatus();
+      if (mounted) _toast(_errorText(error));
+    } finally {
+      if (mounted) setState(() => _disconnecting = false);
     }
   }
 
@@ -732,7 +806,10 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
     TraktSyncSummary sync,
   ) {
     final settings = _settings;
-    final errorText = _syncError.isNotEmpty ? _syncError : sync.lastError;
+    final errorText = _localizedTraktError(
+      i18n,
+      _syncError.isNotEmpty ? _syncError : sync.lastError,
+    );
     final pendingConflicts = _conflicts.where((c) => c.isPending).toList();
     final records = _conflicts.where((c) => !c.isPending).toList();
 
@@ -914,7 +991,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
                 icon: Icons.sync,
                 size: LumenButtonSize.medium,
                 loading: _runningSync,
-                onPressed: _runningSync ? null : _runSync,
+                onPressed: _runningSync || _disconnecting ? null : _runSync,
               ),
               if (sync.needsInitialSync)
                 LumenButton(
@@ -922,7 +999,7 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
                   label: i18n.t('settings.traktSyncPreviewButton'),
                   variant: LumenButtonVariant.secondary,
                   size: LumenButtonSize.medium,
-                  onPressed: settings == null || _runningSync
+                  onPressed: settings == null || _runningSync || _disconnecting
                       ? null
                       : _openInitialPreview,
                 ),
@@ -1200,7 +1277,8 @@ class _TraktState extends ConsumerState<TraktSettingsPage> {
                     variant: LumenButtonVariant.danger,
                     size: LumenButtonSize.medium,
                     icon: Icons.link_off_rounded,
-                    onPressed: _disconnect,
+                    loading: _disconnecting,
+                    onPressed: _disconnecting ? null : _disconnect,
                   ),
                 ],
               )

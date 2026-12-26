@@ -125,6 +125,15 @@ func (c *Client) SetBase(base string) {
 // changing the API base.
 func (c *Client) SetAuthBase(base string) { c.authBase = strings.TrimRight(base, "/") }
 
+// SetProxy routes API and OAuth requests through proxy. A nil proxy restores
+// Go's environment-based default transport. Trakt requests otherwise ignore
+// the OS system proxy (Windows WinINET), unlike the scraper client.
+func (c *Client) SetProxy(proxy func(*http.Request) (*url.URL, error)) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = proxy
+	c.hc = &http.Client{Timeout: 20 * time.Second, Transport: tr}
+}
+
 func (c *Client) setTokens(t Tokens) {
 	c.mu.Lock()
 	c.tokens = t

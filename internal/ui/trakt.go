@@ -3,15 +3,19 @@ package ui
 // Trakt integration endpoints used by the Media Libraries settings tab.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
+	"github.com/EasyTidy/MeowFlix/internal/trakt"
 	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 )
 
@@ -270,16 +274,51 @@ func (h *handler) traktSyncRoutes(mux *http.ServeMux) {
 // writeTraktSyncErr maps the sync engine's sentinel errors to stable HTTP
 // statuses and machine-readable codes; other errors use fallback.
 func writeTraktSyncErr(w http.ResponseWriter, r *http.Request, err error, fallback int) {
+	status, code, userErr := traktSyncErrorInfo(err, fallback)
+	writeErrCode(w, r, status, code, userErr)
+}
+
+// traktSyncErrorInfo maps sync failures to stable codes and localized
+// messages, so the shell never has to show raw "trakt sync: ..." text.
+func traktSyncErrorInfo(err error, fallback int) (int, string, error) {
 	switch {
 	case errors.Is(err, traktsync.ErrInitialSyncPending):
-		writeErrCode(w, r, http.StatusConflict, "initial_sync_pending", err)
+		return http.StatusConflict, "initial_sync_pending", i18n.Errorf(i18n.KeyTraktSyncInitialPending)
 	case errors.Is(err, traktsync.ErrBackoff):
-		writeErrCode(w, r, http.StatusServiceUnavailable, "sync_backoff", err)
+		return http.StatusServiceUnavailable, "sync_backoff", i18n.Errorf(i18n.KeyTraktSyncBackoff)
 	case errors.Is(err, traktsync.ErrConflictStale):
-		writeErrCode(w, r, http.StatusConflict, "conflict_stale", err)
-	default:
-		writeErr(w, r, fallback, err)
+		return http.StatusConflict, "conflict_stale", i18n.Errorf(i18n.KeyTraktSyncConflictStale)
+	case errors.Is(err, traktsync.ErrSyncDisabled):
+		return fallback, "sync_disabled", i18n.Errorf(i18n.KeyTraktSyncDisabled)
+	case errors.Is(err, traktsync.ErrSyncBusy):
+		return fallback, "sync_busy", i18n.Errorf(i18n.KeyTraktSyncBusy)
+	case errors.Is(err, traktsync.ErrEngineNotConfigured):
+		return fallback, "sync_unavailable", i18n.Errorf(i18n.KeyTraktSyncEngineUnavailable)
+	case errors.Is(err, trakt.ErrNotConnected):
+		return fallback, "trakt_not_connected", i18n.Errorf(i18n.KeyTraktSyncNotConnected)
+	case errors.Is(err, context.DeadlineExceeded):
+		return http.StatusGatewayTimeout, "trakt_timeout", i18n.Errorf(i18n.KeyTraktSyncTimeout)
+	case errors.Is(err, context.Canceled):
+		return fallback, "trakt_cancelled", i18n.Errorf(i18n.KeyTraktSyncCanceled)
 	}
+	var apiErr *trakt.APIError
+	if errors.As(err, &apiErr) {
+		switch {
+		case apiErr.Status == http.StatusUnauthorized, apiErr.Status == http.StatusForbidden:
+			return fallback, "trakt_auth", i18n.Errorf(i18n.KeyTraktSyncAuth)
+		case apiErr.Status == http.StatusTooManyRequests:
+			return http.StatusTooManyRequests, "trakt_rate_limited", i18n.Errorf(i18n.KeyTraktSyncRateLimited)
+		case apiErr.Status >= 500:
+			return fallback, "trakt_server_error", i18n.Errorf(i18n.KeyTraktSyncHTTPStatus, apiErr.Status)
+		default:
+			return fallback, "trakt_api_error", i18n.Errorf(i18n.KeyTraktSyncHTTPStatus, apiErr.Status)
+		}
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) || errors.Is(err, io.EOF) {
+		return fallback, "trakt_network", i18n.Errorf(i18n.KeyTraktSyncNetwork)
+	}
+	return fallback, "trakt_sync_failed", i18n.Errorf(i18n.KeyTraktSyncFailed)
 }
 
 // traktOAuthCallback receives the browser redirect from the Cloudflare Worker

@@ -393,7 +393,7 @@ func applyBackfillStore(st *scrape.Store, candidate BackfillCandidate, choice st
 func ApplyBackfill(ctx context.Context, e *Engine, candidate BackfillCandidate, choice string) error {
 	_ = ctx
 	if e == nil || e.store == nil {
-		return errors.New("trakt sync: engine not configured")
+		return ErrEngineNotConfigured
 	}
 	switch choice {
 	case "local", "sync", "dismiss":
@@ -409,7 +409,7 @@ func ApplyBackfill(ctx context.Context, e *Engine, candidate BackfillCandidate, 
 // watched now are omitted.
 func (e *Engine) BackfillCandidates() ([]BackfillCandidate, error) {
 	if e == nil || e.store == nil {
-		return nil, errors.New("trakt sync: engine not configured")
+		return nil, ErrEngineNotConfigured
 	}
 	recs, err := e.store.ListBackfill()
 	if err != nil {
@@ -436,7 +436,7 @@ func (e *Engine) BackfillCandidates() ([]BackfillCandidate, error) {
 // (libraryID, seriesKey).
 func (e *Engine) ResolveBackfill(ctx context.Context, libraryID int64, seriesKey, choice string) error {
 	if e == nil || e.store == nil {
-		return errors.New("trakt sync: engine not configured")
+		return ErrEngineNotConfigured
 	}
 	switch choice {
 	case "local", "sync", "dismiss":
@@ -461,7 +461,7 @@ func (e *Engine) ResolveBackfill(ctx context.Context, libraryID int64, seriesKey
 		return fmt.Errorf("trakt sync: series %q not found in library %d", seriesKey, libraryID)
 	}
 	if !e.acquire() {
-		return errors.New("trakt sync: sync already in progress")
+		return ErrSyncBusy
 	}
 	defer e.release()
 	return ApplyBackfill(ctx, e, *cand, choice)
@@ -473,7 +473,7 @@ func (e *Engine) ResolveBackfill(ctx context.Context, libraryID int64, seriesKey
 func (e *Engine) handleBackfillEvents(ctx context.Context, s Settings, itemIDs []int64, sum *Summary) error {
 	_ = ctx
 	if e == nil || e.store == nil {
-		return errors.New("trakt sync: engine not configured")
+		return ErrEngineNotConfigured
 	}
 	policy := normalizeBackfillPolicy(s)
 	if policy == BackfillOff {

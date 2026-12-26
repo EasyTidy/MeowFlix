@@ -1941,3 +1941,48 @@ func TestSchedulerHardResetCancelsInFlightWithoutPoisoning(t *testing.T) {
 		t.Fatalf("status after hard reset = %+v", status.Sync)
 	}
 }
+
+func TestTraktDisconnectCancelsInFlightManualRun(t *testing.T) {
+	h := newSyncSchedulerHarness(t)
+	gated := newGatedSyncRemote(t, 1)
+	h.d.traktSyncRemote = func(*scrape.Store) traktsync.Remote { return gated }
+	s := traktsync.DefaultSettings()
+	s.IntervalMinutes = 0
+	mustSaveSyncSettings(t, h.d, s)
+	// Drain the startup debounce timer so only the manual run executes.
+	_ = waitSyncTimer(t, h)
+
+	runErr := make(chan error, 1)
+	go func() { runErr <- h.d.TraktSyncRun() }()
+	select {
+	case <-gated.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("manual run did not reach the remote")
+	}
+
+	discDone := make(chan error, 1)
+	go func() { discDone <- h.d.TraktDisconnect() }()
+	select {
+	case err := <-discDone:
+		if err != nil {
+			t.Fatalf("TraktDisconnect: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("TraktDisconnect hung waiting for the in-flight manual run")
+	}
+	select {
+	case err := <-runErr:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("manual run error = %v, want nil or context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("manual run did not stop after disconnect")
+	}
+	if st := h.d.TraktStatus(); st.Connected {
+		t.Fatal("Trakt still connected after disconnect")
+	}
+	if h.d.peekTraktSyncEngine() != nil {
+		t.Fatal("sync engine cached after disconnect")
+	}
+	requireNoSyncFailureMeta(t, h.st)
+}

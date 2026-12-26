@@ -31,6 +31,14 @@ var ErrBackoff = errors.New("trakt: sync backing off after failure")
 // and the stored baseline are left untouched.
 var ErrConflictStale = errors.New("trakt sync: conflict superseded by a newer local change")
 
+// Stable sentinel errors for state conditions the UI maps to localized
+// messages and codes instead of exposing raw English text.
+var (
+	ErrSyncDisabled        = errors.New("trakt sync: two-way sync is disabled")
+	ErrSyncBusy            = errors.New("trakt sync: sync already in progress")
+	ErrEngineNotConfigured = errors.New("trakt sync: engine not configured")
+)
+
 const (
 	metaFirstSyncDone   = "first_sync_done"
 	metaLastActivities  = "last_activities"
@@ -149,17 +157,30 @@ func (e *Engine) acquire() bool {
 // operation to finish first. ResetAll uses it so a running round cannot write
 // stale sync state back after the reset.
 func (e *Engine) acquireWait() {
+	_ = e.acquireWaitContext(context.Background())
+}
+
+// acquireWaitContext is acquireWait with cancellation, so a reset can stop
+// waiting when its caller (disconnect) cancels in-flight operations.
+func (e *Engine) acquireWaitContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	for {
 		e.mu.Lock()
 		if !e.syncing {
 			e.syncing = true
 			e.done = make(chan struct{})
 			e.mu.Unlock()
-			return
+			return nil
 		}
 		ch := e.done
 		e.mu.Unlock()
-		<-ch
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ch:
+		}
 	}
 }
 
@@ -180,7 +201,7 @@ func (e *Engine) release() {
 // Summary{Skipped: 1} is returned with a nil error.
 func (e *Engine) RunOnce(ctx context.Context, s Settings) (Summary, error) {
 	if e == nil || e.store == nil || e.remote == nil {
-		return Summary{}, errors.New("trakt sync: engine not configured")
+		return Summary{}, ErrEngineNotConfigured
 	}
 	if !e.acquire() {
 		return Summary{Skipped: 1}, nil
@@ -196,7 +217,7 @@ func (e *Engine) RunOnce(ctx context.Context, s Settings) (Summary, error) {
 // guaranteed a fresh round after the current one completes (design §5.1).
 func (e *Engine) RunOnceWait(ctx context.Context, s Settings) (Summary, error) {
 	if e == nil || e.store == nil || e.remote == nil {
-		return Summary{}, errors.New("trakt sync: engine not configured")
+		return Summary{}, ErrEngineNotConfigured
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -525,7 +546,7 @@ func (e *Engine) Status() SyncStatus {
 // newest first. A limit <= 0 defaults to 50.
 func (e *Engine) Conflicts(limit int) ([]Conflict, error) {
 	if e == nil || e.store == nil {
-		return nil, errors.New("trakt sync: engine not configured")
+		return nil, ErrEngineNotConfigured
 	}
 	recs, err := e.store.ListConflicts(limit)
 	if err != nil {
@@ -565,7 +586,7 @@ type Preview struct {
 // ErrInitialSyncPending is returned so the caller can preview again).
 func (e *Engine) Preview(ctx context.Context, s Settings) (*Preview, error) {
 	if e == nil || e.store == nil || e.remote == nil {
-		return nil, errors.New("trakt sync: engine not configured")
+		return nil, ErrEngineNotConfigured
 	}
 	if err := e.checkAccountReadOnly(ctx); err != nil {
 		return nil, err
@@ -801,10 +822,10 @@ type initialPlan struct {
 // Pending "ask" conflicts are recorded and their field stays untouched.
 func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 	if e == nil || e.store == nil || e.remote == nil {
-		return errors.New("trakt sync: engine not configured")
+		return ErrEngineNotConfigured
 	}
 	if !e.acquire() {
-		return errors.New("trakt sync: sync already in progress")
+		return ErrSyncBusy
 	}
 	defer e.release()
 	if err := e.checkAccount(ctx); err != nil {
@@ -1204,10 +1225,19 @@ func (e *Engine) ConfirmInitial(ctx context.Context, s Settings) error {
 // ResetAll clears every piece of Trakt sync state while keeping the local
 // library, ratings and stored credentials. Callers use it when disconnecting.
 func (e *Engine) ResetAll() error {
+	return e.ResetAllContext(context.Background())
+}
+
+// ResetAllContext is ResetAll with a bounded wait for an in-flight operation.
+// Disconnect cancels active operations and passes a short timeout so the
+// settings page never hangs forever on a wedged sync round.
+func (e *Engine) ResetAllContext(ctx context.Context) error {
 	if e == nil || e.store == nil {
-		return errors.New("trakt sync: engine not configured")
+		return ErrEngineNotConfigured
 	}
-	e.acquireWait()
+	if err := e.acquireWaitContext(ctx); err != nil {
+		return err
+	}
 	defer e.release()
 	return e.store.ResetTraktSyncState()
 }
@@ -1341,7 +1371,7 @@ func (e *Engine) currentOutbox(entity, field string) (*scrape.OutboxEntry, error
 // is cleared, so the next sync round converges without recreating the conflict.
 func (e *Engine) ResolveConflict(ctx context.Context, id int64, choice string) error {
 	if e == nil || e.store == nil || e.remote == nil {
-		return errors.New("trakt sync: engine not configured")
+		return ErrEngineNotConfigured
 	}
 	switch choice {
 	case "local", "remote", "farthest", "latest":
@@ -1349,7 +1379,7 @@ func (e *Engine) ResolveConflict(ctx context.Context, id int64, choice string) e
 		return fmt.Errorf("trakt sync: invalid conflict choice %q (expected local, remote, farthest or latest)", choice)
 	}
 	if !e.acquire() {
-		return errors.New("trakt sync: sync already in progress")
+		return ErrSyncBusy
 	}
 	defer e.release()
 	if err := e.checkAccount(ctx); err != nil {
