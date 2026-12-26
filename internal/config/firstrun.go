@@ -57,6 +57,32 @@ update:
   enabled: false
 `
 
+// headlessFirstRunConfig is the first-run config for builds without the
+// Flutter desktop shell. It keeps the loopback HTTP API on (CLI / MCP / local
+// library stream bridge) but pins ui.shell to web so no shell is downloaded.
+const headlessFirstRunConfig = `# MeowFlix 无桌面壳配置（首次运行自动生成）
+# 手动编辑本文件，保存后自动生效（无需重启；播放中的改动会在播放结束后应用）。
+# 完整注释示例见同目录的 meowflix.example.yaml。
+server:
+  # 首次运行不启用 Emby 投放；填写服务器地址与账号后再改成 true。
+  enabled: false
+
+ui:
+  enabled: true             # 保留本机回环 HTTP API（CLI / MCP / Stream Bridge）
+  listen: 127.0.0.1:18096   # 只监听本机回环地址
+  shell: web                # 不使用 Flutter 桌面壳
+  language: auto            # auto 跟随系统 | zh 中文 | en English
+
+nav:
+  position: top             # 顶部导航（默认）
+
+library:
+  top_fade: true            # 顶部渐变（默认开启）
+
+tray:
+  enabled: false            # 无桌面壳构建不显示托盘图标
+`
+
 // EnsureFile writes a first-run config to path when the file does not exist.
 // An existing file is never touched. Callers log and continue with the
 // built-in defaults when the write fails (for example a read-only install
@@ -65,6 +91,10 @@ func EnsureFile(path string) error { return ensure(path, firstRunConfig) }
 
 // EnsureDevFile is EnsureFile with the isolated development defaults.
 func EnsureDevFile(path string) error { return ensure(path, devFirstRunConfig) }
+
+// EnsureHeadlessFile is EnsureFile for builds without the Flutter desktop
+// shell: the loopback API stays enabled and ui.shell is fixed to web.
+func EnsureHeadlessFile(path string) error { return ensure(path, headlessFirstRunConfig) }
 
 func ensure(path, content string) error {
 	if _, err := os.Stat(path); err == nil {

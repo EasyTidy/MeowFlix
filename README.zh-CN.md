@@ -145,6 +145,7 @@ MeowFlix 是一个常驻本机的守护进程，围绕三条互相配合的路�
 
 - **Windows 安装包**：安装到 `%LOCALAPPDATA%\Programs\MeowFlix`，免管理员，可选桌面快捷方式；卸载时保留配置。从 MeowFlixEmby 升级时，安装包会自动移动旧目录及配置/数据库。
 - **Linux / macOS 安装包**：系统级安装到 `/usr/bin` 或 `/usr/local/bin`，程序内自动更新无法替换，请用新版安装包升级。
+- **无桌面壳版（高级用户）**：每个平台还提供 `meowflix_<版本>_<平台>_<arch>_headless.zip/.tar.gz`。不含 Flutter 桌面壳，保留本机回环 HTTP API（`meowflix lib`、MCP、本地库 Stream Bridge），配置全部通过手动编辑 `meowflix.yaml` 完成；首次启动会自动生成无壳默认配置，自动更新只下载 `_headless` 归档。详见包内 `README-headless.md`。
 - 安装包未签名：Windows 会有 SmartScreen 提示（更多信息 → 仍要运行）；macOS 需右键「打开」。
 - 压缩包解压到固定目录即可。
 

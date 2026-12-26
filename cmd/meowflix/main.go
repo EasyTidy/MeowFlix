@@ -110,7 +110,9 @@ func main() {
 	// next to the exe (a shortcut's "Start in" may differ). Dev builds use
 	// meowflix-dev.yaml so they never touch the release config.
 	if len(os.Args) == 1 {
-		*settings = true
+		if !headlessBuild {
+			*settings = true
+		}
 		if exe, err := os.Executable(); err == nil {
 			absCfg = filepath.Join(filepath.Dir(exe), cfgName)
 		}
@@ -272,6 +274,7 @@ func runConsole(cfgPath string, openSettings bool) error {
 		Exe:          selfExe,
 		Mode:         daemon.ModeConsole,
 		Build:        buildInfo(),
+		Headless:     headlessBuild,
 		OpenSettings: openSettings,
 	})
 	err := d.Run(ctx)

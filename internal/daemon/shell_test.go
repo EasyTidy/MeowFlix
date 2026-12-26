@@ -41,6 +41,18 @@ func TestUIShellExecutableWithoutConfigDefaultsToAuto(t *testing.T) {
 	}
 }
 
+func TestHeadlessBuildHasNoShell(t *testing.T) {
+	version := "v1.7.0.20261213"
+	d, _ := uiShellForTest(t, version)
+	d.opts.Headless = true
+	cfg := config.Default()
+	cfg.UI.Shell = "auto"
+	d.cfgAtomic.Store(cfg)
+	if got := d.uiShellExecutable(); got != "" {
+		t.Fatalf("headless build resolved shell %q", got)
+	}
+}
+
 // ui.shell: web still wins when the config loads.
 func TestUIShellExecutableHonoursWeb(t *testing.T) {
 	version := "v1.7.0.20261213"

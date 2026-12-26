@@ -60,6 +60,9 @@ type Options struct {
 	Client           *http.Client
 	GOOS, GOARCH     string // target platform; empty = runtime values
 	ExePath          string // executable to replace; empty = os.Executable()
+	// Headless marks a build without the Flutter desktop shell. It downloads
+	// the separate _headless release archive and never installs a shell.
+	Headless bool
 }
 
 func (o *Options) defaults() {
@@ -112,11 +115,21 @@ type release struct {
 
 // AssetName returns the release archive name for a tag and platform.
 func AssetName(tag, goos, goarch string) string {
+	return AssetNameVariant(tag, goos, goarch, false)
+}
+
+// AssetNameVariant returns the release archive name for a tag and platform.
+// Headless builds use a separate archive without the Flutter desktop shell.
+func AssetNameVariant(tag, goos, goarch string, headless bool) string {
 	ext := ".tar.gz"
 	if goos == "windows" {
 		ext = ".zip"
 	}
-	return fmt.Sprintf("meowflix_%s_%s_%s%s", tag, goos, goarch, ext)
+	name := fmt.Sprintf("meowflix_%s_%s_%s", tag, goos, goarch)
+	if headless {
+		name += "_headless"
+	}
+	return name + ext
 }
 
 // requireSecureTransport refuses plain-HTTP update endpoints: both the
@@ -197,7 +210,7 @@ func buildResult(opts Options, rel *release) *Result {
 		PageURL:     rel.HTMLURL,
 		PublishedAt: rel.PublishedAt,
 		CheckedAt:   time.Now(),
-		AssetName:   AssetName(rel.TagName, opts.GOOS, opts.GOARCH),
+		AssetName:   AssetNameVariant(rel.TagName, opts.GOOS, opts.GOARCH, opts.Headless),
 	}
 	if res.PageURL == "" {
 		res.PageURL = fmt.Sprintf("https://github.com/%s/releases/tag/%s", opts.Repo, rel.TagName)

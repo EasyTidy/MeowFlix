@@ -97,7 +97,7 @@ func (m *meowflixService) Execute(_ []string, r <-chan svc.ChangeRequest, change
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	d := daemon.New(daemon.Options{ConfigPath: m.cfgPath, Mode: daemon.ModeService, Build: buildInfo()})
+	d := daemon.New(daemon.Options{ConfigPath: m.cfgPath, Mode: daemon.ModeService, Build: buildInfo(), Headless: headlessBuild})
 	errc := make(chan error, 1)
 	go func() { errc <- d.Run(ctx) }()
 

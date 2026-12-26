@@ -180,6 +180,10 @@ jobs:
           # keeps a checkout that loses file modes from failing the release.
           bash scripts/build.sh
           cp "dist/meowflix-${GOOS}-${GOARCH}${{ matrix.ext }}" "meowflix${{ matrix.ext }}"
+          # Headless build: keeps the loopback HTTP API, never carries or
+          # downloads the Flutter desktop shell.
+          HEADLESS=1 bash scripts/build.sh
+          cp "dist/meowflix-${GOOS}-${GOARCH}-headless${{ matrix.ext }}" "meowflix-headless${{ matrix.ext }}"
 
       - name: Package
         id: pkg
@@ -225,16 +229,41 @@ jobs:
             cp docs/zh-CN/Getting-Started-Windows.md "$STAGE/新手入门指南.md"
             cp docs/Getting-Started-Windows.md "$STAGE/Getting-Started-Windows.md"
           fi
+          # Headless archive: same binary build with -tags headless, no
+          # ui-<tag>/ Flutter shell, config template and docs instead.
+          HNAME="${NAME}_headless"
+          HSTAGE="stage/${HNAME}"
+          mkdir -p "$HSTAGE"
+          cp "meowflix-headless${{ matrix.ext }}" "$HSTAGE/meowflix${{ matrix.ext }}"
+          cp configs/meowflix.headless.example.yaml "$HSTAGE/meowflix.example.yaml"
+          cp packaging/headless/README.md "$HSTAGE/README-headless.md"
+          cp LICENSE "$HSTAGE/"
+          case "${{ matrix.goos }}" in
+            windows)
+              mkdir -p "$HSTAGE/deploy/windows"
+              cp deploy/windows/install-service.ps1 "$HSTAGE/deploy/windows/"
+              ;;
+            linux)
+              mkdir -p "$HSTAGE/deploy" && cp -r deploy/systemd "$HSTAGE/deploy/"
+              ;;
+            darwin)
+              mkdir -p "$HSTAGE/deploy" && cp -r deploy/launchd "$HSTAGE/deploy/"
+              ;;
+          esac
           mkdir -p out
           if [ "${{ matrix.goos }}" = "windows" ]; then
             # Info-ZIP sets the UTF-8 name flag (general-purpose bit 11) for
             # non-ASCII entries, so the Chinese .bat names survive extraction by
             # Windows Explorer. Keep the runner locale UTF-8 for that to hold.
             (cd stage && LC_ALL=C.UTF-8 zip -r "../out/${NAME}.zip" "$NAME") >/dev/null
+            (cd stage && LC_ALL=C.UTF-8 zip -r "../out/${HNAME}.zip" "$HNAME") >/dev/null
             echo "asset=out/${NAME}.zip" >> "$GITHUB_OUTPUT"
+            echo "headless_asset=out/${HNAME}.zip" >> "$GITHUB_OUTPUT"
           else
             tar -C stage -czf "out/${NAME}.tar.gz" "$NAME"
+            tar -C stage -czf "out/${HNAME}.tar.gz" "$HNAME"
             echo "asset=out/${NAME}.tar.gz" >> "$GITHUB_OUTPUT"
+            echo "headless_asset=out/${HNAME}.tar.gz" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: actions/upload-artifact@v6

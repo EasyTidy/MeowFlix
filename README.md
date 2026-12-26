@@ -160,6 +160,11 @@ installer and a plain archive:
   moves the old folder and its config/database automatically.
 - **Linux / macOS installers** are system-wide (`/usr/bin`, `/usr/local/bin`); the in-app updater
   cannot replace them, so upgrade by installing the new package.
+- **Headless package (advanced users):** every platform also publishes
+  `meowflix_<version>_<platform>_<arch>_headless.zip/.tar.gz`. It has no Flutter desktop shell but
+  keeps the loopback HTTP API (`meowflix lib`, MCP, local-library Stream Bridge); configure everything
+  by editing `meowflix.yaml` by hand. A first run generates a shell-free default config, and
+  auto-update downloads only the `_headless` archive. See `README-headless.md` inside the archive.
 - Installers are unsigned: Windows shows SmartScreen ("More info → Run anyway"); on macOS
   right-click → Open.
 - Archives can be extracted anywhere.

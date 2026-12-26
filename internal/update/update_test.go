@@ -55,6 +55,30 @@ func TestCompareVersions(t *testing.T) {
 	}
 }
 
+func TestAssetNameVariantForHeadless(t *testing.T) {
+	if got := AssetNameVariant("v2.0.0", "windows", "amd64", false); got != "meowflix_v2.0.0_windows_amd64.zip" {
+		t.Fatalf("standard asset name = %q", got)
+	}
+	if got := AssetNameVariant("v2.0.0", "windows", "amd64", true); got != "meowflix_v2.0.0_windows_amd64_headless.zip" {
+		t.Fatalf("headless asset name = %q", got)
+	}
+	if got := AssetNameVariant("v2.0.0", "linux", "arm64", true); got != "meowflix_v2.0.0_linux_arm64_headless.tar.gz" {
+		t.Fatalf("headless linux asset name = %q", got)
+	}
+}
+
+func TestCheckHeadlessUsesHeadlessAsset(t *testing.T) {
+	rel := &release{TagName: "v2.0.0"}
+	opts := Options{CurrentVersion: "v1.0.0", GOOS: "windows", GOARCH: "amd64", Headless: true}
+	if res := buildResult(opts, rel); res.AssetName != "meowflix_v2.0.0_windows_amd64_headless.zip" {
+		t.Fatalf("headless check asset = %q", res.AssetName)
+	}
+	opts.Headless = false
+	if res := buildResult(opts, rel); res.AssetName != "meowflix_v2.0.0_windows_amd64.zip" {
+		t.Fatalf("standard check asset = %q", res.AssetName)
+	}
+}
+
 func TestIsReleaseVersion(t *testing.T) {
 	for v, want := range map[string]bool{
 		"v1.2.3": true, "v1.2.3-rc.1": true, "v1.0.2.0725": true, "v1.7.0.20261213": true,
