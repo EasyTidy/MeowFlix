@@ -222,10 +222,55 @@ func ScanWithProgressKind(ctx context.Context, root, kind string, progress func(
 		atomic.StoreInt32(&incomplete, 1)
 	}
 	report(true)
-	res.Incomplete = atomic.LoadInt32(&incomplete) != 0
+	res = buildScanResult(root, kind, info.IsDir(), videos, clipCandidates,
+		int(atomic.LoadInt64(&scanned)), int(atomic.LoadInt64(&skipped)),
+		atomic.LoadInt32(&incomplete) != 0)
+	return res, nil
+}
 
-	res.Skipped = int(atomic.LoadInt64(&skipped))
-	res.Dirs = int(atomic.LoadInt64(&scanned))
+// ScanPaths groups only the given video files (used by directory monitoring
+// for incremental scans). It never walks the rest of root and never returns
+// clips; callers must upsert the result instead of replacing the library.
+func ScanPaths(root, kind string, paths []string) (*ScanResult, error) {
+	root = filepath.Clean(root)
+	seen := make(map[string]struct{}, len(paths))
+	videos := make([]string, 0, len(paths))
+	skipped := 0
+	for _, raw := range paths {
+		path := filepath.Clean(raw)
+		if _, ok := seen[path]; ok {
+			continue
+		}
+		seen[path] = struct{}{}
+		if !IsVideoFile(filepath.Base(path)) || isJunkFile(filepath.Base(path)) || pathInExtras(root, path) {
+			skipped++
+			continue
+		}
+		videos = append(videos, path)
+	}
+	return buildScanResult(root, kind, true, videos, nil, 0, skipped, false), nil
+}
+
+func pathInExtras(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if IsExtrasDir(part) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildScanResult groups parsed video files into movies, series and episodes.
+func buildScanResult(root, kind string, isDir bool, videos []string, clipCandidates []CinemaClip, dirs, skipped int, incomplete bool) *ScanResult {
+	res := &ScanResult{
+		Incomplete: incomplete,
+		Skipped:    skipped,
+		Dirs:       dirs,
+	}
 
 	movies := map[string]*Item{}
 	series := map[string]*Item{}
@@ -262,7 +307,7 @@ func ScanWithProgressKind(ctx context.Context, root, kind string, progress func(
 
 	// Every directory above a video file is media-bearing; everything else
 	// that was read is a directory without films.
-	if info.IsDir() {
+	if isDir {
 		mediaDirs := make(map[string]struct{})
 		for _, path := range videos {
 			dir := filepath.Dir(path)
@@ -319,9 +364,8 @@ func ScanWithProgressKind(ctx context.Context, root, kind string, progress func(
 	res.Clips = clipCandidates
 	sort.Slice(res.Clips, func(i, j int) bool { return res.Clips[i].Path < res.Clips[j].Path })
 	assignLocalClipKeys(res.Clips, res.All(), root)
-	return res, nil
+	return res
 }
-
 func addMovie(movies map[string]*Item, path string, p Parsed) {
 	title, year := p.Title, p.Year
 	if title == "" || genericName(title) || meaninglessTitle(title) {

@@ -484,9 +484,7 @@ func lookupJSONPath(doc any, path string) any {
 	if p == "" || p == "." || p == "$" {
 		return doc
 	}
-	if strings.HasPrefix(p, "$") {
-		p = p[1:]
-	}
+	p = strings.TrimPrefix(p, "$")
 	cur := doc
 	i := 0
 	for i < len(p) {

@@ -773,6 +773,8 @@ const Map<String, String> enMessages = {
   'settings.proxyUrlHint': 'host:port or a full http:// / socks5:// URL',
   'settings.proxyUrlRequired': 'Enter a proxy address',
   'settings.reuseNfo': 'Reuse existing NFO files',
+  'settings.watchEnabled': 'Watch media folders',
+  'settings.watchEnabledHint': 'Watches local library folders and incrementally scans newly added videos (local folders only)',
   'option.proxySystem': 'Follow system proxy',
   'option.proxyNone': 'No proxy (direct)',
   'option.proxyHttp': 'HTTP / HTTPS proxy',

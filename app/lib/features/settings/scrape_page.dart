@@ -59,6 +59,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   bool _reuseNfo = true;
   bool _writeNfo = false;
   bool _downloadImages = false;
+  bool _watchEnabled = false;
 
   final _libName = TextEditingController();
   final _libPath = TextEditingController();
@@ -76,6 +77,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
     _reuseNfo = settings.reuseNfo;
     _writeNfo = settings.writeNfo;
     _downloadImages = settings.downloadImages;
+    _watchEnabled = settings.watchEnabled;
   }
 
   @override
@@ -108,6 +110,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
         reuseNfo: _reuseNfo,
         writeNfo: _writeNfo,
         downloadImages: _downloadImages,
+        watchEnabled: _watchEnabled,
       );
       await ref
           .read(apiClientProvider)
@@ -504,6 +507,13 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
           label: i18n.t('settings.downloadImages'),
           value: _downloadImages,
           onChanged: (v) => setState(() => _downloadImages = v),
+        ),
+        SettingsToggle(
+          key: const Key('watchEnabled'),
+          label: i18n.t('settings.watchEnabled'),
+          helper: i18n.t('settings.watchEnabledHint'),
+          value: _watchEnabled,
+          onChanged: (v) => setState(() => _watchEnabled = v),
         ),
         SettingsActions(
           children: [

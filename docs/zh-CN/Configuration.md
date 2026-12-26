@@ -318,6 +318,8 @@ scrape:
   write_nfo: true            # 写 Emby/Jellyfin/Kodi 兼容的 .nfo
   download_images: true      # 下载 poster / fanart / 剧照
   reuse_nfo: true            # 本地已有 .nfo 时直接复用其中的信息（默认开启）
+  watch:
+    enabled: false           # 监控本地媒体目录，新增视频文件时自动增量识别扫描（仅本地目录）
   proxy:
     mode: system             # system 跟随系统代理 | none 直连 | http 手动 HTTP 代理 | socks5 手动 SOCKS5 代理
     url: ""                  # http / socks5 模式下的代理地址，如 127.0.0.1:7890

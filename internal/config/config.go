@@ -293,6 +293,13 @@ type ScrapeConfig struct {
 	Proxy ProxyConfig `yaml:"proxy" json:"proxy"`
 	// Adult configures scraping of items marked adult. It is off by default.
 	Adult ScrapeAdultConfig `yaml:"adult" json:"adult"`
+	// Watch monitors local library folders and incrementally scans new files.
+	Watch ScrapeWatchConfig `yaml:"watch" json:"watch"`
+}
+
+// ScrapeWatchConfig controls the optional media-folder watcher.
+type ScrapeWatchConfig struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
 }
 
 // ScrapeAdultConfig configures the adult metadata providers. Only items with

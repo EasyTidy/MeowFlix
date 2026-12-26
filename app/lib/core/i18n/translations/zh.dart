@@ -742,6 +742,8 @@ const Map<String, String> zhMessages = {
   'settings.proxyUrlHint': 'host:port，或完整 http://、socks5:// 地址',
   'settings.proxyUrlRequired': '请填写代理地址',
   'settings.reuseNfo': '复用已有 NFO',
+  'settings.watchEnabled': '监控媒体目录',
+  'settings.watchEnabledHint': '监听本地媒体库目录，发现新增视频文件后自动识别并增量扫描（仅本地目录）',
   'option.proxySystem': '跟随系统代理',
   'option.proxyNone': '不使用代理（直连）',
   'option.proxyHttp': 'HTTP / HTTPS 代理',

@@ -334,6 +334,8 @@ scrape:
   write_nfo: true           # write Emby/Jellyfin/Kodi compatible .nfo files
   download_images: true     # download poster / fanart / episode stills
   reuse_nfo: true           # reuse metadata from existing local .nfo files (default on)
+  watch:
+    enabled: false          # watch local media folders and incrementally scan new videos
   proxy:
     mode: system            # system | none | http | socks5
     url: ""                 # proxy address for http / socks5, e.g. 127.0.0.1:7890

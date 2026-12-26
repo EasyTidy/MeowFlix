@@ -122,10 +122,7 @@ func (w *WebDAV) propfind(ctx context.Context, target, depth string) ([]Entry, e
 			continue
 		}
 		href, _ := url.PathUnescape(u.Path)
-		rel := href
-		if strings.HasPrefix(rel, w.basePath) {
-			rel = strings.TrimPrefix(rel, w.basePath)
-		}
+		rel := strings.TrimPrefix(href, w.basePath)
 		rel = strings.TrimPrefix(rel, "/")
 		if root := strings.Trim(w.root, "/"); root != "" {
 			if rel == root {

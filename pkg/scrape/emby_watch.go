@@ -109,7 +109,6 @@ func (s *Store) GetEmbyWatch(serverKey, itemID string) (*EmbyWatchRecord, error)
 // earlier but never overrides a failure backoff.
 func (s *Store) EnqueueEmbyWatchProgress(p EmbyWatchPush, immediate bool) error {
 	now := embyWatchNow(p.ChangedAt)
-	p.Field = "progress"
 	next := now + 30
 	if immediate {
 		next = now

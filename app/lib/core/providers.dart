@@ -181,7 +181,13 @@ final eventStreamProvider = Provider.family<EventStreamController, Session>((
   // provider is still being built, which Riverpod forbids.
   Future.microtask(controller.start);
   return controller;
-}, dependencies: [privateStatusProvider]);
+}, dependencies: [
+  privateStatusProvider,
+  configProvider,
+  homeFeedProvider,
+  localShelvesProvider,
+  detailProvider,
+]);
 
 class EventStreamController {
   EventStreamController(this._ref, this._session);

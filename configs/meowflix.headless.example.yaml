@@ -111,6 +111,8 @@ scrape:
   write_nfo: true                          # 匹配后写 Emby/Jellyfin/Kodi 兼容的 .nfo
   download_images: true                    # 下载 poster/fanart/剧照到影片旁边
   reuse_nfo: true                          # 本地已有 .nfo 时优先复用其中的信息（不再请求 TMDB）
+  watch:
+    enabled: false                         # 媒体目录监控：新视频出现后自动增量识别扫描
   proxy:
     mode: system                           # system 跟随系统代理 | none 直连 | http 手动 HTTP 代理 | socks5 手动 SOCKS5 代理
     url: ""                                # http/socks5 模式下填写，如 127.0.0.1:7890 或 http://127.0.0.1:7890

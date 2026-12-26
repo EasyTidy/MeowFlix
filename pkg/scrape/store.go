@@ -991,6 +991,10 @@ func (s *Store) ReplaceItems(libraryID int64, items []*Item) error {
 			stale = append(stale, key)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
 	if err := rows.Close(); err != nil {
 		return err
 	}

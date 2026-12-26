@@ -224,6 +224,12 @@ type Daemon struct {
 	traktSyncAfterRun func(traktsync.Summary, error)
 	traktSyncDebounce time.Duration // 0 = defaultTraktSyncDebounce
 
+	// Optional media folder watcher (incremental new-file scans).
+	mediaWatchMu     sync.Mutex
+	mediaWatchCancel context.CancelFunc
+	mediaWatchDone   chan struct{}
+	watchScanMu      sync.Mutex
+
 	// Emby library local watch recorder and one-way Trakt push worker.
 	embyWatchMu     sync.Mutex
 	embyWatchWake   chan struct{}
@@ -374,6 +380,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.log.Warn("cannot write the default config", slog.String("err", err.Error()))
 	}
 	d.reload(true)
+	d.reconfigureMediaWatch()
 	go d.runEmbyWatchWorker(ctx)
 	if !d.opts.Headless {
 		d.cleanupShellDirs()
