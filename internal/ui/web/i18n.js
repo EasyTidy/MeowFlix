@@ -122,6 +122,8 @@ Object.assign(window.meowLang.EN, {
   "找到 {0} 个条目，跳过 {1} 个无视频目录": "Found {0} items; skipped {1} folders without videos",
   "正在匹配 TMDB：{0}/{1}，匹配 {2}，失败 {3}": "Matching TMDB: {0}/{1}, matched {2}, failed {3}",
   "正在写入元数据：{0}/{1}": "Writing metadata: {0}/{1}",
+  "读取本地 NFO": "Reading local NFO",
+  "正在读取本地 NFO：{0}/{1}": "Reading local NFO: {0}/{1}",
   "已扫描 {0} 个目录": "{0} folders read", "扫描完成": "Scan complete", "查看扫描进度": "View scan progress",
   "匹配项": "Matches",
   "按 TMDB 匹配状态筛选；点击条目可手动重新匹配":

@@ -280,7 +280,7 @@ type Run struct {
 // Progress is reported while scanning, matching and writing metadata.
 type Progress struct {
 	LibraryID int64  `json:"library_id"`
-	Phase     string `json:"phase"` // scan | index | match | write
+	Phase     string `json:"phase"` // scan | nfo | index | match | write
 	Total     int    `json:"total"`
 	Done      int    `json:"done"`
 	Matched   int    `json:"matched"`

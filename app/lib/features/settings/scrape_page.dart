@@ -256,6 +256,7 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
 
   String _phaseLabel(I18n i18n, String phase) => switch (phase) {
     'scan' => i18n.t('settings.phase.scan'),
+    'nfo' => i18n.t('settings.phase.nfo'),
     'match' => i18n.t('settings.phase.match'),
     'write' => i18n.t('settings.phase.write'),
     _ => phase,

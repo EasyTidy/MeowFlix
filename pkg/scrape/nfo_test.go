@@ -178,7 +178,7 @@ func TestEngineIndexesLocallyBeforeMatching(t *testing.T) {
 	if !saw {
 		t.Fatal("local item was not stored before TMDB matching started")
 	}
-	wantOrder := []string{"scan", "match"}
+	wantOrder := []string{"scan", "nfo", "match"}
 	if len(phases) < len(wantOrder) {
 		t.Fatalf("phases = %v", phases)
 	}
@@ -186,6 +186,61 @@ func TestEngineIndexesLocallyBeforeMatching(t *testing.T) {
 		if phases[i] != w {
 			t.Fatalf("phases = %v, want order %v", phases, wantOrder)
 		}
+	}
+}
+
+func TestEngineReportsNFOProgress(t *testing.T) {
+	root := t.TempDir()
+	names := []string{"Alpha", "Beta", "Gamma"}
+	for _, name := range names {
+		movie := filepath.Join(root, name+" (2010)", name+".2010.mkv")
+		touch(t, movie)
+		writeNFO(t, filepath.Join(root, name+" (2010)", name+".2010.nfo"),
+			`<movie><title>`+name+`</title><year>2010</year></movie>`)
+	}
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	var mu sync.Mutex
+	nfoTotal := 0
+	var nfoDone []int
+	sawMatch := false
+	_, err = (&Engine{Store: st}).Run(context.Background(), RunOptions{
+		Root:    root,
+		Matcher: &nfoTestMatcher{},
+		Progress: func(p Progress) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch p.Phase {
+			case "nfo":
+				nfoTotal = p.Total
+				nfoDone = append(nfoDone, p.Done)
+			case "match":
+				sawMatch = true
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if nfoTotal != len(names) {
+		t.Fatalf("nfo total = %d, want %d", nfoTotal, len(names))
+	}
+	if len(nfoDone) != len(names) {
+		t.Fatalf("nfo progress calls = %v, want %d calls", nfoDone, len(names))
+	}
+	for i, done := range nfoDone {
+		if done != i+1 {
+			t.Fatalf("nfo progress = %v, want 1..%d", nfoDone, len(names))
+		}
+	}
+	if !sawMatch {
+		t.Fatal("match phase did not start after NFO reuse")
 	}
 }
 

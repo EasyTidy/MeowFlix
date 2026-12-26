@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"encoding/xml"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf16"
 )
 
@@ -421,6 +423,59 @@ func decodeNFOBytes(data []byte) []byte {
 		return []byte(string(utf16.Decode(u16)))
 	}
 	return data
+}
+
+// nfoWorkers is how many items read their local NFO files at once. NFO opens
+// are dominated by file-open latency (often a network share), so reading one
+// item at a time made a large library wait through thousands of round trips.
+const nfoWorkers = 8
+
+// reuseNFO applies local NFO metadata to items with a bounded worker pool and
+// reports progress after each item. Manual matches are left untouched.
+func reuseNFO(ctx context.Context, items []*Item, genreLang string, progress func(done int, current string)) {
+	if len(items) == 0 {
+		return
+	}
+	workers := nfoWorkers
+	if len(items) < workers {
+		workers = len(items)
+	}
+	jobs := make(chan *Item)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	done := 0
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for it := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				if it.State != MatchManual {
+					applyNFO(it)
+					it.Genres = NormalizeGenreNames(it.Genres, genreLang)
+				}
+				mu.Lock()
+				done++
+				d := done
+				if progress != nil {
+					progress(d, it.DisplayTitle())
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+send:
+	for _, it := range items {
+		select {
+		case jobs <- it:
+		case <-ctx.Done():
+			break send
+		}
+	}
+	close(jobs)
+	wg.Wait()
 }
 
 // applyNFO checks for a local NFO next to the item and fills the item from it.

@@ -782,6 +782,7 @@ const Map<String, String> enMessages = {
   'settings.series': 'Series',
   'settings.episodes': 'Episodes',
   'settings.phase.scan': 'Scanning folders',
+  'settings.phase.nfo': 'Reading local NFO',
   'settings.phase.match': 'Matching metadata',
   'settings.phase.write': 'Writing files',
   'settings.scanHint':
