@@ -97,10 +97,14 @@ func Install(ctx context.Context, opts Options, res *Result) error {
 	// The Flutter shell ships in the same archive, in ui-<tag>/ (6.1).
 	// Releases made before the shell existed have no such directory; the
 	// browser fallback still works, so a missing directory is not an error.
+	// Headless builds never carry or install the shell.
 	staged := filepath.Join(tmp, "staged")
-	hasShell, err := extractShell(archive, res.AssetName, res.Latest, staged)
-	if err != nil {
-		return err
+	hasShell := false
+	if !opts.Headless {
+		hasShell, err = extractShell(archive, res.AssetName, res.Latest, staged)
+		if err != nil {
+			return err
+		}
 	}
 	if opts.GOOS == runtime.GOOS && opts.GOARCH == runtime.GOARCH {
 		if err := smokeTestFn(ctx, newBin); err != nil {

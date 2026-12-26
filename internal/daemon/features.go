@@ -42,8 +42,12 @@ func (d *Daemon) configureUI(c config.UIConfig) {
 	}
 	d.uiListen = c.Listen
 	d.setUIServer(srv)
-	d.log.Info("settings page ready; open it by double-clicking meowflix.exe or from the tray menu",
-		slog.String("listen", c.Listen))
+	if d.opts.Headless {
+		d.log.Info("loopback API ready", slog.String("listen", c.Listen))
+	} else {
+		d.log.Info("settings page ready; open it by double-clicking meowflix.exe or from the tray menu",
+			slog.String("listen", c.Listen))
+	}
 	d.publish(i18n.Msg{})
 }
 
@@ -52,7 +56,9 @@ func (d *Daemon) configureUI(c config.UIConfig) {
 // another live daemon on the same config is left alone.
 func (d *Daemon) publish(uiErr i18n.Msg) {
 	shell := ""
-	if d.shell != nil {
+	if d.opts.Headless {
+		shell = "web"
+	} else if d.shell != nil {
 		shell = d.shell.UI.Shell
 	}
 	rec := instance.Record{
@@ -80,6 +86,9 @@ func (d *Daemon) publish(uiErr i18n.Msg) {
 // ---- tray ---------------------------------------------------------------------
 
 func (d *Daemon) configureTray(c config.TrayConfig) {
+	if d.opts.Headless {
+		return // headless builds have no desktop UI
+	}
 	if d.opts.Mode != ModeConsole {
 		return // a service has no desktop to show an icon on
 	}
@@ -318,6 +327,7 @@ func (d *Daemon) updateOptions() update.Options {
 		CurrentVersion:   d.opts.Build.Version,
 		CurrentBuildDate: buildDate,
 		ExePath:          d.executable(),
+		Headless:         d.opts.Headless,
 	}
 }
 

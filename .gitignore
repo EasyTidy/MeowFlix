@@ -11,6 +11,8 @@ meowflix.yaml
 meowflix.*.yaml
 # The dev deployment template that scripts/dev.sh copies is part of the repo.
 !configs/meowflix.dev.yaml
+# Headless package template (no Flutter shell).
+!configs/meowflix.headless.example.yaml
 .meowflix-device-id
 .meowflix-instance.json
 *.log

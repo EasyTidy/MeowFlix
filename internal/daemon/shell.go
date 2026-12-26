@@ -24,6 +24,9 @@ import (
 // made a first run (no meowflix.yaml yet) open the browser even though the
 // release ships the native interface.
 func (d *Daemon) uiShellExecutable() string {
+	if d.opts.Headless {
+		return ""
+	}
 	shell := "auto"
 	if cfg := d.cfgAtomic.Load(); cfg != nil {
 		shell = cfg.UI.Shell
@@ -46,6 +49,9 @@ func (d *Daemon) cleanupShellDirs() {
 // appears after this download, and until then opening the settings page falls
 // back to the embedded web app.
 func (d *Daemon) maybeHealShell() {
+	if d.opts.Headless {
+		return
+	}
 	cfg := d.cfgAtomic.Load()
 	if cfg == nil || cfg.UI.Shell == "web" {
 		return

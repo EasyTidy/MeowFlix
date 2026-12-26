@@ -1,0 +1,150 @@
+# MeowFlix 无 Flutter 桌面壳版配置示例。复制为 meowflix.yaml 并按需修改。
+# 本版本保留本机回环 HTTP API（CLI / MCP / 本地库 Stream Bridge / 设置 API），
+# 不打包、不下载、不启动 Flutter 桌面壳；请手动编辑本文件管理配置。
+# 程序运行中修改并保存本文件会自动生效（无需重启）；正在播放时，
+# 影响播放的改动会等本次播放结束后再应用。
+# 敏感字段可用环境变量覆盖：
+#   MEOWFLIX_SERVER_ADDRESS / MEOWFLIX_USERNAME / MEOWFLIX_PASSWORD / MEOWFLIX_API_KEY
+
+# 模板默认关闭投放：填好 address 和 username/password（或 api_key）之后，
+# 再把 enabled 改成 true。这样复制模板后可以直接启动，不会因为占位账号报配置错误。
+server:
+  enabled: false                          # 填好下面的地址和账号后改成 true；关闭时本地媒体库与本地播放照常使用
+  type: emby                              # emby | jellyfin | plex
+  address: ""                             # 必填，含 http(s):// 前缀，如 https://emby.example.com
+  username: ""                            # 用户名+密码 或 api_key 二选一，如 alice
+  password: ""                            # 与 username 成对填写；写在英文引号 "" 中间
+  api_key: ""                             # 注意：纯 api_key 不能作为投放目标，需用户名密码
+  device_name: "MeowFlix (Living Room PC)"
+  skip_tls_verify: false                  # 自签名证书时才开
+
+playback:
+  # 服务器端路径前缀 → 本地已挂载磁盘前缀（NAS 场景）
+  path_maps:
+    - src: /mnt/disk1
+      dst: E:\
+    - src: /mnt/disk2/media
+      dst: F:\media
+  # 命中这些前缀则强制走本地磁盘直播
+  force_disk_prefixes: []
+  # 命中这些域名/关键字的 strm/http 源，让播放器直连该 URL（网盘直连）
+  direct_url_hosts: []
+  path_check: false                       # 路径转换后校验文件存在 + NFC/NFD
+  one_instance: false                     # 是否限制播放器单实例
+  # 片头 / 片尾自动跳过（缺省开启；关闭后仍可在播放条手动跳过）
+  skip:
+    auto_intro: true                      # 自动跳过片头
+    auto_outro: true                      # 自动跳过片尾
+    external_lookup: true                 # 查询在线片头库（IntroDB），失败静默回退
+    external_url: ""                      # 留空用默认 https://api.introdb.app
+
+# openlist（兼容 AList）网盘直连。留空 host 即关闭。
+# 策略优先级：本地挂载磁盘（校验文件存在）→ openlist 直连 → 服务器 HTTP 串流。
+# 原理：把服务器端路径前缀替换/删除，映射成 openlist 内的路径，再经 openlist API
+# 换取网盘 raw_url 直连播放（绕过服务器中转）。
+openlist:
+  host: ""                                # 例：http://192.168.31.10:5255；留空关闭
+  token: ""                               # openlist API key（可用环境变量 MEOWFLIX_OPENLIST_TOKEN 覆盖）
+  # 服务器端路径前缀 → openlist 内路径前缀。dst 可为空表示 openlist 根。
+  # 例：src=/volume1/video dst=""，会把
+  #   /volume1/video/123Pan/电影/x.mp4  →  openlist /123Pan/电影/x.mp4
+  path_maps:
+    - src: /volume1/video
+      dst: ""
+
+players:
+  # 遥控能力对照：
+  #   mpv      —— 全支持（暂停/快进/Seek/音量/静音/字幕·音轨切换/消息/连播），首选
+  #   vlc      —— 大部分（HTTP 接口：暂停/Seek/音量/音轨·字幕/停止；DisplayMessage 无接口，静默忽略）
+  #   mpc-hc   —— 大部分（Web 接口：暂停/Seek/音量/静音/停止/上下集；需在 MPC 选项里开启 Web 界面，
+  #               否则自动降级为“仅启动+停止”）
+  #   potplayer—— 仅启动播放 + 停止（无运行时遥控/进度回传）
+  #   generic  —— 任意可执行文件，仅启动 + 停止（配置了 exe.generic 才启用）
+  default: mpv
+  fullscreen: false                       # 播放器默认全屏：mpv(--fs) / VLC(-f) / MPC-HC·PotPlayer(/fullscreen)
+  by_path:                                # 按媒体路径关键字选择播放器
+    - player: vlc
+      match: [".iso", "__bdmv"]
+  exe:
+    mpv: C:\Green\mpv\mpv.exe
+    potplayer: C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe
+    vlc: C:\Green\vlc\vlc.exe
+    mpc-hc: C:\Program Files\MPC-HC\mpc-hc64.exe
+    # generic: C:\Path\To\AnyPlayer.exe   # 可选：任意“仅启动”播放器
+
+subtitle:
+  priority: ["中英", "双语", "简", "chi", "ass", "srt"]
+
+version:
+  prefer: ["remux", "2160", "1080"]
+
+log:
+  level: info                             # debug | info | warn | error
+  file: ./meowflix.log
+  mask_sensitive: true                    # 日志脱敏 token/域名
+
+# 本机回环 API（CLI / MCP / 本地库 Stream Bridge / 设置 API）。
+# 无桌面壳版保留该服务但不使用 Flutter 桌面壳：shell 固定为 web，避免自动下载 UI。
+# 只能监听本机回环地址（127.0.0.1 / ::1 / localhost）；关闭 enabled 会同时关闭 CLI/MCP/Stream Bridge。
+ui:
+  enabled: true
+  listen: 127.0.0.1:18096
+  theme: dark_gold                        # 界面风格：dark_gold 曜石金（默认）| dark_warm 暖夜金 | light_full 素白靛 | light_warm 暖沙靛 | oled 纯黑金
+  language: auto                          # 界面语言：auto 跟随系统 | zh 中文 | en English
+  nav: top                                # 导航栏：top 顶部（默认）| side 侧边
+  shell: web                              # 无桌面壳版：不要改回 auto，否则发布版会尝试下载 Flutter 界面
+  backdrop: off                           # 窗口材质：off 纯色（默认）| mica 云母（仅 Windows 11 22H2+）
+  image_cache: true                       # 图片缓存：海报与剧照缓存到本地，减少重复网络请求
+  image_cache_days: 30                    # 缓存有效期（天）：快到期时自动静默续期，过期后下次打开重新缓存
+
+# 本地媒体库刮削：扫描媒体目录，解析片名/季集，按 TMDB 匹配后写入 SQLite。
+# 目录既可以是本地磁盘，也可以是已挂载的网盘路径。
+# 手动运行：meowflix scrape -config meowflix.yaml
+scrape:
+  enabled: true
+  db: ./meowflix.db                       # 索引数据库（相对配置文件所在目录）
+  tmdb:
+    api_key: ""                           # TMDB v3 key 或 v4 token（eyJ 开头）
+    api_base: https://api.themoviedb.org/3
+    image_base: https://image.tmdb.org/t/p
+    language: zh-CN
+  write_nfo: true                          # 匹配后写 Emby/Jellyfin/Kodi 兼容的 .nfo
+  download_images: true                    # 下载 poster/fanart/剧照到影片旁边
+  reuse_nfo: true                          # 本地已有 .nfo 时优先复用其中的信息（不再请求 TMDB）
+  proxy:
+    mode: system                           # system 跟随系统代理 | none 直连 | http 手动 HTTP 代理 | socks5 手动 SOCKS5 代理
+    url: ""                                # http/socks5 模式下填写，如 127.0.0.1:7890 或 http://127.0.0.1:7890
+  roots: []                               # 例：
+  # roots:
+  #   - path: Z:\电影
+  #     kind: auto                          # auto | movies | tv
+  #   - path: Z:\剧集
+  #     kind: tv
+
+# 资源库首页布局
+library:
+  genre_shelves: true                     # 显示「按类型」胶囊和类型货架
+  genre_rows: []                          # 指定类型；留空自动选最常见的，如 [动作, 剧情]
+  ambient: follow                         # 首页封面渐变底色：follow 跟随海报主色 | dark 深色 | light 浅色
+  nav_genres: []                          # 侧边栏类型快捷入口；留空不显示，如 [剧情, 动作]
+  top_fade: true                          # 顶部渐变：true 顶栏向海报渐变过渡 | false 纯色顶栏
+
+# 无桌面壳版不显示系统托盘。
+tray:
+  enabled: false
+  icon: classic                           # 图标样式：classic 经典 | screen 屏幕猫 | line 线条 | night 夜猫
+
+# 从 GitHub Release 自动更新。下载内容始终按 SHA256SUMS.txt 校验。
+# 无桌面壳构建会自动下载对应的 _headless 归档，不会安装 Flutter 桌面壳。
+update:
+  enabled: true                           # 定期检查（启动 1 分钟后首查）
+  auto_install: false                     # 发现新版本后自动安装；空闲（没在播放）时自动重启
+  interval_hours: 24
+  prerelease: false                       # 是否包含预发布版本
+  repo: EasyTidy/MeowFlix
+  api_base: https://api.github.com        # 可换成兼容 GitHub API 的代理
+  # 下载镜像（GitHub 加速）。两种写法：
+  #   前缀：  https://ghfast.top/          → https://ghfast.top/https://github.com/...
+  #   模板：  https://example.com/{url}    → {url} 替换为原始下载地址
+  # 留空直连 GitHub。
+  mirror: ""

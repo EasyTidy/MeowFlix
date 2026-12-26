@@ -5,6 +5,8 @@
 #   scripts/build.sh                 # build for the host platform
 #   scripts/build.sh all             # build for windows/linux/darwin (amd64+arm64)
 #   GOOS=windows GOARCH=amd64 scripts/build.sh   # build a single explicit target
+#   HEADLESS=1 scripts/build.sh      # build without the Flutter desktop shell
+#                                    # (output: meowflix-<goos>-<goarch>-headless)
 #
 # Output binaries land in dist/.
 set -euo pipefail
@@ -38,17 +40,26 @@ if [ -n "${TRAKT_CLIENT_ID:-}" ]; then
   LDFLAGS="$LDFLAGS -X github.com/EasyTidy/MeowFlix/internal/trakt.DefaultClientID=${TRAKT_CLIENT_ID}"
 fi
 
+TAGS=""
+OUT_SUFFIX=""
+if [ "${HEADLESS:-0}" = "1" ]; then
+  TAGS="headless"
+  OUT_SUFFIX="-headless"
+fi
+
 build_one() {
   local goos="$1" goarch="$2"
   local ext=""
   [ "$goos" = "windows" ] && ext=".exe"
-  local out="${OUT_DIR}/meowflix-${goos}-${goarch}${ext}"
+  local out="${OUT_DIR}/meowflix-${goos}-${goarch}${OUT_SUFFIX}${ext}"
   local ldflags="$LDFLAGS"
   # GUI subsystem: daemon/settings/window must never allocate a console.
   if [ "$goos" = "windows" ]; then ldflags="$LDFLAGS -H=windowsgui"; fi
-  echo "==> building ${out} (version=${VERSION})"
+  local build_flags=(-trimpath -ldflags "$ldflags" -o "$out" "$PKG")
+  if [ -n "$TAGS" ]; then build_flags=(-tags "$TAGS" "${build_flags[@]}"); fi
+  echo "==> building ${out} (version=${VERSION}${TAGS:+, tags=${TAGS}})"
   GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
-    go build -trimpath -ldflags "$ldflags" -o "$out" "$PKG"
+    go build "${build_flags[@]}"
 }
 
 case "${1:-host}" in

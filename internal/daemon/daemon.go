@@ -67,6 +67,9 @@ type Options struct {
 	Exe   string
 	Mode  Mode
 	Build BuildInfo
+	// Headless marks a build without the Flutter desktop shell: it keeps the
+	// loopback HTTP API but never discovers, downloads or launches the shell.
+	Headless bool
 	// OpenSettings opens the settings page in the browser once it is up
 	// (meowflix.exe was double-clicked and no daemon was running yet).
 	OpenSettings bool
@@ -348,15 +351,20 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// page has a file to save into. A read-only install directory falls back
 	// to the built-in defaults, which the native shell can still repair.
 	ensure := config.EnsureFile
-	if install.Dev() {
+	switch {
+	case d.opts.Headless:
+		ensure = config.EnsureHeadlessFile
+	case install.Dev():
 		ensure = config.EnsureDevFile
 	}
 	if err := ensure(d.opts.ConfigPath); err != nil {
 		d.log.Warn("cannot write the default config", slog.String("err", err.Error()))
 	}
 	d.reload(true)
-	d.cleanupShellDirs()
-	d.maybeHealShell()
+	if !d.opts.Headless {
+		d.cleanupShellDirs()
+		d.maybeHealShell()
+	}
 	// Lock the private library when the desktop session locks, switches user
 	// or resumes from sleep. Polling avoids needing a window message loop in
 	// the daemon process.

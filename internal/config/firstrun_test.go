@@ -98,6 +98,57 @@ func TestShippedExampleValidates(t *testing.T) {
 	}
 }
 
+func TestEnsureHeadlessFileCreatesNoShellConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "meowflix.yaml")
+	if err := EnsureHeadlessFile(path); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Parse(path, false)
+	if err != nil {
+		t.Fatalf("generated headless config does not parse: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("generated headless config does not validate: %v", err)
+	}
+	if !cfg.UI.Enabled {
+		t.Error("headless config must keep the loopback API enabled")
+	}
+	if cfg.UI.Shell != "web" {
+		t.Errorf("ui.shell = %q, want web", cfg.UI.Shell)
+	}
+	if cfg.Tray.Enabled {
+		t.Error("headless config must keep the tray off")
+	}
+	if cfg.Server.Enabled {
+		t.Error("first run must not enable a server before it has an address")
+	}
+}
+
+// TestShippedHeadlessExampleValidates guards the headless release archive's
+// config template: it must start without a Flutter shell and still validate.
+func TestShippedHeadlessExampleValidates(t *testing.T) {
+	path := filepath.Join("..", "..", "configs", "meowflix.headless.example.yaml")
+	cfg, err := Parse(path, false)
+	if err != nil {
+		t.Fatalf("headless example does not parse: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("headless example does not validate: %v", err)
+	}
+	if !cfg.UI.Enabled {
+		t.Error("headless example must keep the loopback API enabled")
+	}
+	if cfg.UI.Shell != "web" {
+		t.Errorf("headless example ui.shell = %q, want web", cfg.UI.Shell)
+	}
+	if cfg.Tray.Enabled {
+		t.Error("headless example must keep the tray off")
+	}
+	if cfg.Server.Enabled {
+		t.Error("headless example must keep server.enabled: false until credentials are filled in")
+	}
+}
+
 // TestShippedDevConfigValidates guards the template scripts/dev.sh copies: it
 // must stay isolated from an installed release and validate as-is.
 func TestShippedDevConfigValidates(t *testing.T) {
