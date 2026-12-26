@@ -426,35 +426,53 @@ func decodeNFOBytes(data []byte) []byte {
 // applyNFO checks for a local NFO next to the item and fills the item from it.
 // It reports whether an NFO was found and applied.
 func applyNFO(it *Item) bool {
+	var chosen *NFOInfo
 	for _, cand := range nfoCandidates(it) {
 		info, ok := ReadNFO(cand)
 		if !ok {
 			continue
 		}
-		if info.Title != "" {
-			it.Title = info.Title
+		if chosen == nil {
+			chosen = info
+			if !LooksLikeReleaseName(info.Title) {
+				break // the preferred candidate already has a clean title
+			}
+			continue
 		}
-		if info.Year > 0 {
-			it.Year = info.Year
+		// Keep the normal candidate priority, but when the preferred NFO's
+		// title is a raw release/folder name, a sibling NFO with a clean
+		// title is better (e.g. stale Emby movie.nfo + proper sidecar NFO).
+		if LooksLikeReleaseName(chosen.Title) && !LooksLikeReleaseName(info.Title) {
+			chosen = info
+			break
 		}
-		if info.Overview != "" {
-			it.Overview = info.Overview
-		}
-		if info.Rating > 0 {
-			it.Rating = info.Rating
-		}
-		if info.Runtime > 0 {
-			it.Runtime = info.Runtime
-		}
-		if len(info.Genres) > 0 {
-			it.Genres = info.Genres
-		}
-		if info.TMDBID > 0 {
-			it.TMDBID = info.TMDBID
-		}
-		it.State = MatchNFO
-		it.Score = 1
-		return true
 	}
-	return false
+	if chosen == nil {
+		return false
+	}
+	info := chosen
+	if title := CleanTitleForDisplay(info.Title); title != "" {
+		it.Title = title
+	}
+	if info.Year > 0 {
+		it.Year = info.Year
+	}
+	if info.Overview != "" {
+		it.Overview = info.Overview
+	}
+	if info.Rating > 0 {
+		it.Rating = info.Rating
+	}
+	if info.Runtime > 0 {
+		it.Runtime = info.Runtime
+	}
+	if len(info.Genres) > 0 {
+		it.Genres = info.Genres
+	}
+	if info.TMDBID > 0 {
+		it.TMDBID = info.TMDBID
+	}
+	it.State = MatchNFO
+	it.Score = 1
+	return true
 }

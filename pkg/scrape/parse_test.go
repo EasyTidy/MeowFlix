@@ -155,3 +155,23 @@ func TestNormKey(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanTitleForDisplayOnlyCleansRawReleaseNames(t *testing.T) {
+	raw := "寻秦记[60帧率版本][杜比视界版本][高码版][国粤多音轨+中文字幕].2025.2160p.HQ.WEB-DL.H265.DV.60fps.DTS5.1"
+	if got := CleanTitleForDisplay(raw); got != "寻秦记" {
+		t.Errorf("CleanTitleForDisplay(raw) = %q, want 寻秦记", got)
+	}
+	for _, keep := range []string{
+		"Blade Runner 2049",
+		"1917",
+		"The Darjeeling Limited",
+		"The English Patient",
+		"Uncut Gems",
+		"九门",
+		"MeowFlix",
+	} {
+		if got := CleanTitleForDisplay(keep); got != keep {
+			t.Errorf("CleanTitleForDisplay(%q) = %q, want unchanged", keep, got)
+		}
+	}
+}

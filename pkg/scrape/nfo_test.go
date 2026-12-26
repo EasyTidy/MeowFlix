@@ -237,3 +237,46 @@ func TestReadNFOUTF16(t *testing.T) {
 		t.Fatalf("info = %+v ok=%v", info, ok)
 	}
 }
+
+func TestApplyNFOPrefersCleanSidecarOverRawMovieNFO(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "寻秦记[60帧率版本][杜比视界版本][高码版][国粤多音轨+中文字幕].2025.2160p.HQ.WEB-DL.H265.DV.60fps.DTS5.1")
+	video := filepath.Join(dir, "Back.to.the.Past.2025.2160p.HQ.WEB-DL.H265.DV.60fps.DTS5.1.2Audio-DreamHD.mkv")
+	touch(t, video)
+	writeNFO(t, filepath.Join(dir, "movie.nfo"),
+		`<movie><title>寻秦记[60帧率版本][杜比视界版本][高码版][国粤多音轨+中文字幕].2025.2160p.HQ.WEB-DL.H265.DV.60fps.DTS5.1</title><year>2025</year><plot>wrong plot</plot></movie>`)
+	writeNFO(t, filepath.Join(dir, "Back.to.the.Past.2025.2160p.HQ.WEB-DL.H265.DV.60fps.DTS5.1.2Audio-DreamHD.nfo"),
+		`<movie><title>寻秦记</title><year>2025</year><plot>项少龙穿越</plot><uniqueid type="tmdb">78875</uniqueid></movie>`)
+
+	st, err := Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := (&Engine{Store: st}).Run(context.Background(), RunOptions{Root: root, Kind: "movies"}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, err := st.ListItems(Query{Kind: KindMovie})
+	if err != nil || len(movies) != 1 {
+		t.Fatalf("movies = %d, err = %v", len(movies), err)
+	}
+	m := movies[0]
+	if m.Title != "寻秦记" || m.Overview != "项少龙穿越" || m.TMDBID != 78875 || m.State != MatchNFO {
+		t.Fatalf("movie = %+v", m)
+	}
+}
+
+func TestApplyNFOStillPrefersCleanMovieNFO(t *testing.T) {
+	dir := t.TempDir()
+	video := filepath.Join(dir, "Film.mkv")
+	touch(t, video)
+	writeNFO(t, filepath.Join(dir, "movie.nfo"), `<movie><title>主 NFO</title><year>2016</year></movie>`)
+	writeNFO(t, filepath.Join(dir, "Film.nfo"), `<movie><title>副 NFO</title><year>2016</year></movie>`)
+	it := &Item{Kind: KindMovie, Paths: []string{video}}
+	if !applyNFO(it) {
+		t.Fatal("applyNFO returned false")
+	}
+	if it.Title != "主 NFO" {
+		t.Fatalf("title = %q, want 主 NFO (movie.nfo keeps priority when clean)", it.Title)
+	}
+}

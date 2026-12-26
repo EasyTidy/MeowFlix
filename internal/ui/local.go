@@ -268,6 +268,7 @@ var releaseSuffix = regexp.MustCompile(`(?i)\s+(?:AC3|EAC3|DTS(?:-HD)?|DDP?(?:\s
 
 // cleanDisplayName strips audio-codec / release-group suffixes from a title.
 func cleanDisplayName(s string) string {
+	s = scrape.CleanTitleForDisplay(s)
 	s = releaseSuffix.ReplaceAllString(s, "")
 	return strings.TrimSpace(strings.TrimRight(s, " .-_"))
 }
