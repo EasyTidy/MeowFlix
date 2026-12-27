@@ -485,6 +485,12 @@ func TestLANStreamDoubleGate(t *testing.T) {
 	if code != 200 || body != "agent-stream:signed.token" {
 		t.Fatalf("LAN stream serve without bearer: %d %s", code, body)
 	}
+	// The optional trailing file name (for the player's display title) is
+	// accepted and ignored for authorization: the token alone decides.
+	code, body, _ = lanStreamRequest(t, s.URL+"/api/agent/stream/signed.token/movie.mkv", "GET", "", "", "")
+	if code != 200 || body != "agent-stream:signed.token" {
+		t.Fatalf("LAN stream serve with file name: %d %s", code, body)
+	}
 	code, _, _ = lanStreamRequest(t, s.URL+"/api/agent/stream/signed.token", "POST", "", "{}", "")
 	if code != 401 {
 		t.Fatalf("LAN POST stream serve without bearer: %d, want 401", code)

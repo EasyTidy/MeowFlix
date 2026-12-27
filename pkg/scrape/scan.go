@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"sort"
@@ -275,6 +276,7 @@ func buildScanResult(root, kind string, isDir bool, videos []string, clipCandida
 	movies := map[string]*Item{}
 	series := map[string]*Item{}
 	episodes := map[string]*Item{}
+	var episodeCands []episodeCandidate
 	for _, path := range videos {
 		// Blu-ray/DVD disc streams (BDMV/STREAM/00002.m2ts,
 		// VIDEO_TS/VTS_01_1.VOB) belong to one movie named after the disc
@@ -299,11 +301,12 @@ func buildScanResult(root, kind string, isDir bool, videos []string, clipCandida
 			p = episodeFromFolder(path, p)
 		}
 		if p.HasEpisode {
-			addEpisode(episodes, series, path, p)
+			episodeCands = append(episodeCands, makeEpisodeCandidate(path, p))
 			continue
 		}
 		addMovie(movies, path, p)
 	}
+	groupEpisodes(episodes, series, episodeCands, seriesNFOTMDB)
 
 	// Every directory above a video file is media-bearing; everything else
 	// that was read is a directory without films.
@@ -493,7 +496,18 @@ func episodeFromFolder(path string, p Parsed) Parsed {
 	return p
 }
 
-func addEpisode(episodes, series map[string]*Item, path string, p Parsed) {
+type episodeCandidate struct {
+	path      string
+	p         Parsed
+	seriesDir string
+	title     string
+	year      int
+	hint      int64
+}
+
+// makeEpisodeCandidate works out the show folder, title, year and TMDB hint
+// for one episode file without deciding the final series key yet.
+func makeEpisodeCandidate(path string, p Parsed) episodeCandidate {
 	seriesDir := filepath.Dir(path)
 	// Walk out of season/special folders. The lenient check also catches
 	// spellings SeasonOfDir does not know ("Season 5 - 2160p", "Special").
@@ -527,42 +541,172 @@ func addEpisode(episodes, series map[string]*Item, path string, p Parsed) {
 	if year == 0 {
 		year = p.Year
 	}
-	// Key without the year: season packs of one show often differ only by a
-	// year in the folder name (S01 without, S02 with 2024).
-	seriesKey := "s:" + NormKey(title)
-	hint := nameHint(seriesDir)
-	if s, ok := series[seriesKey]; !ok {
-		series[seriesKey] = &Item{
-			Key: seriesKey, Kind: KindSeries, Title: title, Year: year, TMDBHint: hint,
-			SeriesKey: seriesKey, Paths: []string{seriesDir}, State: MatchUnmatched,
-		}
-	} else {
-		if s.Year == 0 && year > 0 {
-			s.Year = year
-		}
-		if s.TMDBHint == 0 {
-			s.TMDBHint = hint
+	return episodeCandidate{
+		path: path, p: p, seriesDir: seriesDir, title: title, year: year,
+		hint: nameHint(seriesDir),
+	}
+}
+
+// seriesNFOTMDB reads a tvshow.nfo next to the show folder or one level up.
+// Only called for folders that share a title with another folder, so the
+// extra read cannot slow down ordinary scans.
+func seriesNFOTMDB(seriesDir string) int64 {
+	for _, cand := range []string{
+		filepath.Join(seriesDir, "tvshow.nfo"),
+		filepath.Join(filepath.Dir(seriesDir), "tvshow.nfo"),
+	} {
+		if info, ok := ReadNFO(cand); ok && info.TMDBID > 0 {
+			return info.TMDBID
 		}
 	}
-	key := "e:" + seriesKey + ":" + itoa(p.Season) + ":" + itoa(p.Episode)
-	if ep, ok := episodes[key]; ok {
-		// Same episode in several versions. Keep every file and order them
-		// by quality (then name), so the result does not depend on which
-		// worker happened to read the directory first.
-		ep.Paths = append(ep.Paths, path)
-		sort.SliceStable(ep.Paths, func(i, j int) bool {
-			qi, qj := qualityRank(ep.Paths[i]), qualityRank(ep.Paths[j])
-			if qi != qj {
-				return qi > qj
+	return 0
+}
+
+func shortPathHash(p string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.ToLower(filepath.Clean(p))))
+	return fmt.Sprintf("%08x", h.Sum32())
+}
+
+// groupEpisodes turns episode candidates into series and episode items.
+//
+// Folders sharing a parsed title normally belong to one show (season packs in
+// separate folders, the same show on two disks), but the same title can also
+// be two different shows (an animation and a live-action adaptation of the
+// same novel). When one title comes from several folders, each folder is
+// identified by its {tmdb-...} hint, its tvshow.nfo TMDB id, its folder year,
+// or finally its path. Folders with different identities get separate keys and
+// only merge later when matching resolves them to the same TMDB id, so their
+// episodes can never collide.
+func groupEpisodes(episodes, series map[string]*Item, cands []episodeCandidate, nfoTMDB func(string) int64) {
+	byBase := map[string]map[string]episodeCandidate{}
+	for _, c := range cands {
+		base := "s:" + NormKey(c.title)
+		dirs := byBase[base]
+		if dirs == nil {
+			dirs = map[string]episodeCandidate{}
+			byBase[base] = dirs
+		}
+		if prev, ok := dirs[c.seriesDir]; !ok || (prev.hint == 0 && c.hint > 0) || (prev.year == 0 && c.year > 0) {
+			dirs[c.seriesDir] = c
+		}
+	}
+	keys := map[string]string{}
+	// Key by base title as well: a container folder with scattered episode
+	// files ("Show A S01E01.mkv" / "Show B S01E01.mkv") gives the same folder
+	// two different titles.
+	keyID := func(base, dir string) string { return base + "\x00" + dir }
+	nfoCache := map[string]int64{}
+	nfoFor := func(dir string) int64 {
+		if nfoTMDB == nil {
+			return 0
+		}
+		if id, ok := nfoCache[dir]; ok {
+			return id
+		}
+		id := nfoTMDB(dir)
+		nfoCache[dir] = id
+		return id
+	}
+	for base, dirs := range byBase {
+		dirPaths := make([]string, 0, len(dirs))
+		for d := range dirs {
+			dirPaths = append(dirPaths, d)
+		}
+		sort.Strings(dirPaths)
+		suffixes := map[string]string{} // dir -> identity suffix ("" = bare base)
+		distinct := map[string]bool{}
+		hintOnly := map[string]bool{}
+		for _, d := range dirPaths {
+			c := dirs[d]
+			switch {
+			case c.hint > 0:
+				id := strconv.FormatInt(c.hint, 10)
+				suffixes[d] = id
+				hintOnly[id] = true
+			default:
+				if id := nfoFor(d); id > 0 {
+					suffixes[d] = strconv.FormatInt(id, 10)
+				} else if c.year > 0 {
+					suffixes[d] = "y" + strconv.Itoa(c.year)
+				} else {
+					suffixes[d] = "d" + shortPathHash(d)
+				}
 			}
-			return ep.Paths[i] < ep.Paths[j]
-		})
-		return
+			distinct[suffixes[d]] = true
+		}
+		switch {
+		case len(dirPaths) == 1:
+			d := dirPaths[0]
+			if dirs[d].hint > 0 {
+				keys[keyID(base, d)] = base + "#" + suffixes[d]
+			} else {
+				keys[keyID(base, d)] = base
+			}
+		case len(distinct) == 1:
+			d := dirPaths[0]
+			if dirs[d].hint > 0 && hintOnly[suffixes[d]] {
+				keys[keyID(base, d)] = base + "#" + suffixes[d]
+			} else {
+				keys[keyID(base, d)] = base
+			}
+			for _, other := range dirPaths[1:] {
+				keys[keyID(base, other)] = keys[keyID(base, d)]
+			}
+		default:
+			for _, d := range dirPaths {
+				keys[keyID(base, d)] = base + "#" + suffixes[d]
+			}
+		}
 	}
-	episodes[key] = &Item{
-		Key: key, Kind: KindEpisode, Title: p.Title, Year: year,
-		Season: p.Season, Episode: p.Episode, SeriesKey: seriesKey,
-		Paths: []string{path}, State: MatchUnmatched,
+	for _, c := range cands {
+		seriesKey := keys[keyID("s:"+NormKey(c.title), c.seriesDir)]
+		if seriesKey == "" {
+			seriesKey = "s:" + NormKey(c.title)
+		}
+		if s, ok := series[seriesKey]; !ok {
+			series[seriesKey] = &Item{
+				Key: seriesKey, Kind: KindSeries, Title: c.title, Year: c.year, TMDBHint: c.hint,
+				SeriesKey: seriesKey, Paths: []string{c.seriesDir}, State: MatchUnmatched,
+			}
+		} else {
+			if s.Year == 0 && c.year > 0 {
+				s.Year = c.year
+			}
+			if s.TMDBHint == 0 {
+				s.TMDBHint = c.hint
+			}
+			hasDir := false
+			for _, p := range s.Paths {
+				if p == c.seriesDir {
+					hasDir = true
+					break
+				}
+			}
+			if !hasDir {
+				s.Paths = append(s.Paths, c.seriesDir)
+			}
+		}
+		key := "e:" + seriesKey + ":" + itoa(c.p.Season) + ":" + itoa(c.p.Episode)
+		if ep, ok := episodes[key]; ok {
+			// Same episode in several versions. Keep every file and order them
+			// by quality (then name), so the result does not depend on which
+			// worker happened to read the directory first.
+			ep.Paths = append(ep.Paths, c.path)
+			sort.SliceStable(ep.Paths, func(i, j int) bool {
+				qi, qj := qualityRank(ep.Paths[i]), qualityRank(ep.Paths[j])
+				if qi != qj {
+					return qi > qj
+				}
+				return ep.Paths[i] < ep.Paths[j]
+			})
+			continue
+		}
+		episodes[key] = &Item{
+			Key: key, Kind: KindEpisode, Title: c.p.Title, Year: c.year,
+			Season: c.p.Season, Episode: c.p.Episode, SeriesKey: seriesKey,
+			Paths: []string{c.path}, State: MatchUnmatched,
+		}
 	}
 }
 
@@ -571,7 +715,12 @@ func sortedItems(m map[string]*Item) []*Item {
 	for _, it := range m {
 		out = append(out, it)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Title < out[j].Title })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Title != out[j].Title {
+			return out[i].Title < out[j].Title
+		}
+		return out[i].Key < out[j].Key
+	})
 	return out
 }
 

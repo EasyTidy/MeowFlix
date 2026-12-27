@@ -28,9 +28,7 @@ const _series = MediaDetail(
     runtimeMinutes: 45,
     status: 'Continuing',
     genres: ['剧情'],
-    people: [
-      MediaPerson(name: '张三', role: '导演'),
-    ],
+    people: [MediaPerson(name: '张三', role: '导演')],
     paths: ['D:\\Shows\\Demo'],
   ),
   episodes: [
@@ -43,13 +41,7 @@ const _series = MediaDetail(
       episode: 2,
       played: true,
     ),
-    MediaItem(
-      id: '21',
-      title: '第二季首集',
-      type: 'episode',
-      season: 2,
-      episode: 1,
-    ),
+    MediaItem(id: '21', title: '第二季首集', type: 'episode', season: 2, episode: 1),
   ],
 );
 
@@ -93,7 +85,14 @@ class _DetailSource extends EmptyMediaSource {
       ],
       audio: [
         AudioTrack(id: 1, index: 1, codec: 'aac', channels: 2, language: 'eng'),
-        AudioTrack(id: 2, index: 2, codec: 'eac3', channels: 6, language: 'chi', defaultTrack: true),
+        AudioTrack(
+          id: 2,
+          index: 2,
+          codec: 'eac3',
+          channels: 6,
+          language: 'chi',
+          defaultTrack: true,
+        ),
       ],
       chapters: [
         MediaChapter(start: 0, title: '开场'),
@@ -170,8 +169,9 @@ Future<_DetailSource> _pump(
 }
 
 void main() {
-  testWidgets('renders the item, the cast and the first unwatched season',
-      (tester) async {
+  testWidgets('renders the item, the cast and the first unwatched season', (
+    tester,
+  ) async {
     await _pump(tester);
 
     expect(find.text('示例剧'), findsOneWidget);
@@ -207,8 +207,9 @@ void main() {
     expect(find.text('试播集'), findsNothing);
   });
 
-  testWidgets('a started series shows resume and play-from-start',
-      (tester) async {
+  testWidgets('a started series shows resume and play-from-start', (
+    tester,
+  ) async {
     final source = await _pump(tester);
 
     expect(find.text('继续播放'), findsOneWidget);
@@ -222,8 +223,9 @@ void main() {
     expect(source.played, ['7/false', '7/true']);
   });
 
-  testWidgets('a fully watched series shows Play and starts from episode 1',
-      (tester) async {
+  testWidgets('a fully watched series shows Play and starts from episode 1', (
+    tester,
+  ) async {
     const finished = MediaDetail(
       item: MediaItem(id: '7', title: '示例剧', type: 'series'),
       episodes: [
@@ -296,11 +298,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('试播集'));
     await tester.pumpAndSettle();
+    expect(router.routerDelegate.currentConfiguration.uri.path, '/item/11');
     expect(
-      router.routerDelegate.currentConfiguration.uri.path,
-      '/item/11',
+      source.played,
+      isEmpty,
+      reason: 'row tap opens detail, not playback',
     );
-    expect(source.played, isEmpty, reason: 'row tap opens detail, not playback');
   });
 
   testWidgets('episode play icon is a real button and plays that episode', (
@@ -332,13 +335,7 @@ void main() {
     );
     const siblings = [
       ep1,
-      MediaItem(
-        id: '12',
-        title: '第二集',
-        type: 'episode',
-        season: 1,
-        episode: 2,
-      ),
+      MediaItem(id: '12', title: '第二集', type: 'episode', season: 1, episode: 2),
       MediaItem(
         id: '21',
         title: '第二季首集',
@@ -390,8 +387,7 @@ void main() {
     expect(source.played, ['11/true']);
   });
 
-  testWidgets('shows file versions, audio tracks and chapters',
-      (tester) async {
+  testWidgets('shows file versions, audio tracks and chapters', (tester) async {
     await _pump(tester);
 
     expect(find.text('版本'), findsOneWidget);
@@ -405,8 +401,9 @@ void main() {
     expect(find.text('开场'), findsOneWidget);
   });
 
-  testWidgets('the chosen file version is sent with the hero play',
-      (tester) async {
+  testWidgets('the chosen file version is sent with the hero play', (
+    tester,
+  ) async {
     final source = await _pump(tester);
 
     await tester.tap(find.text('E01'));
@@ -419,8 +416,9 @@ void main() {
     expect(source.choices.last, 'D:\\Shows\\Demo\\E01.1080p.mkv/0');
   });
 
-  testWidgets('watched and favorite buttons update optimistically',
-      (tester) async {
+  testWidgets('watched and favorite buttons update optimistically', (
+    tester,
+  ) async {
     final source = await _pump(tester);
 
     await tester.tap(find.text('标记已看'));
@@ -620,5 +618,25 @@ void main() {
     await _pump(tester);
 
     expect(find.text('我的评分'), findsNothing);
+  });
+  testWidgets('detail shows the watch-log badge with date and venue', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      detail: const MediaDetail(
+        item: MediaItem(
+          id: '7',
+          title: '示例剧',
+          type: 'series',
+          year: 2020,
+          watchedExternally: true,
+          externalWatchId: 9,
+          externalWatchedAt: '2026-01-01',
+          externalVenue: '万达影城',
+        ),
+      ),
+    );
+    expect(find.text('已在观影记录中看过 · 2026-01-01 · 万达影城'), findsOneWidget);
   });
 }

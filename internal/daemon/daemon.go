@@ -1267,8 +1267,11 @@ func localBuiltinPlayQueue(st *scrape.Store, itemID int64, opts ui.LocalPlayOpti
 		return localPlayQueueWithVisibility(st, itemID, opts, vis)
 	}
 	if it.Kind == scrape.KindSeries {
+		// A merged series can keep episodes in several libraries (seasons on
+		// different disks); the detail page lists them by series_key across
+		// libraries, and playing the series must include all of them too.
 		eps, _, lerr := st.ListItems(scrape.Query{
-			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key,
+			Kind: scrape.KindEpisode, SeriesKey: it.Key,
 			Sort: scrape.SortSeasonEp, Limit: 500, Visibility: vis,
 		})
 		if lerr != nil {
@@ -1406,7 +1409,7 @@ func localFromHereQueue(st *scrape.Store, itemID int64, vis scrape.Visibility) (
 		return []int64{it.ID}, nil
 	case scrape.KindSeries:
 		eps, _, err := st.ListItems(scrape.Query{
-			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500,
+			Kind: scrape.KindEpisode, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 500,
 			Visibility: vis,
 		})
 		if err != nil {
@@ -1441,7 +1444,7 @@ func resolveLocalPlayTarget(st *scrape.Store, itemID int64, vis scrape.Visibilit
 	target, title = it, it.Title
 	if it.Kind == scrape.KindSeries {
 		eps, _, err := st.ListItems(scrape.Query{
-			Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 5000,
+			Kind: scrape.KindEpisode, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 5000,
 			Visibility: vis,
 		})
 		if err != nil {

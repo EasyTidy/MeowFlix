@@ -96,6 +96,9 @@ func TestSkillsEnabledReadsStatus(t *testing.T) {
 	if CodeExit("skills_disabled") != 3 {
 		t.Fatalf("skills_disabled exit = %d, want 3", CodeExit("skills_disabled"))
 	}
+	if CodeExit("player_not_configured") != 3 {
+		t.Fatalf("player_not_configured exit = %d, want 3", CodeExit("player_not_configured"))
+	}
 }
 
 func TestErrorCodeMapping(t *testing.T) {

@@ -217,41 +217,67 @@ void main() {
     expect(source.deleted, ['5']);
   });
 
-  testWidgets('watched item with rewatch progress resumes instead of restarting',
-      (tester) async {
-    final source = _MenuSource();
-    await _pumpCard(
-      tester,
-      source,
-      item: const MediaItem(
-        id: '5',
-        title: '本地影片',
-        played: true,
-        positionSeconds: 30,
-        durationSeconds: 100,
-      ),
-    );
-    await _hoverCard(tester);
-    await _openMenu(tester);
-    await _tapMenu(tester, '播放');
-    expect(source.plays, [('5', false, false)]);
-  });
+  testWidgets(
+    'watched item with rewatch progress resumes instead of restarting',
+    (tester) async {
+      final source = _MenuSource();
+      await _pumpCard(
+        tester,
+        source,
+        item: const MediaItem(
+          id: '5',
+          title: '本地影片',
+          played: true,
+          positionSeconds: 30,
+          durationSeconds: 100,
+        ),
+      );
+      await _hoverCard(tester);
+      await _openMenu(tester);
+      await _tapMenu(tester, '播放');
+      expect(source.plays, [('5', false, false)]);
+    },
+  );
 
-  testWidgets('watched item without progress starts from the beginning',
-      (tester) async {
+  testWidgets('watched item without progress starts from the beginning', (
+    tester,
+  ) async {
     final source = _MenuSource();
     await _pumpCard(
       tester,
       source,
-      item: const MediaItem(
-        id: '5',
-        title: '本地影片',
-        played: true,
-      ),
+      item: const MediaItem(id: '5', title: '本地影片', played: true),
     );
     await _hoverCard(tester);
     await _openMenu(tester);
     await _tapMenu(tester, '播放');
     expect(source.plays, [('5', true, false)]);
+  });
+  testWidgets('a watchlog-only card is a reminder, not playable', (
+    tester,
+  ) async {
+    final source = _MenuSource();
+    await _pumpCard(
+      tester,
+      source,
+      item: const MediaItem(
+        id: '-2',
+        title: '外部影片',
+        year: 2024,
+        watchlogOnly: true,
+        watchedExternally: true,
+      ),
+    );
+    // Subtitle carries the watch-log tag.
+    expect(find.textContaining('观影记录'), findsOneWidget);
+    await _hoverCard(tester);
+    // No play / watched / favorite / menu actions on a file-less card.
+    expect(find.byIcon(Icons.more_horiz), findsNothing);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
+
+    await tester.tap(find.byType(MediaCard));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('本地没有文件'), findsOneWidget);
+    expect(source.plays, isEmpty);
   });
 }

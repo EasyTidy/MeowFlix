@@ -261,3 +261,41 @@ func TestWatchlogListFilters(t *testing.T) {
 
 func ptrBool(b bool) *bool        { return &b }
 func ptrFloat(f float64) *float64 { return &f }
+
+func TestLocalItemsForExternalWatchMatchesByTMDBAndTitleYear(t *testing.T) {
+	st := newTestStore(t)
+	lib, err := st.AddLibrary("/tv", "tv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*Item{
+		{Key: "m:1", Kind: KindMovie, Title: "Local Movie", Year: 2021, Paths: []string{"/m/1.mkv"}, TMDBID: 438631},
+		{Key: "m:2", Kind: KindMovie, Title: "同名电影", Year: 2020, Paths: []string{"/m/2.mkv"}},
+		{Key: "m:3", Kind: KindMovie, Title: "同名电影", Year: 2025, Paths: []string{"/m/3.mkv"}},
+		{Key: "s:1", Kind: KindSeries, Title: "Local Show", SeriesKey: "s:1", Year: 2022, Paths: []string{"/tv/1"}, TMDBID: 99},
+		{Key: "m:private", Kind: KindMovie, Title: "Secret", Year: 2021, Paths: []string{"/m/p.mkv"}, TMDBID: 777, Private: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// TMDB match.
+	ids, err := st.LocalItemsForExternalWatch(438631, "Dune", 2021, "movie")
+	if err != nil || len(ids) != 1 || ids[0] == 0 {
+		t.Fatalf("tmdb match = %v err=%v", ids, err)
+	}
+	// Title+year fallback when one side has no TMDB id (and year must agree).
+	ids, err = st.LocalItemsForExternalWatch(0, "同名电影", 2020, "movie")
+	if err != nil || len(ids) != 1 || ids[0] == 0 {
+		t.Fatalf("title+year match = %v err=%v", ids, err)
+	}
+	if it, _ := st.GetItem(ids[0]); it == nil || it.Year != 2020 {
+		t.Fatalf("matched wrong year: %+v", it)
+	}
+	// Kind mismatch: a movie record never matches a series row.
+	if ids, _ := st.LocalItemsForExternalWatch(99, "Local Show", 2022, "movie"); len(ids) != 0 {
+		t.Fatalf("series matched a movie record: %v", ids)
+	}
+	// Private items never match.
+	if ids, _ := st.LocalItemsForExternalWatch(777, "Secret", 2021, "movie"); len(ids) != 0 {
+		t.Fatalf("private item matched: %v", ids)
+	}
+}

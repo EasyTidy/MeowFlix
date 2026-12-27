@@ -33,7 +33,9 @@ type StreamSubtitle struct {
 
 // StreamLink is the target=device result of playing a local item: a single
 // item direct-play descriptor with signed stream and subtitle URLs. It never
-// carries file paths, source addresses or credentials.
+// carries host directory paths, source addresses or credentials; the stream
+// URLs end with the file's base name so players show a real file name and
+// pick the right media type.
 type StreamLink struct {
 	Target        string           `json:"target"`
 	Item          Item             `json:"item"`

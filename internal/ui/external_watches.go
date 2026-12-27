@@ -113,10 +113,8 @@ func watchlogList(h *handler, w http.ResponseWriter, r *http.Request, includeAdu
 		return
 	}
 	for i := range items {
-		if items[i].TMDBID == 0 {
-			continue
-		}
-		if matches, merr := h.b.ExternalWatchLocalMatches(items[i].TMDBID); merr == nil && len(matches) > 0 {
+		// Match by TMDB id when available, falling back to title + year.
+		if matches, merr := h.b.ExternalWatchLocalMatches(items[i].TMDBID, items[i].Title, items[i].Year, items[i].Kind); merr == nil && len(matches) > 0 {
 			items[i].LocalMatches = matches
 		}
 	}

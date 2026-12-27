@@ -39,6 +39,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
+	"github.com/EasyTidy/MeowFlix/pkg/mediaserver/emby"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 	"github.com/EasyTidy/MeowFlix/pkg/source"
@@ -141,6 +142,20 @@ type EmbyServerInput struct {
 	APIKey        string `json:"api_key"`
 	DeviceName    string `json:"device_name"`
 	SkipTLSVerify bool   `json:"skip_tls_verify"`
+	// KeepSecrets copies the config-file server's password/api key when adding
+	// the first saved server with those fields left blank. Used when a server
+	// that so far only lived in the config file is edited in the UI.
+	KeepSecrets bool `json:"keep_secrets,omitempty"`
+}
+
+// EmbyServerTestResult is what a successful connection test reports back:
+// the server's friendly name and the resolved sign-in (for password-free
+// servers the username is picked from /Users/Public).
+type EmbyServerTestResult struct {
+	OK       bool   `json:"ok"`
+	Name     string `json:"name,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Username string `json:"username,omitempty"`
 }
 
 // EmbyServersStatus is the saved-server list plus the active selection.
@@ -155,6 +170,13 @@ type EmbyServersStatus struct {
 	// menu can show a readable name and a type badge before it is saved.
 	ConfigName string `json:"config_name,omitempty"`
 	ConfigType string `json:"config_type,omitempty"`
+	// The rest of the config-file server's fields let the settings page edit
+	// it with the same dialog as a saved server (secrets only as flags).
+	ConfigUsername      string `json:"config_username,omitempty"`
+	ConfigPasswordSet   bool   `json:"config_password_set,omitempty"`
+	ConfigAPIKeySet     bool   `json:"config_api_key_set,omitempty"`
+	ConfigDeviceName    string `json:"config_device_name,omitempty"`
+	ConfigSkipTLSVerify bool   `json:"config_skip_tls_verify,omitempty"`
 }
 
 // PrivateStatus reports the private-library lock state. It never carries
@@ -318,7 +340,7 @@ type Backend interface {
 	ExternalWatchList(f agent.WatchlogFilter) ([]agent.WatchlogRecord, int, error)
 	ExternalWatchUpdate(id int64, patch agent.WatchlogPatch, includeAdult bool) (*agent.WatchlogRecord, error)
 	ExternalWatchDelete(id int64) error
-	ExternalWatchLocalMatches(tmdbID int64) ([]int64, error)
+	ExternalWatchLocalMatches(tmdbID int64, title string, year int, kind string) ([]int64, error)
 	// AgentStreamConfig returns the live agent.stream section (public base URL,
 	// link TTL, client-IP binding) so a config reload takes effect immediately.
 	AgentStreamConfig() config.AgentStreamConfig
@@ -371,6 +393,15 @@ type Backend interface {
 	ActivateEmbyServer(id int64) error
 	SetCurrentEmbyServer(id int64) error
 	EmbyServerImage(id int64) ([]byte, string, error)
+	// DiscoverEmbyServers finds Emby/Jellyfin servers on the local network.
+	DiscoverEmbyServers(ctx context.Context) ([]emby.DiscoveredServer, error)
+	// TestEmbyServer checks that a server can be reached and signed in to
+	// without saving it. id reuses a saved server's secrets for blank fields;
+	// KeepSecrets reuses the config-file server's secrets instead.
+	TestEmbyServer(ctx context.Context, id int64, in EmbyServerInput) (EmbyServerTestResult, error)
+	// ClearConfigEmbyServer removes the config-file server's connection fields
+	// (used when deleting the only configured server).
+	ClearConfigEmbyServer() error
 	// Skip markers (intro/outro) and manual skip for the active playback.
 	SkipMarkers(ctx context.Context, itemID int64, target string) (SkipMarkers, error)
 	SaveSkipMarkers(ctx context.Context, itemID int64, target string, in SkipMarkerInput) error

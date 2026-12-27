@@ -27,6 +27,7 @@ import (
 	"github.com/EasyTidy/MeowFlix/internal/traktsync"
 	"github.com/EasyTidy/MeowFlix/internal/update"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
+	"github.com/EasyTidy/MeowFlix/pkg/mediaserver/emby"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/scrape"
 	"github.com/EasyTidy/MeowFlix/pkg/source"
@@ -47,6 +48,7 @@ type fakeBackend struct {
 	watchlogOn        bool
 	watchRecs         map[int64]agent.WatchlogRecord
 	watchNextID       int64
+	watchLocalMatch   func(tmdbID int64, title string, year int, kind string) []int64
 	cinemaClips       []scrape.CinemaClip
 	cinemaClipErr     error
 	cinemaClipUpdated []int64
@@ -89,6 +91,7 @@ type fakeBackend struct {
 	privateFails          int
 	touchCalls            int
 	streamTokenErr        error
+	localPlayErr          error
 	localPlayed           []int64
 	deletedID             int64
 	editMeta              scrape.ItemMetadata
@@ -216,6 +219,9 @@ func (f *fakeBackend) LocalSettings() config.LibraryConfig {
 }
 func (f *fakeBackend) NavSettings() config.NavConfig { return config.NavConfig{} }
 func (f *fakeBackend) LocalPlay(id int64, _ LocalPlayOptions) error {
+	if f.localPlayErr != nil {
+		return f.localPlayErr
+	}
 	f.localPlayed = append(f.localPlayed, id)
 	return nil
 }
@@ -647,7 +653,10 @@ func (f *fakeBackend) ExternalWatchDelete(id int64) error {
 	return nil
 }
 
-func (f *fakeBackend) ExternalWatchLocalMatches(tmdbID int64) ([]int64, error) {
+func (f *fakeBackend) ExternalWatchLocalMatches(tmdbID int64, title string, year int, kind string) ([]int64, error) {
+	if f.watchLocalMatch != nil {
+		return f.watchLocalMatch(tmdbID, title, year, kind), nil
+	}
 	return nil, nil
 }
 
@@ -792,6 +801,13 @@ func (f *fakeBackend) DeleteEmbyServer(int64) error                            {
 func (f *fakeBackend) ActivateEmbyServer(int64) error                          { return nil }
 func (f *fakeBackend) SetCurrentEmbyServer(int64) error                        { return nil }
 func (f *fakeBackend) EmbyServerImage(int64) ([]byte, string, error)           { return nil, "", nil }
+func (f *fakeBackend) DiscoverEmbyServers(context.Context) ([]emby.DiscoveredServer, error) {
+	return nil, nil
+}
+func (f *fakeBackend) TestEmbyServer(context.Context, int64, EmbyServerInput) (EmbyServerTestResult, error) {
+	return EmbyServerTestResult{OK: true}, nil
+}
+func (f *fakeBackend) ClearConfigEmbyServer() error { return nil }
 func (f *fakeBackend) SkipMarkers(context.Context, int64, string) (SkipMarkers, error) {
 	return f.skipView, f.skipErr
 }

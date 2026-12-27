@@ -1666,13 +1666,17 @@ func dedupeByTMDB(r *ScanResult) map[string]string {
 	remap := map[string]string{}
 	series := r.Series[:0]
 	for _, s := range r.Series {
-		if s.State != MatchAuto || s.TMDBID == 0 {
+		// Local NFO matches carry an explicit TMDB id too; two folders of the
+		// same show (one with a {tmdb-...} hint, one without) must merge just
+		// like two auto matches.
+		if s.TMDBID == 0 || (s.State != MatchAuto && s.State != MatchNFO) {
 			series = append(series, s)
 			continue
 		}
 		if k, ok := keptSeries[s.TMDBID]; ok {
 			remap[s.Key] = k.Key
 			renames[s.Key] = k.Key
+			k.Paths = append(k.Paths, s.Paths...)
 			if len(s.Title) > len(k.Title) {
 				k.Title = s.Title
 				k.Year = s.Year

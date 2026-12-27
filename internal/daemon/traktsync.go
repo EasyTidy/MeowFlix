@@ -176,7 +176,7 @@ func (d *Daemon) clearPendingProgressForItem(st *scrape.Store, it *scrape.Item) 
 		return
 	}
 	eps, _, err := st.ListItems(scrape.Query{
-		Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key,
+		Kind: scrape.KindEpisode, SeriesKey: it.Key,
 		Sort: scrape.SortSeasonEp, Limit: 5000,
 		// Trakt sync never reads private or adult items.
 		Visibility: scrape.Visibility{},
@@ -215,7 +215,7 @@ func (d *Daemon) enqueueWatchedChange(st *scrape.Store, it *scrape.Item, watched
 		return
 	}
 	eps, _, err := st.ListItems(scrape.Query{
-		Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key,
+		Kind: scrape.KindEpisode, SeriesKey: it.Key,
 		Sort: scrape.SortSeasonEp, Limit: 5000,
 		// Trakt sync never reads private or adult items.
 		Visibility: scrape.Visibility{},

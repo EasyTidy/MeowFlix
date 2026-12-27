@@ -301,6 +301,8 @@ class _MediaCardState extends ConsumerState<MediaCard> {
               's': widget.item.season,
               'e': widget.item.episode,
             }),
+          if (widget.item.watchlogOnly || widget.item.watchedExternally)
+            i18n.t('watchlog.badge'),
         ].join(' · ');
 
   /// The ⋯ menu, shown anchored to the button (Emby-style).
@@ -349,17 +351,30 @@ class _MediaCardState extends ConsumerState<MediaCard> {
     final title = widget.titleOverride ?? widget.item.title;
     final subtitle = widget.subtitleOverride ?? _subtitleText(i18n);
 
-    final open = widget.onTap ?? () => context.go('/item/${widget.item.id}');
+    final externalOnly = widget.item.watchlogOnly;
+    final open =
+        widget.onTap ??
+        () {
+          if (externalOnly) {
+            _toast(
+              i18n.t('watchlog.localMissing', {'title': widget.item.title}),
+            );
+            return;
+          }
+          context.go('/item/${widget.item.id}');
+        };
     final selection = ref.watch(multiSelectProvider);
     final selecting = selection != null;
     final selected = selecting && selection.contains(widget.item.id);
-    final onTap = selecting
+    final onTap = externalOnly
+        ? open
+        : selecting
         ? () => ref.read(multiSelectProvider.notifier).toggle(widget.item.id)
         : open;
-    final onPlay = selecting ? null : widget.onPlay;
-    final onToggleWatched = selecting ? null : _toggleWatched;
-    final onToggleFavorite = selecting ? null : _toggleFavorite;
-    final onMenu = selecting ? null : _menu;
+    final onPlay = selecting || externalOnly ? null : widget.onPlay;
+    final onToggleWatched = selecting || externalOnly ? null : _toggleWatched;
+    final onToggleFavorite = selecting || externalOnly ? null : _toggleFavorite;
+    final onMenu = selecting || externalOnly ? null : _menu;
 
     final Widget card;
     if (widget.wide) {
@@ -610,9 +625,7 @@ class _CardMenu extends ConsumerWidget {
           if (onToggleWatched != null)
             _MenuRow(
               label: i18n.t(played ? 'card.markUnplayed' : 'card.markPlayed'),
-              trailing: played
-                  ? Icons.remove_done
-                  : Icons.check_circle_outline,
+              trailing: played ? Icons.remove_done : Icons.check_circle_outline,
               onTap: () {
                 close();
                 onToggleWatched!();

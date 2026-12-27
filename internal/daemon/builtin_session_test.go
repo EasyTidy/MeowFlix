@@ -134,7 +134,7 @@ func TestBuiltinSkipReturnedInProgress(t *testing.T) {
 	}
 	start, end := 10.0, 90.0
 	if err := st.SaveSkipMarker(scrape.SkipMarkerRow{
-		TargetKey: localSkipTarget(movie).Key, Source: "manual",
+		TargetKey: localSkipTarget(nil, movie).Key, Source: "manual",
 		IntroStart: &start, IntroEnd: &end,
 	}); err != nil {
 		t.Fatal(err)
@@ -291,7 +291,7 @@ func TestBuiltinSkipOnlyFiresOnce(t *testing.T) {
 	}
 	start, end := 10.0, 90.0
 	if err := st.SaveSkipMarker(scrape.SkipMarkerRow{
-		TargetKey: localSkipTarget(movie).Key, Source: "manual",
+		TargetKey: localSkipTarget(nil, movie).Key, Source: "manual",
 		IntroStart: &start, IntroEnd: &end,
 	}); err != nil {
 		t.Fatal(err)
@@ -428,7 +428,7 @@ func TestBuiltinSessionManualSkip(t *testing.T) {
 		}
 	}
 	start, end := 10.0, 90.0
-	if err := st.SaveSkipMarker(scrape.SkipMarkerRow{TargetKey: localSkipTarget(movie).Key, Source: "manual", IntroStart: &start, IntroEnd: &end}); err != nil {
+	if err := st.SaveSkipMarker(scrape.SkipMarkerRow{TargetKey: localSkipTarget(nil, movie).Key, Source: "manual", IntroStart: &start, IntroEnd: &end}); err != nil {
 		t.Fatal(err)
 	}
 	sess, err := d.CreatePlaybackSession(ui.PlaybackSessionRequest{ItemID: ids["m:1"]})

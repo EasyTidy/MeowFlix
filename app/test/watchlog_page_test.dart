@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meowflix_ui/core/api/api_client.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
@@ -137,6 +138,53 @@ void main() {
     );
     expect(find.text('库内已有'), findsOneWidget);
   });
+  testWidgets('in-library badge opens the local item detail', (tester) async {
+    final client = _FakeWatchlogClient(
+      watches: [
+        {
+          ..._dune(),
+          'local_matches': [42],
+        },
+      ],
+    );
+    final router = GoRouter(
+      initialLocation: '/watchlog',
+      routes: [
+        GoRoute(
+          path: '/watchlog',
+          builder: (_, _) => const Scaffold(body: WatchlogPage()),
+        ),
+        GoRoute(
+          path: '/item/:id',
+          builder: (_, state) =>
+              Scaffold(body: Text('item:${state.pathParameters['id']}')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          apiClientProvider.overrideWithValue(client),
+          i18nProvider.overrideWithValue(I18n('zh')),
+        ],
+        child: MaterialApp.router(
+          theme: meowTheme(MeowTheme.darkWarm),
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('库内已有'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('watchlog-in-library-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('item:42'), findsOneWidget);
+  });
+
   testWidgets('add dialog posts title and date to api/external-watches', (
     tester,
   ) async {

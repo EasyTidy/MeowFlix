@@ -102,7 +102,7 @@ func (h *handler) localMedia(w http.ResponseWriter, r *http.Request) {
 		if ok && !h.privateLocked(&ep) {
 			target = &ep
 		} else {
-			eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, LibraryID: it.LibraryID, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 1, Visibility: vis})
+			eps, _, err := st.ListItems(scrape.Query{Kind: scrape.KindEpisode, SeriesKey: it.Key, Sort: scrape.SortSeasonEp, Limit: 1, Visibility: vis})
 			if err != nil {
 				writeErr(w, r, http.StatusInternalServerError, err)
 				return

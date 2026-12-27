@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -363,6 +364,85 @@ func (s *Store) ListExternalWatches(f WatchlogFilter) ([]ExternalWatch, int, err
 		out = append(out, w)
 	}
 	return out, total, rows.Err()
+}
+
+// LocalItemsForExternalWatch returns the non-private local movie/series ids
+// matching an external watch record: first by TMDB id (kind aware), then by
+// title + year when either side has no TMDB id. Used for the watchlog page's
+// "already in library" badge and to decide whether a record needs a virtual
+// entry in the movie/series grids.
+func (s *Store) LocalItemsForExternalWatch(tmdbID int64, title string, year int, kind string) ([]int64, error) {
+	seen := map[int64]bool{}
+	var out []int64
+	kindClause := "kind IN ('movie','series')"
+	switch kind {
+	case "movie":
+		kindClause = "kind = 'movie'"
+	case "series":
+		kindClause = "kind = 'series'"
+	}
+	if tmdbID > 0 {
+		rows, err := s.db.Query(`SELECT id FROM items WHERE `+kindClause+` AND tmdb_id = ? AND is_private = 0 ORDER BY id`, tmdbID)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	title = strings.TrimSpace(title)
+	if title != "" {
+		rows, err := s.db.Query(`SELECT id, title, year, tmdb_id FROM items WHERE ` + kindClause + ` AND is_private = 0`)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, itemTMDB int64
+			var itemTitle string
+			var itemYear int
+			if err := rows.Scan(&id, &itemTitle, &itemYear, &itemTMDB); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if seen[id] {
+				continue
+			}
+			if tmdbID > 0 && itemTMDB > 0 && itemTMDB != tmdbID {
+				continue
+			}
+			if !strings.EqualFold(strings.TrimSpace(itemTitle), title) {
+				continue
+			}
+			if year > 0 && itemYear > 0 && year != itemYear {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	if out == nil {
+		out = []int64{}
+	}
+	return out, nil
 }
 
 // LocalItemsByTMDB returns the non-private local item ids carrying tmdbID,

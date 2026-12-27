@@ -16,7 +16,7 @@ func val(v float64) *float64 { return &v }
 func TestLocalSkipTargetMovie(t *testing.T) {
 	it := &scrape.Item{LibraryID: 1, Key: "m:1", Kind: scrape.KindMovie, TMDBID: 27205,
 		Paths: []string{"/b.mkv", "/a.mkv"}, Runtime: 120}
-	tgt := localSkipTarget(it)
+	tgt := localSkipTarget(nil, it)
 	if tgt.Key != "tmdb:27205" || tgt.TMDBID != 27205 || tgt.Season != 0 || tgt.Episode != 0 {
 		t.Fatalf("movie target = %+v", tgt)
 	}
@@ -31,7 +31,7 @@ func TestLocalSkipTargetMovie(t *testing.T) {
 func TestLocalSkipTargetEpisode(t *testing.T) {
 	it := &scrape.Item{LibraryID: 1, Key: "e:1", Kind: scrape.KindEpisode, TMDBID: 1396,
 		Season: 1, Episode: 2, Paths: []string{"/e2.mkv"}}
-	tgt := localSkipTarget(it)
+	tgt := localSkipTarget(nil, it)
 	if tgt.Key != "tmdb:1396:s1e2" || tgt.Season != 1 || tgt.Episode != 2 || !tgt.IsEpisode() {
 		t.Fatalf("episode target = %+v", tgt)
 	}
@@ -39,12 +39,12 @@ func TestLocalSkipTargetEpisode(t *testing.T) {
 
 func TestLocalSkipTargetNoTMDBFallsBackItemKey(t *testing.T) {
 	it := &scrape.Item{LibraryID: 3, Key: "m:abc", Kind: scrape.KindMovie, Paths: []string{"/a.mkv"}}
-	tgt := localSkipTarget(it)
+	tgt := localSkipTarget(nil, it)
 	if tgt.Key != "item:3:m:abc" {
 		t.Fatalf("fallback key = %q", tgt.Key)
 	}
 	series := &scrape.Item{LibraryID: 4, Key: "s:1", Kind: scrape.KindSeries, TMDBID: 1396, Paths: []string{"/tv"}}
-	if got := localSkipTarget(series).Key; got != "item:4:s:1" {
+	if got := localSkipTarget(nil, series).Key; got != "item:4:s:1" {
 		t.Fatalf("series key = %q", got)
 	}
 }
@@ -141,4 +141,32 @@ func TestBuildSkipResolverExternalDisabled(t *testing.T) {
 		t.Fatalf("external provider not added: %d", len(res.Providers))
 	}
 	_ = skip.Target{}
+}
+
+// Episodes have no TMDB id of their own; the show's id from the series row
+// is used so the external intro database can be queried.
+func TestLocalSkipTargetEpisodeResolvesSeriesTMDB(t *testing.T) {
+	st, err := scrape.Open(filepath.Join(t.TempDir(), "skip.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lib, err := st.AddLibrary("/tv", "tv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItems(lib.ID, []*scrape.Item{
+		{Key: "s:show", Kind: scrape.KindSeries, Title: "Show", SeriesKey: "s:show", TMDBID: 284200, Paths: []string{"/tv/show"}},
+		{Key: "e:s:show:1:1", Kind: scrape.KindEpisode, Title: "E1", SeriesKey: "s:show", Season: 1, Episode: 1, Paths: []string{"/tv/show/s1e1.mkv"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ep, err := st.ItemByKey(scrape.KindEpisode, "e:s:show:1:1")
+	if err != nil || ep == nil {
+		t.Fatalf("episode: %v %v", ep, err)
+	}
+	tgt := localSkipTarget(st, ep)
+	if tgt.TMDBID != 284200 || tgt.Key != "tmdb:284200:s1e1" || tgt.Season != 1 || tgt.Episode != 1 {
+		t.Fatalf("episode skip target = %+v", tgt)
+	}
 }
