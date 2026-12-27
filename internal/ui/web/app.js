@@ -1300,6 +1300,7 @@ let identifyFinishedSeen = -1;
 let identifyWatchUntil = 0;
 let repairFinishedSeen = -1;
 let repairWatchUntil = 0;
+let lastArtworkStatus = null;
 let lastScrapeStatus = null;
 
 const SCAN_PHASES = { scan: "扫描目录", nfo: "读取本地 NFO", match: "匹配 TMDB", write: "写入元数据" };
@@ -1346,6 +1347,10 @@ function scanPhaseText(s) {
     (s.current ? "  " + s.current : "");
 }
 
+function artworkPercent(a) {
+  return a.total ? Math.min(100, Math.round((a.done / a.total) * 100)) : 0;
+}
+
 function renderScanBubble(s) {
   const bubble = $("#scan-bubble");
   if (!bubble) return;
@@ -1371,6 +1376,18 @@ function renderScanBubble(s) {
     let detail = t("{0}/{1} · {2}%", s.identify_done || 0, s.identify_total || 0, pct);
     if (s.identify_current) detail += "  " + s.identify_current;
     $("#scan-bubble-detail").textContent = detail;
+    return;
+  }
+  if (s.artwork?.running && !s.running) {
+    if (scanWasRunning && !s.error) say(t("扫描完成"));
+    scanWasRunning = false;
+    bubble.hidden = false;
+    bubble.title = t("正在补图");
+    const a = s.artwork;
+    const pct = artworkPercent(a);
+    bubble.style.setProperty("--pct", String(pct));
+    $("#scan-bubble-phase").textContent = t("正在补图");
+    $("#scan-bubble-detail").textContent = t("{0}/{1} · {2}%", a.done, a.total, pct);
     return;
   }
   if (!s.running) {
@@ -1475,6 +1492,26 @@ function handleIdentifyStatus(s) {
   }
 }
 
+function renderArtworkStatus(a) {
+  const status = $("#scrape-artwork-status");
+  status.hidden = !a || (!a.running && !a.finished);
+  const previous = lastArtworkStatus;
+  lastArtworkStatus = a;
+  if (status.hidden) return;
+  status.textContent = t(a.running ? "正在补图" : "补图完成") + " · " +
+    t("已处理 {0}/{1}，更新 {2}，失败 {3}，无可用图片 {4}", a.done, a.total, a.updated, a.failed, a.unavailable) +
+    (a.error ? " · " + a.error : "");
+  const finished = previous && a.finished !== previous.finished;
+  if (finished || a.updated > (previous?.updated || 0)) {
+    window.meowLibraryRefresh?.(!!finished);
+    if (finished) {
+      if (activeSettingsTab === "library") loadScrapeItems();
+      const page = location.hash.split(/[/?]/)[1] || "home";
+      if (source === "local" && ["home", "item"].includes(page)) route();
+    }
+  }
+}
+
 function renderScrapeStatus(s) {
   lastScrapeStatus = s;
   handleIdentifyStatus(s);
@@ -1491,6 +1528,8 @@ function renderScrapeStatus(s) {
   const busyAny = !!s.running || !!s.identify_running || !!s.repair_running;
   const repairBtn = $("#scrape-repair");
   if (repairBtn) repairBtn.disabled = busyAny;
+  $("#scrape-artwork").disabled = busyAny || !!s.artwork?.running;
+  renderArtworkStatus(s.artwork);
   const indeterminate = !!s.running && s.phase === "scan" && !s.total;
   const pct = scanPercent(s);
   const repairPct = s.repair_total ? Math.min(100, Math.round((s.repair_done / s.repair_total) * 100)) : 0;
@@ -1519,7 +1558,7 @@ function renderScrapeStatus(s) {
   refreshLibraryWhileScanning(s);
   clearTimeout(scrapePoll);
   scrapePoll = null;
-  if (s.running || s.identify_running || s.repair_running ||
+  if (s.running || s.identify_running || s.repair_running || s.artwork?.running ||
       Date.now() < identifyWatchUntil || Date.now() < repairWatchUntil) {
     scrapePoll = setTimeout(fetchScrapeStatus, 1000);
   }
@@ -1687,6 +1726,14 @@ $("#scrape-repair")?.addEventListener("click", (ev) => busy(ev.target, async () 
     flash($("#scrape-msg"), e.message, false);
   }
 }));
+
+$("#scrape-artwork").addEventListener("click", (ev) => busy(ev.currentTarget, async () => {
+  try {
+    await api("POST", "api/scrape/artwork", {});
+  } catch (e) {
+    flash($("#scrape-msg"), e.message, false);
+  }
+}).then(fetchScrapeStatus));
 
 $("#scrape-start").addEventListener("click", (ev) => busy(ev.target, async () => {
   try {

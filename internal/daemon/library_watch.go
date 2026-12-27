@@ -292,4 +292,7 @@ func (d *Daemon) scanWatchedFiles(ctx context.Context, libID int64, paths []stri
 		d.log.Info("media watch incremental scan finished", slog.String("root", lib.Root), slog.Int("files", len(paths)), slog.Int("items", len(res.Scan.All())))
 	}
 	d.publishLibrary()
+	if matcher != nil {
+		_ = d.queueArtwork(st, false)
+	}
 }

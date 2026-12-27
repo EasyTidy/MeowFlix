@@ -111,6 +111,8 @@ Object.assign(window.meowLang.EN, {
   "正在扫描目录：已发现 {0} 个视频": "Scanning folders: {0} videos found",
   "正在本地入库：{0}/{1}": "Indexing locally: {0}/{1}",
   "下载图片": "Download artwork", "海报、背景图、剧照": "posters, fanart, episode stills", "开始扫描": "Start scan", "取消扫描": "Cancel scan", "空闲": "Idle",
+  "只补缺失图片": "Fill missing artwork only", "正在补图": "Filling missing artwork", "补图完成": "Artwork backfill complete",
+  "已处理 {0}/{1}，更新 {2}，失败 {3}，无可用图片 {4}": "Processed {0}/{1}; updated {2}; failed {3}; no artwork available {4}",
   "目录：{0}": "Folders: {0}", "索引：电影 {0} · 剧集 {1} · 单集 {2}": "Index: {0} movies · {1} shows · {2} episodes",
   "TMDB：{0}": "TMDB: {0}", "未配置": "not configured", "已配置": "configured",
   "正在扫描：{0} {1}/{2}，匹配 {3}，失败 {4}": "Scanning: {0} {1}/{2}, matched {3}, failed {4}",

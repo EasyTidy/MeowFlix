@@ -56,13 +56,22 @@ type ScrapeStatus struct {
 	IdentifyFinished int    `json:"identify_finished"`
 
 	// Background "repair missing metadata" pass.
-	RepairRunning  bool   `json:"repair_running"`
-	RepairCurrent  string `json:"repair_current,omitempty"`
-	RepairDone     int    `json:"repair_done"`
-	RepairTotal    int    `json:"repair_total"`
-	RepairFixed    int    `json:"repair_fixed"`
-	RepairError    string `json:"repair_error,omitempty"`
-	RepairFinished int    `json:"repair_finished"`
+	RepairRunning  bool          `json:"repair_running"`
+	RepairCurrent  string        `json:"repair_current,omitempty"`
+	RepairDone     int           `json:"repair_done"`
+	RepairTotal    int           `json:"repair_total"`
+	RepairFixed    int           `json:"repair_fixed"`
+	RepairError    string        `json:"repair_error,omitempty"`
+	RepairFinished int           `json:"repair_finished"`
+	Artwork        ArtworkStatus `json:"artwork"`
+}
+
+// ArtworkStatus is independent of the library scan and metadata repair.
+type ArtworkStatus struct {
+	scrape.ArtworkProgress
+	Running  bool   `json:"running"`
+	Error    string `json:"error,omitempty"`
+	Finished int    `json:"finished"`
 }
 
 // ScrapeSettings are the library/scraper settings stored in SQLite.
@@ -108,10 +117,19 @@ func (h *handler) scrapeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/scrape/scan", h.scrapeScan)
 	mux.HandleFunc("POST /api/scrape/cancel", h.scrapeCancel)
 	mux.HandleFunc("POST /api/scrape/repair", h.scrapeRepair)
+	mux.HandleFunc("POST /api/scrape/artwork", h.scrapeArtwork)
 	mux.HandleFunc("GET /api/scrape/items", h.scrapeItems)
 	mux.HandleFunc("GET /api/scrape/search", h.scrapeSearch)
 	mux.HandleFunc("POST /api/scrape/match", h.scrapeMatch)
 	mux.HandleFunc("POST /api/scrape/refresh", h.scrapeRefresh)
+}
+
+func (h *handler) scrapeArtwork(w http.ResponseWriter, r *http.Request) {
+	if err := h.b.ScrapeArtwork(); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, h.b.ScrapeStatus())
 }
 
 func (h *handler) scrapeStatus(w http.ResponseWriter, _ *http.Request) {

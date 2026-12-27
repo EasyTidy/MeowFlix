@@ -65,6 +65,12 @@ type Item struct {
 	Poster    string   `json:"poster,omitempty"`   // TMDB path, e.g. /abc.jpg
 	Backdrop  string   `json:"backdrop,omitempty"` // TMDB path
 	Logo      string   `json:"logo,omitempty"`     // TMDB title logo path (transparent PNG)
+	// Sidecars are stored separately from provider paths and are never serialized.
+	LocalPoster   string `json:"-"`
+	LocalBackdrop string `json:"-"`
+	LocalLogo     string `json:"-"`
+	ManualImages  int    `json:"-"` // bit 1: poster, bit 2: backdrop
+	SeriesTMDBID  int64  `json:"-"` // parent identity for an episode still
 	// Certification is the US film rating (PG-13, R, ...) or TV rating (TV-14).
 	Certification string     `json:"certification,omitempty"`
 	Rating        float64    `json:"rating,omitempty"`
@@ -257,12 +263,16 @@ const (
 // ContinueItem is an episode with saved playback progress, plus its series.
 type ContinueItem struct {
 	Item
-	SeriesID       int64   `json:"series_id"`
-	SeriesTitle    string  `json:"series_title"`
-	SeriesPoster   string  `json:"series_poster"`
-	SeriesBackdrop string  `json:"series_backdrop"`
-	Position       float64 `json:"position"` // seconds
-	Duration       float64 `json:"duration"` // seconds
+	SeriesID            int64     `json:"series_id"`
+	SeriesTitle         string    `json:"series_title"`
+	SeriesPoster        string    `json:"series_poster"`
+	SeriesBackdrop      string    `json:"series_backdrop"`
+	Position            float64   `json:"position"` // seconds
+	Duration            float64   `json:"duration"` // seconds
+	SeriesLocalPoster   string    `json:"-"`
+	SeriesLocalBackdrop string    `json:"-"`
+	SeriesManualImages  int       `json:"-"`
+	SeriesUpdatedAt     time.Time `json:"-"`
 }
 
 type Run struct {

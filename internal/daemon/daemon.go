@@ -150,19 +150,24 @@ type Daemon struct {
 	builtinSeen map[string]struct{}
 	builtinDone map[string]struct{}
 
-	scrapeMu      sync.Mutex
-	scrapeRunning bool
-	scrapePhase   string
-	scrapeTotal   int
-	scrapeDone    int
-	scrapeMatched int
-	scrapeFailed  int
-	scrapeCurrent string
-	scrapeErr     string
-	scrapeDirs    int
-	scrapeEmpty   int
-	scrapeCancel  context.CancelFunc
-	logoOnce      sync.Once
+	scrapeMu             sync.Mutex
+	scrapeRunning        bool
+	scrapePhase          string
+	scrapeTotal          int
+	scrapeDone           int
+	scrapeMatched        int
+	scrapeFailed         int
+	scrapeCurrent        string
+	scrapeErr            string
+	scrapeDirs           int
+	scrapeEmpty          int
+	scrapeCancel         context.CancelFunc
+	metadataBackfillOnce sync.Once
+
+	artworkMu      sync.Mutex
+	artworkStatus  ui.ArtworkStatus
+	artworkPending bool
+	artworkStore   *scrape.Store
 
 	// Background manual identification (see enqueueIdentify).
 	identifyMu       sync.Mutex
@@ -1132,7 +1137,8 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 	d.wakeEmbyWatch()
 	d.normalizeStoredGenres(st, c.TMDB.Language)
 	if tmdbAvailable(c) {
-		d.logoOnce.Do(func() { d.safeGo("artwork backfill", func() { d.backfillLogos(st) }) })
+		_ = d.queueArtwork(st, false)
+		d.metadataBackfillOnce.Do(func() { d.safeGo("metadata backfill", func() { d.backfillMetadata(st) }) })
 	}
 }
 
@@ -1157,10 +1163,8 @@ func (d *Daemon) normalizeStoredGenres(st *scrape.Store, lang string) {
 	}
 }
 
-// backfillLogos fills missing artwork (posters, backdrops, logos) and other
-// metadata for items indexed before those fields were stored. Any change is
-// published so open pages refresh their images without a manual identify.
-func (d *Daemon) backfillLogos(st *scrape.Store) {
+// backfillMetadata fills fields added after an item was originally indexed.
+func (d *Daemon) backfillMetadata(st *scrape.Store) {
 	m, err := d.newMatcher()
 	if err != nil {
 		return
@@ -1168,14 +1172,6 @@ func (d *Daemon) backfillLogos(st *scrape.Store) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	changed := 0
-	n, err := scrape.BackfillArtwork(ctx, st, m, 400)
-	if n > 0 {
-		changed += n
-		d.log.Info("artwork backfill finished", slog.Int("items", n))
-	}
-	if err != nil && ctx.Err() == nil {
-		d.log.Warn("artwork backfill stopped", slog.String("err", err.Error()))
-	}
 	if nc, cerr := scrape.BackfillCertifications(ctx, st, m, 400); nc > 0 {
 		changed += nc
 		d.log.Info("certification backfill finished", slog.Int("items", nc))

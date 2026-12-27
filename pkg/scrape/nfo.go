@@ -26,30 +26,40 @@ type NFOInfo struct {
 	Runtime  int
 	Genres   []string
 	TMDBID   int64
+	thumbs   []nfoThumb
+	fanart   []nfoThumb
+	path     string
 }
 
 type nfoSet struct {
 	Name string `xml:"name,omitempty"`
 }
 
+type nfoThumb struct {
+	Aspect string `xml:"aspect,attr"`
+	Value  string `xml:",chardata"`
+}
+
 type nfoXML struct {
-	Title         string   `xml:"title"`
-	OriginalTitle string   `xml:"originaltitle,omitempty"`
-	SortTitle     string   `xml:"sorttitle,omitempty"`
-	Num           string   `xml:"num,omitempty"`
-	Year          int      `xml:"year"`
-	Premiered     string   `xml:"premiered,omitempty"`
-	Plot          string   `xml:"plot"`
-	Outline       string   `xml:"outline"`
-	Rating        float64  `xml:"rating"`
-	Runtime       int      `xml:"runtime"`
-	Genres        []string `xml:"genre"`
-	Maker         string   `xml:"maker,omitempty"`
-	Label         string   `xml:"label,omitempty"`
-	Publisher     string   `xml:"publisher,omitempty"`
-	Set           *nfoSet  `xml:"set,omitempty"`
-	Trailer       string   `xml:"trailer,omitempty"`
-	TMDBID        int64    `xml:"tmdbid"`
+	Thumbs        []nfoThumb `xml:"thumb"`
+	Fanart        []nfoThumb `xml:"fanart>thumb"`
+	Title         string     `xml:"title"`
+	OriginalTitle string     `xml:"originaltitle,omitempty"`
+	SortTitle     string     `xml:"sorttitle,omitempty"`
+	Num           string     `xml:"num,omitempty"`
+	Year          int        `xml:"year"`
+	Premiered     string     `xml:"premiered,omitempty"`
+	Plot          string     `xml:"plot"`
+	Outline       string     `xml:"outline"`
+	Rating        float64    `xml:"rating"`
+	Runtime       int        `xml:"runtime"`
+	Genres        []string   `xml:"genre"`
+	Maker         string     `xml:"maker,omitempty"`
+	Label         string     `xml:"label,omitempty"`
+	Publisher     string     `xml:"publisher,omitempty"`
+	Set           *nfoSet    `xml:"set,omitempty"`
+	Trailer       string     `xml:"trailer,omitempty"`
+	TMDBID        int64      `xml:"tmdbid"`
 	UniqueIDs     []struct {
 		Type  string `xml:"type,attr"`
 		Value string `xml:",chardata"`
@@ -397,6 +407,7 @@ func ReadNFO(path string) (*NFOInfo, bool) {
 		Rating:   doc.Rating,
 		Runtime:  doc.Runtime,
 		TMDBID:   doc.TMDBID,
+		thumbs:   doc.Thumbs, fanart: doc.Fanart, path: path,
 	}
 	if info.Year == 0 && len(doc.Premiered) >= 4 {
 		if y, err := strconv.Atoi(doc.Premiered[:4]); err == nil {
@@ -418,7 +429,7 @@ func ReadNFO(path string) (*NFOInfo, bool) {
 			}
 		}
 	}
-	if info.Title == "" && info.Overview == "" && info.Year == 0 && info.TMDBID == 0 && len(info.Genres) == 0 {
+	if info.Title == "" && info.Overview == "" && info.Year == 0 && info.TMDBID == 0 && len(info.Genres) == 0 && len(info.thumbs) == 0 && len(info.fanart) == 0 {
 		return nil, false
 	}
 	return info, true
@@ -453,7 +464,7 @@ const nfoWorkers = 8
 
 // reuseNFO applies local NFO metadata to items with a bounded worker pool and
 // reports progress after each item. Manual matches are left untouched.
-func reuseNFO(ctx context.Context, items []*Item, genreLang string, progress func(done int, current string)) {
+func reuseNFO(ctx context.Context, items []*Item, genreLang string, root *os.Root, reuseMetadata bool, progress func(done int, current string)) {
 	if len(items) == 0 {
 		return
 	}
@@ -465,6 +476,7 @@ func reuseNFO(ctx context.Context, items []*Item, genreLang string, progress fun
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	done := 0
+	dirs := newArtworkDirCache()
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
@@ -473,10 +485,15 @@ func reuseNFO(ctx context.Context, items []*Item, genreLang string, progress fun
 				if ctx.Err() != nil {
 					return
 				}
-				if it.State != MatchManual {
-					applyNFO(it)
-					it.Genres = NormalizeGenreNames(it.Genres, genreLang)
+				var nfo *NFOInfo
+				if reuseMetadata {
+					nfo = bestNFO(it)
+					if nfo != nil && nfo.hasMetadata() && it.State != MatchManual {
+						applyNFOInfo(it, nfo)
+						it.Genres = NormalizeGenreNames(it.Genres, genreLang)
+					}
 				}
+				discoverLocalArtwork(root, it, nfo, dirs)
 				mu.Lock()
 				done++
 				d := done
@@ -501,7 +518,7 @@ send:
 
 // applyNFO checks for a local NFO next to the item and fills the item from it.
 // It reports whether an NFO was found and applied.
-func applyNFO(it *Item) bool {
+func bestNFO(it *Item) *NFOInfo {
 	var chosen *NFOInfo
 	for _, cand := range nfoCandidates(it) {
 		info, ok := ReadNFO(cand)
@@ -523,10 +540,23 @@ func applyNFO(it *Item) bool {
 			break
 		}
 	}
-	if chosen == nil {
+	return chosen
+}
+
+func applyNFO(it *Item) bool {
+	info := bestNFO(it)
+	if info == nil || !info.hasMetadata() {
 		return false
 	}
-	info := chosen
+	applyNFOInfo(it, info)
+	return true
+}
+
+func (info *NFOInfo) hasMetadata() bool {
+	return info.Title != "" || info.Overview != "" || info.Year > 0 || info.TMDBID > 0 || len(info.Genres) > 0
+}
+
+func applyNFOInfo(it *Item, info *NFOInfo) {
 	if title := CleanTitleForDisplay(info.Title); title != "" {
 		it.Title = title
 	}
@@ -545,10 +575,12 @@ func applyNFO(it *Item) bool {
 	if len(info.Genres) > 0 {
 		it.Genres = info.Genres
 	}
-	if info.TMDBID > 0 {
+	if info.TMDBID > 0 && it.TMDBID != info.TMDBID {
 		it.TMDBID = info.TMDBID
+		it.Poster, it.Backdrop, it.Logo, it.ManualImages = "", "", "", 0
+		it.CollectionID, it.CollectionName, it.CollectionPoster, it.CollectionBackdrop = 0, "", "", ""
+		it.CollectionChecked = false
 	}
 	it.State = MatchNFO
 	it.Score = 1
-	return true
 }

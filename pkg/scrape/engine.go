@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -237,10 +238,25 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	}
 	// Reuse metadata from local NFO files unless disabled. Manual matches in
 	// the database are the user's explicit decision and are left untouched.
-	if !opts.NoNFOReuse && opts.Source == nil {
-		reuseNFO(ctx, all, opts.GenreLanguage, func(done int, current string) {
+	if opts.Source == nil {
+		root, _ := os.OpenRoot(opts.Root)
+		reuseNFO(ctx, all, opts.GenreLanguage, root, !opts.NoNFOReuse, func(done int, current string) {
 			progress(Progress{LibraryID: lib.ID, Phase: "nfo", Total: total, Done: done, Current: current})
 		})
+		if root != nil {
+			_ = root.Close()
+		}
+	}
+	bindEpisodeArtwork(scanRes, prev)
+	oldKeys := make(map[string]string, len(renames))
+	for oldKey, newKey := range renames {
+		oldKeys[newKey] = oldKey
+	}
+	for _, it := range all {
+		keepArtwork(it, prev[it.Key])
+		if oldKey, ok := oldKeys[it.Key]; ok {
+			keepArtwork(it, prev[oldKey])
+		}
 	}
 	if complete && len(all) == 0 && hadItems && scanned == 0 {
 		return failRun(fmt.Errorf("scrape: scan found no media files; kept the existing library (delete it explicitly if the folder is really empty)"))
@@ -324,6 +340,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		for oldKey, newKey := range dedupeByTMDB(scanRes) {
 			renames[oldKey] = newKey
 		}
+		bindEpisodeArtwork(scanRes, prev)
 		// Episodes follow their series.
 		byKey := map[string]*Item{}
 		for _, it := range all {
@@ -721,6 +738,7 @@ func copyMatchFields(dst, src *Item) {
 	dst.Title, dst.Year, dst.EndYear, dst.Status = src.Title, src.Year, src.EndYear, src.Status
 	dst.TMDBID, dst.Overview = src.TMDBID, src.Overview
 	dst.Poster, dst.Backdrop, dst.Logo = src.Poster, src.Backdrop, src.Logo
+	dst.ManualImages = src.ManualImages
 	dst.Certification = src.Certification
 	dst.Rating, dst.Runtime = src.Rating, src.Runtime
 	dst.Genres, dst.People = src.Genres, src.People
@@ -971,7 +989,15 @@ type englishSearcher interface {
 // MatchItem runs the same matching rules as a scan for one item (movie or
 // series) and fills its match metadata in place. It lets callers re-identify a
 // single item without walking a folder.
-func MatchItem(ctx context.Context, m Matcher, it *Item) error {
+func MatchItem(ctx context.Context, m Matcher, it *Item) (err error) {
+	before := *it
+	defer func() {
+		if before.TMDBID != it.TMDBID {
+			it.ManualImages = 0
+		} else {
+			keepArtwork(it, &before)
+		}
+	}()
 	switch it.Kind {
 	case KindMovie:
 		return matchMovie(ctx, m, it)
@@ -1239,8 +1265,8 @@ func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
 		}
 		bySeason := map[int][]*Item{}
 		for _, ep := range eps {
-			if ep.Adult {
-				continue
+			if ep.Adult || ep.State == MatchNFO {
+				continue // sidecar metadata is authoritative; artwork backfills separately
 			}
 			bySeason[ep.Season] = append(bySeason[ep.Season], ep)
 		}
@@ -1282,7 +1308,9 @@ func enrichEpisodes(ctx context.Context, m Matcher, r *ScanResult) {
 						ep.Title = e.Name
 					}
 					ep.Overview = e.Overview
-					ep.Poster = e.Still
+					if e.Still != "" && ep.ManualImages&1 == 0 {
+						ep.Poster = e.Still
+					}
 					ep.Rating = e.Rating
 					if e.Runtime > 0 {
 						ep.Runtime = e.Runtime
@@ -1677,6 +1705,7 @@ func dedupeByTMDB(r *ScanResult) map[string]string {
 			remap[s.Key] = k.Key
 			renames[s.Key] = k.Key
 			k.Paths = append(k.Paths, s.Paths...)
+			mergeArtwork(k, s)
 			if len(s.Title) > len(k.Title) {
 				k.Title = s.Title
 				k.Year = s.Year
@@ -1700,6 +1729,7 @@ func dedupeByTMDB(r *ScanResult) map[string]string {
 		}
 		if kept, ok := epByKey[ep.Key]; ok {
 			kept.Paths = append(kept.Paths, ep.Paths...)
+			mergeArtwork(kept, ep)
 			renames[oldKey] = kept.Key
 			continue
 		}
@@ -1717,6 +1747,7 @@ func dedupeByTMDB(r *ScanResult) map[string]string {
 		}
 		if k, ok := keptMovies[m.TMDBID]; ok {
 			k.Paths = append(k.Paths, m.Paths...)
+			mergeArtwork(k, m)
 			renames[m.Key] = k.Key
 			continue
 		}
@@ -1732,47 +1763,6 @@ func SortedPaths(paths []string) []string {
 	out := append([]string(nil), paths...)
 	sort.Slice(out, func(i, j int) bool { return qualityRank(out[i]) > qualityRank(out[j]) })
 	return out
-}
-
-// BackfillArtwork fills missing poster/backdrop/logo paths for matched movies
-// and series from their TMDB detail. NFO-reused items skip the normal match
-// request, so without this pass their shelves stay image-less; existing
-// artwork is never overwritten.
-func BackfillArtwork(ctx context.Context, st *Store, m Matcher, limit int) (int, error) {
-	if st == nil || m == nil {
-		return 0, nil
-	}
-	items, err := st.ItemsMissingArtwork(limit)
-	if err != nil {
-		return 0, err
-	}
-	done := 0
-	for _, it := range items {
-		if err := ctx.Err(); err != nil {
-			return done, err
-		}
-		var poster, backdrop, logo string
-		switch it.Kind {
-		case KindMovie:
-			if d, err := m.Movie(ctx, it.TMDBID); err == nil {
-				poster, backdrop, logo = d.PosterPath, d.Backdrop, d.Logo
-			}
-		case KindSeries:
-			if d, err := m.TV(ctx, it.TMDBID); err == nil {
-				poster, backdrop, logo = d.PosterPath, d.Backdrop, d.Logo
-			}
-		}
-		changed := (it.Poster == "" && poster != "") ||
-			(it.Backdrop == "" && backdrop != "") ||
-			(it.Logo == "" && logo != "")
-		if !changed {
-			continue
-		}
-		if err := st.SetItemArtwork(it.ID, poster, backdrop, logo); err == nil {
-			done++
-		}
-	}
-	return done, nil
 }
 
 // BackfillLogos fetches title logos for matched movies and series that were

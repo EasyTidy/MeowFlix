@@ -767,6 +767,7 @@ func (f *fakeBackend) ScrapeCancel()            {}
 func (f *fakeBackend) ScrapeSearch(context.Context, string, string) ([]ScrapeHit, error) {
 	return nil, nil
 }
+func (f *fakeBackend) ScrapeArtwork() error                            { return nil }
 func (f *fakeBackend) ScrapeRepair() error                             { return nil }
 func (f *fakeBackend) ScrapeMatch(context.Context, int64, int64) error { return nil }
 func (f *fakeBackend) ScrapeRefresh(context.Context, int64) error      { return nil }
