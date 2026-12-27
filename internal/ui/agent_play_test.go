@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EasyTidy/MeowFlix/internal/agent"
+	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
 	"github.com/EasyTidy/MeowFlix/pkg/playback"
 	"github.com/EasyTidy/MeowFlix/pkg/remote"
@@ -88,6 +90,29 @@ func TestAgentPlaybackSwitchAndBusy(t *testing.T) {
 	code, body = do(t, "POST", s.URL()+"api/agent/play", `{"source":"local","id":"1","replace":true}`, jsonHdr)
 	if code != 200 || !strings.Contains(body, `"playing"`) {
 		t.Fatalf("replace: %d %s", code, body)
+	}
+}
+
+// When no external local player is configured (the built-in player cannot be
+// started by MCP), the agent gets an actionable hint instead of a bare
+// not_playable error.
+func TestAgentLocalPlayPlayerNotConfiguredHint(t *testing.T) {
+	s, b := agentPlayFixture(t)
+	b.localPlayErr = &agent.PlayerNotConfiguredError{
+		Player: "mpv",
+		Msg:    i18n.Errorf(i18n.KeyPlayerNotFound, "mpv"),
+	}
+	code, body := do(t, "POST", s.URL()+"api/agent/play", `{"source":"local","id":"1"}`, jsonHdr)
+	if code != 400 || !strings.Contains(body, `"code":"player_not_configured"`) {
+		t.Fatalf("player_not_configured: %d %s", code, body)
+	}
+	for _, want := range []string{"built-in player", "Settings", "Playback", "mpv", `target=\"device\"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("hint missing %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, `"code":"not_playable"`) {
+		t.Fatalf("missing-player error fell back to not_playable: %s", body)
 	}
 }
 

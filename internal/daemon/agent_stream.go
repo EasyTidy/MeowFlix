@@ -4,14 +4,17 @@ package daemon
 // that let a target device fetch local media through the daemon with HTTP
 // Range support. Tokens are HMAC-signed v2 agent stream tokens carrying a
 // per-process generation; revocation bumps the generation and restart gives a
-// fresh one. Responses and logs never carry file paths, source addresses or
-// credentials, and private/adult visibility follows the agent rules.
+// fresh one. Responses and logs never carry directory paths, source addresses
+// or credentials (issued URLs end with the file's base name so players show
+// it instead of the signed token), and private/adult visibility follows the
+// agent rules.
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -25,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/EasyTidy/MeowFlix/internal/agent"
 	"github.com/EasyTidy/MeowFlix/internal/config"
@@ -123,6 +127,7 @@ func streamTTL(cfg config.AgentStreamConfig, override []time.Duration) time.Dura
 // as a host path (local library) or a source-relative path (remote source).
 type streamSubtitleFile struct {
 	path     string
+	name     string
 	language string
 	label    string
 	format   string
@@ -172,6 +177,7 @@ func (d *Daemon) IssueAgentStream(itemID int64, base string, ip string, ttlOverr
 			ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(baseName), "."))
 			subFiles = append(subFiles, streamSubtitleFile{
 				path:     s.Path,
+				name:     baseName,
 				language: s.Language,
 				label:    streamSubtitleLabel(s.Language, s.Title, baseName, s.Forced),
 				format:   ext,
@@ -236,7 +242,7 @@ func (d *Daemon) IssueAgentStream(itemID int64, base string, ip string, ttlOverr
 			continue
 		}
 		subs = append(subs, agent.StreamSubtitle{
-			URL:      base + agentStreamURLPath + subTok,
+			URL:      agentStreamURL(base, subTok, sf.name),
 			Language: sf.language,
 			Label:    sf.label,
 			Format:   sf.format,
@@ -246,12 +252,100 @@ func (d *Daemon) IssueAgentStream(itemID int64, base string, ip string, ttlOverr
 	return &agent.StreamLink{
 		Target:        "device",
 		Item:          streamAgentItem(st, *it),
-		StreamURL:     base + agentStreamURLPath + videoTok,
+		StreamURL:     agentStreamURL(base, videoTok, streamDisplayFileName(st, it, videoPath)),
 		Subtitles:     subs,
 		ExpiresAt:     exp.UTC(),
 		DirectPlay:    true,
 		ReachableFrom: streamReachableFrom(cfg, base),
 	}, nil
+}
+
+// agentStreamURL builds the signed stream URL. The trailing file name is
+// cosmetic for the target player: players derive the display title and media
+// type from the URL's last path segment, which used to be only the opaque
+// signed token. ServeAgentStream ignores the name and trusts the token alone.
+func agentStreamURL(base, token, name string) string {
+	u := base + agentStreamURLPath + token
+	if name = strings.TrimSpace(name); name != "" {
+		u += "/" + url.PathEscape(name)
+	}
+	return u
+}
+
+// streamPathBase returns the file name of a local or source-relative path,
+// regardless of which separator the path uses.
+func streamPathBase(p string) string {
+	return path.Base(strings.ReplaceAll(p, "\\", "/"))
+}
+
+// streamDisplayFileName builds the trailing file name of a stream URL from the
+// library item's parsed title instead of the raw release file name (players
+// show the last URL segment as the title). The original extension is kept so
+// players choose the right media type.
+func streamDisplayFileName(st *scrape.Store, it *scrape.Item, originalPath string) string {
+	original := streamPathBase(originalPath)
+	title := streamDisplayTitle(st, it)
+	if title == "" {
+		return original
+	}
+	return title + path.Ext(original)
+}
+
+// streamDisplayTitle returns a player-friendly title for the URL: the parsed
+// item title, prefixed with the series title and season/episode code for
+// episodes. Characters that are awkward or unsafe in a URL path segment are
+// replaced.
+func streamDisplayTitle(st *scrape.Store, it *scrape.Item) string {
+	if it == nil {
+		return ""
+	}
+	title := streamSafeDisplayTitle(it.Title)
+	if it.Kind != scrape.KindEpisode {
+		return title
+	}
+	series := ""
+	if st != nil && it.SeriesKey != "" {
+		if s, err := st.ItemByKey(scrape.KindSeries, it.SeriesKey); err == nil && s != nil {
+			series = streamSafeDisplayTitle(s.Title)
+		}
+	}
+	code := ""
+	if it.Season > 0 || it.Episode > 0 {
+		code = fmt.Sprintf("S%02dE%02d", it.Season, it.Episode)
+	}
+	switch {
+	case series != "" && title != "" && title != series:
+		if code != "" {
+			return series + " " + code + " " + title
+		}
+		return series + " " + title
+	case series != "":
+		if code != "" {
+			return series + " " + code
+		}
+		return series
+	default:
+		return title
+	}
+}
+
+func streamSafeDisplayTitle(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	repl := strings.NewReplacer(
+		"/", " ", "\\", " ", ":", " -", "*", "", "?", "", "\"", "",
+		"<", "", ">", "", "|", "", "\n", " ", "\r", " ", "\t", " ",
+	)
+	s = repl.Replace(s)
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Trim(s, ". ")
+	const maxRunes = 120
+	if utf8.RuneCountInString(s) > maxRunes {
+		s = strings.TrimSpace(string([]rune(s)[:maxRunes]))
+	}
+	return s
 }
 
 // IssueAgentStreamLink mirrors IssueAgentStream for the ui.Backend interface
@@ -381,6 +475,7 @@ func scanSourceSubtitles(ctx context.Context, src source.Source, videoPath strin
 		ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
 		out = append(out, streamSubtitleFile{
 			path:     cleanSubPath,
+			name:     name,
 			language: lang,
 			label:    streamSubtitleLabel(lang, tagPart, name, forced),
 			format:   ext,

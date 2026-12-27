@@ -79,7 +79,10 @@ func (d *Daemon) resolveIMDB(ctx context.Context, t skip.Target) (string, error)
 
 // localSkipTarget builds the marker target for a local library item. Series
 // rows have no per-episode markers, so they fall back to their own key.
-func localSkipTarget(it *scrape.Item) skip.Target {
+// Episodes carry no own TMDB id: the show's id from the parent series row is
+// what lets the external intro database (IntroDB, addressed by IMDb/TMDB id)
+// find markers for local episodes.
+func localSkipTarget(st *scrape.Store, it *scrape.Item) skip.Target {
 	t := skip.Target{}
 	if it == nil {
 		return t
@@ -89,6 +92,11 @@ func localSkipTarget(it *scrape.Item) skip.Target {
 		t.Season, t.Episode = it.Season, it.Episode
 		if it.Kind == scrape.KindMovie {
 			t.Season, t.Episode = 0, 0
+		}
+		if it.Kind == scrape.KindEpisode && t.TMDBID == 0 && st != nil && it.SeriesKey != "" {
+			if ser, err := st.ItemByKey(scrape.KindSeries, it.SeriesKey); err == nil && ser != nil {
+				t.TMDBID = ser.TMDBID
+			}
 		}
 	}
 	if paths := scrape.SortedPaths(it.Paths); len(paths) > 0 {
@@ -112,7 +120,7 @@ func (d *Daemon) resolveSkipTarget(st *scrape.Store, itemID int64, target string
 		if err != nil {
 			return skip.Target{}, err
 		}
-		return localSkipTarget(it), nil
+		return localSkipTarget(st, it), nil
 	}
 	return skip.Target{Key: target}, nil
 }

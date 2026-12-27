@@ -130,6 +130,18 @@ type localItem struct {
 	Paths []string `json:"paths,omitempty"`
 	// LibraryID is not sent to the page; it scopes per-series play state.
 	LibraryID int64 `json:"-"`
+	// Kind / rawTitle are the original stored values used for matching a
+	// local item against the external watch log; never serialized.
+	Kind     scrape.Kind `json:"-"`
+	rawTitle string      `json:"-"`
+	// External watch log integration. WatchlogOnly marks a virtual card that
+	// exists only in the watch log (no local file); WatchedExternally marks a
+	// local item that also has a matching watch log record.
+	WatchlogOnly      bool   `json:"watchlog_only,omitempty"`
+	WatchedExternally bool   `json:"watched_externally,omitempty"`
+	ExternalWatchID   int64  `json:"external_watch_id,omitempty"`
+	ExternalWatchedAt string `json:"external_watched_at,omitempty"`
+	ExternalVenue     string `json:"external_venue,omitempty"`
 	// SourceID / SourceName identify the configured media source (0 = local).
 	SourceID   int64  `json:"source_id,omitempty"`
 	SourceName string `json:"source_name,omitempty"`
@@ -276,7 +288,8 @@ func cleanDisplayName(s string) string {
 // toLocalItem converts a stored item, adding image proxy URLs.
 func (h *handler) toLocalItem(it scrape.Item) localItem {
 	d := localItem{
-		ID: it.ID, LibraryID: it.LibraryID, Name: cleanDisplayName(it.Title), Overview: it.Overview,
+		ID: it.ID, LibraryID: it.LibraryID, Kind: it.Kind, rawTitle: it.Title,
+		Name: cleanDisplayName(it.Title), Overview: it.Overview,
 		Year: it.Year, YearEnd: it.EndYear, Status: it.Status,
 		Rating: it.Rating, Certification: it.Certification,
 		Season: it.Season, Episode: it.Episode,
@@ -1047,6 +1060,9 @@ func (h *handler) decorateWatch(st LocalLibrary, items []localItem) []localItem 
 	var ids []int64
 	keysByLib := map[int64][]string{}
 	for i := range items {
+		if items[i].WatchlogOnly {
+			continue
+		}
 		switch items[i].Type {
 		case "Movie", "Episode":
 			ids = append(ids, items[i].ID)
@@ -1308,8 +1324,10 @@ func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 	}
 	q := localItemQuery(r)
 	q.Visibility = h.vis(r)
+	sourceFiltered := false
 	if libs, ok := h.sourceFilter(r); ok {
 		q.LibraryIDs = libs
+		sourceFiltered = true
 	}
 	items, total, err := st.ListItems(q)
 	if err != nil {
@@ -1322,6 +1340,38 @@ func (h *handler) localItems(w http.ResponseWriter, r *http.Request) {
 	}
 	h.decorateSource(out)
 	out = h.decorateUserRatings(st, h.decorateWatch(st, out))
+	out = h.decorateExternalWatch(out)
+	if !sourceFiltered && virtualWatchlogEligible(q) {
+		virtual := h.watchlogVirtualItems(q)
+		if len(virtual) > 0 {
+			start := q.Start
+			if start < 0 {
+				start = 0
+			}
+			limit := q.Limit
+			if limit <= 0 {
+				limit = 60
+			}
+			if limit > 500 {
+				limit = 500
+			}
+			// Virtual watch-log cards are appended after all local matches.
+			// Compute where this page starts inside the virtual tail; local
+			// items were already returned for [start, start+len(out)).
+			virtualStart := start + len(out) - total
+			if virtualStart < 0 {
+				virtualStart = 0
+			}
+			if remaining := limit - len(out); remaining > 0 && virtualStart < len(virtual) {
+				end := virtualStart + remaining
+				if end > len(virtual) {
+					end = len(virtual)
+				}
+				out = append(out, virtual[virtualStart:end]...)
+			}
+			total += len(virtual)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out, "total": total})
 }
 
@@ -1445,6 +1495,25 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 		d.People = make([]localPerson, 0, len(it.People))
 		for _, p := range it.People {
 			d.People = append(d.People, localPerson{Name: p.Name, Role: p.Role, ProfileURL: h.localImageURL(p.Profile, "w185")})
+		}
+	}
+	switch it.Kind {
+	case scrape.KindMovie, scrape.KindSeries:
+		d = h.decorateExternalWatch([]localItem{d})[0]
+	case scrape.KindEpisode:
+		// An episode inherits the watch-log badge from its series.
+		if it.SeriesKey != "" {
+			if ser, serr := st.ItemByKey(scrape.KindSeries, it.SeriesKey); serr == nil && ser != nil {
+				tmp := h.decorateExternalWatch([]localItem{{
+					Type: "Series", TMDBID: ser.TMDBID, rawTitle: ser.Title, Year: ser.Year,
+				}})[0]
+				if tmp.WatchedExternally {
+					d.WatchedExternally = true
+					d.ExternalWatchID = tmp.ExternalWatchID
+					d.ExternalWatchedAt = tmp.ExternalWatchedAt
+					d.ExternalVenue = tmp.ExternalVenue
+				}
+			}
 		}
 	}
 	doc := map[string]any{"item": d, "ambient": ambient, "top_fade": settings.TopFade}

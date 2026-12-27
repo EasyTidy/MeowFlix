@@ -263,10 +263,10 @@ func (d *Daemon) ExternalWatchDelete(id int64) error {
 }
 
 // ExternalWatchLocalMatches implements ui.Backend.
-func (d *Daemon) ExternalWatchLocalMatches(tmdbID int64) ([]int64, error) {
+func (d *Daemon) ExternalWatchLocalMatches(tmdbID int64, title string, year int, kind string) ([]int64, error) {
 	st, err := d.watchStore()
 	if err != nil {
 		return nil, err
 	}
-	return st.LocalItemsByTMDB(tmdbID)
+	return st.LocalItemsForExternalWatch(tmdbID, title, year, kind)
 }

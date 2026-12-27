@@ -63,10 +63,11 @@ class DetailPage extends ConsumerWidget {
       final detail = async.hasValue ? async.value : null;
       final loading = !async.hasValue && async.isLoading;
       final error = async.hasError ? async.error : null;
-      final lockedNotFound = !async.hasValue &&
-          error is ApiException &&
-          error.statusCode == 404;
-      if ((detail != null && detail.item.isPrivate) || loading || lockedNotFound) {
+      final lockedNotFound =
+          !async.hasValue && error is ApiException && error.statusCode == 404;
+      if ((detail != null && detail.item.isPrivate) ||
+          loading ||
+          lockedNotFound) {
         _leaveLockedPrivate(context);
       }
     });
@@ -153,8 +154,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     _private = widget.detail.item.isPrivate;
     _overlay = ref.read(stageOverlayProvider.notifier);
     _scroll.addListener(_onScroll);
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _claimOverlay(_atTop));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _claimOverlay(_atTop));
   }
 
   bool get _atTop => !_scroll.hasClients || _scroll.offset < 4;
@@ -282,13 +282,15 @@ class _DetailViewState extends ConsumerState<_DetailView> {
       _flagBusy = true;
     });
     try {
-      await ref.read(apiClientProvider).post<void>(
-        'api/local/item/flags',
-        body: {
-          'ids': [id],
-          'adult': next,
-        },
-      );
+      await ref
+          .read(apiClientProvider)
+          .post<void>(
+            'api/local/item/flags',
+            body: {
+              'ids': [id],
+              'adult': next,
+            },
+          );
       if (!mounted) return;
       ref.invalidate(detailProvider(item.id));
       ref.invalidate(homeFeedProvider);
@@ -319,13 +321,15 @@ class _DetailViewState extends ConsumerState<_DetailView> {
       _flagBusy = true;
     });
     try {
-      await ref.read(apiClientProvider).post<void>(
-        'api/local/item/flags',
-        body: {
-          'ids': [id],
-          'private': next,
-        },
-      );
+      await ref
+          .read(apiClientProvider)
+          .post<void>(
+            'api/local/item/flags',
+            body: {
+              'ids': [id],
+              'private': next,
+            },
+          );
       if (!mounted) return;
       ref.invalidate(detailProvider(item.id));
       ref.invalidate(homeFeedProvider);
@@ -336,10 +340,9 @@ class _DetailViewState extends ConsumerState<_DetailView> {
         setState(() => _private = !next);
         final message = error is ApiException && error.code == 'private_locked'
             ? i18n.t('detail.privateLocked')
-            : i18n.t(
-                'detail.privateToggleFailed',
-                {'msg': friendlyError(error)},
-              );
+            : i18n.t('detail.privateToggleFailed', {
+                'msg': friendlyError(error),
+              });
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(message)));
       }
@@ -347,6 +350,7 @@ class _DetailViewState extends ConsumerState<_DetailView> {
       if (mounted) setState(() => _flagBusy = false);
     }
   }
+
   static int? _pickSeason(MediaDetail detail) {
     final seasons = detail.seasons;
     if (seasons.isEmpty) return null;
@@ -371,7 +375,9 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await ref.read(mediaSourceProvider).play(
+      await ref
+          .read(mediaSourceProvider)
+          .play(
             item.id,
             fromStart: fromStart,
             path: useChoice ? _versionPath : null,
@@ -409,12 +415,15 @@ class _DetailViewState extends ConsumerState<_DetailView> {
     // sits on the tint instead of plain black.
     final pageColor = tint ?? tokens.bg;
     _publishTint(tint);
-    final episodes =
-        _season == null ? const <MediaItem>[] : detail.episodesOf(_season!);
-    final seriesFinished = item.isSeries &&
+    final episodes = _season == null
+        ? const <MediaItem>[]
+        : detail.episodesOf(_season!);
+    final seriesFinished =
+        item.isSeries &&
         detail.episodes.isNotEmpty &&
         detail.episodes.every((e) => e.played);
-    final seriesStarted = item.isSeries &&
+    final seriesStarted =
+        item.isSeries &&
         (item.played ||
             item.resumable ||
             detail.episodes.any(
@@ -447,8 +456,11 @@ class _DetailViewState extends ConsumerState<_DetailView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SizedBox(
-                height: (MediaQuery.sizeOf(context).height * 0.52)
-                        .clamp(400.0, 530.0) -
+                height:
+                    (MediaQuery.sizeOf(context).height * 0.52).clamp(
+                      400.0,
+                      530.0,
+                    ) -
                     230,
               ),
               Padding(
@@ -471,16 +483,13 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                           fromStart: showResumeAndRestart
                               ? false
                               : item.isSeries
-                                  ? true
-                                  : !item.resumable,
+                              ? true
+                              : !item.resumable,
                           useChoice: true,
                         ),
                         showResumeAndRestart: showResumeAndRestart,
-                        onPlayFromStart: () => _play(
-                          item,
-                          fromStart: true,
-                          useChoice: true,
-                        ),
+                        onPlayFromStart: () =>
+                            _play(item, fromStart: true, useChoice: true),
                         onMediaChoice: _onMediaChoice,
                         onToggleWatched: () => _toggleWatched(item),
                         onToggleFavorite: () => _toggleFavorite(item),
@@ -539,17 +548,17 @@ class _DetailViewState extends ConsumerState<_DetailView> {
                     padding: const EdgeInsets.fromLTRB(32, 4, 32, 0),
                     child: Row(
                       children: [
-                        Icon(Icons.insert_drive_file_outlined,
-                            size: 15, color: tokens.muted),
+                        Icon(
+                          Icons.insert_drive_file_outlined,
+                          size: 15,
+                          color: tokens.muted,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: SelectableText(
                             path,
                             maxLines: 2,
-                            style: TextStyle(
-                              color: tokens.muted,
-                              fontSize: 12,
-                            ),
+                            style: TextStyle(color: tokens.muted, fontSize: 12),
                           ),
                         ),
                       ],
@@ -649,9 +658,7 @@ class _Info extends StatelessWidget {
         i18n.t('detail.minutes', {'n': item.runtimeMinutes}),
     ];
     final status = item.status?.isNotEmpty == true ? item.status! : null;
-    final figureStyle = LumenType.numeric.copyWith(
-      color: p.textSecondary,
-    );
+    final figureStyle = LumenType.numeric.copyWith(color: p.textSecondary);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -702,12 +709,32 @@ class _Info extends StatelessWidget {
             if (status != null)
               Text(
                 status,
-                style: LumenType.label.copyWith(
-                  color: p.textSecondary,
-                ),
+                style: LumenType.label.copyWith(color: p.textSecondary),
               ),
           ],
         ),
+        if (item.watchedExternally) ...[
+          const SizedBox(height: MeowTokens.spaceSm),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.local_movies_outlined, size: 16, color: p.accent),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  [
+                    i18n.t('detail.watchedExternally'),
+                    if (item.externalWatchedAt?.isNotEmpty == true)
+                      item.externalWatchedAt!,
+                    if (item.externalVenue?.isNotEmpty == true)
+                      item.externalVenue!,
+                  ].join(' · '),
+                  style: LumenType.label.copyWith(color: p.textSecondary),
+                ),
+              ),
+            ],
+          ),
+        ],
         if (item.genres.isNotEmpty) ...[
           const SizedBox(height: MeowTokens.spaceSm),
           Wrap(
@@ -718,9 +745,7 @@ class _Info extends StatelessWidget {
                 _GenreChip(
                   text: genre,
                   onTap: genresClickable
-                      ? () => context.go(
-                            '/genre/${Uri.encodeComponent(genre)}',
-                          )
+                      ? () => context.go('/genre/${Uri.encodeComponent(genre)}')
                       : null,
                 ),
             ],
@@ -736,8 +761,8 @@ class _Info extends StatelessWidget {
               label: showResumeAndRestart
                   ? i18n.t('detail.resumePlay')
                   : item.resumable
-                      ? i18n.t('common.resume')
-                      : i18n.t('common.play'),
+                  ? i18n.t('common.resume')
+                  : i18n.t('common.play'),
               icon: Icons.play_arrow_rounded,
               loading: busy,
               onPressed: onPlay,
@@ -797,8 +822,7 @@ class _Info extends StatelessWidget {
         ),
         _MediaOptions(
           itemId: item.id,
-          canSplit: item.type == mediaKindMovie ||
-              item.type == mediaKindSeries,
+          canSplit: item.type == mediaKindMovie || item.type == mediaKindSeries,
           onChanged: onMediaChoice,
         ),
         if (item.overview != null && item.overview!.isNotEmpty) ...[
@@ -909,10 +933,9 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
     final id = info.itemId != 0 ? info.itemId : int.tryParse(widget.itemId);
     if (id == null) return;
     try {
-      await ref.read(apiClientProvider).post<void>(
-            'api/local/split',
-            body: {'id': id, 'path': path},
-          );
+      await ref
+          .read(apiClientProvider)
+          .post<void>('api/local/split', body: {'id': id, 'path': path});
       if (!mounted) return;
       setState(() {
         _path = null;
@@ -929,8 +952,7 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content:
-              Text(i18n.t('detail.splitVersionFailed', {'msg': '$error'})),
+          content: Text(i18n.t('detail.splitVersionFailed', {'msg': '$error'})),
         ),
       );
     }
@@ -944,16 +966,18 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
     if (info == null) return const SizedBox.shrink();
 
     final i18n = ref.watch(i18nProvider);
-    final selectedFile = _path ??
+    final selectedFile =
+        _path ??
         info.file ??
         (info.versions.isEmpty ? '' : info.versions.first.path);
     final selectedAudio = _audio > 0
         ? _audio
         : info.audio.isEmpty
-            ? 0
-            : (info.audio.firstWhere((a) => a.defaultTrack,
-                    orElse: () => info.audio.first))
-                .id;
+        ? 0
+        : (info.audio.firstWhere(
+            (a) => a.defaultTrack,
+            orElse: () => info.audio.first,
+          )).id;
     final showVersions = info.versions.length > 1;
     final showAudio = info.audio.length > 1;
     if (!showVersions && !showAudio) {
@@ -972,19 +996,14 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
                   width: 56,
                   child: Text(
                     i18n.t('detail.versions'),
-                    style: TextStyle(
-                      color: context.tokens.muted,
-                      fontSize: 12,
-                    ),
+                    style: TextStyle(color: context.tokens.muted, fontSize: 12),
                   ),
                 ),
                 SizedBox(
                   width: 340,
                   child: LumenSelect<String>(
                     value: selectedFile,
-                    options: [
-                      for (final v in info.versions) (v.path, v.name),
-                    ],
+                    options: [for (final v in info.versions) (v.path, v.name)],
                     onChanged: _pickVersion,
                   ),
                 ),
@@ -1058,7 +1077,8 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
     final bits = <String>[];
     final title = a.title?.isNotEmpty == true ? a.title : null;
     final language = a.language?.isNotEmpty == true ? a.language : null;
-    final name = title ??
+    final name =
+        title ??
         (language == null
             ? ''
             : (_audioLanguages[language] ?? language.toUpperCase()));
@@ -1070,9 +1090,7 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
       2 => '2.0',
       6 => '5.1',
       8 => '7.1',
-      _ => a.layout == 'stereo'
-          ? '2.0'
-          : (a.layout == 'mono' ? '1.0' : ''),
+      _ => a.layout == 'stereo' ? '2.0' : (a.layout == 'mono' ? '1.0' : ''),
     };
     if (layout.isNotEmpty) bits.add(layout);
     var label = bits.join(' ');
@@ -1083,7 +1101,6 @@ class _MediaOptionsState extends ConsumerState<_MediaOptions> {
     }
     return label.isEmpty ? i18n.t('detail.audioTrack', {'n': a.id}) : label;
   }
-
 }
 
 String _chapterClock(double seconds) {
@@ -1122,8 +1139,10 @@ class _ChaptersState extends ConsumerState<_Chapters> {
 
   void _scrollBy(double delta) {
     if (!_list.hasClients) return;
-    final target =
-        (_list.offset + delta).clamp(0.0, _list.position.maxScrollExtent);
+    final target = (_list.offset + delta).clamp(
+      0.0,
+      _list.position.maxScrollExtent,
+    );
     _list.animateTo(
       target,
       duration: const Duration(milliseconds: 300),
@@ -1133,8 +1152,9 @@ class _ChaptersState extends ConsumerState<_Chapters> {
 
   @override
   Widget build(BuildContext context) {
-    final info =
-        ref.watch(mediaInfoProvider((widget.itemId, widget.path))).value;
+    final info = ref
+        .watch(mediaInfoProvider((widget.itemId, widget.path)))
+        .value;
     if (info == null || info.chapters.isEmpty) return const SizedBox.shrink();
     final i18n = ref.watch(i18nProvider);
     final p = LumenPalette.of(context);
@@ -1174,8 +1194,9 @@ class _ChaptersState extends ConsumerState<_Chapters> {
             separatorBuilder: (_, _) => const SizedBox(width: 14),
             itemBuilder: (context, i) {
               final chapter = info.chapters[i];
-              final raw =
-                  chapter.title?.isNotEmpty == true ? chapter.title! : '';
+              final raw = chapter.title?.isNotEmpty == true
+                  ? chapter.title!
+                  : '';
               final title = raw.isEmpty || _timestamp.hasMatch(raw)
                   ? i18n.t('detail.chapter', {'n': i + 1})
                   : raw;
@@ -1257,9 +1278,7 @@ class _ChapterArrowState extends State<_ChapterArrow> {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: p.raised,
-            border: Border.all(
-              color: _hover ? p.hairlineStrong : p.hairline,
-            ),
+            border: Border.all(color: _hover ? p.hairlineStrong : p.hairline),
           ),
           child: Icon(widget.icon, size: 20, color: p.textSecondary),
         ),
@@ -1400,12 +1419,7 @@ class _EpisodeTileState extends ConsumerState<_EpisodeTile> {
         onTap: widget.onOpenDetail,
         hoverColor: p.hairline,
         child: Container(
-          padding: EdgeInsets.fromLTRB(
-            edge,
-            8,
-            edge,
-            widget.isLast ? 12 : 8,
-          ),
+          padding: EdgeInsets.fromLTRB(edge, 8, edge, widget.isLast ? 12 : 8),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1623,9 +1637,7 @@ class _MoreFromSeasonState extends ConsumerState<_MoreFromSeason> {
     }
     final episodes =
         ref
-            .watch(
-              seasonEpisodesProvider((seriesId: seriesId, season: season)),
-            )
+            .watch(seasonEpisodesProvider((seriesId: seriesId, season: season)))
             .asData
             ?.value ??
         const <MediaItem>[];
@@ -1794,4 +1806,3 @@ class _CastRow extends ConsumerWidget {
     );
   }
 }
-

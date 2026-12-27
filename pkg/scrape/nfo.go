@@ -342,7 +342,28 @@ func nfoCandidates(it *Item) []string {
 		}
 		return out
 	case KindSeries:
-		return []string{filepath.Join(it.Paths[0], "tvshow.nfo")}
+		// Season folders and per-season download folders sit inside the show
+		// folder, whose tvshow.nfo lives one level up. Checking the parent
+		// too lets those rows reuse the show metadata instead of searching
+		// TMDB with a folder-derived title like "Show S01 2160p".
+		var out []string
+		seen := map[string]bool{}
+		for _, p := range it.Paths {
+			dir := p
+			for depth := 0; depth < 2; depth++ {
+				cand := filepath.Join(dir, "tvshow.nfo")
+				if !seen[cand] {
+					seen[cand] = true
+					out = append(out, cand)
+				}
+				parent := filepath.Dir(dir)
+				if parent == dir {
+					break
+				}
+				dir = parent
+			}
+		}
+		return out
 	case KindEpisode:
 		p := it.Paths[0]
 		dir := filepath.Dir(p)

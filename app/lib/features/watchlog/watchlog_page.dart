@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/i18n.dart';
 import '../../core/models/api_error.dart';
+import '../../core/source/media_source.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
@@ -66,6 +68,12 @@ class _WatchlogPageState extends ConsumerState<WatchlogPage> {
     } on Object catch (error) {
       _toast(friendlyError(error));
     }
+  }
+
+  void _openLibrary(ExternalWatch w) {
+    if (w.localMatches.isEmpty) return;
+    ref.read(sourceModeProvider.notifier).set(SourceMode.local);
+    context.go('/item/${w.localMatches.first}');
   }
 
   Future<void> _delete(ExternalWatch w) async {
@@ -266,6 +274,7 @@ class _WatchlogPageState extends ConsumerState<WatchlogPage> {
                                   onFavorite: () => _toggleFavorite(w),
                                   onEdit: () => _edit(w),
                                   onDelete: () => _delete(w),
+                                  onOpenLibrary: () => _openLibrary(w),
                                 );
                               },
                             ),
@@ -288,6 +297,7 @@ class _WatchlogCard extends StatelessWidget {
     required this.onFavorite,
     required this.onEdit,
     required this.onDelete,
+    required this.onOpenLibrary,
   });
 
   final ExternalWatch watch;
@@ -295,6 +305,7 @@ class _WatchlogCard extends StatelessWidget {
   final VoidCallback onFavorite;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback onOpenLibrary;
 
   @override
   Widget build(BuildContext context) {
@@ -335,7 +346,18 @@ class _WatchlogCard extends StatelessWidget {
                     ],
                     if (watch.localMatches.isNotEmpty) ...[
                       const SizedBox(width: 8),
-                      LumenBadge(i18n.t('watchlog.inLibrary')),
+                      Tooltip(
+                        message: i18n.t('watchlog.openInLibrary'),
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            key: Key('watchlog-in-library-${watch.id}'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: onOpenLibrary,
+                            child: LumenBadge(i18n.t('watchlog.inLibrary')),
+                          ),
+                        ),
+                      ),
                     ],
                   ],
                 ),

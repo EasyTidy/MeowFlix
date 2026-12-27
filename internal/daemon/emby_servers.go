@@ -48,16 +48,28 @@ func (d *Daemon) EmbyServers() (ui.EmbyServersStatus, error) {
 	// (no file, invalid YAML). A nil dereference here used to drop the
 	// connection and show an empty list.
 	configAddress, configType := "", "emby"
+	configUsername, configDevice := "", ""
+	configPasswordSet, configAPIKeySet, configSkipTLS := false, false, false
 	if cfg := d.config(); cfg != nil {
 		configAddress = cfg.Server.Address
+		configUsername = cfg.Server.Username
+		configPasswordSet = cfg.Server.Password != ""
+		configAPIKeySet = cfg.Server.APIKey != ""
+		configDevice = cfg.Server.DeviceName
+		configSkipTLS = cfg.Server.SkipTLSVerify
 		if cfg.Server.Type != "" {
 			configType = string(cfg.Server.Type)
 		}
 	}
 	out := ui.EmbyServersStatus{
 		ActiveID: active, CurrentID: d.currentServer.Load(), Servers: []ui.EmbyServerInfo{},
-		ConfigAddress: configAddress,
-		ConfigType:    configType,
+		ConfigAddress:       configAddress,
+		ConfigType:          configType,
+		ConfigUsername:      configUsername,
+		ConfigPasswordSet:   configPasswordSet,
+		ConfigAPIKeySet:     configAPIKeySet,
+		ConfigDeviceName:    configDevice,
+		ConfigSkipTLSVerify: configSkipTLS,
 	}
 	if configAddress != "" {
 		out.ConfigName = d.EmbyServerName(0)
@@ -122,7 +134,33 @@ func (d *Daemon) SaveEmbyServer(id int64, in ui.EmbyServerInput) (int64, error) 
 			return 0, err
 		}
 		first := len(list) == 0
-		if first {
+		// A server already present in the config file counts as the first
+		// server: adding another one only writes the database and leaves the
+		// YAML default alone. Editing that config-only server (KeepSecrets)
+		// saves it into the database and becomes the active default.
+		configHasServer := false
+		if first && !in.KeepSecrets {
+			if srv, ok := d.configFileServer(); ok && strings.TrimSpace(srv.Address) != "" {
+				configHasServer = true
+			}
+		}
+		writeDefault := first && !configHasServer
+		if first && in.KeepSecrets {
+			// Editing a server that so far only lived in the config file
+			// leaves its secrets blank ("keep"): copy them from YAML.
+			if srv, ok := d.configFileServer(); ok {
+				if e.Password == "" {
+					e.Password = srv.Password
+				}
+				if e.APIKey == "" {
+					e.APIKey = srv.APIKey
+				}
+				if e.Username == "" {
+					e.Username = srv.Username
+				}
+			}
+		}
+		if writeDefault {
 			if err := d.applyServerToConfig(&e); err != nil {
 				return 0, err
 			}
@@ -131,7 +169,7 @@ func (d *Daemon) SaveEmbyServer(id int64, in ui.EmbyServerInput) (int64, error) 
 		if err != nil {
 			return 0, err
 		}
-		if first {
+		if writeDefault {
 			if err := st.SetActiveEmbyServerID(newID); err != nil {
 				return newID, err
 			}
@@ -188,7 +226,26 @@ func (d *Daemon) DeleteEmbyServer(id int64) error {
 		return err
 	}
 	if active, _ := st.ActiveEmbyServerID(); active == id {
-		_ = st.SetActiveEmbyServerID(0)
+		// Deleting the default promotes the next saved server (keeping the
+		// YAML default in sync); with none left the config server is cleared.
+		list, _ := st.EmbyServers()
+		if len(list) > 0 {
+			next := list[0]
+			if err := d.applyServerToConfig(&next); err != nil {
+				return err
+			}
+			if err := st.SetActiveEmbyServerID(next.ID); err != nil {
+				return err
+			}
+			invalidateAvatar(next.ID)
+		} else {
+			if err := st.SetActiveEmbyServerID(0); err != nil {
+				return err
+			}
+			if err := d.ClearConfigEmbyServer(); err != nil {
+				return err
+			}
+		}
 	}
 	invalidateAvatar(id)
 	invalidateAvatar(0)
@@ -257,6 +314,18 @@ func (d *Daemon) SetCurrentEmbyServer(id int64) error {
 	return nil
 }
 
+// configFileServer returns the server section as stored in the config file
+// (falling back to the running config when the file cannot be read).
+func (d *Daemon) configFileServer() (config.ServerConfig, bool) {
+	if cfg, err := config.Parse(d.opts.ConfigPath, false); err == nil {
+		return cfg.Server, true
+	}
+	if cfg := d.config(); cfg != nil {
+		return cfg.Server, true
+	}
+	return config.ServerConfig{}, false
+}
+
 // applyServerToConfig writes one saved server into the YAML server section,
 // preserving the rest of the file (including comments). It re-reads the file
 // without environment overrides: values supplied through the environment must
@@ -284,6 +353,9 @@ func (d *Daemon) applyServerToConfig(srv *scrape.EmbyServer) error {
 	default:
 		return err
 	}
+	// Writing a server as the default also turns the casting plugin on, so a
+	// freshly connected server works right away (first-run disables it).
+	cfg.Server.Enabled = true
 	cfg.Server.Type = config.ServerType(srv.Type)
 	cfg.Server.Address = srv.Address
 	cfg.Server.Username = srv.Username

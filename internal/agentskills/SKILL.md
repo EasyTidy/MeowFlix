@@ -120,6 +120,7 @@ stderr 是单行 JSON：`{"code":"…","error":"…"}`。
 | 1 | `not_playable` | id 不存在/不是视频/无可播文件；重新取 id |
 | 2 | `daemon_not_running` | 让用户启动 MeowFlix |
 | 3 | `playback_disabled` | 用户在设置里没开「允许 AI 控制播放」；提示去开，别绕过 |
+| 3 | `player_not_configured` | 服务端播放需要外部本地播放器（内置播放器只能在桌面界面点播，MCP/CLI 用不了）。提示用户在 MeowFlix → 设置 → 播放 → 播放器路径 配置 mpv/VLC 等可执行文件后重试；也可以改用 `target=device` 获取串流链接让设备播放，别绕过 |
 | 3 | `stream_disabled` | 串流链接未开启（或局域网未开 `allow_stream`）：提示用户在 MeowFlix 设置 → AI 接入里开启「启用串流链接」/「允许局域网串流」，别绕过 |
 | 3 | `watchlog_disabled` | 观影记录写入未开启（`agent.watchlog.enabled=false` 或局域网未开 `allow_watchlog`）：提示用户在 MeowFlix 设置 → AI 接入 → 观影记录写入里开启；读工具仍可用，别绕过 |
 | 3 | `skills_disabled` | 「开启 AI 功能」未开启：先向用户确认，把错误里的设置链接做成可点击的 Markdown 链接发给用户，并告知在 MeowFlix 设置 → AI 接入 → 连接 AI 助手（Agent Skills）里打开「开启 AI 功能」→ 确认开启 → 保存；不要绕过 |

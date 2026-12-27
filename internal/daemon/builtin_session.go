@@ -165,7 +165,7 @@ func (d *Daemon) prepareLocalItem(st *scrape.Store, itemID int64, first bool, op
 	}
 	var tracker *skip.Tracker
 	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
-	if markers, rerr := d.buildSkipResolver(st).Resolve(rctx, localSkipTarget(target)); rerr == nil && markers.HasAny() {
+	if markers, rerr := d.buildSkipResolver(st).Resolve(rctx, localSkipTarget(st, target)); rerr == nil && markers.HasAny() {
 		tracker = skip.NewTracker(markers, skipCfg.AutoIntroOn(), skipCfg.AutoOutroOn())
 	}
 	rcancel()

@@ -100,6 +100,11 @@ class MediaItem {
     this.itemCount,
     this.seriesId,
     this.seriesName,
+    this.watchlogOnly = false,
+    this.watchedExternally = false,
+    this.externalWatchId,
+    this.externalWatchedAt,
+    this.externalVenue,
   });
 
   final String id;
@@ -161,6 +166,16 @@ class MediaItem {
   /// Parent series id/name for an episode detail (used by "More from season").
   final String? seriesId;
   final String? seriesName;
+
+  /// True for a virtual card that only exists in the external watch log
+  /// (观影记录): there is no local file, so it cannot be played.
+  final bool watchlogOnly;
+
+  /// True when a local item also has a matching watch-log record.
+  final bool watchedExternally;
+  final int? externalWatchId;
+  final String? externalWatchedAt;
+  final String? externalVenue;
 
   bool get isSeries => type == 'series';
   bool get isEpisode => type == 'episode';
@@ -233,12 +248,12 @@ class SkipStatus {
       outroEnd != null;
 
   factory SkipStatus.fromJson(Map<String, dynamic> json) => SkipStatus(
-        introStart: (json['intro_start'] as num?)?.toDouble(),
-        introEnd: (json['intro_end'] as num?)?.toDouble(),
-        outroStart: (json['outro_start'] as num?)?.toDouble(),
-        outroEnd: (json['outro_end'] as num?)?.toDouble(),
-        active: json['active'] as String? ?? '',
-      );
+    introStart: (json['intro_start'] as num?)?.toDouble(),
+    introEnd: (json['intro_end'] as num?)?.toDouble(),
+    outroStart: (json['outro_start'] as num?)?.toDouble(),
+    outroEnd: (json['outro_end'] as num?)?.toDouble(),
+    active: json['active'] as String? ?? '',
+  );
 }
 
 /// The daemon's current playback, from the `now_playing` event.
@@ -265,18 +280,16 @@ class NowPlaying {
       duration > 0 ? (position / duration).clamp(0.0, 1.0) : 0.0;
 
   factory NowPlaying.fromJson(Map<String, dynamic> json) => NowPlaying(
-        itemId: json['item_id']?.toString() ?? '',
-        title: json['title'] as String? ?? '',
-        player: json['player'] as String? ?? '',
-        position: (json['position'] as num?)?.toDouble() ?? 0,
-        duration: (json['duration'] as num?)?.toDouble() ?? 0,
-        paused: json['paused'] as bool? ?? false,
-        skip: json['skip'] is Map
-            ? SkipStatus.fromJson(
-                Map<String, dynamic>.from(json['skip'] as Map),
-              )
-            : null,
-      );
+    itemId: json['item_id']?.toString() ?? '',
+    title: json['title'] as String? ?? '',
+    player: json['player'] as String? ?? '',
+    position: (json['position'] as num?)?.toDouble() ?? 0,
+    duration: (json['duration'] as num?)?.toDouble() ?? 0,
+    paused: json['paused'] as bool? ?? false,
+    skip: json['skip'] is Map
+        ? SkipStatus.fromJson(Map<String, dynamic>.from(json['skip'] as Map))
+        : null,
+  );
 }
 
 /// A movie collection and its indexed movies, from
@@ -495,39 +508,38 @@ class ItemQuery {
     String? certification,
     String? dir,
     int? sourceId,
-  }) =>
-      ItemQuery(
-        kind: kind ?? this.kind,
-        genre: genre ?? this.genre,
-        library: library ?? this.library,
-        sort: sort ?? this.sort,
-        offset: offset ?? this.offset,
-        limit: limit ?? this.limit,
-        search: search ?? this.search,
-        yearFrom: yearFrom ?? this.yearFrom,
-        yearTo: yearTo ?? this.yearTo,
-        ratingMin: ratingMin ?? this.ratingMin,
-        favorite: favorite ?? this.favorite,
-        playStatus: playStatus ?? this.playStatus,
-        certification: certification ?? this.certification,
-        dir: dir ?? this.dir,
-        sourceId: sourceId ?? this.sourceId,
-      );
+  }) => ItemQuery(
+    kind: kind ?? this.kind,
+    genre: genre ?? this.genre,
+    library: library ?? this.library,
+    sort: sort ?? this.sort,
+    offset: offset ?? this.offset,
+    limit: limit ?? this.limit,
+    search: search ?? this.search,
+    yearFrom: yearFrom ?? this.yearFrom,
+    yearTo: yearTo ?? this.yearTo,
+    ratingMin: ratingMin ?? this.ratingMin,
+    favorite: favorite ?? this.favorite,
+    playStatus: playStatus ?? this.playStatus,
+    certification: certification ?? this.certification,
+    dir: dir ?? this.dir,
+    sourceId: sourceId ?? this.sourceId,
+  );
 
   Map<String, dynamic> toQuery() => {
-        if (kind != null) 'kind': kind,
-        if (genre != null) 'genre': genre,
-        if (library != null) 'library': library,
-        if (sort != null) 'sort': sort,
-        if (dir != null) 'dir': dir,
-        'offset': offset,
-        'limit': limit,
-        if (search != null) 'q': search,
-        if (yearFrom != null) 'year_from': yearFrom,
-        if (yearTo != null) 'year_to': yearTo,
-        if (ratingMin != null) 'rating_min': ratingMin,
-        if (favorite) 'favorite': 1,
-        if (playStatus != null) 'play': playStatus,
-        if (certification != null) 'certification': certification,
-      };
+    if (kind != null) 'kind': kind,
+    if (genre != null) 'genre': genre,
+    if (library != null) 'library': library,
+    if (sort != null) 'sort': sort,
+    if (dir != null) 'dir': dir,
+    'offset': offset,
+    'limit': limit,
+    if (search != null) 'q': search,
+    if (yearFrom != null) 'year_from': yearFrom,
+    if (yearTo != null) 'year_to': yearTo,
+    if (ratingMin != null) 'rating_min': ratingMin,
+    if (favorite) 'favorite': 1,
+    if (playStatus != null) 'play': playStatus,
+    if (certification != null) 'certification': certification,
+  };
 }

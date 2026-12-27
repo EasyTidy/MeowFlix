@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -48,6 +49,9 @@ func (h *handler) agentRoutes(mux *http.ServeMux) {
 	// and needs no session; revoke lives on the loopback routes() only.
 	mux.HandleFunc("POST /api/agent/stream", h.agentStream)
 	mux.HandleFunc("GET /api/agent/stream/{token}", h.agentStreamServe)
+	// The optional trailing file name is for players that display the URL's
+	// last path segment; authorization is the signed token alone.
+	mux.HandleFunc("GET /api/agent/stream/{token}/{name...}", h.agentStreamServe)
 	h.agentExternalWatchRoutes(mux)
 }
 
@@ -957,6 +961,7 @@ func (h *handler) agentTargets(w http.ResponseWriter, r *http.Request) {
 	out.Device.PublicBaseURLSet = strings.TrimSpace(h.b.AgentStreamConfig().PublicBaseURL) != ""
 	out.Hints = []string{
 		"device returns a direct-play URL for the target device to open; playback starts on that device, not on the MeowFlix host.",
+		"server needs a local external player (mpv/VLC/etc.) configured in Settings → Playback (设置 → 播放 → 播放器路径); MeowFlix's built-in player is desktop-UI only and cannot be started via MCP. If no external player is configured, use target=\"device\".",
 	}
 	if !out.Device.PublicBaseURLSet {
 		out.Hints = append(out.Hints, "If the target device cannot reach MeowFlix on the same network, configure agent.stream.public_base_url.")
@@ -1057,6 +1062,28 @@ func (h *handler) agentPlay(w http.ResponseWriter, r *http.Request) {
 			// real reason (mpv refused the file, the player is missing, ...).
 			h.log.Error("agent local play failed",
 				slog.Int64("id", id), slog.String("title", displayTitle(*it)), slog.String("err", err.Error()))
+			var pnc *agent.PlayerNotConfiguredError
+			if errors.As(err, &pnc) {
+				// The built-in player belongs to the desktop shell and cannot
+				// be started by MCP/CLI. Give the AI an explicit instruction
+				// it can relay to the user, plus the stream-link alternative.
+				player := strings.TrimSpace(pnc.Player)
+				if player == "" {
+					player = "mpv/VLC"
+				}
+				msg := fmt.Sprintf("MeowFlix's built-in player is only available in the desktop app and cannot be started via MCP. "+
+					"No external local player (%s) is configured. Tell the user to set an external player executable path "+
+					"(for example mpv or VLC) in MeowFlix → Settings → Playback → Player paths (设置 → 播放 → 播放器路径), "+
+					"then retry. Alternatively call play_item with target=\"device\" to get a direct-play stream URL for the user's player.",
+					player)
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"error":  msg,
+					"code":   "player_not_configured",
+					"player": player,
+					"hint":   "Configure an external local player in Settings → Playback (设置 → 播放 → 播放器路径), or use target=\"device\".",
+				})
+				return
+			}
 			writeAgentPlayErr(w, http.StatusBadRequest, "not_playable", "item is not playable")
 			return
 		}

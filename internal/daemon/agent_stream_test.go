@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -76,13 +78,26 @@ func writeStreamFile(t *testing.T, dir, name string, data []byte) string {
 	return p
 }
 
+// streamURLFileName returns the decoded last path segment (the display name
+// players read from the URL).
+func streamURLFileName(t *testing.T, raw string) string {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse stream url %q: %v", raw, err)
+	}
+	return path.Base(u.Path)
+}
+
 func streamTokenFromURL(t *testing.T, url, base string) string {
 	t.Helper()
 	prefix := strings.TrimRight(base, "/") + "/api/agent/stream/"
 	if !strings.HasPrefix(url, prefix) {
 		t.Fatalf("stream url %q does not start with %q", url, prefix)
 	}
-	tok := strings.TrimPrefix(url, prefix)
+	// New links append the file name so players show it instead of the
+	// token; older/token-only URLs are still accepted.
+	tok, _, _ := strings.Cut(strings.TrimPrefix(url, prefix), "/")
 	if tok == "" || strings.Count(tok, ".") != 1 {
 		t.Fatalf("stream token %q has unexpected shape", tok)
 	}
@@ -166,8 +181,11 @@ func TestStreamTokenGenerationRevoke(t *testing.T) {
 	if !strings.HasSuffix(body["expires_at"].(string), "Z") {
 		t.Fatalf("expires_at not RFC3339 UTC: %v", body["expires_at"])
 	}
-	if strings.Contains(string(raw), "movie.mkv") || strings.Contains(string(raw), dir) {
-		t.Fatalf("stream link leaks path: %s", raw)
+	if got := streamURLFileName(t, link.StreamURL); got != "One.mkv" {
+		t.Fatalf("stream_url file name = %q, want parsed title One.mkv", got)
+	}
+	if strings.Contains(string(raw), dir) || strings.Contains(string(raw), `"paths"`) {
+		t.Fatalf("stream link leaks a directory path: %s", raw)
 	}
 
 	token := streamTokenFromURL(t, link.StreamURL, base)
@@ -411,6 +429,9 @@ func TestStreamSubtitles(t *testing.T) {
 	sub := link.Subtitles[0]
 	if sub.Format != "srt" || sub.Language != "zh" || sub.Label == "" {
 		t.Fatalf("subtitle = %+v, want format=srt language=zh label", sub)
+	}
+	if streamURLFileName(t, link.StreamURL) != "Video.mkv" || streamURLFileName(t, sub.URL) != "video.zh.srt" {
+		t.Fatalf("stream/subtitle urls file names: %q %q", link.StreamURL, sub.URL)
 	}
 	videoTok := streamTokenFromURL(t, link.StreamURL, base)
 	subTok := streamTokenFromURL(t, sub.URL, base)
@@ -750,5 +771,55 @@ func TestStreamOpenFailureRedaction(t *testing.T) {
 	// The helper itself returns a generic error without the path.
 	if _, err := openLocalStreamRange(filepath.Join(dir, "missing.mkv"), 0, 4); err == nil || strings.Contains(err.Error(), dir) {
 		t.Fatalf("openLocalStreamRange error = %v, want generic error without path", err)
+	}
+}
+
+// Episode URLs use the parsed show name, season/episode code and episode
+// title instead of the raw release file name, while keeping the extension.
+func TestStreamURLEpisodeDisplayName(t *testing.T) {
+	dir := t.TempDir()
+	video := writeStreamFile(t, dir, "凡人修仙传.S01E01.2025.2160P.WEB-DL.H265.60FPS.AAC.mp4", []byte("EP"))
+	cfg := streamTestConfig()
+	base := "http://192.168.31.74:18098"
+	d, _, ids := newStreamTestDaemon(t, cfg, []*scrape.Item{
+		{Key: "s:凡人修仙传", Kind: scrape.KindSeries, Title: "凡人修仙传", SeriesKey: "s:凡人修仙传", Paths: []string{dir}},
+		{Key: "e:s:凡人修仙传:1:1", Kind: scrape.KindEpisode, Title: "韩立成墨大夫亲传弟子", SeriesKey: "s:凡人修仙传",
+			Season: 1, Episode: 1, Paths: []string{video}},
+	})
+	link, err := d.IssueAgentStream(ids["e:s:凡人修仙传:1:1"], base, "")
+	if err != nil {
+		t.Fatalf("IssueAgentStream: %v", err)
+	}
+	want := "凡人修仙传 S01E01 韩立成墨大夫亲传弟子.mp4"
+	if got := streamURLFileName(t, link.StreamURL); got != want {
+		t.Fatalf("stream file name = %q, want %q", got, want)
+	}
+}
+
+// Awkward characters in metadata are cleaned; a missing title falls back to
+// the original file name.
+func TestStreamURLDisplayNameSanitizedAndFallback(t *testing.T) {
+	dir := t.TempDir()
+	special := writeStreamFile(t, dir, "raw.Version.Name.mkv", []byte("A"))
+	untitled := writeStreamFile(t, dir, "fallback.name.mkv", []byte("B"))
+	cfg := streamTestConfig()
+	base := "http://127.0.0.1:18096"
+	d, _, ids := newStreamTestDaemon(t, cfg, []*scrape.Item{
+		{Key: "m:special", Kind: scrape.KindMovie, Title: `A/B: C? "D" | E*`, Year: 2024, Paths: []string{special}},
+		{Key: "m:untitled", Kind: scrape.KindMovie, Title: "", Year: 2024, Paths: []string{untitled}},
+	})
+	link, err := d.IssueAgentStream(ids["m:special"], base, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := streamURLFileName(t, link.StreamURL); got != "A B - C D E.mkv" {
+		t.Fatalf("sanitized file name = %q", got)
+	}
+	link, err = d.IssueAgentStream(ids["m:untitled"], base, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := streamURLFileName(t, link.StreamURL); got != "fallback.name.mkv" {
+		t.Fatalf("fallback file name = %q", got)
 	}
 }

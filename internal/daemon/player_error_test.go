@@ -5,12 +5,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EasyTidy/MeowFlix/internal/agent"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/pkg/player"
 )
 
 func TestLocalPlayErrorPlayerNotFound(t *testing.T) {
 	err := localPlayError(player.MissingExecutable("mpv"))
+	var pnc *agent.PlayerNotConfiguredError
+	if !errors.As(err, &pnc) || pnc.Player != "mpv" {
+		t.Fatalf("error is not PlayerNotConfiguredError: %T %v", err, err)
+	}
 	zh := i18n.ErrorIn(err, "zh")
 	if !strings.Contains(zh, "mpv") || !strings.Contains(zh, "设置") {
 		t.Fatalf("zh message = %q", zh)

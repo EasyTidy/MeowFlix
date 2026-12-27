@@ -10,11 +10,7 @@ import 'media_source.dart';
 /// Only the shape pages consume is parsed here; matching state, library ids
 /// and other settings-page fields stay in the JSON until a page needs them.
 class LocalSource implements MediaSource {
-  const LocalSource(
-    this._client, {
-    this.builtinEnabled,
-    this.onBuiltinSession,
-  });
+  const LocalSource(this._client, {this.builtinEnabled, this.onBuiltinSession});
 
   final ApiClient _client;
 
@@ -43,29 +39,29 @@ class LocalSource implements MediaSource {
   /// The daemon uses `start` for the offset and `movie`/`series` for the kind,
   /// while [ItemQuery] speaks the UI's `offset` and plural `movies`/`tv`.
   static Map<String, dynamic> apiQuery(ItemQuery q) => {
-        'kind': ?kindOf(q.kind),
-        if (q.sort != null) 'sort': q.sort,
-        if (q.dir != null) 'dir': q.dir,
-        if (q.genre != null) 'genre': q.genre,
-        if (q.library != null) 'library': q.library,
-        if (q.search != null) 'search': q.search,
-        if (q.yearFrom != null) 'year_from': q.yearFrom,
-        if (q.yearTo != null) 'year_to': q.yearTo,
-        if (q.ratingMin != null) 'rating_min': q.ratingMin,
-        if (q.favorite) 'favorite': 1,
-        if (q.playStatus != null) 'play': q.playStatus,
-        if (q.certification != null) 'certification': q.certification,
-        if (q.sourceId != null) 'source_id': q.sourceId,
-        'start': q.offset,
-        'limit': q.limit,
-      };
+    'kind': ?kindOf(q.kind),
+    if (q.sort != null) 'sort': q.sort,
+    if (q.dir != null) 'dir': q.dir,
+    if (q.genre != null) 'genre': q.genre,
+    if (q.library != null) 'library': q.library,
+    if (q.search != null) 'search': q.search,
+    if (q.yearFrom != null) 'year_from': q.yearFrom,
+    if (q.yearTo != null) 'year_to': q.yearTo,
+    if (q.ratingMin != null) 'rating_min': q.ratingMin,
+    if (q.favorite) 'favorite': 1,
+    if (q.playStatus != null) 'play': q.playStatus,
+    if (q.certification != null) 'certification': q.certification,
+    if (q.sourceId != null) 'source_id': q.sourceId,
+    'start': q.offset,
+    'limit': q.limit,
+  };
 
   static String? kindOf(String? kind) => switch (kind) {
-        'movies' || 'movie' => 'movie',
-        'tv' || 'series' => 'series',
-        'all' => 'all',
-        _ => null,
-      };
+    'movies' || 'movie' => 'movie',
+    'tv' || 'series' => 'series',
+    'all' => 'all',
+    _ => null,
+  };
 
   @override
   Future<Page<MediaItem>> items(ItemQuery query) async {
@@ -145,16 +141,18 @@ class LocalSource implements MediaSource {
 
   @override
   Future<List<MediaItem>> collections() async {
-    final json =
-        await _client.get<Map<String, dynamic>>('api/local/collections');
+    final json = await _client.get<Map<String, dynamic>>(
+      'api/local/collections',
+    );
     return _items(json['items']);
   }
 
   @override
   Future<MediaCollection?> collection(String id) async {
     try {
-      final json = await _client
-          .get<Map<String, dynamic>>('api/local/collection/$id');
+      final json = await _client.get<Map<String, dynamic>>(
+        'api/local/collection/$id',
+      );
       final raw = json['collection'];
       if (raw is! Map<String, dynamic>) return null;
       return MediaCollection(
@@ -190,11 +188,10 @@ class LocalSource implements MediaSource {
       _client.delete<void>('api/local/collections/$id');
 
   @override
-  Future<void> addToCollection(String id, String itemId) =>
-      _client.post<void>(
-        'api/local/collection/$id/items',
-        body: {'item_id': int.parse(itemId)},
-      );
+  Future<void> addToCollection(String id, String itemId) => _client.post<void>(
+    'api/local/collection/$id/items',
+    body: {'item_id': int.parse(itemId)},
+  );
 
   @override
   Future<void> removeFromCollection(String id, String itemId) =>
@@ -340,7 +337,8 @@ class LocalSource implements MediaSource {
     final year = _positive(json['year']);
     final rating = (json['rating'] as num?)?.toDouble();
     return MediaItem(
-      id: (json['id'] as num?)?.toInt().toString() ??
+      id:
+          (json['id'] as num?)?.toInt().toString() ??
           json['series_key'] as String? ??
           '',
       title: json['name'] as String? ?? json['title'] as String? ?? '',
@@ -372,6 +370,11 @@ class LocalSource implements MediaSource {
       itemCount: (json['item_count'] as num?)?.toInt(),
       seriesId: _positive(json['series_id'])?.toString(),
       seriesName: _nonEmpty(json['series_name']),
+      watchlogOnly: json['watchlog_only'] == true,
+      watchedExternally: json['watched_externally'] == true,
+      externalWatchId: (json['external_watch_id'] as num?)?.toInt(),
+      externalWatchedAt: _nonEmpty(json['external_watched_at']),
+      externalVenue: _nonEmpty(json['external_venue']),
     );
   }
 
@@ -381,28 +384,34 @@ class LocalSource implements MediaSource {
     for (final v in _maps(json['versions'])) {
       final path = v['path'] as String? ?? '';
       if (path.isEmpty) continue;
-      versions.add(MediaVersion(path: path, name: v['name'] as String? ?? path));
+      versions.add(
+        MediaVersion(path: path, name: v['name'] as String? ?? path),
+      );
     }
     final audio = <AudioTrack>[];
     for (final a in _maps(json['audio'])) {
-      audio.add(AudioTrack(
-        id: (a['id'] as num?)?.toInt() ?? 0,
-        index: (a['index'] as num?)?.toInt() ?? 0,
-        codec: a['codec'] as String?,
-        channels: (a['channels'] as num?)?.toInt() ?? 0,
-        layout: a['channel_layout'] as String?,
-        language: a['language'] as String?,
-        title: a['title'] as String?,
-        defaultTrack: a['default'] as bool? ?? false,
-      ));
+      audio.add(
+        AudioTrack(
+          id: (a['id'] as num?)?.toInt() ?? 0,
+          index: (a['index'] as num?)?.toInt() ?? 0,
+          codec: a['codec'] as String?,
+          channels: (a['channels'] as num?)?.toInt() ?? 0,
+          layout: a['channel_layout'] as String?,
+          language: a['language'] as String?,
+          title: a['title'] as String?,
+          defaultTrack: a['default'] as bool? ?? false,
+        ),
+      );
     }
     final chapters = <MediaChapter>[];
     for (final c in _maps(json['chapters'])) {
-      chapters.add(MediaChapter(
-        start: (c['start'] as num?)?.toDouble() ?? 0,
-        end: (c['end'] as num?)?.toDouble() ?? 0,
-        title: c['title'] as String?,
-      ));
+      chapters.add(
+        MediaChapter(
+          start: (c['start'] as num?)?.toDouble() ?? 0,
+          end: (c['end'] as num?)?.toDouble() ?? 0,
+          title: c['title'] as String?,
+        ),
+      );
     }
     return MediaInfo(
       itemId: (json['item_id'] as num?)?.toInt() ?? 0,
@@ -429,14 +438,16 @@ class LocalSource implements MediaSource {
       for (final row in rows.whereType<Map<String, dynamic>>()) {
         final items = _items(row['items']);
         if (items.isEmpty) continue;
-        shelves.add(HomeShelf(
-          kind: row['kind'] as String? ?? '',
-          title: row['title'] as String? ?? '',
-          genre: row['genre'] as String?,
-          rule: row['rule'] as String?,
-          total: (row['total'] as num?)?.toInt(),
-          items: items,
-        ));
+        shelves.add(
+          HomeShelf(
+            kind: row['kind'] as String? ?? '',
+            title: row['title'] as String? ?? '',
+            genre: row['genre'] as String?,
+            rule: row['rule'] as String?,
+            total: (row['total'] as num?)?.toInt(),
+            items: items,
+          ),
+        );
       }
     }
     return HomeFeed(
@@ -450,18 +461,17 @@ class LocalSource implements MediaSource {
   }
 
   static Page<MediaItem> _page(Map<String, dynamic> json, int offset) => Page(
-        items: _items(json['items']),
-        total: (json['total'] as num?)?.toInt(),
-        offset: offset,
-      );
+    items: _items(json['items']),
+    total: (json['total'] as num?)?.toInt(),
+    offset: offset,
+  );
 
   static List<MediaItem> _items(Object? raw) => raw is List
       ? raw.whereType<Map<String, dynamic>>().map(fromJson).toList()
       : const [];
 
-  static List<Map<String, dynamic>> _maps(Object? raw) => raw is List
-      ? raw.whereType<Map<String, dynamic>>().toList()
-      : const [];
+  static List<Map<String, dynamic>> _maps(Object? raw) =>
+      raw is List ? raw.whereType<Map<String, dynamic>>().toList() : const [];
 
   /// Local endpoints take a numeric item id. Failing loudly beats sending
   /// `{"id": null}` and getting an opaque 400; a source with string ids (an
@@ -483,14 +493,18 @@ class LocalSource implements MediaSource {
       : const [];
 
   static List<MediaPerson> _people(Object? raw) => raw is List
-      ? raw.whereType<Map<String, dynamic>>().map((p) {
-          final name = p['name'] as String? ?? '';
-          return MediaPerson(
-            name: name,
-            role: p['role'] as String?,
-            profile: _image(p['profile_url']),
-          );
-        }).where((p) => p.name.isNotEmpty).toList()
+      ? raw
+            .whereType<Map<String, dynamic>>()
+            .map((p) {
+              final name = p['name'] as String? ?? '';
+              return MediaPerson(
+                name: name,
+                role: p['role'] as String?,
+                profile: _image(p['profile_url']),
+              );
+            })
+            .where((p) => p.name.isNotEmpty)
+            .toList()
       : const [];
 
   static int? _positive(Object? raw) {
@@ -512,14 +526,13 @@ class LocalSource implements MediaSource {
   }
 
   static String? _type(String? raw) => switch (raw?.toLowerCase()) {
-        'movie' => 'movie',
-        'collection' => 'collection',
-        'series' => 'series',
-        'episode' => 'episode',
-        _ => null,
-      };
+    'movie' => 'movie',
+    'collection' => 'collection',
+    'series' => 'series',
+    'episode' => 'episode',
+    _ => null,
+  };
 
-  static ImageRef? _image(Object? raw) => raw is String && raw.isNotEmpty
-      ? ImageRef(path: raw)
-      : null;
+  static ImageRef? _image(Object? raw) =>
+      raw is String && raw.isNotEmpty ? ImageRef(path: raw) : null;
 }

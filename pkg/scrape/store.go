@@ -1628,24 +1628,39 @@ func (s *Store) CombineItems(ids []int64) (*Item, error) {
 }
 
 type duplicateRow struct {
-	id      int64
-	library int64
-	key     string
-	kind    Kind
-	tmdb    int64
-	paths   []string
-	private bool
-	adult   bool
+	id        int64
+	library   int64
+	key       string
+	kind      Kind
+	tmdb      int64
+	seriesKey string
+	paths     []string
+	private   bool
+	adult     bool
 }
 
 type duplicateEpisode struct {
-	id      int64
-	library int64
-	season  int64
-	episode int64
-	paths   []string
-	private bool
-	adult   bool
+	id        int64
+	library   int64
+	key       string
+	seriesKey string
+	season    int64
+	episode   int64
+	paths     []string
+	private   bool
+	adult     bool
+}
+
+// canonicalSeriesKey is the key a series row and its episodes should share:
+// the canonical "s:..." series_key when present, otherwise the row key.
+func canonicalSeriesKey(r duplicateRow) string {
+	if strings.HasPrefix(r.seriesKey, "s:") {
+		return r.seriesKey
+	}
+	if r.key != "" {
+		return r.key
+	}
+	return r.seriesKey
 }
 
 // MergeDuplicates joins rows the per-root scanner split across libraries: the
@@ -1656,10 +1671,14 @@ type duplicateEpisode struct {
 // keep later rescans from recreating the copies. It returns how many groups
 // were merged.
 func (s *Store) MergeDuplicates() (int, error) {
-	merged := 0
+	repaired, err := s.repairMergedSeries()
+	if err != nil {
+		return repaired, err
+	}
+	merged := repaired
 	rows, err := s.loadDuplicateRows()
 	if err != nil {
-		return 0, err
+		return merged, err
 	}
 	// 1. Same TMDB entry: keys differ when one root's folder parses a Chinese
 	// title and the other an English one.
@@ -1691,7 +1710,7 @@ func (s *Store) MergeDuplicates() (int, error) {
 }
 
 func (s *Store) loadDuplicateRows() ([]duplicateRow, error) {
-	rows, err := s.db.Query(`SELECT id, library_id, key, kind, tmdb_id, paths, is_private, is_adult FROM items`)
+	rows, err := s.db.Query(`SELECT id, library_id, key, kind, tmdb_id, paths, is_private, is_adult, series_key FROM items ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -1701,7 +1720,7 @@ func (s *Store) loadDuplicateRows() ([]duplicateRow, error) {
 		var r duplicateRow
 		var kind, paths string
 		var priv, adult int
-		if err := rows.Scan(&r.id, &r.library, &r.key, &kind, &r.tmdb, &paths, &priv, &adult); err != nil {
+		if err := rows.Scan(&r.id, &r.library, &r.key, &kind, &r.tmdb, &paths, &priv, &adult, &r.seriesKey); err != nil {
 			return nil, err
 		}
 		r.kind = Kind(kind)
@@ -1766,16 +1785,32 @@ func (s *Store) mergeDuplicateGroup(group []duplicateRow) error {
 // path overrides) so the detail page shows every season and a rescan does not
 // recreate the copies.
 func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
-	target := group[0]
-	for _, r := range group {
+	// Pick the surviving row: prefer one with TMDB metadata and a canonical
+	// key (key == series_key), so its own episodes keep attaching to it.
+	score := func(r duplicateRow) int {
+		n := 0
 		if r.tmdb != 0 {
+			n += 2
+		}
+		if r.seriesKey != "" && r.key == r.seriesKey {
+			n += 2
+		}
+		if strings.HasPrefix(r.seriesKey, "s:") {
+			n++
+		}
+		return n
+	}
+	target := group[0]
+	for _, r := range group[1:] {
+		if score(r) > score(target) {
 			target = r
-			break
 		}
 	}
+	canonical := canonicalSeriesKey(target)
+	target.key = canonical
+	target.seriesKey = canonical
 	paths := make([]string, 0)
 	seen := map[string]struct{}{}
-	owners := map[string]int64{}
 	// Marks on any folded copy stay on the surviving series.
 	private, adult := false, false
 	for _, r := range group {
@@ -1785,7 +1820,6 @@ func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
 			if p == "" {
 				continue
 			}
-			owners[p] = r.library
 			if _, ok := seen[p]; ok {
 				continue
 			}
@@ -1801,22 +1835,49 @@ func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	now := time.Now().Unix()
-	if _, err := tx.Exec(
-		`UPDATE items SET paths=?, updated_at=?, is_private=?, is_adult=? WHERE id=?`,
-		jsonString(paths), now, boolInt(target.private), boolInt(target.adult), target.id,
-	); err != nil {
+	// If the target's library already has a row at the canonical key (for
+	// example legacydata whose key drifted from series_key), fold into that row.
+	var conflictID int64
+	switch err := tx.QueryRow(
+		`SELECT id FROM items WHERE library_id=? AND key=? AND kind='series' AND id<>?`,
+		target.library, canonical, target.id,
+	).Scan(&conflictID); err {
+	case nil:
+		var cpaths string
+		var cp, ca int
+		if qerr := tx.QueryRow(`SELECT paths, is_private, is_adult FROM items WHERE id=?`, conflictID).Scan(&cpaths, &cp, &ca); qerr != nil {
+			return qerr
+		}
+		var existing []string
+		_ = json.Unmarshal([]byte(cpaths), &existing)
+		for _, p := range existing {
+			if p == "" {
+				continue
+			}
+			if _, ok := seen[p]; ok {
+				continue
+			}
+			seen[p] = struct{}{}
+			paths = append(paths, p)
+		}
+		target.id = conflictID
+		target.private = target.private || cp != 0
+		target.adult = target.adult || ca != 0
+	case sql.ErrNoRows:
+	default:
 		return err
 	}
-	for p, lib := range owners {
-		if err := addPathOverride(tx, p, target.id, lib); err != nil {
-			return err
-		}
+	if _, err := tx.Exec(
+		`UPDATE items SET key=?, series_key=?, paths=?, updated_at=?, is_private=?, is_adult=? WHERE id=?`,
+		canonical, canonical, jsonString(paths), now, boolInt(target.private), boolInt(target.adult), target.id,
+	); err != nil {
+		return err
 	}
 	for _, dup := range group {
 		if dup.id == target.id {
 			continue
 		}
-		episodes, err := s.episodesBySeries(tx, dup.key)
+		episodes, err := s.episodesBySeries(tx, dup.library, dup.key, dup.seriesKey)
 		if err != nil {
 			return err
 		}
@@ -1836,11 +1897,37 @@ func (s *Store) mergeSeriesGroup(group []duplicateRow) error {
 	return tx.Commit()
 }
 
-func (s *Store) episodesBySeries(tx *sql.Tx, seriesKey string) ([]duplicateEpisode, error) {
-	rows, err := tx.Query(
-		`SELECT id, library_id, season, episode, paths, is_private, is_adult FROM items WHERE series_key=?`,
-		seriesKey,
-	)
+// episodesBySeries lists episode rows whose series_key is one of keys. A
+// libraryID of 0 searches every library. Series rows and episodes from other
+// libraries sharing the same series_key are never returned: an older version
+// did not filter them, which renamed the surviving series row itself to an
+// episode-like key during a merge.
+func (s *Store) episodesBySeries(tx *sql.Tx, libraryID int64, keys ...string) ([]duplicateEpisode, error) {
+	uniq := make([]string, 0, len(keys))
+	seen := map[string]bool{}
+	for _, k := range keys {
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		uniq = append(uniq, k)
+	}
+	if len(uniq) == 0 {
+		return nil, nil
+	}
+	args := make([]any, 0, len(uniq)+1)
+	placeholders := make([]string, len(uniq))
+	for i, k := range uniq {
+		placeholders[i] = "?"
+		args = append(args, k)
+	}
+	q := `SELECT id, library_id, key, series_key, season, episode, paths, is_private, is_adult
+		FROM items WHERE kind='episode' AND series_key IN (` + strings.Join(placeholders, ",") + `)`
+	if libraryID > 0 {
+		q += ` AND library_id=?`
+		args = append(args, libraryID)
+	}
+	rows, err := tx.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1850,7 +1937,7 @@ func (s *Store) episodesBySeries(tx *sql.Tx, seriesKey string) ([]duplicateEpiso
 		var ep duplicateEpisode
 		var paths string
 		var priv, adult int
-		if err := rows.Scan(&ep.id, &ep.library, &ep.season, &ep.episode, &paths, &priv, &adult); err != nil {
+		if err := rows.Scan(&ep.id, &ep.library, &ep.key, &ep.seriesKey, &ep.season, &ep.episode, &paths, &priv, &adult); err != nil {
 			return nil, err
 		}
 		ep.private = priv != 0
@@ -1913,6 +2000,114 @@ func (s *Store) rekeyEpisode(tx *sql.Tx, ep duplicateEpisode, target duplicateRo
 		}
 	}
 	return nil
+}
+
+// repairMergedSeries repairs rows produced by the old mergeSeriesGroup bug:
+// the duplicate query also matched the series row itself, so surviving series
+// rows got keys like "e:s:show:0:0" and their episodes were re-keyed onto that
+// corrupt key (or onto another library's copies). It restores the canonical
+// key and re-attaches every episode to it, then drops folder overrides that
+// pinned series rows.
+func (s *Store) repairMergedSeries() (int, error) {
+	rows, err := s.loadDuplicateRows()
+	if err != nil {
+		return 0, err
+	}
+	fixed := 0
+	for _, r := range rows {
+		if r.kind != KindSeries || r.seriesKey == "" || r.key == r.seriesKey {
+			continue
+		}
+		canonical := canonicalSeriesKey(r)
+		if canonical == "" || canonical == r.key {
+			continue
+		}
+		tx, err := s.db.Begin()
+		if err != nil {
+			return fixed, err
+		}
+		var existingID int64
+		conflict := false
+		switch err := tx.QueryRow(
+			`SELECT id FROM items WHERE library_id=? AND key=? AND kind='series' AND id<>?`,
+			r.library, canonical, r.id,
+		).Scan(&existingID); err {
+		case nil:
+			conflict = true
+		case sql.ErrNoRows:
+		default:
+			_ = tx.Rollback()
+			return fixed, err
+		}
+		target := duplicateRow{id: r.id, library: r.library, key: canonical, seriesKey: canonical,
+			private: r.private, adult: r.adult}
+		if conflict {
+			var cpaths string
+			var cp, ca int
+			if err := tx.QueryRow(`SELECT paths, is_private, is_adult FROM items WHERE id=?`, existingID).Scan(&cpaths, &cp, &ca); err != nil {
+				_ = tx.Rollback()
+				return fixed, err
+			}
+			var existing []string
+			_ = json.Unmarshal([]byte(cpaths), &existing)
+			seen := map[string]struct{}{}
+			paths := make([]string, 0, len(existing)+len(r.paths))
+			for _, p := range append(existing, r.paths...) {
+				if p == "" {
+					continue
+				}
+				if _, ok := seen[p]; ok {
+					continue
+				}
+				seen[p] = struct{}{}
+				paths = append(paths, p)
+			}
+			if _, err := tx.Exec(
+				`UPDATE items SET paths=?, updated_at=?, is_private=MAX(is_private, ?), is_adult=MAX(is_adult, ?) WHERE id=?`,
+				jsonString(paths), time.Now().Unix(), boolInt(r.private), boolInt(r.adult), existingID,
+			); err != nil {
+				_ = tx.Rollback()
+				return fixed, err
+			}
+			if _, err := tx.Exec(`DELETE FROM items WHERE id=?`, r.id); err != nil {
+				_ = tx.Rollback()
+				return fixed, err
+			}
+			target.id = existingID
+			target.private = target.private || cp != 0
+			target.adult = target.adult || ca != 0
+		} else {
+			if _, err := tx.Exec(`UPDATE items SET key=?, series_key=? WHERE id=?`, canonical, canonical, r.id); err != nil {
+				_ = tx.Rollback()
+				return fixed, err
+			}
+		}
+		eps, err := s.episodesBySeries(tx, 0, r.key, canonical)
+		if err != nil {
+			_ = tx.Rollback()
+			return fixed, err
+		}
+		for _, ep := range eps {
+			want := "e:" + canonical + ":" + strconv.FormatInt(ep.season, 10) + ":" + strconv.FormatInt(ep.episode, 10)
+			if ep.key == want && ep.seriesKey == canonical {
+				continue
+			}
+			if err := s.rekeyEpisode(tx, ep, target); err != nil {
+				_ = tx.Rollback()
+				return fixed, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return fixed, err
+		}
+		fixed++
+	}
+	// Path overrides are for files (multi-version/split); a series folder
+	// override came from the old bug that re-keyed the series row itself.
+	if _, err := s.db.Exec(`DELETE FROM path_overrides WHERE item_id IN (SELECT id FROM items WHERE kind='series') OR item_id NOT IN (SELECT id FROM items)`); err != nil {
+		return fixed, err
+	}
+	return fixed, nil
 }
 
 func addPathOverride(tx *sql.Tx, path string, itemID, libraryID int64) error {

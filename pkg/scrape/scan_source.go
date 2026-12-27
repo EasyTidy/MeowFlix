@@ -165,6 +165,7 @@ func ScanSource(ctx context.Context, src source.Source, root, kind string, progr
 	movies := map[string]*Item{}
 	series := map[string]*Item{}
 	episodes := map[string]*Item{}
+	var episodeCands []episodeCandidate
 	for _, p := range videos {
 		if dir, ok := discMovieDir(p); ok {
 			folder := ParseName(filepath.Base(dir))
@@ -184,11 +185,12 @@ func ScanSource(ctx context.Context, src source.Source, root, kind string, progr
 			parsed = episodeFromFolder(p, parsed)
 		}
 		if parsed.HasEpisode {
-			addEpisode(episodes, series, p, parsed)
+			episodeCands = append(episodeCands, makeEpisodeCandidate(p, parsed))
 			continue
 		}
 		addMovie(movies, p, parsed)
 	}
+	groupEpisodes(episodes, series, episodeCands, nil)
 	// Mark directories without media as empty (best effort for remote paths).
 	mediaDirs := make(map[string]struct{})
 	for _, p := range videos {

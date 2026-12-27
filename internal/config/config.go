@@ -1021,8 +1021,10 @@ func (c *Config) Validate() error {
 		if !strings.HasPrefix(c.Server.Address, "http://") && !strings.HasPrefix(c.Server.Address, "https://") {
 			return fmt.Errorf("server.address must start with http:// or https://")
 		}
-		if c.Server.APIKey == "" && (c.Server.Username == "" || c.Server.Password == "") {
-			return fmt.Errorf("provide server.api_key, or both server.username and server.password")
+		// A username with an empty password is valid: Emby/Jellyfin users can
+		// be configured without a password. An API key alone is also enough.
+		if c.Server.APIKey == "" && strings.TrimSpace(c.Server.Username) == "" {
+			return fmt.Errorf("provide server.api_key or server.username")
 		}
 	}
 	if c.Players.Default == "" {
