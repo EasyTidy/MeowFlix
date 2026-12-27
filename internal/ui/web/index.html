@@ -414,11 +414,13 @@ args: ["mcp"]
       <p id="scrape-summary" class="muted small"></p>
       <div class="row-actions end">
         <button type="button" id="scrape-repair" class="small">扫描缺失数据</button>
+        <button type="button" id="scrape-artwork" class="small">只补缺失图片</button>
         <button type="button" id="scrape-start" class="primary">开始扫描</button>
         <button type="button" id="scrape-cancel" hidden>取消扫描</button>
       </div>
       <div class="scrape-progress" id="scrape-progress"><div id="scrape-fill"></div></div>
       <div id="scrape-progress-text" class="muted small"></div>
+      <p id="scrape-artwork-status" class="muted small" hidden></p>
       <div id="scrape-msg"></div>
     </div>
     <div class="card trakt-card">

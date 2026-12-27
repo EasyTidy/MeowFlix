@@ -195,6 +195,7 @@ func (h *handler) localRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/local/watched", h.localWatched)
 	mux.HandleFunc("POST /api/local/clear-progress", h.localClearProgress)
 	mux.HandleFunc("GET /api/local/image", h.localImage)
+	mux.HandleFunc("GET /api/local/artwork/{id}/{role}", h.localArtwork)
 	mux.HandleFunc("GET /api/local/media/{id}", h.localMedia)
 	mux.HandleFunc("POST /api/local/split", h.localSplit)
 	mux.HandleFunc("POST /api/local/combine", h.localCombine)
@@ -316,24 +317,19 @@ func (h *handler) toLocalItem(it scrape.Item) localItem {
 		d.added = it.UpdatedAt
 	}
 	switch it.Kind {
-	case scrape.KindMovie:
+	case scrape.KindMovie, scrape.KindSeries:
 		d.Type = "Movie"
-		d.PrimaryURL = h.localImageURL(it.Poster, "w342")
-		d.BackdropURL = h.localImageURL(it.Backdrop, "w1280")
-		d.ThumbURL = h.localImageURL(it.Backdrop, "w780")
-		d.LogoURL = h.localImageURL(it.Logo, "w500")
-	case scrape.KindSeries:
-		d.Type = "Series"
-		d.PrimaryURL = h.localImageURL(it.Poster, "w342")
-		d.BackdropURL = h.localImageURL(it.Backdrop, "w1280")
-		d.ThumbURL = h.localImageURL(it.Backdrop, "w780")
-		d.LogoURL = h.localImageURL(it.Logo, "w500")
+		if it.Kind == scrape.KindSeries {
+			d.Type = "Series"
+		}
+		d.PrimaryURL = h.itemArtworkURL(it, "poster", "w342")
+		d.BackdropURL = h.itemArtworkURL(it, "backdrop", "w1280")
+		d.ThumbURL = h.itemArtworkURL(it, "backdrop", "w780")
+		d.LogoURL = h.itemArtworkURL(it, "logo", "w500")
 	case scrape.KindEpisode:
 		d.Type = "Episode"
-		d.PrimaryURL = h.localImageURL(it.Poster, "w300")
-		// Episodes store their TMDB still in Poster; expose it as thumb_url so
-		// the detail page's 16:9 episode tiles show the episode's own still.
-		d.ThumbURL = h.localImageURL(it.Poster, "w300")
+		d.PrimaryURL = h.itemArtworkURL(it, "poster", "w300")
+		d.ThumbURL = d.PrimaryURL
 	}
 	return d
 }
@@ -444,14 +440,17 @@ func (h *handler) continueItems(st LocalLibrary, start, limit int, vis scrape.Vi
 		d.SeriesName = cleanDisplayName(c.SeriesTitle)
 		// Episodes often have no still of their own; use the series art so
 		// the continue/recent cards never fall back to a blank text card.
+		series := scrape.Item{ID: c.SeriesID, Poster: c.SeriesPoster, Backdrop: c.SeriesBackdrop,
+			LocalPoster: c.SeriesLocalPoster, LocalBackdrop: c.SeriesLocalBackdrop,
+			ManualImages: c.SeriesManualImages, UpdatedAt: c.SeriesUpdatedAt}
 		if d.PrimaryURL == "" {
-			d.PrimaryURL = h.localImageURL(c.SeriesPoster, "w342")
+			d.PrimaryURL = h.itemArtworkURL(series, "poster", "w342")
 		}
 		if d.BackdropURL == "" {
-			d.BackdropURL = h.localImageURL(c.SeriesBackdrop, "w1280")
+			d.BackdropURL = h.itemArtworkURL(series, "backdrop", "w1280")
 		}
 		if d.ThumbURL == "" {
-			d.ThumbURL = h.localImageURL(c.SeriesBackdrop, "w780")
+			d.ThumbURL = h.itemArtworkURL(series, "backdrop", "w780")
 		}
 		d.Position, d.Duration = c.Position, c.Duration
 		if c.Duration > 0 {
@@ -1450,41 +1449,22 @@ func (h *handler) localItemByID(w http.ResponseWriter, r *http.Request) {
 	if it.Kind == scrape.KindEpisode {
 		// The episode detail page borrows the parent series' art and name.
 		if it.SeriesKey != "" {
-			if ser, err := st.ItemByKey(scrape.KindSeries, it.SeriesKey); err == nil && ser != nil {
+			if ser, err := st.ItemByKey(scrape.KindSeries, it.SeriesKey); err == nil && ser != nil && !h.privateLocked(ser) {
 				d.SeriesID = ser.ID
 				d.SeriesName = cleanDisplayName(ser.Title)
 				if d.BackdropURL == "" {
-					d.BackdropURL = h.localImageURL(ser.Backdrop, "w1280")
+					d.BackdropURL = h.itemArtworkURL(*ser, "backdrop", "w1280")
 				}
 				if d.LogoURL == "" {
-					d.LogoURL = h.localImageURL(ser.Logo, "w500")
+					d.LogoURL = h.itemArtworkURL(*ser, "logo", "w500")
 				}
 			}
 		}
 	}
 	// The detail hero and page background are full-bleed; the card sizes used
 	// for lists look soft there (Emby serves these at the requested size).
-	switch it.Kind {
-	case scrape.KindMovie, scrape.KindSeries:
-		if it.Poster != "" {
-			d.PrimaryURL = h.localImageURL(it.Poster, "w500")
-		}
-		if it.Backdrop != "" {
-			d.BackdropURL = h.localImageURL(it.Backdrop, "w1280")
-		}
-		if it.Logo != "" {
-			d.LogoURL = h.localImageURL(it.Logo, "w500")
-		}
-	case scrape.KindEpisode:
-		if it.Poster != "" {
-			d.PrimaryURL = h.localImageURL(it.Poster, "w300")
-		}
-		if it.Backdrop != "" {
-			d.BackdropURL = h.localImageURL(it.Backdrop, "w1280")
-		}
-		if it.Logo != "" {
-			d.LogoURL = h.localImageURL(it.Logo, "w500")
-		}
+	if it.Kind == scrape.KindMovie || it.Kind == scrape.KindSeries {
+		d.PrimaryURL = h.itemArtworkURL(*it, "poster", "w500")
 	}
 	settings := h.b.LocalSettings()
 	ambient := settings.Ambient

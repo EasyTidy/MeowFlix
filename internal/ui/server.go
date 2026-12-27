@@ -367,6 +367,8 @@ type Backend interface {
 	// ScrapeRepair refetches missing metadata and retries failed matches in
 	// the background.
 	ScrapeRepair() error
+	// ScrapeArtwork fills missing artwork without rescanning the media library.
+	ScrapeArtwork() error
 	ScrapeMatch(ctx context.Context, itemID, tmdbID int64) error
 	ScrapeRefresh(ctx context.Context, itemID int64) error
 	// ManualAdultScrape runs the adult scraper for the given item ids (all

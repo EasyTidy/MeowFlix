@@ -94,8 +94,8 @@ func TestMigrateV19ToV20(t *testing.T) {
 	if err := st.DB().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if schemaVersion != 21 || version != 21 {
-		t.Fatalf("user_version = %d, schemaVersion = %d, want 21", version, schemaVersion)
+	if version != schemaVersion {
+		t.Fatalf("user_version = %d, schemaVersion = %d, want current schema", version, schemaVersion)
 	}
 
 	// Old rows keep both flags at 0.
@@ -154,7 +154,7 @@ func TestMigrateV19ToV20(t *testing.T) {
 	if err := st.DB().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 21 {
-		t.Fatalf("user_version after reopen = %d, want 21", version)
+	if version != schemaVersion {
+		t.Fatalf("user_version after reopen = %d, want %d", version, schemaVersion)
 	}
 }

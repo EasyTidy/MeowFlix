@@ -46,11 +46,13 @@ class ImageCache {
     return uri.toString();
   }
 
-  Uint8List? peek(Uri uri) => _entries[cacheKey(uri)];
+  static bool _isSidecar(Uri uri) => uri.path.startsWith('/api/local/artwork/');
+
+  Uint8List? peek(Uri uri) => _isSidecar(uri) ? null : _entries[cacheKey(uri)];
 
   Future<Uint8List?> load(Uri uri) {
     final key = cacheKey(uri);
-    final cached = _entries[key];
+    final cached = peek(uri);
     if (cached != null) return Future.value(cached);
     final pending = _inflight[key];
     if (pending != null) return pending;
@@ -64,8 +66,12 @@ class ImageCache {
     // The disk layer outlives the process; a hit here is returned without
     // touching the daemon at all. A broken cache must never stop the network
     // path, so failures here are swallowed separately.
+    // The daemon marks sidecars no-store so every new load respects its
+    // visibility checks, even after a lock transition or a daemon restart.
+    final sidecar = _isSidecar(uri);
+    final diskCache = sidecar ? null : disk;
     try {
-      final stored = await disk?.read(key);
+      final stored = await diskCache?.read(key);
       if (stored != null && stored.isNotEmpty) return _remember(key, stored);
     } catch (_) {
       // Fall through to the daemon.
@@ -82,8 +88,8 @@ class ImageCache {
       final data = resp.data;
       if (data == null || data.isEmpty) return null;
       final bytes = Uint8List.fromList(data);
-      _remember(key, bytes);
-      unawaited(disk?.write(key, bytes));
+      if (!sidecar) _remember(key, bytes);
+      unawaited(diskCache?.write(key, bytes));
       return bytes;
     } catch (_) {
       return null;

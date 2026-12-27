@@ -699,6 +699,26 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
                 '${i18n.t('settings.repairRunning')}: ${status!.repairCurrent} '
                 '(${status.repairDone}/${status.repairTotal})',
               ),
+            if (status != null &&
+                (status.artwork.running || status.artwork.finished > 0)) ...[
+              const SizedBox(height: LumenSpace.md),
+              note(i18n.t(
+                status.artwork.running
+                    ? 'settings.artworkRunning'
+                    : 'settings.artworkFinished',
+              )),
+              if (status.artwork.running)
+                LumenProgress(value: status.artwork.progress),
+              note(i18n.t('settings.artworkProgress', {
+                'done': '${status.artwork.done}',
+                'total': '${status.artwork.total}',
+                'updated': '${status.artwork.updated}',
+                'failed': '${status.artwork.failed}',
+                'unavailable': '${status.artwork.unavailable}',
+              })),
+              if (status.artwork.error.isNotEmpty)
+                note(status.artwork.error, color: p.danger),
+            ],
             if (status != null && !status.tmdb)
               Padding(
                 padding: const EdgeInsets.only(top: LumenSpace.sm),
@@ -733,6 +753,13 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
               size: LumenButtonSize.medium,
               icon: Icons.build_outlined,
               onPressed: busy ? null : () => _post('api/scrape/repair'),
+            ),
+            LumenButton(
+              label: i18n.t('settings.artworkOnly'),
+              variant: LumenButtonVariant.secondary,
+              size: LumenButtonSize.medium,
+              icon: Icons.image_outlined,
+              onPressed: busy ? null : () => _post('api/scrape/artwork'),
             ),
           ],
         ),

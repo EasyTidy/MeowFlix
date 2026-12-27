@@ -19,7 +19,7 @@ import (
 )
 
 // schemaVersion is bumped when the schema changes; Open migrates forward.
-const schemaVersion = 21
+const schemaVersion = 22
 
 const schema = `
 CREATE TABLE IF NOT EXISTS libraries (
@@ -694,6 +694,28 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("scrape: migrate v21: %w", err)
 		}
 	}
+	for _, stmt := range []string{
+		`ALTER TABLE items ADD COLUMN local_poster TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE items ADD COLUMN local_backdrop TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE items ADD COLUMN local_logo TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE items ADD COLUMN manual_images INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE items ADD COLUMN series_tmdb_id INTEGER NOT NULL DEFAULT 0`,
+	} {
+		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			db.Close()
+			return nil, fmt.Errorf("scrape: migrate artwork: %w", err)
+		}
+	}
+	if oldVersion < 22 {
+		// Existing stills belong to the then-current parent, so the first
+		// scan after upgrading can distinguish a refresh from a rebind.
+		if _, err := db.Exec(`UPDATE items SET series_tmdb_id=COALESCE((
+			SELECT p.tmdb_id FROM items p WHERE p.kind='series' AND p.key=items.series_key
+			AND p.library_id=items.library_id LIMIT 1), 0) WHERE kind='episode'`); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("scrape: migrate episode artwork identity: %w", err)
+		}
+	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("scrape: set schema version: %w", err)
@@ -896,16 +918,28 @@ func (s *Store) DeleteLibrary(id int64) error {
 
 // itemInsertSQL upserts by (library_id, key). Updating in place keeps the row
 // id stable, so local playback history and open detail pages survive rescans.
+// Only carry artwork forward when the row still represents the same work.
+const sameArtworkIdentity = `items.kind=excluded.kind AND items.tmdb_id=excluded.tmdb_id
+	AND (items.kind<>'episode' OR (items.season=excluded.season AND items.episode=excluded.episode
+	AND items.series_tmdb_id=excluded.series_tmdb_id AND
+	(items.series_tmdb_id>0 OR items.series_key=excluded.series_key)))`
+
 var itemInsertSQL = `INSERT INTO items
 	(library_id, key, kind, title, year, end_year, status, season, episode, series_key, paths,
 	 tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
-	 collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, created_at, is_private, is_adult)
-	VALUES (` + strings.Repeat("?,", 31) + `?)
+	 collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, created_at, is_private, is_adult,
+	 local_poster, local_backdrop, local_logo, manual_images, series_tmdb_id)
+	VALUES (` + strings.Repeat("?,", 36) + `?)
 	ON CONFLICT(library_id, key) DO UPDATE SET
 		title=excluded.title, year=excluded.year, end_year=excluded.end_year, status=excluded.status,
 		season=excluded.season, episode=excluded.episode, series_key=excluded.series_key, paths=excluded.paths,
-		tmdb_id=excluded.tmdb_id, overview=excluded.overview, poster=excluded.poster, backdrop=excluded.backdrop,
-		logo=excluded.logo, certification=excluded.certification, collection_id=excluded.collection_id, collection_name=excluded.collection_name,
+		tmdb_id=excluded.tmdb_id, overview=excluded.overview,
+		poster=CASE WHEN (` + sameArtworkIdentity + `) AND (items.manual_images & 1 <> 0 OR excluded.poster='') THEN items.poster ELSE excluded.poster END,
+		backdrop=CASE WHEN (` + sameArtworkIdentity + `) AND (items.manual_images & 2 <> 0 OR excluded.backdrop='') THEN items.backdrop ELSE excluded.backdrop END,
+		logo=CASE WHEN (` + sameArtworkIdentity + `) AND excluded.logo='' THEN items.logo ELSE excluded.logo END,
+		manual_images=CASE WHEN (` + sameArtworkIdentity + `) THEN items.manual_images | excluded.manual_images ELSE excluded.manual_images END,
+		local_poster=excluded.local_poster, local_backdrop=excluded.local_backdrop, local_logo=excluded.local_logo,
+		series_tmdb_id=excluded.series_tmdb_id, certification=excluded.certification, collection_id=excluded.collection_id, collection_name=excluded.collection_name,
 		collection_poster=excluded.collection_poster, collection_backdrop=excluded.collection_backdrop,
 		collection_checked=excluded.collection_checked, rating=excluded.rating, runtime=excluded.runtime,
 		genres=excluded.genres, people=excluded.people, match_state=excluded.match_state,
@@ -945,7 +979,7 @@ func execItem(stmt *sql.Stmt, libraryID int64, it *Item, now int64) error {
 		it.SeriesKey, paths, it.TMDBID, it.Overview, it.Poster, it.Backdrop, it.Logo, it.Certification,
 		it.CollectionID, it.CollectionName, it.CollectionPoster, it.CollectionBackdrop, boolInt(it.CollectionChecked),
 		it.Rating, it.Runtime, genres, people, string(it.State), it.Score, now, created,
-		boolInt(it.Private), boolInt(it.Adult)); err != nil {
+		boolInt(it.Private), boolInt(it.Adult), it.LocalPoster, it.LocalBackdrop, it.LocalLogo, it.ManualImages, it.SeriesTMDBID); err != nil {
 		return fmt.Errorf("scrape: upsert item %q: %w", it.Key, err)
 	}
 	return nil
@@ -1341,7 +1375,7 @@ func (s *Store) ListItems(q Query) ([]Item, int, error) {
 	rows, err := s.db.Query(`SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
 		paths, tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
 		collection_checked, rating, runtime, genres, people, match_state, match_score, items.updated_at, favorite, created_at,
-		items.is_private, items.is_adult
+		items.is_private, items.is_adult, local_poster, local_backdrop, local_logo, manual_images, series_tmdb_id
 		FROM `+from+` WHERE `+cond+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, 0, err
@@ -2141,20 +2175,20 @@ func (s *Store) OverriddenPaths(libraryID int64) (map[string]struct{}, error) {
 const itemColumns = `SELECT id, library_id, key, kind, title, year, end_year, status, season, episode, series_key,
 	paths, tmdb_id, overview, poster, backdrop, logo, certification, collection_id, collection_name, collection_poster, collection_backdrop,
 	collection_checked, rating, runtime, genres, people, match_state, match_score, updated_at, favorite, created_at,
-	is_private, is_adult FROM items`
+	is_private, is_adult, local_poster, local_backdrop, local_logo, manual_images, series_tmdb_id FROM items`
 
 type rowScanner interface{ Scan(...any) error }
 
-func scanItem(r rowScanner) (Item, error) {
+func scanItem(r rowScanner, extra ...any) (Item, error) {
 	var it Item
 	var kind, state, paths, genres, people string
 	var updated, created int64
 	var collectionChecked, favorite, private, adult int
-	err := r.Scan(&it.ID, &it.LibraryID, &it.Key, &kind, &it.Title, &it.Year, &it.EndYear, &it.Status, &it.Season, &it.Episode,
+	err := r.Scan(append([]any{&it.ID, &it.LibraryID, &it.Key, &kind, &it.Title, &it.Year, &it.EndYear, &it.Status, &it.Season, &it.Episode,
 		&it.SeriesKey, &paths, &it.TMDBID, &it.Overview, &it.Poster, &it.Backdrop, &it.Logo, &it.Certification,
 		&it.CollectionID, &it.CollectionName, &it.CollectionPoster, &it.CollectionBackdrop, &collectionChecked,
 		&it.Rating, &it.Runtime, &genres, &people, &state, &it.Score, &updated, &favorite, &created,
-		&private, &adult)
+		&private, &adult, &it.LocalPoster, &it.LocalBackdrop, &it.LocalLogo, &it.ManualImages, &it.SeriesTMDBID}, extra...)...)
 	if err != nil {
 		return it, err
 	}
@@ -2468,16 +2502,22 @@ func (s *Store) ContinuePage(libraryID int64, start, limit int, vis ...Visibilit
 		return nil, 0, err
 	}
 
+	parentVisibility := ""
+	for _, cond := range applyVisibility(nil, vis, "s.") {
+		parentVisibility += " AND " + cond
+	}
 	q := `SELECT e.id, e.library_id, e.key, e.kind, e.title, e.year, e.end_year, e.status, e.season, e.episode, e.series_key,
 		e.paths, e.tmdb_id, e.overview, e.poster, e.backdrop, e.logo, e.collection_id, e.collection_name,
 		e.collection_poster, e.collection_backdrop, e.collection_checked, e.rating, e.runtime, e.genres,
 		e.match_state, e.match_score, e.updated_at, e.favorite,
 		h.position, h.duration,
-		COALESCE(s.id, 0), COALESCE(s.title, ''), COALESCE(s.poster, ''), COALESCE(s.backdrop, '')
+		COALESCE(s.id, 0), COALESCE(s.title, ''), COALESCE(s.poster, ''), COALESCE(s.backdrop, ''),
+		e.local_poster, e.local_backdrop, e.local_logo, e.manual_images,
+		COALESCE(s.local_poster, ''), COALESCE(s.local_backdrop, ''), COALESCE(s.manual_images, 0), COALESCE(s.updated_at, 0)
 		FROM play_history h
 		JOIN items e ON e.id = h.item_id
-		LEFT JOIN items s ON s.kind = 'series' AND s.key = e.series_key AND s.library_id = e.library_id
-		` + where + ` ORDER BY h.updated_at DESC LIMIT ? OFFSET ?`
+		LEFT JOIN items s ON s.kind = 'series' AND s.key = e.series_key AND s.library_id = e.library_id` +
+		parentVisibility + ` ` + where + ` ORDER BY h.updated_at DESC LIMIT ? OFFSET ?`
 	args = append(args, limit, max(start, 0))
 
 	rows, err := s.db.Query(q, args...)
@@ -2489,14 +2529,16 @@ func (s *Store) ContinuePage(libraryID int64, start, limit int, vis ...Visibilit
 	for rows.Next() {
 		var c ContinueItem
 		var kind, state, paths, genres string
-		var updated int64
+		var updated, seriesUpdated int64
 		var collectionChecked, favorite int
 		err := rows.Scan(&c.ID, &c.LibraryID, &c.Key, &kind, &c.Title, &c.Year, &c.EndYear, &c.Status, &c.Season, &c.Episode,
 			&c.SeriesKey, &paths, &c.TMDBID, &c.Overview, &c.Poster, &c.Backdrop, &c.Logo,
 			&c.CollectionID, &c.CollectionName, &c.CollectionPoster, &c.CollectionBackdrop, &collectionChecked,
 			&c.Rating, &c.Runtime, &genres, &state, &c.Score, &updated, &favorite,
 			&c.Position, &c.Duration,
-			&c.SeriesID, &c.SeriesTitle, &c.SeriesPoster, &c.SeriesBackdrop)
+			&c.SeriesID, &c.SeriesTitle, &c.SeriesPoster, &c.SeriesBackdrop,
+			&c.LocalPoster, &c.LocalBackdrop, &c.LocalLogo, &c.ManualImages,
+			&c.SeriesLocalPoster, &c.SeriesLocalBackdrop, &c.SeriesManualImages, &seriesUpdated)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -2507,6 +2549,7 @@ func (s *Store) ContinuePage(libraryID int64, start, limit int, vis ...Visibilit
 		_ = json.Unmarshal([]byte(paths), &c.Paths)
 		_ = json.Unmarshal([]byte(genres), &c.Genres)
 		c.UpdatedAt = time.Unix(updated, 0)
+		c.SeriesUpdatedAt = time.Unix(seriesUpdated, 0)
 		out = append(out, c)
 	}
 	return out, total, rows.Err()
@@ -2882,8 +2925,11 @@ func (s *Store) ItemsMissingCertifications(limit int) ([]Item, error) {
 // SetItemImages replaces the poster/backdrop TMDB paths of one item.
 func (s *Store) SetItemImages(id int64, poster, backdrop string) error {
 	_, err := s.db.Exec(
-		`UPDATE items SET poster=?, backdrop=?, updated_at=? WHERE id=?`,
-		poster, backdrop, time.Now().Unix(), id,
+		`UPDATE items SET
+			manual_images = (CASE WHEN ? = '' THEN 0 WHEN ? <> poster THEN 1 ELSE manual_images & 1 END)
+			              | (CASE WHEN ? = '' THEN 0 WHEN ? <> backdrop THEN 2 ELSE manual_images & 2 END),
+			poster=?, backdrop=?, updated_at=? WHERE id=?`,
+		poster, poster, backdrop, backdrop, poster, backdrop, time.Now().Unix(), id,
 	)
 	return err
 }
@@ -3147,14 +3193,40 @@ type MatchUpdate struct {
 func (s *Store) UpdateMatch(id int64, u MatchUpdate) error {
 	genres := jsonString(sliceOrEmpty(u.Genres))
 	people := jsonString(sliceOrEmpty(u.People))
-	_, err := s.db.Exec(`UPDATE items SET title=?, year=?, end_year=?, status=?, overview=?, poster=?, backdrop=?, logo=?, certification=?,
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	// Clear old provider stills atomically with a series rebind, leaving local
+	// episode artwork intact. Episodes in another library may share a series
+	// after a merge, but a same-library parent always takes precedence.
+	if _, err := tx.Exec(`UPDATE items AS e SET poster='', backdrop='', logo='', manual_images=0,
+		series_tmdb_id=?, updated_at=? WHERE e.kind='episode' AND e.series_key=(SELECT key FROM items WHERE id=?)
+		AND EXISTS (SELECT 1 FROM items p WHERE p.id=? AND p.kind='series' AND p.tmdb_id<>?
+		AND (e.library_id=p.library_id OR (p.tmdb_id>0 AND e.series_tmdb_id=p.tmdb_id
+		AND NOT EXISTS (SELECT 1 FROM items own WHERE own.kind='series' AND own.key=e.series_key AND own.library_id=e.library_id))))`,
+		u.TMDBID, now, id, id, u.TMDBID); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE items SET title=?, year=?, end_year=?, status=?, overview=?,
+		poster=CASE WHEN tmdb_id=? AND (manual_images & 1 <> 0 OR ?='') THEN poster ELSE ? END,
+		backdrop=CASE WHEN tmdb_id=? AND (manual_images & 2 <> 0 OR ?='') THEN backdrop ELSE ? END,
+		logo=CASE WHEN tmdb_id=? AND ?='' THEN logo ELSE ? END,
+		manual_images=CASE WHEN tmdb_id=? THEN manual_images ELSE 0 END, certification=?,
 		collection_id=?, collection_name=?, collection_poster=?, collection_backdrop=?, collection_checked=1,
 		rating=?, runtime=?, genres=?, people=?, tmdb_id=?, match_state=?, match_score=?, updated_at=? WHERE id=?`,
-		u.Title, u.Year, u.EndYear, u.Status, u.Overview, u.Poster, u.Backdrop, u.Logo, u.Certification,
+		u.Title, u.Year, u.EndYear, u.Status, u.Overview,
+		u.TMDBID, u.Poster, u.Poster, u.TMDBID, u.Backdrop, u.Backdrop, u.TMDBID, u.Logo, u.Logo,
+		u.TMDBID, u.Certification,
 		u.CollectionID, u.CollectionName, u.CollectionPoster, u.CollectionBackdrop,
 		u.Rating, u.Runtime, genres, people,
-		u.TMDBID, string(u.State), u.Score, time.Now().Unix(), id)
-	return err
+		u.TMDBID, string(u.State), u.Score, now, id)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // UpdateSeriesEpisodes updates every episode of a series (genres and state).

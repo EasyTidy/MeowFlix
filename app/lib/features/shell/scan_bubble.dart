@@ -7,9 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 
-/// Bottom-right progress bubble for the three background scraper jobs: a
-/// library scan, a manual match/refresh batch (the identification queue), and
-/// a missing-metadata repair. The daemon pushes `scrape` events, so it follows
+/// Bottom-right progress bubble for scans, identification, metadata repair
+/// and artwork backfill. The daemon pushes `scrape` events, so it follows
 /// work started anywhere and stays visible while the user browses elsewhere.
 ///
 /// The motion matches the old web page's bubble: it floats gently, the accent
@@ -46,6 +45,10 @@ class ScanBubble extends ConsumerWidget {
         '${status.identifyDone}/${status.identifyTotal}',
         if (status.identifyCurrent.isNotEmpty) status.identifyCurrent,
       ].join(' · ');
+    } else if (!status.running && status.artwork.running) {
+      progress = status.artwork.progress;
+      phase = i18n.t('settings.artworkRunning');
+      detail = '${status.artwork.done}/${status.artwork.total}';
     } else {
       progress = status.progress;
       phase = switch (status.phase) {

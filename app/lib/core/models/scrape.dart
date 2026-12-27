@@ -25,6 +25,7 @@ class ScrapeStatus {
     this.repairDone = 0,
     this.repairTotal = 0,
     this.repairFixed = 0,
+    this.artwork = const ArtworkStatus(),
   });
 
   final List<String> roots;
@@ -53,7 +54,9 @@ class ScrapeStatus {
   final int repairTotal;
   final int repairFixed;
 
-  bool get active => running || identifyRunning || repairRunning;
+  final ArtworkStatus artwork;
+
+  bool get active => running || identifyRunning || repairRunning || artwork.running;
   double get progress => total > 0 ? (done / total).clamp(0.0, 1.0) : 0.0;
 
   int count(String kind) => counts[kind] ?? 0;
@@ -97,6 +100,47 @@ class ScrapeStatus {
       repairDone: intOf('repair_done'),
       repairTotal: intOf('repair_total'),
       repairFixed: intOf('repair_fixed'),
+      artwork: ArtworkStatus.fromJson(json['artwork']),
+    );
+  }
+}
+
+/// Progress of the independent missing-artwork pass.
+class ArtworkStatus {
+  const ArtworkStatus({
+    this.running = false,
+    this.total = 0,
+    this.done = 0,
+    this.updated = 0,
+    this.failed = 0,
+    this.unavailable = 0,
+    this.finished = 0,
+    this.error = '',
+  });
+
+  final bool running;
+  final int total;
+  final int done;
+  final int updated;
+  final int failed;
+  final int unavailable;
+  final int finished;
+  final String error;
+
+  double get progress => total > 0 ? (done / total).clamp(0.0, 1.0) : 0.0;
+
+  factory ArtworkStatus.fromJson(Object? data) {
+    if (data is! Map) return const ArtworkStatus();
+    int read(String key) => (data[key] as num?)?.toInt() ?? 0;
+    return ArtworkStatus(
+      running: data['running'] == true,
+      total: read('total'),
+      done: read('done'),
+      updated: read('updated'),
+      failed: read('failed'),
+      unavailable: read('unavailable'),
+      finished: read('finished'),
+      error: data['error'] as String? ?? '',
     );
   }
 }

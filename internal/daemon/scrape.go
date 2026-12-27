@@ -159,6 +159,9 @@ func (d *Daemon) ScrapeStatus() ui.ScrapeStatus {
 	st.RepairDone, st.RepairTotal = d.repairDone, d.repairTotal
 	st.RepairFixed, st.RepairError, st.RepairFinished = d.repairFixed, d.repairErr, d.repairFinished
 	d.repairMu.Unlock()
+	d.artworkMu.Lock()
+	st.Artwork = d.artworkStatus
+	d.artworkMu.Unlock()
 	return st
 }
 
@@ -322,14 +325,6 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 			d.log.Info("merged duplicate library items", slog.Int("keys", n))
 			d.publishLibrary()
 		}
-		if warning != "" {
-			// TMDB was unreachable; skip remote backfills so the user sees
-			// the result right away instead of waiting through more timeouts.
-		} else if n, err := scrape.BackfillArtwork(ctx, st, matcher, 500); n > 0 {
-			d.log.Info("artwork backfill finished", slog.Int("items", n))
-		} else if err != nil && ctx.Err() == nil {
-			d.log.Warn("artwork backfill stopped", slog.String("err", err.Error()))
-		}
 		if warning == "" {
 			if n, err := scrape.BackfillYears(ctx, st, matcher, 500); n > 0 {
 				d.log.Info("year backfill finished", slog.Int("items", n))
@@ -354,6 +349,7 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 		}
 	}
 	d.scrapeMu.Lock()
+	cancelled := ctx.Err() != nil
 	d.scrapeRunning = false
 	d.scrapePhase = ""
 	d.scrapeCurrent = ""
@@ -372,6 +368,9 @@ func (d *Daemon) runScrape(ctx context.Context, st *scrape.Store, roots []string
 	d.scrapeMu.Unlock()
 	d.publishScrape()
 	d.publishLibrary() // items were added, removed or re-matched
+	if lastErr == nil && matcher != nil && !cancelled {
+		_ = d.queueArtwork(st, false)
+	}
 	d.log.Info("scrape finished")
 }
 
@@ -895,7 +894,7 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 	if exportSidecars {
 		exporter = scrape.NewExporter(scrape.ExportOptions{
 			NFO: c.WriteNFO, Images: c.DownloadImages, ImageBase: c.TMDB.ImageBase,
-			Overwrite: true, // a new match must replace the old artwork
+			Overwrite: it.TMDBID != tmdbID, // refreshing the same match must not overwrite local artwork
 			Proxy:     scrape.ProxyConfig{Mode: c.Proxy.Mode, URL: c.Proxy.URL},
 		})
 	}
@@ -931,6 +930,9 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 		it.Rating, it.Runtime, it.Genres, it.People = mv.Rating, mv.Runtime, scrape.NormalizeGenreNames(scrape.GenreNames(mv.Genres), c.TMDB.Language), scrape.PeopleFromCredits(mv.Credits)
 		it.State, it.TMDBID = state, tmdbID
 		if exporter != nil {
+			if saved, err := st.GetItem(it.ID); err == nil {
+				it.Poster, it.Backdrop = saved.Poster, saved.Backdrop
+			}
 			exporter.Export(ctx, []*scrape.Item{it}, nil)
 		}
 		return nil
@@ -955,7 +957,13 @@ func (d *Daemon) matchItem(ctx context.Context, itemID, tmdbID int64, state scra
 		it.Year, it.EndYear, it.Status = max(scrape.YearOf(tv.FirstAir), it.Year), max(scrape.YearOf(tv.LastAir), it.EndYear), tv.Status
 		it.Rating, it.Genres, it.People, it.State, it.TMDBID = tv.Rating, genres, scrape.PeopleFromCredits(tv.Credits), state, tmdbID
 		if exporter != nil {
+			if saved, err := st.GetItem(it.ID); err == nil {
+				it.Poster, it.Backdrop = saved.Poster, saved.Backdrop
+			}
 			exporter.Export(ctx, []*scrape.Item{it}, nil)
+		}
+		if exportSidecars {
+			_ = d.queueArtwork(st, false)
 		}
 		return nil
 	}
