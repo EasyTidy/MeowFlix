@@ -146,5 +146,9 @@ func detectPlayerPaths(env playerDetectEnv) map[string]string {
 // DetectPlayers implements the settings page auto-detect action. Keys match
 // players.exe; missing players are omitted.
 func (d *Daemon) DetectPlayers() map[string]string {
-	return detectPlayerPaths(realPlayerDetectEnv())
+	paths := detectPlayerPaths(realPlayerDetectEnv())
+	if a := d.curApp.Load(); a != nil {
+		a.RefreshCastPlayers(paths)
+	}
+	return paths
 }

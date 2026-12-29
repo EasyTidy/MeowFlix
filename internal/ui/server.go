@@ -32,6 +32,7 @@ import (
 
 	"github.com/EasyTidy/MeowFlix/internal/agent"
 	"github.com/EasyTidy/MeowFlix/internal/agentskills"
+	"github.com/EasyTidy/MeowFlix/internal/app"
 	"github.com/EasyTidy/MeowFlix/internal/config"
 	"github.com/EasyTidy/MeowFlix/internal/i18n"
 	"github.com/EasyTidy/MeowFlix/internal/install"
@@ -92,6 +93,7 @@ type Status struct {
 	Local          bool                 `json:"local"`     // scraped local library available
 	LocalItems     int                  `json:"local_items,omitempty"`
 	NowPlaying     *playback.NowPlaying `json:"now_playing,omitempty"`
+	Cast           *app.CastStatus      `json:"cast,omitempty"`
 	PlayerDefault  string               `json:"player_default,omitempty"`
 	Update         *update.Result       `json:"update,omitempty"`
 	UpdateError    string               `json:"update_error,omitempty"`
@@ -146,6 +148,9 @@ type EmbyServerInput struct {
 	// the first saved server with those fields left blank. Used when a server
 	// that so far only lived in the config file is edited in the UI.
 	KeepSecrets bool `json:"keep_secrets,omitempty"`
+	// FirstOnly makes a concurrent quick-setup request a no-op if a server
+	// already exists. Ordinary additions from the settings page are unaffected.
+	FirstOnly bool `json:"first_only,omitempty"`
 }
 
 // EmbyServerTestResult is what a successful connection test reports back:
@@ -553,6 +558,8 @@ func (h *handler) routes() http.Handler {
 	static, _ := fs.Sub(webFS, "web")
 	mux.Handle("GET /", noCachePage(http.FileServerFS(static)))
 	mux.HandleFunc("GET /api/status", h.status)
+	mux.HandleFunc("GET /api/onboarding", h.onboarding)
+	mux.HandleFunc("PUT /api/onboarding", h.onboarding)
 	mux.HandleFunc("GET /api/players/detect", h.playersDetect)
 	h.embyRoutes(mux)
 	mux.HandleFunc("GET /api/config", h.getConfig)

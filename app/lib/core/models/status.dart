@@ -119,6 +119,11 @@ class DaemonStatus {
   final String playerDefault;
   final Map<String, dynamic> raw;
 
+  CastStatus? get cast {
+    final value = raw['cast'];
+    return value is Map<String, dynamic> ? CastStatus.fromJson(value) : null;
+  }
+
   bool get isRunning => state == 'running';
 
   /// `server.enabled`: the optional media-server integration is on. When the
@@ -168,4 +173,22 @@ class DaemonStatus {
           NavEntry(path: e['path'] as String, on: e['on'] != false),
     ];
   }
+}
+
+/// Remote-only status. Unlike now_playing this excludes UI and local starts.
+class CastStatus {
+  CastStatus.fromJson(Map<String, dynamic> json)
+      : session = (json['session_id'] as num?)?.toInt() ?? 0,
+        attempt = (json['attempt_seq'] as num?)?.toInt() ?? 0,
+        ready = json['ready'] == true,
+        available = json['player_available'] == true,
+        player = json['player'] as String? ?? '',
+        device = json['device_name'] as String? ?? '',
+        result = json['result'] as String? ?? '',
+        actualPlayer = json['actual_player'] as String? ?? '',
+        error = json['error_code'] as String? ?? '';
+
+  final int session, attempt;
+  final bool ready, available;
+  final String player, device, result, actualPlayer, error;
 }

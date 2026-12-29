@@ -126,6 +126,8 @@ func (d *Daemon) SaveEmbyServer(id int64, in ui.EmbyServerInput) (int64, error) 
 		Password: in.Password, APIKey: in.APIKey, DeviceName: in.DeviceName, SkipTLSVerify: in.SkipTLSVerify,
 	}
 	if id == 0 {
+		d.addServerMu.Lock()
+		defer d.addServerMu.Unlock()
 		// The first saved server becomes the config-file default. Write the
 		// config before inserting, so a failed config write does not leave a
 		// half-added server whose retry inserts a duplicate row.
@@ -143,6 +145,9 @@ func (d *Daemon) SaveEmbyServer(id int64, in ui.EmbyServerInput) (int64, error) 
 			if srv, ok := d.configFileServer(); ok && strings.TrimSpace(srv.Address) != "" {
 				configHasServer = true
 			}
+		}
+		if in.FirstOnly && (!first || configHasServer) {
+			return 0, nil // another window completed setup; the caller refreshes the list
 		}
 		writeDefault := first && !configHasServer
 		if first && in.KeepSecrets {

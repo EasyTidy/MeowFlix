@@ -8,6 +8,7 @@ import '../../core/providers.dart';
 import '../../core/source/media_source.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
+import 'server_connection.dart';
 import 'server_dialog.dart';
 import 'settings_draft.dart';
 import 'settings_tab.dart';
@@ -78,16 +79,9 @@ class _ServerState extends SettingsTabState<ServerSettingsPage> {
       _discoverError = null;
     });
     try {
-      final json = await ref
-          .read(apiClientProvider)
-          .get<Map<String, dynamic>>('api/emby/servers/discover');
-      final raw = json['servers'];
-      final items = <DiscoveredServer>[
-        if (raw is List)
-          for (final item in raw)
-            if (item is Map)
-              DiscoveredServer.fromJson(Map<String, dynamic>.from(item)),
-      ];
+      final items = await ServerConnection(
+        ref.read(apiClientProvider),
+      ).discover();
       if (!mounted) return;
       setState(() {
         _discovered = items;
@@ -153,7 +147,7 @@ class _ServerState extends SettingsTabState<ServerSettingsPage> {
     final api = ref.read(apiClientProvider);
     final hadServers =
         ref.read(embyServersProvider).value?.servers.isNotEmpty ?? false;
-    var name = server.name.isEmpty ? address : server.name;
+    final name = server.name.isEmpty ? address : server.name;
     final body = <String, dynamic>{
       'name': server.name,
       'type': server.type,
@@ -165,25 +159,8 @@ class _ServerState extends SettingsTabState<ServerSettingsPage> {
       'skip_tls_verify': server.skipTlsVerify,
     };
     try {
-      final result = await api.post<Map<String, dynamic>>(
-        'api/emby/servers/test',
-        body: body,
-      );
-      final resolvedName = result['name'] as String? ?? '';
-      final resolvedUser = result['username'] as String? ?? '';
-      if (resolvedName.isNotEmpty) {
-        name = resolvedName;
-        body['name'] = resolvedName;
-      }
-      if (resolvedUser.isNotEmpty) body['username'] = resolvedUser;
-      final saved = await api.post<Map<String, dynamic>>(
-        'api/emby/servers',
-        body: body,
-      );
-      final id = (saved['id'] as num?)?.toInt() ?? 0;
-      if (hadServers && id > 0) {
-        await api.post<void>('api/emby/servers/activate', body: {'id': id});
-      }
+      await ServerConnection(api).add(body, activate: hadServers);
+      if (!mounted) return;
       _refreshServers();
       _say(i18n.t('settings.serverConnected', {'name': name}));
     } on Object {

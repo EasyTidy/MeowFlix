@@ -160,6 +160,14 @@ func TestSessionEndToEnd(t *testing.T) {
 	client.token = "tok"
 	sess := client.NewSession(nil, mediaserver.Capabilities{SupportsMediaControl: true})
 
+	ready := make(chan uint64, 2)
+	sess.SetConnectionObserver(func(id uint64, connected bool) {
+		if connected {
+			ready <- id
+		} else {
+			ready <- 0
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	go func() { _ = sess.Run(ctx) }()
@@ -174,6 +182,18 @@ func TestSessionEndToEnd(t *testing.T) {
 
 	select {
 	case cmd := <-sess.Commands():
+		if cmd.ConnectionID == 0 || cmd.ConnectionID != <-ready {
+			t.Fatal("command outside ready connection")
+		}
+		cancel()
+		select {
+		case id := <-ready:
+			if id != 0 {
+				t.Fatal("expected disconnect")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing disconnect")
+		}
 		if cmd.Type != remote.CmdPlay || cmd.Play == nil || len(cmd.Play.ItemIDs) != 1 || cmd.Play.ItemIDs[0] != "7" {
 			t.Fatalf("unexpected command: %+v", cmd)
 		}

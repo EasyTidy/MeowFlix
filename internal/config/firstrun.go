@@ -19,6 +19,9 @@ server:
   # 首次运行不启用 Emby 投放；在设置页填写服务器地址与账号后再打开。
   enabled: false
 
+players:
+  cast: auto
+
 ui:
   theme: dark_gold          # 界面风格：dark_gold 石墨色（默认）
   listen: 127.0.0.1:18096   # 设置页只监听本机回环地址
@@ -38,6 +41,9 @@ const devFirstRunConfig = `# MeowFlix 开发配置（首次运行自动生成）
 # 与正式安装隔离：独立端口、独立图标、不自动更新。
 server:
   enabled: false
+
+players:
+  cast: auto
 
 ui:
   theme: dark_gold
@@ -87,25 +93,43 @@ tray:
 // An existing file is never touched. Callers log and continue with the
 // built-in defaults when the write fails (for example a read-only install
 // directory); the settings page can still repair the app in that case.
-func EnsureFile(path string) error { return ensure(path, firstRunConfig) }
+func EnsureFile(path string) error {
+	_, err := EnsureDesktopFile(path, false)
+	return err
+}
 
 // EnsureDevFile is EnsureFile with the isolated development defaults.
-func EnsureDevFile(path string) error { return ensure(path, devFirstRunConfig) }
+func EnsureDevFile(path string) error {
+	_, err := EnsureDesktopFile(path, true)
+	return err
+}
 
 // EnsureHeadlessFile is EnsureFile for builds without the Flutter desktop
 // shell: the loopback API stays enabled and ui.shell is fixed to web.
-func EnsureHeadlessFile(path string) error { return ensure(path, headlessFirstRunConfig) }
+func EnsureHeadlessFile(path string) error {
+	_, err := ensure(path, headlessFirstRunConfig)
+	return err
+}
 
-func ensure(path, content string) error {
+// EnsureDesktopFile reports creation only after a successful first write.
+func EnsureDesktopFile(path string, dev bool) (bool, error) {
+	if dev {
+		return ensure(path, devFirstRunConfig)
+	}
+	return ensure(path, firstRunConfig)
+}
+
+func ensure(path, content string) (bool, error) {
 	if _, err := os.Stat(path); err == nil {
-		return nil
+		return false, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return false, err
 	}
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return writeFileAtomic(path, []byte(content))
+	err := writeFileAtomic(path, []byte(content))
+	return err == nil, err
 }

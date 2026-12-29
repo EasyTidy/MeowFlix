@@ -811,6 +811,8 @@ type PlayerByPath struct {
 
 // PlayersConfig configures which player to launch and where the binaries live.
 type PlayersConfig struct {
+	// Cast overrides only new remote Play requests. Empty inherits the legacy registry.
+	Cast       string            `yaml:"cast" json:"cast,omitempty"`
 	Default    string            `yaml:"default" json:"default"`
 	ByPath     []PlayerByPath    `yaml:"by_path" json:"by_path"`
 	Exe        map[string]string `yaml:"exe" json:"exe"`
@@ -1026,6 +1028,11 @@ func (c *Config) Validate() error {
 		if c.Server.APIKey == "" && strings.TrimSpace(c.Server.Username) == "" {
 			return fmt.Errorf("provide server.api_key or server.username")
 		}
+	}
+	switch c.Players.Cast {
+	case "", "auto", "mpv", "vlc", "mpc-hc", "potplayer":
+	default:
+		return fmt.Errorf("unsupported players.cast %q", c.Players.Cast)
 	}
 	if c.Players.Default == "" {
 		return fmt.Errorf("players.default is required")

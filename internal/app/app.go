@@ -36,6 +36,7 @@ type App struct {
 	ctrl     atomic.Pointer[playback.Controller]
 	client   atomic.Pointer[emby.Client]
 	players  atomic.Pointer[player.MapRegistry]
+	cast     castState
 	plugin   atomic.Value // pluginStatus
 
 	localMu   sync.Mutex
@@ -468,6 +469,7 @@ func (a *App) PluginStatus() (bool, string, string) {
 
 func (a *App) setPluginStatus(enabled bool, state, msg string) {
 	a.plugin.Store(pluginStatus{enabled: enabled, state: state, err: msg})
+	a.cast.changed()
 }
 
 // defaultCapabilities is what we advertise so the web client lists us under
@@ -584,8 +586,8 @@ func (a *App) runRemote(ctx context.Context) error {
 		return err
 	}
 	a.log.Info("authenticated", slog.String("device_id", deviceID))
-	a.setPluginStatus(true, "connected", "")
 	a.client.Store(client)
+	a.setPluginStatus(true, "connected", "")
 	defer a.client.Store(nil)
 
 	players := a.players.Load()
@@ -604,11 +606,13 @@ func (a *App) runRemote(ctx context.Context) error {
 		SkipAutoIntro: a.cfg.Playback.Skip.AutoIntroOn(),
 		SkipAutoOutro: a.cfg.Playback.Skip.AutoOutroOn(),
 		Observer:      a.observer,
+		BeginCast:     a.beginCast,
 	})
 	a.ctrl.Store(controller)
 	defer a.ctrl.Store(nil)
 
 	session := client.NewSession(a.log, defaultCapabilities())
+	session.SetConnectionObserver(a.castConnection)
 	consumed := make(chan struct{})
 	a.safeGo("cast consumer", func() {
 		defer close(consumed)
@@ -627,27 +631,31 @@ func (a *App) runRemote(ctx context.Context) error {
 // first-class driver (full remote control); vlc and potplayer are also
 // registered for by_path / default selection.
 func (a *App) buildPlayers() *player.MapRegistry {
-	fsArgs := a.fullscreenArgs()
-	players := []player.Player{
-		mpv.New(mpv.Options{ExePath: a.cfg.Players.Exe["mpv"], ExtraArgs: fsArgs["mpv"]}),
-		vlc.New(vlc.Options{ExePath: a.cfg.Players.Exe["vlc"], ExtraArgs: fsArgs["vlc"]}),
-		potplayer.New(potplayer.Options{ExePath: a.cfg.Players.Exe["potplayer"], ExtraArgs: fsArgs["potplayer"]}),
-		mpc.New(mpc.Options{ExePath: a.cfg.Players.Exe["mpc-hc"], ExtraArgs: fsArgs["mpc-hc"]}),
-	}
-	// A generic launch-only driver for any other configured executable.
-	if exe := a.cfg.Players.Exe["generic"]; exe != "" {
-		players = append(players, generic.New(generic.Options{ExePath: exe, ExtraArgs: fsArgs["generic"]}))
-	}
-	byPath := make([]player.PathRule, 0, len(a.cfg.Players.ByPath))
-	for _, r := range a.cfg.Players.ByPath {
-		byPath = append(byPath, player.PathRule{Player: r.Player, Match: r.Match})
-	}
 	// "builtin" is the Flutter shell's embedded player; external callers
 	// (CLI, MCP, web settings, and the session fallback) still need a real
 	// external player, so the registry falls back to mpv for that value.
 	def := a.cfg.Players.Default
 	if def == "builtin" {
 		def = "mpv"
+	}
+	return a.playerRegistry(def, a.cfg.Players.Exe)
+}
+
+func (a *App) playerRegistry(def string, exePaths map[string]string) *player.MapRegistry {
+	fsArgs := a.fullscreenArgs()
+	players := []player.Player{
+		mpv.New(mpv.Options{ExePath: exePaths["mpv"], ExtraArgs: fsArgs["mpv"]}),
+		vlc.New(vlc.Options{ExePath: exePaths["vlc"], ExtraArgs: fsArgs["vlc"]}),
+		potplayer.New(potplayer.Options{ExePath: exePaths["potplayer"], ExtraArgs: fsArgs["potplayer"]}),
+		mpc.New(mpc.Options{ExePath: exePaths["mpc-hc"], ExtraArgs: fsArgs["mpc-hc"]}),
+	}
+	// A generic launch-only driver for any other configured executable.
+	if exe := exePaths["generic"]; exe != "" {
+		players = append(players, generic.New(generic.Options{ExePath: exe, ExtraArgs: fsArgs["generic"]}))
+	}
+	byPath := make([]player.PathRule, 0, len(a.cfg.Players.ByPath))
+	for _, r := range a.cfg.Players.ByPath {
+		byPath = append(byPath, player.PathRule{Player: r.Player, Match: r.Match})
 	}
 	return player.NewRegistry(players, def, byPath)
 }

@@ -173,3 +173,44 @@ func TestShippedDevConfigValidates(t *testing.T) {
 		t.Error("dev template must enable the local scrape library so settings can be saved")
 	}
 }
+
+func TestDesktopCastDefaultsAndCreation(t *testing.T) {
+	for _, dev := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		for _, first := range []bool{true, false} {
+			got, err := EnsureDesktopFile(path, dev)
+			if err != nil || got != first {
+				t.Fatalf("created %v, %v", got, err)
+			}
+		}
+		cfg, err := Parse(path, false)
+		if err != nil || cfg.Players.Cast != "auto" || cfg.Players.Default != "builtin" {
+			t.Fatalf("unexpected defaults: %+v, %v", cfg, err)
+		}
+		for _, mode := range []string{"vlc", ""} {
+			cfg.Players.Cast = mode
+			if err := Save(path, cfg); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Parse(path, false)
+			if err != nil || got.Players.Cast != mode {
+				t.Fatalf("roundtrip cast %q: %+v, %v", mode, got, err)
+			}
+		}
+		cfg.Players.Cast = "builtin"
+		if cfg.Validate() == nil {
+			t.Fatal("builtin is not a remote driver")
+		}
+		if created, err := EnsureDesktopFile(filepath.Join(path, "child"), dev); created || err == nil {
+			t.Fatal("failed write reported created")
+		}
+	}
+	path := filepath.Join(t.TempDir(), "headless.yaml")
+	if err := EnsureHeadlessFile(path); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Parse(path, false)
+	if err != nil || cfg.Players.Cast != "" || Default().Players.Cast != "" {
+		t.Fatal("headless and legacy defaults must not change")
+	}
+}

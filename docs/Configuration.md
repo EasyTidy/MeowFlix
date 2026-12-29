@@ -78,8 +78,11 @@ playback:
 
 ### `players` — Player Selection & Preferences
 
+`players.cast` applies only to new web casts, not local playback, in-app requests or existing queues. `by_path` wins first. Otherwise choose `mpv`, `vlc`, `mpc-hc`, `potplayer`, or `auto` to detect in that order. New desktop configs use `auto`. An omitted or empty value preserves `default` (external mpv for `builtin`). Configured paths take priority over detection; fix or clear invalid paths. A manually selected driver never silently switches. Use real paths, not the example values.
+
 ```yaml
 players:
+  cast: auto
   default: builtin              # builtin (embedded player, default) | mpv | vlc | mpc-hc | potplayer
   fullscreen: false             # Launch players in fullscreen mode
 

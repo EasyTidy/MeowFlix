@@ -199,17 +199,16 @@ registry entry or data of the installed release.
 
 ### 1. Install and connect Emby / Jellyfin (primary path, about 3 minutes)
 
-1. Download, install and start MeowFlix. **The first launch generates `meowflix.yaml` automatically and opens the window** — no manual config editing needed.
-2. Settings → Server: enter the Emby / Jellyfin address, username and password, enable casting and save.
-3. Open the Emby / Jellyfin web player → click **Play On** → pick this PC → the local player starts.
-4. Pause, seek and next are controlled from the web client; progress reports back automatically.
+1. Install an external player (mpv recommended) and launch MeowFlix Desktop. **Quick casting** opens on a fresh install; reopen it from Settings at any time.
+2. Click **Discover servers** and pick Emby / Jellyfin, or enter the address, username and password. Click **Enable casting**. Fresh installations select a player automatically. If none is available, choose a driver and its executable.
+3. Once the connection is ready, open the web client with the same account, click **Play On**, select the exact device shown in the guide and start a video.
 
-> Casting requires **username + password**; an API key alone cannot browse the library or cast.
+> No library or TMDB setup required. Use a server account (passwordless users supported), not just an API key. Casting still needs an external player; PotPlayer supports launch/stop only, without progress reporting. You can also choose **Set up later** or **Use local library only**.
 
 ### 2. Optional: local library & built-in player
 
 - Settings → Libraries / Media Sources: add local folders or configure WebDAV / OpenList / SMB sources and LAN discovery.
-- Settings → Scraping: enter a TMDB key (or mirror), toggle NFO and artwork output, then scan.
+- Settings → Scraping: enter your TMDB key if this build has no built-in proxy, toggle NFO and artwork output, then scan.
 - Settings → Players: choose the **built-in player**, mpv, VLC, MPC-HC or PotPlayer; the built-in player supports subtitle switching, audio tracks, chapters, intro/outro skipping and cinema mode.
 
 ### 3. Optional: AI access
@@ -218,7 +217,7 @@ registry entry or data of the installed release.
 - To let AI return directly playable URLs, enable "Stream links" (off by default; configurable TTL, optional client-IP binding, revoke anytime).
 - The Watch Log page is managed manually and can also be written by AI (write switch off by default).
 
-### First-run config & privacy defaults
+## Advanced configuration and privacy defaults
 
 The generated first-run config only needs the values you want to change, for example casting and the default player:
 
@@ -231,6 +230,7 @@ server:
   password: "your-password"
 players:
   default: builtin           # builtin | mpv | vlc | mpc-hc | potplayer
+  cast: auto                 # auto | mpv | vlc | mpc-hc | potplayer
 ```
 
 You can also copy the full template `configs/meowflix.example.yaml` as `meowflix.yaml` and edit it by hand. New features stay off by default:

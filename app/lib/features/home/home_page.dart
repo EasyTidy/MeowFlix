@@ -55,6 +55,19 @@ class HomePage extends ConsumerWidget {
                   icon: Icons.movie_filter_outlined,
                   text: i18n.t('home.empty'),
                   detail: i18n.t('home.emptyHint'),
+                  action: Wrap(
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: () => context.go('/onboarding?from=home'),
+                        child: Text(i18n.t('settings.serverConnectTitle')),
+                      ),
+                      TextButton(
+                        onPressed: () => context.go('/settings/library'),
+                        child: Text(i18n.t('cast.addLibrary')),
+                      ),
+                    ],
+                  ),
                 )
               : _HomeView(feed: feed),
         );

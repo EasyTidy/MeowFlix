@@ -63,10 +63,12 @@ type GeneralRequest struct {
 // Command is a decoded inbound remote-control command. Exactly one of the
 // typed payloads is populated according to Type.
 type Command struct {
-	Type      CommandType
-	Play      *PlayRequest
-	Playstate *PlaystateRequest
-	General   *GeneralRequest
+	// ConnectionID is local metadata, never decoded from server data.
+	ConnectionID uint64 `json:"-"`
+	Type         CommandType
+	Play         *PlayRequest
+	Playstate    *PlaystateRequest
+	General      *GeneralRequest
 }
 
 // Session is a live remote-control channel to the media server.

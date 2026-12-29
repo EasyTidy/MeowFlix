@@ -6,6 +6,7 @@ import '../../core/models/emby_server.dart';
 import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
+import 'server_connection.dart';
 import 'settings_widgets.dart';
 
 /// Add or edit one media server. Returns true when the daemon accepted the
@@ -99,22 +100,13 @@ class _ServerDialogState extends ConsumerState<_ServerDialog> {
     super.dispose();
   }
 
-  String _normalizeAddress(String raw) {
-    final text = raw.trim();
-    if (text.isEmpty) return '';
-    if (text.startsWith('http://') || text.startsWith('https://')) {
-      return text;
-    }
-    return 'http://$text';
-  }
-
   Map<String, dynamic> _body() {
     final passwordSet = _fromConfig || (_editing && widget.server!.passwordSet);
     final apiKeySet = _fromConfig || (_editing && widget.server!.apiKeySet);
     return {
       'name': _name.text.trim(),
       'type': _type,
-      'address': _normalizeAddress(_address.text),
+      'address': ServerConnection.normalize(_address.text),
       'username': _username.text.trim(),
       'password': _password.text,
       if (_fromConfig) 'keep_secrets': true,
@@ -130,7 +122,7 @@ class _ServerDialogState extends ConsumerState<_ServerDialog> {
   Future<void> _submit() async {
     if (_saving) return;
     final i18n = ref.read(i18nProvider);
-    final address = _normalizeAddress(_address.text);
+    final address = ServerConnection.normalize(_address.text);
     if (address.isEmpty) {
       setState(() => _error = i18n.t('settings.serverAddressRequired'));
       return;
@@ -147,52 +139,22 @@ class _ServerDialogState extends ConsumerState<_ServerDialog> {
     body['address'] = address;
 
     try {
-      // New servers are tested first, so a wrong password or unreachable
-      // address never gets saved as a broken entry.
-      if (!_editing) {
-        final result = await api.post<Map<String, dynamic>>(
-          'api/emby/servers/test',
-          body: body,
-        );
-        final resolvedName = result['name'] as String? ?? '';
-        final resolvedUser = result['username'] as String? ?? '';
-        final resolvedType = result['type'] as String? ?? '';
-        if (_name.text.trim().isEmpty && resolvedName.isNotEmpty) {
-          _name.text = resolvedName;
-          body['name'] = resolvedName;
-        }
-        if (_username.text.trim().isEmpty && resolvedUser.isNotEmpty) {
-          _username.text = resolvedUser;
-          body['username'] = resolvedUser;
-        }
-        if (!_fromDiscovery &&
-            resolvedType.isNotEmpty &&
-            (_type == 'emby' || _type == 'jellyfin')) {
-          _type = resolvedType;
-          body['type'] = resolvedType;
-        }
-      }
-
-      int id;
       if (_editing) {
-        id = widget.server!.id;
-        await api.put<void>('api/emby/servers/$id', body: body);
-      } else {
-        final saved = await api.post<Map<String, dynamic>>(
-          'api/emby/servers',
+        await api.put<void>(
+          'api/emby/servers/${widget.server!.id}',
           body: body,
         );
-        id = (saved['id'] as num?)?.toInt() ?? 0;
-        // A server picked from discovery is switched to right away. The very
-        // first saved server is already the default (and written to YAML).
-        if (widget.connect && hadServers && id > 0) {
-          await api.post<void>('api/emby/servers/activate', body: {'id': id});
-        }
+      } else {
+        await ServerConnection(api).add(
+          body,
+          activate: widget.connect && hadServers,
+        );
       }
+      if (!mounted) return;
       ref.invalidate(embyServersProvider);
       ref.invalidate(mediaSourceProvider);
       ref.invalidate(configProvider);
-      if (mounted) Navigator.of(context).pop(true);
+      Navigator.of(context).pop(true);
     } on Object catch (error) {
       if (!mounted) return;
       setState(() {

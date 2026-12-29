@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/EasyTidy/MeowFlix/pkg/mediaserver"
@@ -63,10 +64,12 @@ func redactToken(msg, token string) string {
 // remote.Session: Run maintains the connection (keep-alive + reconnect) and
 // Commands streams decoded inbound commands.
 type Session struct {
-	client *Client
-	log    *slog.Logger
-	caps   mediaserver.Capabilities
-	cmds   chan remote.Command
+	client       *Client
+	log          *slog.Logger
+	caps         mediaserver.Capabilities
+	cmds         chan remote.Command
+	connectionID uint64
+	onConnection func(uint64, bool)
 
 	// tunables (defaults set by NewSession)
 	reconnectMin time.Duration
@@ -92,6 +95,12 @@ func (c *Client) NewSession(log *slog.Logger, caps mediaserver.Capabilities) *Se
 
 // Commands returns the stream of decoded inbound commands. Closed when Run returns.
 func (s *Session) Commands() <-chan remote.Command { return s.cmds }
+
+var connectionSequence atomic.Uint64
+
+// SetConnectionObserver installs a lightweight callback before Run. Each
+// reconnect gets its own local ID so queued commands cannot verify a new link.
+func (s *Session) SetConnectionObserver(f func(uint64, bool)) { s.onConnection = f }
 
 // Run maintains the connection until ctx is cancelled, reconnecting with
 // capped exponential backoff. It always closes Commands before returning.
@@ -151,6 +160,11 @@ func (s *Session) connectOnce(ctx context.Context) error {
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 	conn.SetReadLimit(1 << 20)
+	if s.onConnection != nil {
+		s.connectionID = connectionSequence.Add(1)
+		s.onConnection(s.connectionID, true)
+		defer s.onConnection(s.connectionID, false)
+	}
 	s.log.Info("remote session connected", slog.String("device_id", s.client.opts.DeviceID))
 
 	// Ask the server to start pushing session state (harmless if ignored).
@@ -194,6 +208,7 @@ func (s *Session) readLoop(ctx context.Context, conn *websocket.Conn) error {
 			}
 		case "Play", "Playstate", "GeneralCommand":
 			if cmd, ok := decodeCommand(env.MessageType, env.Data); ok {
+				cmd.ConnectionID = s.connectionID
 				s.deliver(ctx, cmd)
 			}
 		default:

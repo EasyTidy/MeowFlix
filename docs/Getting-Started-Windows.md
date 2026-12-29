@@ -2,14 +2,7 @@
 
 First time using MeowFlix? Follow this guide step by step — **no command line required**, just double-click.
 
-> In a nutshell: click a video on the Emby / Jellyfin web UI → **Play On / Cast** → select your PC,
-> and it opens right in your local player (mpv / PotPlayer / VLC / MPC-HC), with playback progress synced back to the server.
-
-> **Simpler path (v1.9+)**: install and double-click `meowflix.exe`. The first launch generates `meowflix.yaml` automatically and opens the desktop window;
-> open Settings → Server, fill in the address and account, and save — **you do not need to run `1-首次设置.bat` first** (the .bat scripts remain for manual config editing or foreground runs).
->
-> **Primary path (cast-first, about 3 minutes)**: install & start → connect Emby/Jellyfin in Settings → click Play On in the web UI → pick this PC → picture appears in your local player.
-> Once the server is configured, jump straight to "Step 4: Cast from the Web UI". The local library, media sources, built-in player, private library, cinema mode and AI access (MCP/CLI) are optional and can be enabled in Settings when needed.
+> Fresh desktop install: launch → Quick casting → Play On. You need an external player, but no library, TMDB setup or manual configuration.
 
 ---
 
@@ -19,7 +12,7 @@ First time using MeowFlix? Follow this guide step by step — **no command line 
 |---|---|
 | A Windows PC | The one you normally watch videos on |
 | Emby or Jellyfin server URL | Something like `http://192.168.1.10:8096` — the same address you open in your browser |
-| Server **username + password** | ⚠️ Must be username & password — **API Key alone won't work** (cannot be discovered as a cast target) |
+| Server account | Username and password (or a passwordless user). **An API key alone is not sufficient.** |
 | A local media player | [mpv](https://mpv.io/installation/) is recommended (fullest feature support). PotPlayer / VLC / MPC-HC also work |
 
 ---
@@ -33,21 +26,23 @@ First time using MeowFlix? Follow this guide step by step — **no command line 
 > ⚠️ **Do not double-click and run directly from inside the zip file.** Windows extracts files to a temporary folder,
 > your configuration will be lost, and you may run into errors. Always extract first.
 
-After extracting, you should see these files:
+## Step 2: Launch and connect
 
-```
-meowflix.exe            Main program
-meowflix.example.yaml   Configuration template
-1-首次设置.bat          ← Start here
-2-启动.bat
-3-开机自启-安装.bat
-3-开机自启-卸载.bat
-deploy\                 Advanced scripts
-```
+1. Double-click `meowflix.exe`. If you already have a configuration or skipped setup, open **Settings → Quick casting**.
+2. Click **Discover servers** and choose a server, or enter its address, username and password. Passwordless users can connect directly. Click **Enable casting**.
+3. Check the casting player. Fresh installs try mpv → VLC → MPC-HC → PotPlayer. If none is available, select a driver and executable or install a player and scan again. Existing users can enable Auto in Settings → Playback.
 
----
+Choose **Use local library only** to manage folders instead. **Set up later** prevents the guide opening automatically next time.
 
-## Step 2: Double-Click `1-首次设置.bat` (First-Time Setup)
+## Step 3: Cast from the web client
+
+Wait for the casting connection, click **Open web client** and sign in with the same account. Click **Play On**, pick the device shown in the guide and play a video. The launch message confirms the player started; verify the picture in the player. PotPlayer does not report progress or support remote pause or seeking.
+
+## Advanced (optional): Manual setup and background startup
+
+The scripts below apply only to archives that include them. Do not run the first-time script after Quick casting.
+
+### Manual configuration: `1-首次设置.bat`
 
 This script does two things:
 
@@ -95,6 +90,7 @@ Scroll down to the `players:` section:
 
 ```yaml
 players:
+  cast: auto
   default: builtin                        # Default player (built-in)
   exe:
     mpv: C:\Green\mpv\mpv.exe             # ← Change to the actual path of mpv.exe on your PC
@@ -103,7 +99,7 @@ players:
     mpc-hc: C:\Program Files\MPC-HC\mpc-hc64.exe
 ```
 
-- **Only fill in the player you actually have installed.** Unused entries can be left as-is.
+- **Only fill in the player you actually have installed.** Remove unused sample paths.
 - To find a player's path: Start Menu → right-click the player → More → Open file location →
   right-click the shortcut → Properties → the "Target" field is the full path.
 - If mpv is in your system PATH, you can leave the `mpv:` line empty.
@@ -112,7 +108,7 @@ players:
 
 ---
 
-## Step 3: Double-Click `2-启动.bat` (Start)
+### Foreground run: `2-启动.bat`
 
 A black console window will open and print logs similar to:
 
@@ -123,24 +119,11 @@ level=INFO msg=authenticated device_id=xxxxxxxx
 
 If you see **`authenticated`**, it's connected to your server — success!
 
-> **Keep this window open.** Closing it stops the program. For background & auto-start, see Step 5.
+> **Keep this window open.** Closing it stops the program. For background & auto-start, see Auto-start below.
 
 ---
 
-## Step 4: Cast from the Web UI
-
-1. Open your Emby / Jellyfin web UI in a browser (**log in with the same account used in the config**).
-2. Play any video.
-3. Find the **cast icon** near the top-right of the player (a screen-with-signal icon; called "Play On" in Emby).
-4. You should see **`MeowFlix (your-pc-name)`** in the list — click it.
-5. Your local player will launch and start playing.
-
-From then on, pausing, seeking, or switching to the next episode **on the web UI** will control the local player.
-Playback progress in the player is also synced back to the server (Continue Watching and watched status work as usual).
-
----
-
-## Step 5 (Optional): Auto-Start on Login
+### Auto-start on login
 
 Don't want to manually double-click every time? Double-click **`3-开机自启-安装.bat`**.
 
@@ -197,14 +180,14 @@ Open the configured address in a browser and confirm you can log in with those c
 
 Check in order:
 
-1. Does the console show `authenticated`? If not, login failed — see the item above.
+1. Check both sign-in and connection readiness in Settings → Quick casting.
 2. **Is the web UI logged into the same account as the config file?** Different accounts can't see each other's cast targets.
 3. Did you only put `api_key` without username and password? API Key alone cannot register as a cast target.
 4. Refresh the web page (F5).
 
 ### Cast works but the player doesn't launch
 
-The player path is incorrect. Verify the path under `players.exe` actually exists —
+Rescan in Quick casting. Verify the path under `players.exe` actually exists —
 copy it into the File Explorer address bar and press Enter; it should launch the player.
 
 ### Pausing/seeking on the web UI doesn't control the player

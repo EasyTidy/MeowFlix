@@ -6,6 +6,7 @@ import '../../core/providers.dart';
 import '../../core/theme/lumen.dart';
 import '../../core/widgets/lumen.dart';
 import '../../core/window/window_dialogs.dart';
+import 'cast_player_field.dart';
 import 'settings_draft.dart';
 import 'settings_tab.dart';
 import 'settings_widgets.dart';
@@ -319,6 +320,13 @@ class _PlaybackState extends SettingsTabState<PlaybackSettingsPage> {
               onChanged: (v) =>
                   setState(() => draft.set('players', 'default', v)),
             ),
+          ),
+          CastPlayerField(
+            value: draft.get('players', 'cast', ''),
+            onChanged: (v, path) => setState(() {
+              draft.set('players', 'cast', v);
+              if (path != null) _setExe(draft, v, path);
+            }),
           ),
           SettingsToggle(
             label: i18n.t('settings.fullscreen'),

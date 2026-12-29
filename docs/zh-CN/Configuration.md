@@ -76,8 +76,11 @@ playback:
 
 ### `players` — 播放器选择与偏好
 
+`players.cast` 仅控制网页发起的新投放，不改变本地库、应用内点播或已启动的队列。`by_path` 命中时优先；否则指定 `mpv`、`vlc`、`mpc-hc`、`potplayer`，或使用 `auto` 按以上顺序检测。新建桌面配置使用 `auto`，旧配置省略此项或设为 `""` 时沿用 `default`（`builtin` 回退到外置 mpv）。已填路径优先于探测，失效时请修正或清空；手选播放器不可用时不会静默切换。仅填写真实路径，勿照搬示例。
+
 ```yaml
 players:
+  cast: auto
   default: builtin              # 默认播放器：builtin 内置播放器 | mpv | vlc | mpc-hc | potplayer
   fullscreen: false             # 启动时全屏播放
 

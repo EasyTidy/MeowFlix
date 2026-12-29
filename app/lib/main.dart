@@ -13,6 +13,7 @@ import 'core/window/backdrop.dart';
 import 'core/window/window_hover.dart';
 import 'core/window/window_shell_impl.dart';
 import 'features/connecting/connecting_page.dart';
+import 'features/onboarding/onboarding_controller.dart';
 import 'router.dart';
 
 /// Interface contract level this build speaks. Must match `ui.APIVersion` in
@@ -70,6 +71,7 @@ class _Bootstrap extends StatefulWidget {
 
 class _BootstrapState extends State<_Bootstrap> {
   Session? _session;
+  String _initialRoute = '/home';
   String? _reason;
   bool _failed = false;
 
@@ -102,6 +104,10 @@ class _BootstrapState extends State<_Bootstrap> {
         onWaiting: (reason) {
           if (mounted) setState(() => _reason = reason);
         },
+      );
+      _initialRoute = await onboardingRoute(
+        session.client,
+        widget.route ?? '/home',
       );
       if (mounted) setState(() => _session = session);
     } on ApiLevelMismatch catch (e) {
@@ -142,8 +148,7 @@ class _BootstrapState extends State<_Bootstrap> {
     return ProviderScope(
       overrides: [
         sessionProvider.overrideWithValue(session),
-        if (widget.route != null)
-          initialRouteProvider.overrideWithValue(widget.route!),
+        initialRouteProvider.overrideWithValue(_initialRoute),
       ],
       child: _App(session: session),
     );

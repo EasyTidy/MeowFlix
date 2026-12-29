@@ -416,3 +416,35 @@ func waitUntil(t *testing.T, cond func() bool, msg string) {
 	}
 	t.Fatal(msg)
 }
+
+func TestOnlyRemotePlayUsesCastSelectorAndOutcome(t *testing.T) {
+	local := &fakePlayer{started: make(chan player.PlayRequest, 2)}
+	cast := &fakePlayer{started: make(chan player.PlayRequest, 2)}
+	c := newTestController(&mockServer{}, local)
+	c.ctx = context.Background()
+	var calls int
+	results := make(chan string, 2)
+	c.opts.BeginCast = func(id uint64) (PlayerSelector, func(string, string)) {
+		calls++
+		if id != 4 {
+			t.Fatalf("id=%d", id)
+		}
+		return oneSelector{cast}, func(name, code string) { results <- name + code }
+	}
+	req := &remote.PlayRequest{ItemIDs: []string{"movie"}, Command: remote.PlayNow}
+	if err := c.Play(req); err != nil {
+		t.Fatal(err)
+	}
+	if len(local.started) != 1 || calls != 0 {
+		t.Fatal("in-app Play counted as cast")
+	}
+	c.dispatch(context.Background(), remote.Command{ConnectionID: 4, Type: remote.CmdPlay, Play: req})
+	select {
+	case r := <-results:
+		if r != "fake" || len(cast.started) != 1 || calls != 1 {
+			t.Fatalf("unexpected cast: %s", r)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing remote result")
+	}
+}

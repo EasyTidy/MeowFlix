@@ -6,6 +6,7 @@ import 'features/browse/browse_page.dart';
 import 'features/collections/collection_page.dart';
 import 'features/detail/detail_page.dart';
 import 'features/home/home_page.dart';
+import 'features/onboarding/onboarding_page.dart';
 import 'features/player/player_page.dart';
 import 'features/playlists/playlists_page.dart';
 import 'features/search/search_page.dart';
@@ -81,6 +82,13 @@ final routerProvider = Provider<GoRouter>((ref) {
           child: child,
         ),
         routes: [
+          GoRoute(
+            path: '/onboarding',
+            pageBuilder: (_, state) => _fadePage(
+              state,
+              OnboardingPage(fromHome: state.uri.queryParameters['from'] == 'home'),
+            ),
+          ),
           GoRoute(
             path: '/home',
             pageBuilder: (_, state) => _fadePage(state, const HomePage()),

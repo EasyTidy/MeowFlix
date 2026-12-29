@@ -152,6 +152,17 @@ class SettingsPage extends ConsumerWidget {
           Expanded(
             child: SettingsScroll(
               children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: LumenSpace.md),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: LumenButton(
+                      icon: Icons.cast_outlined,
+                      label: i18n.t('cast.quick'),
+                      onPressed: () => context.go('/onboarding'),
+                    ),
+                  ),
+                ),
                 for (final category in categories)
                   Padding(
                     padding: const EdgeInsets.only(bottom: LumenSpace.sm),

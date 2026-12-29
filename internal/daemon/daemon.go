@@ -110,14 +110,15 @@ type Daemon struct {
 	sink  *logSink
 	ctx   context.Context // valid during Run
 
-	auth      *ui.Auth
-	started   time.Time
-	reloadCh  chan chan struct{}
-	quitCh    chan struct{}
-	quitOnce  sync.Once
-	installMu sync.Mutex
-	curApp    atomic.Pointer[app.App]
-	restartCh chan struct{}
+	auth        *ui.Auth
+	started     time.Time
+	reloadCh    chan chan struct{}
+	quitCh      chan struct{}
+	quitOnce    sync.Once
+	installMu   sync.Mutex
+	curApp      atomic.Pointer[app.App]
+	restartCh   chan struct{}
+	castChanged chan struct{}
 	// currentServer is a runtime-only Emby server choice (side nav switch);
 	// 0 means the config file's server. It resets when the daemon restarts.
 	currentServer atomic.Int64
@@ -136,11 +137,14 @@ type Daemon struct {
 	// streamGen is the generation stamped into agent stream tokens. It is
 	// random per process start and bumped by RevokeAgentStreams, so tokens die
 	// on restart and on explicit revocation.
-	streamGen    atomic.Int64
-	scrapeDBPath string       // database currently open in local
-	imageBase    atomic.Value // string: TMDB image base for the image proxy
-	libCfg       atomic.Value // config.LibraryConfig for the UI
-	scrapeCfg    atomic.Value // config.ScrapeConfig for the scraper UI
+	streamGen        atomic.Int64
+	newDesktopConfig bool // only during the first reload on the daemon loop
+	onboardingMu     sync.Mutex
+	addServerMu      sync.Mutex   // serialize the first-server check and insert across windows
+	scrapeDBPath     string       // database currently open in local
+	imageBase        atomic.Value // string: TMDB image base for the image proxy
+	libCfg           atomic.Value // config.LibraryConfig for the UI
+	scrapeCfg        atomic.Value // config.ScrapeConfig for the scraper UI
 
 	localPlayMu   sync.Mutex
 	localPlaySess *localPlaySession
@@ -311,6 +315,7 @@ func New(opts Options) *Daemon {
 		started:         time.Now(),
 		agentTraktCache: newAgentTraktCache(),
 		reloadCh:        make(chan chan struct{}),
+		castChanged:     make(chan struct{}, 1),
 		quitCh:          make(chan struct{}),
 		embyWatchWake:   make(chan struct{}, 1),
 	}
@@ -374,17 +379,17 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// starts in a normal state instead of config_error, and so the settings
 	// page has a file to save into. A read-only install directory falls back
 	// to the built-in defaults, which the native shell can still repair.
-	ensure := config.EnsureFile
-	switch {
-	case d.opts.Headless:
-		ensure = config.EnsureHeadlessFile
-	case install.Dev():
-		ensure = config.EnsureDevFile
+	var ensureErr error
+	if d.opts.Headless {
+		ensureErr = config.EnsureHeadlessFile(d.opts.ConfigPath)
+	} else {
+		d.newDesktopConfig, ensureErr = config.EnsureDesktopFile(d.opts.ConfigPath, install.Dev())
 	}
-	if err := ensure(d.opts.ConfigPath); err != nil {
-		d.log.Warn("cannot write the default config", slog.String("err", err.Error()))
+	if ensureErr != nil {
+		d.log.Warn("cannot write the default config", slog.String("err", ensureErr.Error()))
 	}
 	d.reload(true)
+	d.newDesktopConfig = false
 	d.reconfigureMediaWatch()
 	go d.runEmbyWatchWorker(ctx)
 	if !d.opts.Headless {
@@ -412,6 +417,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case ack := <-d.reloadCh:
 			d.reload(true)
 			close(ack)
+		case <-d.castChanged:
+			d.publishStatus()
 		case <-d.restartCh:
 			d.restartApp()
 		case <-poll.C:
@@ -819,6 +826,17 @@ func (d *Daemon) startApp() {
 		}
 	}
 	a := app.New(&cfg, d.log, filepath.Dir(d.opts.ConfigPath))
+	a.SetCastNotifier(func() {
+		select {
+		case d.castChanged <- struct{}{}:
+		default:
+		}
+	})
+	var detected map[string]string
+	if cfg.Players.Cast != "" {
+		detected = detectPlayerPaths(realPlayerDetectEnv())
+	}
+	a.RefreshCastPlayers(detected)
 	a.SetSkipResolver(daemonSkipResolver{d})
 	a.SetPlaybackObserver(d.newEmbyWatchObserver(cfg.Server.Address))
 	ctx, cancel := context.WithCancel(d.ctx)
@@ -1111,6 +1129,7 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 	if old := d.local.Swap(nil); old != nil {
 		_ = old.Close()
 	}
+	_, statErr := os.Stat(db)
 	st, err := scrape.Open(db)
 	if err != nil {
 		d.log.Error("local library unavailable", slog.String("path", db), slog.String("err", err.Error()))
@@ -1118,8 +1137,13 @@ func (d *Daemon) configureScrape(c config.ScrapeConfig) {
 		return
 	}
 	d.scrapeDBPath = db
-	d.local.Store(st)
 	c = d.mergeScrapeSettings(st, c)
+	if d.newDesktopConfig && errors.Is(statErr, os.ErrNotExist) && d.onboardingEligible(st) {
+		if err := st.SetSettings(map[string]string{onboardingKey: "pending"}); err != nil {
+			d.log.Warn("could not initialize onboarding")
+		}
+	}
+	d.local.Store(st)
 	d.imageBase.Store(orDefaultStr(c.TMDB.ImageBase, config.DefaultTMDBImages))
 	d.scrapeCfg.Store(c)
 	// Join rows that the per-root scanner split across libraries (the same
@@ -1935,6 +1959,7 @@ func (d *Daemon) Status(lang string) ui.Status {
 		ImageCacheDays: d.st.imageCacheDays,
 		Emby:           embyStatus(d.curApp.Load()),
 		Connected:      a != nil && a.Library() != nil,
+		Cast:           a.CastStatus(),
 		Local:          d.local.Load() != nil,
 		LocalItems:     localItems,
 		NowPlaying:     d.nowPlaying(a),

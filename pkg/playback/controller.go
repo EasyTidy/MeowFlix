@@ -44,6 +44,9 @@ type Options struct {
 	// Observer receives lifecycle events for local watch recording. Optional;
 	// nil preserves the original media-server-only reporting.
 	Observer PlaybackObserver
+	// BeginCast snapshots the player policy for a new websocket queue and
+	// returns a non-blocking callback for the first item (driver, error code).
+	BeginCast func(connectionID uint64) (PlayerSelector, func(string, string))
 }
 
 // SkipResolver resolves the merged skip markers for a playback target.
@@ -111,7 +114,7 @@ func (c *Controller) dispatch(ctx context.Context, cmd remote.Command) {
 				s.enqueue(cmd.Play.ItemIDs, cmd.Play.Command == remote.PlayLast)
 				return
 			}
-			c.startPlay(ctx, cmd.Play)
+			c.startPlay(ctx, cmd.Play, &cmd.ConnectionID)
 		}
 	case remote.CmdPlaystate:
 		if cmd.Playstate != nil {
@@ -125,7 +128,7 @@ func (c *Controller) dispatch(ctx context.Context, cmd remote.Command) {
 }
 
 // startPlay cancels any current session and begins a new one for the queue.
-func (c *Controller) startPlay(ctx context.Context, req *remote.PlayRequest) *session {
+func (c *Controller) startPlay(ctx context.Context, req *remote.PlayRequest, connectionID *uint64) *session {
 	if len(req.ItemIDs) == 0 {
 		c.log.Warn("play command with no items")
 		return nil
@@ -143,6 +146,9 @@ func (c *Controller) startPlay(ctx context.Context, req *remote.PlayRequest) *se
 		index:      req.StartIndex,
 		startTick:  req.StartPositionTick,
 		firstStart: make(chan error, 1),
+	}
+	if connectionID != nil && c.opts.BeginCast != nil {
+		s.castPlayers, s.castOutcome = c.opts.BeginCast(*connectionID)
 	}
 	if s.index < 0 || s.index >= len(s.queue) {
 		s.index = 0
@@ -227,7 +233,7 @@ func (c *Controller) Play(req *remote.PlayRequest) error {
 	if len(req.ItemIDs) == 0 {
 		return errors.New("playback: nothing to play")
 	}
-	s := c.startPlay(ctx, req)
+	s := c.startPlay(ctx, req, nil)
 	if s == nil {
 		return errors.New("playback: nothing to play")
 	}
