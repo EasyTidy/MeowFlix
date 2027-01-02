@@ -223,6 +223,8 @@ class _MediaCardState extends ConsumerState<MediaCard> {
     final tmdbId = await showScrapeMatchDialog(
       context,
       title: widget.item.title,
+      itemId: widget.item.id,
+      paths: widget.item.paths,
     );
     if (tmdbId == null || !mounted) return;
     await _postScrape('api/scrape/match', {

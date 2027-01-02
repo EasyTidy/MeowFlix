@@ -10,28 +10,39 @@ import '../../core/widgets/lumen.dart';
 /// Ask the user for a TMDB identity: pick a search result or paste a numeric
 /// TMDB id. Returns the id, or null when cancelled. Shared by the scraper
 /// settings list and the media card menu.
+/// Shows [paths] when supplied; otherwise loads the files from [itemId].
 Future<int?> showScrapeMatchDialog(
   BuildContext context, {
   required String title,
+  String? itemId,
+  List<String> paths = const [],
 }) {
   return showDialog<int>(
     context: context,
-    builder: (_) => _ScrapeMatchDialog(title: title),
+    builder: (_) =>
+        _ScrapeMatchDialog(title: title, itemId: itemId, paths: paths),
   );
 }
 
 class _ScrapeMatchDialog extends ConsumerStatefulWidget {
-  const _ScrapeMatchDialog({required this.title});
+  const _ScrapeMatchDialog({
+    required this.title,
+    this.itemId,
+    this.paths = const [],
+  });
 
   final String title;
+  final String? itemId;
+  final List<String> paths;
 
   @override
   ConsumerState<_ScrapeMatchDialog> createState() => _ScrapeMatchDialogState();
 }
 
 class _ScrapeMatchDialogState extends ConsumerState<_ScrapeMatchDialog> {
-  late final TextEditingController _queryController =
-      TextEditingController(text: widget.title);
+  late final TextEditingController _queryController = TextEditingController(
+    text: widget.title,
+  );
   late final TextEditingController _idController = TextEditingController();
   late String _query = widget.title.trim();
   String _error = '';
@@ -55,7 +66,9 @@ class _ScrapeMatchDialogState extends ConsumerState<_ScrapeMatchDialog> {
     final raw = _idController.text.trim();
     final id = int.tryParse(raw);
     if (id == null || id <= 0) {
-      setState(() => _error = ref.read(i18nProvider).t('settings.invalidTmdbId'));
+      setState(
+        () => _error = ref.read(i18nProvider).t('settings.invalidTmdbId'),
+      );
       return;
     }
     Navigator.of(context).pop(id);
@@ -66,6 +79,14 @@ class _ScrapeMatchDialogState extends ConsumerState<_ScrapeMatchDialog> {
     final i18n = ref.watch(i18nProvider);
     final p = LumenPalette.of(context);
     final results = ref.watch(scrapeSearchProvider(_query));
+    // Grid and scraper list entries do not include file paths. Load the detail
+    // while the dialog is open without delaying or blocking TMDB matching.
+    final detail = widget.paths.isEmpty && widget.itemId != null
+        ? ref.watch(detailProvider(widget.itemId!))
+        : null;
+    final paths = widget.paths.isNotEmpty
+        ? widget.paths
+        : detail?.asData?.value?.item.paths ?? const <String>[];
 
     return AlertDialog(
       title: Text(i18n.t('settings.match')),
@@ -75,6 +96,38 @@ class _ScrapeMatchDialogState extends ConsumerState<_ScrapeMatchDialog> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.itemId != null || widget.paths.isNotEmpty) ...[
+              Text(
+                i18n.t('settings.filePaths'),
+                style: LumenType.caption.copyWith(color: p.textSecondary),
+              ),
+              const SizedBox(height: LumenSpace.xs),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 100),
+                child: SingleChildScrollView(
+                  child: paths.isNotEmpty
+                      ? SelectableText(
+                          paths.join('\n'),
+                          style: LumenType.caption.copyWith(
+                            color: p.textPrimary,
+                          ),
+                        )
+                      : Text(
+                          i18n.t(
+                            detail?.isLoading == true
+                                ? 'settings.filePathsLoading'
+                                : detail?.hasError == true
+                                ? 'settings.filePathsFailed'
+                                : 'settings.filePathsEmpty',
+                          ),
+                          style: LumenType.caption.copyWith(
+                            color: p.textSecondary,
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(height: LumenSpace.md),
+            ],
             Row(
               children: [
                 Expanded(
@@ -118,10 +171,7 @@ class _ScrapeMatchDialogState extends ConsumerState<_ScrapeMatchDialog> {
             ),
             if (_error.isNotEmpty) ...[
               const SizedBox(height: LumenSpace.xs),
-              Text(
-                _error,
-                style: LumenType.caption.copyWith(color: p.danger),
-              ),
+              Text(_error, style: LumenType.caption.copyWith(color: p.danger)),
             ],
             const SizedBox(height: LumenSpace.md),
             Expanded(
@@ -185,8 +235,9 @@ class _ScrapeMatchDialogState extends ConsumerState<_ScrapeMatchDialog> {
                                 subtitle,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: LumenType.caption
-                                    .copyWith(color: p.textSecondary),
+                                style: LumenType.caption.copyWith(
+                                  color: p.textSecondary,
+                                ),
                               ),
                         onTap: () => Navigator.of(context).pop(hit.id),
                       );
