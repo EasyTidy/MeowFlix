@@ -317,7 +317,11 @@ class _ScrapeState extends ConsumerState<ScrapeSettingsPage> {
   }
 
   Future<void> _openMatch(UnmatchedItem item) async {
-    final tmdbId = await showScrapeMatchDialog(context, title: item.title);
+    final tmdbId = await showScrapeMatchDialog(
+      context,
+      title: item.title,
+      itemId: item.id.toString(),
+    );
     if (tmdbId == null) return;
     try {
       await ref

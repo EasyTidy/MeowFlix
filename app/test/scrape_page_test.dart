@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meowflix_ui/core/i18n/i18n.dart';
 import 'package:meowflix_ui/core/models/scrape.dart';
+import 'package:meowflix_ui/core/models/media.dart';
 import 'package:meowflix_ui/core/providers.dart';
 import 'package:meowflix_ui/core/theme/tokens.dart';
 import 'package:meowflix_ui/core/widgets/lumen.dart';
@@ -52,14 +53,26 @@ void main() {
             ],
           ),
           scrapeStatusProvider.overrideWith(
-            () => _FixedScrapeStatus(const ScrapeStatus(
-              tmdb: true,
-              total: 10,
-              done: 4,
-              matched: 3,
-              failed: 1,
-              counts: {'movie': 10, 'series': 2, 'episode': 100},
-            )),
+            () => _FixedScrapeStatus(
+              const ScrapeStatus(
+                tmdb: true,
+                total: 10,
+                done: 4,
+                matched: 3,
+                failed: 1,
+                counts: {'movie': 10, 'series': 2, 'episode': 100},
+              ),
+            ),
+          ),
+          scrapeSearchProvider('未识别影片').overrideWith((ref) async => const []),
+          detailProvider('5').overrideWith(
+            (ref) async => const MediaDetail(
+              item: MediaItem(
+                id: '5',
+                title: 'Movie',
+                paths: ['/media/Actual.File.Name.mkv'],
+              ),
+            ),
           ),
           i18nProvider.overrideWithValue(I18n('zh')),
         ],
@@ -77,6 +90,10 @@ void main() {
     expect(find.text('扫描全部'), findsOneWidget);
     expect(find.text('未匹配条目'), findsOneWidget);
     expect(find.text('未识别影片'), findsOneWidget);
+    await tester.ensureVisible(find.text('匹配'));
+    await tester.tap(find.text('匹配'));
+    await tester.pumpAndSettle();
+    expect(find.text('/media/Actual.File.Name.mkv'), findsOneWidget);
   });
 
   testWidgets('match-state filter switches the item list', (tester) async {
@@ -93,9 +110,7 @@ void main() {
           ),
           librariesProvider.overrideWith((ref) async => const []),
           scrapeItemsProvider('unmatched').overrideWith(
-            (ref) async => const [
-              UnmatchedItem(id: 5, title: '未识别影片'),
-            ],
+            (ref) async => const [UnmatchedItem(id: 5, title: '未识别影片')],
           ),
           scrapeItemsProvider('auto').overrideWith(
             (ref) async => const [
