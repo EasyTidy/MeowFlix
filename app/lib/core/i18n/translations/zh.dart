@@ -302,6 +302,7 @@ const Map<String, String> zhMessages = {
   'settings.update': '更新',
   'settings.agent': 'AI 接入',
   'settings.about': '关于',
+  'settings.quickCastDesc': '连接 Emby 或 Jellyfin，选择投放播放器',
   'settings.generalDesc': '界面、语言、日志与系统托盘',
   'settings.playbackDesc': '默认播放器、播放器路径与播放行为',
   'settings.serverDesc': '投屏插件连接的 Emby、Jellyfin 或 Plex 服务器',

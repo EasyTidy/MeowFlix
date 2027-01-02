@@ -308,6 +308,7 @@ const Map<String, String> enMessages = {
   'settings.update': 'Updates',
   'settings.agent': 'AI access',
   'settings.about': 'About',
+  'settings.quickCastDesc': 'Connect to Emby or Jellyfin and choose a casting player',
   'settings.generalDesc': 'Interface, language, logging and the tray',
   'settings.playbackDesc':
       'Default player, player paths and playback behaviour',

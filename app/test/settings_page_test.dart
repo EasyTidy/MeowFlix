@@ -54,6 +54,10 @@ GoRouter _router() {
     initialLocation: '/settings',
     routes: [
       GoRoute(
+        path: '/onboarding',
+        builder: (_, _) => const SizedBox.shrink(),
+      ),
+      GoRoute(
         path: '/settings',
         builder: (_, _) => const Scaffold(body: SettingsPage()),
         routes: [
@@ -126,6 +130,17 @@ void main() {
     expect(find.text('界面、语言、日志与系统托盘'), findsOneWidget);
     // The home no longer opens the first category inline.
     expect(find.text('界面与语言'), findsNothing);
+  });
+
+  testWidgets('tapping the quick casting card description opens onboarding',
+      (tester) async {
+    final router = await _pumpSettings(tester);
+
+    expect(find.text('快速投放'), findsOneWidget);
+    await tester.tap(find.text('连接 Emby 或 Jellyfin，选择投放播放器'));
+    await tester.pumpAndSettle();
+
+    expect(_location(router), '/onboarding');
   });
 
   testWidgets('a category card opens its page and back returns to the cards',
