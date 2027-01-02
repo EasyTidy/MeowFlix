@@ -57,12 +57,13 @@ class _Client extends ApiClient {
   Future<T> post<T>(String path, {Object? body}) async {
     final map = Map<String, dynamic>.from(body! as Map);
     if (path == 'api/emby/servers/test') {
-      if (failLogin)
+      if (failLogin) {
         throw ApiException(
           statusCode: 422,
           code: 'invalid',
           message: 'Invalid credentials',
         );
+      }
       return {'type': 'jellyfin', 'name': 'Living Room', 'username': 'guest'}
           as T;
     }
